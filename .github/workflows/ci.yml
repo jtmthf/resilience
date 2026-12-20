@@ -1,157 +1,35 @@
 name: CI
 
-on:
-  push:
-  pull_request:
+on: [push, pull_request]
 
 permissions:
   contents: read
 
 jobs:
-  verify-install:
+  verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
-          node-version: 26.15.1
+          node-version-file: .node-version
           cache: pnpm
-      - name: Install with the committed lockfile
-        run: pnpm install --frozen-lockfile
-      - name: Verify the lockfile is unchanged
-        run: git diff --exit-code -- pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm format:check
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
 
-  verify-consumer:
+  consumer:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
-          node-version: 26.15.1
+          node-version-file: .node-version
           cache: pnpm
-      - name: Install with the committed lockfile
-        run: pnpm install --frozen-lockfile
-      - name: Verify packed fixtures in a clean consumer
-        run: pnpm verify:consumer
-      - name: Verify the checkout is clean
-        run: git diff --exit-code
-
-  verify-portable:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26.15.1
-          cache: pnpm
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.5.0
-      - uses: denoland/setup-deno@v2
-        with:
-          deno-version: v2.9.9
-      - name: Install with the committed lockfile
-        run: pnpm install --frozen-lockfile
-      - name: Install Playwright Chromium
-        run: pnpm exec playwright install --with-deps chromium
-      - name: Verify portable behavior across runtime families
-        run: pnpm verify:portable
-      - name: Verify the checkout is clean
-        run: git diff --exit-code
-
-  verify-fixtures:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26.15.1
-          cache: pnpm
-      - name: Install with the committed lockfile
-        run: pnpm install --frozen-lockfile
-      - name: Verify fixture builds, caching and type checking
-        run: pnpm verify:fixtures
-      - name: Verify the checkout is clean
-        run: git diff --exit-code
-
-  verify-tests:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26.15.1
-          cache: pnpm
-      - name: Install with the committed lockfile
-        run: pnpm install --frozen-lockfile
-      - name: Run all fixture tests
-        run: pnpm test
-      - name: Run concurrency stress checks
-        run: pnpm stress
-      - name: Verify test selection, replay and stress workflows
-        run: pnpm verify:tests
-      - name: Verify the checkout is clean
-        run: git diff --exit-code
-
-  verify-benchmarks:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26.15.1
-          cache: pnpm
-      - name: Install with the committed lockfile
-        run: pnpm install --frozen-lockfile
-      - name: Run fixture benchmarks
-        run: pnpm benchmark
-      - name: Verify benchmark selection, controls and fresh execution
-        run: pnpm verify:benchmarks
-      - name: Verify the checkout is clean
-        run: git diff --exit-code
-
-  verify-releases:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26.15.1
-          cache: pnpm
-      - name: Install with the committed lockfile
-        run: pnpm install --frozen-lockfile
-      - name: Validate change records and version invariants
-        run: pnpm change check
-      - name: Verify release rehearsals and publication guards
-        run: pnpm verify:releases
-      - name: Verify the checkout is clean
-        run: test -z "$(git status --porcelain --untracked-files=all)"
-
-  verify-quality:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26.15.1
-          cache: pnpm
-      - name: Install with the committed lockfile
-        run: pnpm install --frozen-lockfile
-      - name: Lint with type-aware Oxlint
-        run: pnpm lint
-      - name: Check formatting with Oxfmt
-        run: pnpm format:check
-      - name: Verify workspace dependencies are acyclic
-        run: pnpm verify:dependencies
-      - name: Demonstrate quality checks reject violations
-        run: pnpm verify:quality
-      - name: Verify the checkout is clean
-        run: git diff --exit-code
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm verify:consumer

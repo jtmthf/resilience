@@ -16,9 +16,8 @@
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --config vitest.config.ts",
-    "stress": "vitest run --config vitest.stress.config.ts",
-    "benchmark": "node --expose-gc bench/benchmark.mjs"
+    "test": "vitest run",
+    "benchmark": "vitest bench --run"
   },
   "dependencies": {
     "@fixture/alpha": "workspace:^"

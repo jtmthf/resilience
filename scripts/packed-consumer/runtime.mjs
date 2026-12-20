@@ -1,16 +1,21 @@
+import assert from 'node:assert/strict'
+import { realpathSync } from 'node:fs'
+import { sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+for (const name of ['@fixture/alpha', '@fixture/beta']) {
+  const entry = realpathSync(fileURLToPath(import.meta.resolve(name)))
+  assert.ok(
+    entry.startsWith(import.meta.dirname + sep),
+    `${name} resolved outside the consumer: ${entry}`,
+  )
+}
+
 const alpha = await import('@fixture/alpha')
 const beta = await import('@fixture/beta')
 
-function assertEqual(actual, expected, label) {
-  if (actual !== expected) {
-    throw new Error(
-      `${label}: expected ${JSON.stringify(expected)}, received ${JSON.stringify(actual)}`,
-    )
-  }
-}
-
-assertEqual(alpha.joinTokens([' hello ', 'WORLD']), 'Hello World', 'alpha public entry point')
-assertEqual(
+assert.equal(alpha.joinTokens([' hello ', 'WORLD']), 'Hello World', 'alpha public entry point')
+assert.equal(
   beta.summarizeTokens([' hello ', 'WORLD']),
   '[Hello World]',
   'beta public entry point resolves alpha from the packed installation',
@@ -26,12 +31,7 @@ const undeclaredEntryPoints = [
 ]
 
 for (const specifier of undeclaredEntryPoints) {
-  try {
-    await import(specifier)
-  } catch {
-    continue
-  }
-  throw new Error(`${specifier} should not be accessible from a packed installation`)
+  await assert.rejects(import(specifier), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' }, specifier)
 }
 
 console.log('Packed consumer runtime checks passed.')

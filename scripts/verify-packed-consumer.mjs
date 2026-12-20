@@ -1,41 +1,42 @@
-import { resolve } from 'node:path'
-import {
-  assert,
-  root,
-  runNode,
-  runPnpm,
-  section,
-  withPackedConsumer,
-} from './packed-consumer-harness.mjs'
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { cpSync, mkdirSync, mkdtempDisposableSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
-await withPackedConsumer(({ consumerDir }) => {
-  section('Public ESM imports execute and undeclared entry points are inaccessible')
-  const runtime = runNode(['runtime.mjs'], { cwd: consumerDir })
-  console.log(runtime.output)
-  assert(
-    runtime.output.includes('Packed consumer runtime checks passed.'),
-    'Expected the packed consumer runtime checks to pass',
-    runtime.output,
-  )
+using consumer = mkdtempDisposableSync(join(tmpdir(), 'resilience-consumer-'))
+cpSync(join(import.meta.dirname, 'packed-consumer'), consumer.path, { recursive: true })
+mkdirSync(join(consumer.path, 'artifacts'))
 
-  section('TypeScript resolves the packed declarations and rejects undeclared entry points')
-  const typecheck = runPnpm(
-    [
-      '--dir',
-      resolve(root, 'fixtures/alpha'),
-      'exec',
-      'tsc',
-      '--project',
-      resolve(consumerDir, 'tsconfig.json'),
-    ],
-    { cwd: root },
+function pack(name) {
+  const file = join(consumer.path, 'artifacts', `fixture-${name}.tgz`)
+  const output = execFileSync(
+    'pnpm',
+    ['--filter', `@fixture/${name}`, 'pack', '--out', file, '--json'],
+    {
+      encoding: 'utf8',
+    },
   )
-  console.log(typecheck.output)
-  assert(
-    typecheck.output.trim().length === 0,
-    'Expected TypeScript to report no errors',
-    typecheck.output,
-  )
+  const { files, manifest } = JSON.parse(output)
+  assert.equal(manifest.name, `@fixture/${name}`)
+  assert.deepEqual(files.map(({ path }) => path).sort(), [
+    'dist/index.d.ts',
+    'dist/index.js',
+    'package.json',
+  ])
+  return manifest
+}
 
-  console.log('\nAll packed consumer checks passed.')
-})
+const alpha = pack('alpha')
+const beta = pack('beta')
+assert.deepEqual(alpha.dependencies ?? {}, {})
+assert.deepEqual(beta.dependencies, { '@fixture/alpha': `^${alpha.version}` })
+
+const options = { cwd: consumer.path, stdio: 'inherit' }
+execFileSync('pnpm', ['install', '--offline'], options)
+execFileSync(process.execPath, ['runtime.mjs'], options)
+execFileSync(
+  'pnpm',
+  ['--filter', '@fixture/alpha', 'exec', 'tsc', '--project', join(consumer.path, 'tsconfig.json')],
+  { stdio: 'inherit' },
+)

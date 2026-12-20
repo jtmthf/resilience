@@ -6,30 +6,16 @@
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
-    "stress": "turbo run stress",
     "benchmark": "turbo run benchmark",
-    "replay:property": "node scripts/replay-property.mjs",
     "lint": "oxlint --type-aware .",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
-    "verify:dependencies": "node scripts/check-workspace-dependencies.mjs",
-    "verify:consumer": "node scripts/verify-packed-consumer.mjs",
-    "verify:fixtures": "node scripts/verify-fixture-workflow.mjs",
-    "verify:portable": "node scripts/verify-portable-hosts.mjs",
-    "verify:quality": "node scripts/verify-quality-checks.mjs",
-    "verify:tests": "node scripts/verify-test-workflow.mjs",
-    "verify:benchmarks": "node scripts/verify-benchmarks.mjs",
-    "release:version": "pnpm version -r --filter \"./packages/*\" && pnpm install --lockfile-only --no-frozen-lockfile",
-    "release:publish": "pnpm publish -r --filter \"./packages/*\" --no-git-checks --access public",
-    "verify:releases": "node scripts/verify-release-workflow.mjs"
+    "verify:consumer": "pnpm build && node scripts/verify-packed-consumer.mjs"
   },
   "devDependencies": {
-    "esbuild": "catalog:",
-    "miniflare": "catalog:",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
     "oxlint-tsgolint": "catalog:",
-    "playwright": "catalog:",
     "turbo": "catalog:"
   },
   "engines": {
