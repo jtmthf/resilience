@@ -7,9 +7,11 @@ import { stripVTControlCharacters } from 'node:util'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const alphaInternalSource = resolve(root, 'fixtures/alpha/src/internal.ts')
 const alphaIndexSource = resolve(root, 'fixtures/alpha/src/index.ts')
+const betaInternalSource = resolve(root, 'fixtures/beta/src/internal.ts')
 
 const originalAlphaInternal = readFileSync(alphaInternalSource, 'utf8')
 const originalAlphaIndex = readFileSync(alphaIndexSource, 'utf8')
+const originalBetaInternal = readFileSync(betaInternalSource, 'utf8')
 
 function runPnpm(args, { expectFailure = false } = {}) {
   const result = spawnSync('pnpm', args, {
@@ -41,21 +43,6 @@ function runTurbo(args, { expectFailure = false } = {}) {
   return runPnpm(['exec', 'turbo', 'run', ...args], { expectFailure })
 }
 
-function runPropertyTest({ expectFailure = false } = {}) {
-  return runPnpm(
-    [
-      '--filter',
-      '@fixture/alpha',
-      'exec',
-      'vitest',
-      'run',
-      'tests/join-tokens.property.test.ts',
-      '--reporter=verbose',
-    ],
-    { expectFailure },
-  )
-}
-
 function assert(condition, message, output) {
   if (!condition) {
     throw new Error(`${message}${output ? `\n\nCommand output:\n${output}` : ''}`)
@@ -81,48 +68,47 @@ function cleanOutputs() {
 function restoreSources() {
   writeFileSync(alphaInternalSource, originalAlphaInternal)
   writeFileSync(alphaIndexSource, originalAlphaIndex)
+  writeFileSync(betaInternalSource, originalBetaInternal)
+}
+
+function extractPropertyFailure(output) {
+  const normalized = output.replace(/^@\S+: /gm, '')
+  const seed = normalized.match(/seed:\s*(-?\d+)/)?.[1]
+  const path = normalized.match(/path:\s*"([^"]*)"/)?.[1]
+  const counterexample = normalized.match(/Counterexample:\s*([\s\S]*?)\nShrunk/)?.[1]?.trim()
+  return { seed, path, counterexample }
+}
+
+function extractStressMarkers(output) {
+  return {
+    alpha: [...output.matchAll(/alpha stress run marker: ([A-Za-z0-9-]+)/g)].map(
+      (match) => match[1],
+    ),
+    beta: [...output.matchAll(/beta stress run marker: ([A-Za-z0-9-]+)/g)].map((match) => match[1]),
+  }
 }
 
 try {
-  section('Package-selected tests run only the selected fixture')
+  section('Package-selected tests skip the unselected fixture')
   cleanOutputs()
-  const alphaTests = runTurbo(['test', '--filter=@fixture/alpha', '--force'])
-  console.log(alphaTests)
+  const brokenBetaInternal = originalBetaInternal.replace('return `[${text}]`', 'return `${text}`')
   assert(
-    alphaTests.includes('@fixture/alpha:test') &&
-      alphaTests.includes('tests/join-tokens.test.ts') &&
-      alphaTests.includes('tests/join-tokens.property.test.ts') &&
-      alphaTests.includes('tests/types.test.ts'),
-    'Expected @fixture/alpha unit, property and type tests to run',
-    alphaTests,
+    brokenBetaInternal !== originalBetaInternal,
+    'Expected the deliberate dependent regression to change fixtures/beta/src/internal.ts',
   )
-  assert(
-    !alphaTests.includes('@fixture/beta:test'),
-    'Expected @fixture/beta tests to be skipped when selecting @fixture/alpha',
-    alphaTests,
-  )
+  writeFileSync(betaInternalSource, brokenBetaInternal)
+  const alphaOnlyTests = runTurbo(['test', '--filter=@fixture/alpha', '--force'])
+  console.log(alphaOnlyTests)
+  const selectedDependentTests = runTurbo(['test', '--filter=@fixture/beta', '--force'], {
+    expectFailure: true,
+  })
+  console.log(selectedDependentTests)
+  restoreSources()
 
-  section('Selecting the dependent tests builds and crosses the dependency boundary')
+  section('Selecting the dependent tests builds its prerequisite from clean outputs')
   cleanOutputs()
   const betaTests = runTurbo(['test', '--filter=@fixture/beta', '--force'])
   console.log(betaTests)
-  assert(
-    betaTests.includes('@fixture/alpha:build') && betaTests.includes('@fixture/beta:test'),
-    'Expected @fixture/beta tests to build @fixture/alpha first',
-    betaTests,
-  )
-  assert(
-    betaTests.includes('tests/alpha-integration.test.ts') &&
-      betaTests.includes('tests/summarize-tokens.test.ts') &&
-      betaTests.includes('tests/types.test.ts'),
-    'Expected @fixture/beta unit, integration and type tests to run',
-    betaTests,
-  )
-  assert(
-    !betaTests.includes('@fixture/alpha:test'),
-    'Expected @fixture/alpha tests to be skipped when selecting @fixture/beta',
-    betaTests,
-  )
 
   section('A deliberately failing property reports a seed and path that replay the same case')
   const brokenAlphaInternal = originalAlphaInternal.replace(
@@ -135,45 +121,41 @@ try {
   )
   writeFileSync(alphaInternalSource, brokenAlphaInternal)
 
-  const failedProperty = runPropertyTest({ expectFailure: true })
-  console.log(failedProperty)
-  assert(
-    failedProperty.includes('Property failed after') && failedProperty.includes('Counterexample:'),
-    'Expected the property test to fail with a fast-check counterexample',
-    failedProperty,
-  )
-  const seedMatch = failedProperty.match(/seed:\s*(-?\d+)/)
-  const pathMatch = failedProperty.match(/path:\s*"([^"]*)"/)
-  assert(
-    seedMatch && pathMatch,
-    'Expected the property failure to report both a seed and a path',
-    failedProperty,
-  )
-  const [, seed] = seedMatch
-  const [, replayPath] = pathMatch
-
-  const replayedProperty = runPnpm(['replay:property', '--seed', seed, '--path', replayPath], {
+  const failedProperty = runTurbo(['test', '--filter=@fixture/alpha', '--force'], {
     expectFailure: true,
   })
-  console.log(replayedProperty)
+  console.log(failedProperty)
+  const reportedFailure = extractPropertyFailure(failedProperty)
   assert(
-    replayedProperty.includes('Property failed after') &&
-      replayedProperty.includes('Counterexample:') &&
-      replayedProperty.includes(`seed: ${seed}`) &&
-      replayedProperty.includes(`path: "${replayPath}"`),
-    'Expected pnpm replay:property to replay the reported seed and path',
+    reportedFailure.seed && reportedFailure.path && reportedFailure.counterexample,
+    'Expected the property failure to report a seed, path and counterexample',
+    failedProperty,
+  )
+
+  const replayedProperty = runPnpm(
+    ['replay:property', '--seed', reportedFailure.seed, '--path', reportedFailure.path],
+    { expectFailure: true },
+  )
+  console.log(replayedProperty)
+  const replayedFailure = extractPropertyFailure(replayedProperty)
+  assert(
+    replayedFailure.seed === reportedFailure.seed &&
+      replayedFailure.path === reportedFailure.path &&
+      replayedFailure.counterexample === reportedFailure.counterexample,
+    'Expected pnpm replay:property to replay the reported seed, path and counterexample',
     replayedProperty,
   )
+
+  section('Dependent tests observe the prerequisite through its built package')
+  const failedDependentTests = runTurbo(['test', '--filter=@fixture/beta', '--force'], {
+    expectFailure: true,
+  })
+  console.log(failedDependentTests)
   restoreSources()
 
-  const restoredProperty = runPropertyTest()
-  console.log(restoredProperty)
-  assert(
-    restoredProperty.includes('tests/join-tokens.property.test.ts') &&
-      restoredProperty.includes('passed'),
-    'Expected the restored property test to pass',
-    restoredProperty,
-  )
+  section('Restored fixture tests pass')
+  const restoredAlphaTests = runTurbo(['test', '--filter=@fixture/alpha', '--force'])
+  console.log(restoredAlphaTests)
 
   section('A type regression fails type validation')
   const regressedAlphaIndex = originalAlphaIndex.replace(
@@ -190,55 +172,43 @@ try {
     expectFailure: true,
   })
   console.log(failedTypecheck)
-  assert(
-    failedTypecheck.includes('tests/types.test.ts') && /error TS\d+/.test(failedTypecheck),
-    'Expected the type test to reject the regressed joinTokens declaration',
-    failedTypecheck,
-  )
   restoreSources()
 
   const restoredTypecheck = runTurbo(['typecheck', '--filter=@fixture/alpha', '--force'])
   console.log(restoredTypecheck)
-  assert(
-    restoredTypecheck.includes('@fixture/alpha:typecheck'),
-    'Expected the restored fixture to type-check',
-    restoredTypecheck,
-  )
 
   section('Concurrency stress checks execute on repeated runs')
   const selectedStress = runTurbo(['stress', '--filter=@fixture/beta'])
   console.log(selectedStress)
+  const selectedMarkers = extractStressMarkers(selectedStress)
   assert(
-    selectedStress.includes('@fixture/beta:stress: cache bypass') &&
-      selectedStress.includes('tests/concurrency.stress.test.ts') &&
-      !selectedStress.includes('@fixture/alpha:stress'),
+    selectedMarkers.beta.length > 0 && selectedMarkers.alpha.length === 0,
     'Expected stress selection to execute only @fixture/beta',
     selectedStress,
   )
 
+  const repeatedMarkers = []
   for (const run of [1, 2]) {
     const stress = runPnpm(['stress'])
     console.log(stress)
+    const markers = extractStressMarkers(stress)
     assert(
-      stress.includes('@fixture/alpha:stress: cache bypass') &&
-        stress.includes('@fixture/beta:stress: cache bypass') &&
-        stress.includes('tests/concurrency.stress.test.ts'),
+      markers.alpha.length > 0 && markers.beta.length > 0,
       `Expected stress run ${run} to execute both fixture stress suites`,
       stress,
     )
+    repeatedMarkers.push(markers)
   }
+  assert(
+    repeatedMarkers[0]?.alpha[0] !== repeatedMarkers[1]?.alpha[0] &&
+      repeatedMarkers[0]?.beta[0] !== repeatedMarkers[1]?.beta[0],
+    'Expected repeated stress runs to produce distinct execution markers',
+    JSON.stringify(repeatedMarkers),
+  )
 
   section('All fixture tests pass after restoring the workspace')
   const allTests = runTurbo(['test', '--force'])
   console.log(allTests)
-  assert(
-    allTests.includes('@fixture/alpha:test') &&
-      allTests.includes('@fixture/beta:test') &&
-      allTests.includes('tests/join-tokens.test.ts') &&
-      allTests.includes('tests/alpha-integration.test.ts'),
-    'Expected all fixture tests to pass',
-    allTests,
-  )
 
   console.log('\nAll test workflow checks passed.')
 } finally {

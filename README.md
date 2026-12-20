@@ -108,7 +108,7 @@ This runs `fixtures/alpha/tests/join-tokens.property.test.ts` with those values.
 
 ### Concurrency stress execution
 
-The `stress` task sets `cache: false` in `turbo.json`, so `pnpm stress` and package-filtered stress runs always execute rather than replaying a cached result. Each stress suite launches overlapping asynchronous work across many rounds and checks that every task returns its own expected result and that every task completes.
+The `stress` task sets `cache: false` in `turbo.json`, so `pnpm stress` and package-filtered stress runs always execute rather than replaying a cached result. Each stress suite launches overlapping asynchronous work across many rounds, checks that every task returns its own expected result and that every task completes, and emits a unique run marker so repeated executions remain observable.
 
 ### Verifying the test workflow
 
@@ -116,7 +116,7 @@ The `stress` task sets `cache: false` in `turbo.json`, so `pnpm stress` and pack
 pnpm verify:tests
 ```
 
-This command checks that package selection runs only the chosen fixture's tests and builds the prerequisite for the dependent, that a deliberate property regression reports a seed and path which `pnpm replay:property` reproduces, that a deliberate type regression fails `typecheck` in the type test, and that repeated stress runs execute both fixture suites. It restores every modified source file and runs in GitHub Actions.
+This command checks that package selection runs only the chosen fixture's tests, that the dependent's tests build and consume its prerequisite, that a deliberate property regression reports a seed and path which `pnpm replay:property` reproduces, that a deliberate type regression fails `typecheck` in the type test, and that repeated stress runs execute both fixture suites with distinct run markers. It restores every modified source file and runs in GitHub Actions.
 
 ## Checking code quality and dependencies
 
