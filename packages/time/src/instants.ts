@@ -75,22 +75,18 @@ export class WallClockInstant {
 
   /** The Duration elapsed from `earlier` to this instant. Throws a RangeError if `earlier` is later. */
   since(earlier: WallClockInstant): Duration {
-    const difference = this.#epochNanoseconds - WallClockInstant.#nanosecondsOf(earlier)
-    if (difference < 0n) {
-      throw new RangeError('Wall-clock instant difference is negative; the other instant is later')
-    }
-    return Duration.nanoseconds(difference)
+    return elapsedDuration(
+      this.#epochNanoseconds - WallClockInstant.#nanosecondsOf(earlier),
+      'Wall-clock instant difference is negative; the other instant is later',
+    )
   }
 
   /** The Duration until `later`. Throws a RangeError if `later` is earlier. */
   until(later: WallClockInstant): Duration {
-    const difference = WallClockInstant.#nanosecondsOf(later) - this.#epochNanoseconds
-    if (difference < 0n) {
-      throw new RangeError(
-        'Wall-clock instant difference is negative; the other instant is earlier',
-      )
-    }
-    return Duration.nanoseconds(difference)
+    return elapsedDuration(
+      WallClockInstant.#nanosecondsOf(later) - this.#epochNanoseconds,
+      'Wall-clock instant difference is negative; the other instant is earlier',
+    )
   }
 
   /**
@@ -183,22 +179,20 @@ export class MonotonicInstant {
   since(earlier: MonotonicInstant): Duration {
     const parts = MonotonicInstant.#partsOf(earlier)
     assertSameTimeline(this.#timeline, parts.timeline)
-    const difference = this.#nanoseconds - parts.nanoseconds
-    if (difference < 0n) {
-      throw new RangeError('Monotonic instant difference is negative; the other instant is later')
-    }
-    return Duration.nanoseconds(difference)
+    return elapsedDuration(
+      this.#nanoseconds - parts.nanoseconds,
+      'Monotonic instant difference is negative; the other instant is later',
+    )
   }
 
   /** The Duration until `later` on the same timeline. */
   until(later: MonotonicInstant): Duration {
     const parts = MonotonicInstant.#partsOf(later)
     assertSameTimeline(this.#timeline, parts.timeline)
-    const difference = parts.nanoseconds - this.#nanoseconds
-    if (difference < 0n) {
-      throw new RangeError('Monotonic instant difference is negative; the other instant is earlier')
-    }
-    return Duration.nanoseconds(difference)
+    return elapsedDuration(
+      parts.nanoseconds - this.#nanoseconds,
+      'Monotonic instant difference is negative; the other instant is earlier',
+    )
   }
 
   /**
@@ -273,6 +267,13 @@ function durationNanoseconds(value: Duration): bigint {
 
 function compareNanoseconds(left: bigint, right: bigint): -1 | 0 | 1 {
   return left < right ? -1 : left > right ? 1 : 0
+}
+
+function elapsedDuration(difference: bigint, negativeMessage: string): Duration {
+  if (difference < 0n) {
+    throw new RangeError(negativeMessage)
+  }
+  return Duration.nanoseconds(difference)
 }
 
 function assertSameTimeline(left: object, right: object): void {

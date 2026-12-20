@@ -70,8 +70,8 @@ const packedFiles = {
   '@resilience/time': [
     'dist/index.d.ts',
     'dist/index.js',
-    'dist/instants-1ec4cfd8.d.ts',
-    'dist/instants-81408bc3.js',
+    'dist/instants.d.ts',
+    'dist/instants.js',
     'dist/system.d.ts',
     'dist/system.js',
     'package.json',
@@ -196,6 +196,7 @@ const expectedResult = {
       nonDecreasing: true,
       wallEpochAligned: true,
       wallMatchesHost: true,
+      independentTimelineRejected: true,
     },
     timers: {
       events: ['zero', 'ten'],

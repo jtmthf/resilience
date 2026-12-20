@@ -9,7 +9,7 @@ import {
   sleep,
 } from '@fixture/alpha/compat'
 import { summarizeTokens } from '@fixture/beta'
-import { Duration } from '@resilience/time'
+import { Duration, MonotonicInstant, createMonotonicTimeline } from '@resilience/time'
 import { systemClock } from '@resilience/time/system'
 
 const portableInputs = [
@@ -113,6 +113,12 @@ export async function runPortableScenario() {
   const elapsed = clockAfter.since(clockBefore)
   const wallMilliseconds = wallAfter.epochNanoseconds / 1_000_000n
   const wallDifference = wallMilliseconds - BigInt(Date.now())
+  let independentTimelineRejected = false
+  try {
+    MonotonicInstant.compare(clockBefore, createMonotonicTimeline().instant(0n))
+  } catch (error) {
+    independentTimelineRejected = error instanceof RangeError
+  }
 
   const disposalEvents = []
   const resource = createResource(disposalEvents, 'hook')
@@ -139,6 +145,7 @@ export async function runPortableScenario() {
         wallBefore.epochNanoseconds % 1_000_000n === 0n &&
         wallAfter.epochNanoseconds % 1_000_000n === 0n,
       wallMatchesHost: wallDifference >= -5_000n && wallDifference <= 5_000n,
+      independentTimelineRejected,
     },
     timers: {
       events: timerEvents,

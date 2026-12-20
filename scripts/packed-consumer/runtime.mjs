@@ -56,6 +56,7 @@ const undeclaredEntryPoints = [
   '@resilience/time/src/instants.ts',
   '@resilience/time/src/system.ts',
   '@resilience/time/dist/index.js',
+  '@resilience/time/dist/instants.js',
   '@resilience/time/dist/system.js',
 ]
 
