@@ -4,6 +4,7 @@
   "type": "module",
   "dependencies": {
     "@fixture/alpha": "file:./artifacts/fixture-alpha.tgz",
-    "@fixture/beta": "file:./artifacts/fixture-beta.tgz"
+    "@fixture/beta": "file:./artifacts/fixture-beta.tgz",
+    "@resilience/time": "file:./artifacts/resilience-time.tgz"
   }
 }

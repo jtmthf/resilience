@@ -9,6 +9,7 @@ import {
   sleep,
 } from '@fixture/alpha/compat'
 import { summarizeTokens } from '@fixture/beta'
+import { Duration } from '@resilience/time'
 
 const portableInputs = [
   [' hello ', 'WORLD'],
@@ -28,6 +29,42 @@ function captureScheduling(callback) {
     return { calls, value: callback() }
   } finally {
     globalThis.setTimeout = originalSetTimeout
+  }
+}
+
+function errorName(callback) {
+  try {
+    callback()
+    return 'none'
+  } catch (error) {
+    return error.name
+  }
+}
+
+function probeDurations() {
+  const nanoseconds = (duration) => String(duration.nanoseconds)
+  return {
+    exact: [
+      Duration.hours(1).add(Duration.minutes(30)),
+      Duration.seconds(0.1),
+      Duration.milliseconds(1.5),
+      Duration.weeks(2n ** 64n),
+      Duration.seconds(1).multiply(1.1),
+      Duration.seconds(1).divide(0.3, { roundingMode: 'floor' }),
+      Duration.seconds(1).saturatingSubtract(Duration.minutes(1)),
+    ].map(nanoseconds),
+    halfEven: [0.5, 1.5, 2.5, 3.5].map((factor) =>
+      nanoseconds(Duration.nanoseconds(1).multiply(factor, { roundingMode: 'halfEven' })),
+    ),
+    rejected: [
+      () => Duration.seconds(-1),
+      () => Duration.nanoseconds(0.5),
+      () => Duration.nanoseconds(2 ** 53),
+      () => Duration.seconds(1).subtract(Duration.minutes(1)),
+      () => Duration.seconds(1).divide(3),
+      () => Duration.seconds(1).add(1000),
+      () => +Duration.seconds(1),
+    ].map(errorName),
   }
 }
 
@@ -70,6 +107,7 @@ export async function runPortableScenario() {
   return {
     joinTokens: portableInputs.map((tokens) => joinTokens(tokens)),
     summarizeTokens: portableInputs.map((tokens) => summarizeTokens(tokens)),
+    durations: probeDurations(),
     signals: probeSignalComposition(),
     monotonic: {
       advanced: after > before,

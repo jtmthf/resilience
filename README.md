@@ -1,7 +1,8 @@
 # Resilience
 
 A TypeScript workspace for resilience primitives, policies and optional platform adapters.
-There are no production packages yet. Two private fixtures exercise independent builds,
+`@resilience/time` provides exact elapsed [Durations](packages/time/src/duration.ts) and
+stays private until publishing is enabled. Two private fixtures exercise independent builds,
 tests and packaging. `@fixture/beta` depends on `@fixture/alpha` through `workspace:^`.
 `@fixture/alpha/compat` exercises the shared host capabilities used by the
 [compatibility baseline](docs/compatibility.md).
@@ -50,8 +51,8 @@ and rerun the alpha test command. Remove the replay options afterward.
 
 ## Packaging, compatibility and benchmarks
 
-`pnpm verify:consumer` builds both fixtures, checks the packed file lists and
-dependency range, then installs both tarballs offline in a temporary directory.
+`pnpm verify:consumer` builds the fixtures and `@resilience/time`, checks the packed
+file lists and dependency ranges, then installs the tarballs offline in a temporary directory.
 Node checks public imports and rejects undeclared paths. TypeScript compiles
 ES-only and host-typed consumers against the installed declarations with
 `skipLibCheck: false`, using both the minimum and current TypeScript versions.

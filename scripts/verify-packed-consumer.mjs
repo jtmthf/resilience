@@ -59,19 +59,26 @@ cpSync(join(import.meta.dirname, 'packed-consumer'), consumer.path, { recursive:
 mkdirSync(join(consumer.path, 'artifacts'))
 
 const packedFiles = {
-  alpha: ['dist/compat.d.ts', 'dist/compat.js', 'dist/index.d.ts', 'dist/index.js', 'package.json'],
-  beta: ['dist/index.d.ts', 'dist/index.js', 'package.json'],
+  '@fixture/alpha': [
+    'dist/compat.d.ts',
+    'dist/compat.js',
+    'dist/index.d.ts',
+    'dist/index.js',
+    'package.json',
+  ],
+  '@fixture/beta': ['dist/index.d.ts', 'dist/index.js', 'package.json'],
+  '@resilience/time': ['dist/index.d.ts', 'dist/index.js', 'package.json'],
 }
 
 function pack(name) {
-  const file = join(consumer.path, 'artifacts', `fixture-${name}.tgz`)
-  const output = execFileSync(
-    'pnpm',
-    ['--filter', `@fixture/${name}`, 'pack', '--out', file, '--json'],
-    { cwd: root, encoding: 'utf8' },
-  )
+  const tarball = `${name.slice(1).replace('/', '-')}.tgz`
+  const file = join(consumer.path, 'artifacts', tarball)
+  const output = execFileSync('pnpm', ['--filter', name, 'pack', '--out', file, '--json'], {
+    cwd: root,
+    encoding: 'utf8',
+  })
   const { files, manifest } = JSON.parse(output)
-  assert.equal(manifest.name, `@fixture/${name}`)
+  assert.equal(manifest.name, name)
   assert.deepEqual(
     files.map(({ path }) => path).sort(),
     packedFiles[name],
@@ -80,13 +87,16 @@ function pack(name) {
   return manifest
 }
 
-const alpha = pack('alpha')
-const beta = pack('beta')
-assert.deepEqual(
-  alpha.dependencies ?? {},
-  {},
-  'core packages have no third-party runtime dependencies',
-)
+const alpha = pack('@fixture/alpha')
+const beta = pack('@fixture/beta')
+const time = pack('@resilience/time')
+for (const core of [alpha, time]) {
+  assert.deepEqual(
+    core.dependencies ?? {},
+    {},
+    `${core.name} has no third-party runtime dependencies`,
+  )
+}
 assert.deepEqual(beta.dependencies, { '@fixture/alpha': `^${alpha.version}` })
 
 const options = { cwd: consumer.path, stdio: 'inherit' }
@@ -132,6 +142,27 @@ const expectedResult = {
   scenario: {
     joinTokens: ['Hello World', '', '', 'Mixed case Multi   space Tokens'],
     summarizeTokens: ['[Hello World]', '(none)', '(none)', '[Mixed case Multi   space Tokens]'],
+    durations: {
+      exact: [
+        '5400000000000',
+        '100000000',
+        '1500000',
+        '11156590815779536817356800000000000',
+        '1100000000',
+        '3333333333',
+        '0',
+      ],
+      halfEven: ['0', '2', '2', '4'],
+      rejected: [
+        'RangeError',
+        'RangeError',
+        'RangeError',
+        'RangeError',
+        'RangeError',
+        'TypeError',
+        'TypeError',
+      ],
+    },
     signals: {
       aborted: true,
       events: 1,

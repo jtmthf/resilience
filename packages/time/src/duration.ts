@@ -1,0 +1,194 @@
+import { decimalValue, type Rational } from './decimal.js'
+import { divideRounding, type RoundingOptions } from './rounding.js'
+
+const NANOSECONDS_PER = {
+  nanosecond: 1n,
+  microsecond: 1_000n,
+  millisecond: 1_000_000n,
+  second: 1_000_000_000n,
+  minute: 60_000_000_000n,
+  hour: 3_600_000_000_000n,
+  day: 86_400_000_000_000n,
+  week: 604_800_000_000_000n,
+} as const
+
+const CONSTRUCT = Symbol('Duration.construct')
+
+/**
+ * A finite, non-negative amount of elapsed time, held exactly as whole
+ * nanoseconds. Durations are immutable and compare by value.
+ *
+ * Create one with a unit factory from `Duration.nanoseconds()` through
+ * `Duration.weeks()`. A day is always 24 hours and a week seven days. Each
+ * factory accepts a non-negative bigint or a finite, non-negative safe number.
+ * Numbers are read by their shortest decimal representation, so
+ * `Duration.seconds(0.1)` is exactly 100 milliseconds. A quantity that does
+ * not resolve to whole nanoseconds is rejected.
+ */
+export class Duration {
+  readonly #nanoseconds: bigint
+
+  /** A Duration of no elapsed time. */
+  static readonly zero: Duration = new Duration(CONSTRUCT, 0n)
+
+  private constructor(token: typeof CONSTRUCT, nanoseconds: bigint) {
+    if (token !== CONSTRUCT) {
+      throw new TypeError('Construct a Duration with a unit factory such as Duration.seconds()')
+    }
+    this.#nanoseconds = nanoseconds
+    Object.freeze(this)
+  }
+
+  static #require(value: Duration): Duration {
+    if (typeof value !== 'object' || value === null || !(#nanoseconds in value)) {
+      throw new TypeError(`Expected a Duration, received ${describe(value)}`)
+    }
+    return value
+  }
+
+  /** Orders two Durations by length: -1, 0 or 1. Usable as a sort comparator. */
+  static compare(this: void, left: Duration, right: Duration): -1 | 0 | 1 {
+    const difference = Duration.#require(left).#nanoseconds - Duration.#require(right).#nanoseconds
+    return difference < 0n ? -1 : difference > 0n ? 1 : 0
+  }
+
+  static nanoseconds(quantity: number | bigint): Duration {
+    return Duration.#of(quantity, NANOSECONDS_PER.nanosecond)
+  }
+
+  static microseconds(quantity: number | bigint): Duration {
+    return Duration.#of(quantity, NANOSECONDS_PER.microsecond)
+  }
+
+  static milliseconds(quantity: number | bigint): Duration {
+    return Duration.#of(quantity, NANOSECONDS_PER.millisecond)
+  }
+
+  static seconds(quantity: number | bigint): Duration {
+    return Duration.#of(quantity, NANOSECONDS_PER.second)
+  }
+
+  static minutes(quantity: number | bigint): Duration {
+    return Duration.#of(quantity, NANOSECONDS_PER.minute)
+  }
+
+  static hours(quantity: number | bigint): Duration {
+    return Duration.#of(quantity, NANOSECONDS_PER.hour)
+  }
+
+  static days(quantity: number | bigint): Duration {
+    return Duration.#of(quantity, NANOSECONDS_PER.day)
+  }
+
+  static weeks(quantity: number | bigint): Duration {
+    return Duration.#of(quantity, NANOSECONDS_PER.week)
+  }
+
+  static #of(quantity: number | bigint, unit: bigint): Duration {
+    if (typeof quantity === 'number' && Math.abs(quantity) > Number.MAX_SAFE_INTEGER) {
+      throw new RangeError(`Duration quantity ${quantity} is not a safe integer`)
+    }
+    const { numerator, denominator } = nonNegativeValue(quantity, 'Duration quantity')
+    const scaled = numerator * unit
+    if (scaled % denominator !== 0n) {
+      throw new RangeError(`Duration quantity ${quantity} does not resolve to whole nanoseconds`)
+    }
+    return new Duration(CONSTRUCT, scaled / denominator)
+  }
+
+  /** The exact length in whole nanoseconds. */
+  get nanoseconds(): bigint {
+    return this.#nanoseconds
+  }
+
+  /** Whether both Durations have the same length. */
+  equals(other: Duration): boolean {
+    return this.#nanoseconds === Duration.#require(other).#nanoseconds
+  }
+
+  /** The sum of both Durations. */
+  add(other: Duration): Duration {
+    return new Duration(CONSTRUCT, this.#nanoseconds + Duration.#require(other).#nanoseconds)
+  }
+
+  /** The difference between both Durations. Throws a RangeError if `other` is longer. */
+  subtract(other: Duration): Duration {
+    const difference = this.#nanoseconds - Duration.#require(other).#nanoseconds
+    if (difference < 0n) {
+      throw new RangeError(
+        'Duration subtraction underflowed; use saturatingSubtract() to clamp at zero',
+      )
+    }
+    return new Duration(CONSTRUCT, difference)
+  }
+
+  /** The difference between both Durations, or zero if `other` is longer. */
+  saturatingSubtract(other: Duration): Duration {
+    const difference = this.#nanoseconds - Duration.#require(other).#nanoseconds
+    return difference > 0n ? new Duration(CONSTRUCT, difference) : Duration.zero
+  }
+
+  /**
+   * This Duration scaled by a finite, non-negative factor. Numbers are read by
+   * their shortest decimal representation, so `multiply(0.1)` is one tenth.
+   * Pass a roundingMode when the product is not a whole number of nanoseconds.
+   */
+  multiply(factor: number | bigint, options?: RoundingOptions): Duration {
+    const { numerator, denominator } = nonNegativeValue(factor, 'Duration factor')
+    return new Duration(
+      CONSTRUCT,
+      divideRounding(
+        this.#nanoseconds * numerator,
+        denominator,
+        options,
+        'Duration multiplication',
+      ),
+    )
+  }
+
+  /**
+   * This Duration divided by a finite, positive divisor. Numbers are read by
+   * their shortest decimal representation. Pass a roundingMode when the
+   * quotient is not a whole number of nanoseconds.
+   */
+  divide(divisor: number | bigint, options?: RoundingOptions): Duration {
+    const { numerator, denominator } = nonNegativeValue(divisor, 'Duration divisor')
+    if (numerator === 0n) {
+      throw new RangeError('Duration divisor must be positive')
+    }
+    return new Duration(
+      CONSTRUCT,
+      divideRounding(this.#nanoseconds * denominator, numerator, options, 'Duration division'),
+    )
+  }
+
+  /**
+   * Always throws: compare Durations with `equals` or `Duration.compare`
+   * rather than relational operators or numeric coercion.
+   */
+  valueOf(): never {
+    throw new TypeError(
+      'A Duration cannot be converted to a primitive; use equals() or Duration.compare()',
+    )
+  }
+}
+
+function nonNegativeValue(value: number | bigint, label: string): Rational {
+  if (typeof value === 'bigint') {
+    if (value < 0n) {
+      throw new RangeError(`${label} must not be negative, received ${value}`)
+    }
+    return { numerator: value, denominator: 1n }
+  }
+  if (typeof value !== 'number') {
+    throw new TypeError(`${label} must be a number or bigint, received ${describe(value)}`)
+  }
+  if (!Number.isFinite(value) || value < 0) {
+    throw new RangeError(`${label} must be finite and non-negative, received ${value}`)
+  }
+  return decimalValue(value)
+}
+
+function describe(value: unknown): string {
+  return value === null ? 'null' : typeof value
+}
