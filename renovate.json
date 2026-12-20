@@ -1,0 +1,14 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "lockFileMaintenance": {
+    "enabled": true
+  },
+  "packageRules": [
+    {
+      "description": "Group workspace dependency and catalog updates",
+      "matchDatasources": ["npm"],
+      "groupName": "workspace dependencies"
+    }
+  ]
+}
