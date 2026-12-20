@@ -37,10 +37,11 @@ The frozen install must succeed without changing `pnpm-lock.yaml` or requiring a
   - Each fixture has a `bench/benchmark.mjs` entry point that measures its built public operation against a control through the shared `fixtures/benchmark-harness.mjs`.
 - Neither fixture exposes resilience APIs, declares third-party runtime dependencies or is published (`private: true`).
 - Each fixture emits ESM and declarations to `dist/` with tsdown, and declares its only public entry point explicitly in `package.json` `exports`.
-- `pnpm-workspace.yaml` declares the workspace packages and the shared `catalog` of tool versions. Packages reference catalog entries with `catalog:` so shared versions stay aligned.
+- `pnpm-workspace.yaml` declares the workspace packages, the shared `catalog` of tool versions and pnpm's release configuration. Packages reference catalog entries with `catalog:` so shared versions stay aligned. `versioning.changelog.storage: repository` keeps changelogs in committed `CHANGELOG.md` files.
 - `pnpm-lock.yaml` is the committed lockfile.
 - `.oxlintrc.json` configures type-aware Oxlint and `.oxfmtrc.json` configures Oxfmt.
-- `scripts/` contains the fixture workflow, packed consumer scenario, portable host harnesses, quality check and workspace dependency validations.
+- `scripts/` contains the fixture workflow, packed consumer scenario, portable host harnesses, quality check, workspace dependency and release rehearsal validations.
+- `.github/workflows/release.yml` automates public package versioning, changelog commits and publication. Public release selection only includes `packages/*`, never `fixtures/*`.
 - `renovate.json` configures Renovate to update workspace dependencies and catalog versions. Validate it with `npx --yes --package renovate renovate-config-validator renovate.json`.
 - `docs/` contains the agreed phase scope, architecture decisions and agent documentation.
 
@@ -290,4 +291,125 @@ On Debian or Ubuntu, use `pnpm exec playwright install --with-deps chromium` to 
 - The edge check uses local Cloudflare Workers `workerd` and an esbuild-produced bundle. It does not deploy to Cloudflare, use provider bindings, or exercise other edge runtimes such as Deno Deploy, Vercel Edge or Fastly Compute.
 - The portable scenario covers public package execution and result equivalence. Type declarations and undeclared entry-point rejection remain covered by `pnpm verify:consumer`.
 
-No production package exists yet, so release commands arrive with the remaining Phase 1 ticket.
+## Recording changes and releasing packages
+
+The workspace uses pnpm's native release management: `pnpm change` records change intents in `.changeset/` and `pnpm version -r` consumes them to bump versions, propagate dependent updates, write changelogs and record consumptions in `.changeset/ledger.yaml`. Changelog storage is set to `repository` in `pnpm-workspace.yaml`, so each released package receives a committed `CHANGELOG.md`.
+
+### Contributors: recording a change
+
+Record an intent alongside the change in the same pull request:
+
+```sh
+# Non-interactive:
+pnpm change --bump minor --summary "Add cancellation support" @example/core
+
+# Interactive selection, bump types and summary:
+pnpm change
+```
+
+A recording names the packages the change affects (`patch`, `minor`, `major`, or `none` to decline a release) and the summary that becomes the changelog entry. Commit the generated `.changeset/<name>.md` file with the change.
+
+Inspect pending intents and the release plan they produce, and validate them before pushing:
+
+```sh
+pnpm change status
+pnpm change check
+```
+
+`pnpm change check` also validates committed versions against any configured fixed groups or epics. It runs in CI on every push and pull request.
+
+While the production package inventory is empty, the two private fixtures can be used to record rehearsal intents. Private packages are offered by `pnpm change` by default and always use committed `CHANGELOG.md` files. Fixture intents are ignored by the public release commands described below.
+
+### Maintainers: versioning, changelogs and publication
+
+The public release scripts select only packages under `packages/`:
+
+```sh
+# Apply pending public release intents: bump versions, update dependent versions and write changelogs.
+pnpm release:version
+
+# Publish public packages whose versions are not yet on the registry.
+pnpm release:publish
+```
+
+- `pnpm release:version` runs `pnpm version -r --filter "./packages/*"` and then `pnpm install --lockfile-only --no-frozen-lockfile` to keep `pnpm-lock.yaml` aligned if a dependent manifest range changed. It bumps every production package named by a change intent and every dependent within a `workspace:` range, writes or updates each package's `CHANGELOG.md`, deletes consumed intent files and appends `.changeset/ledger.yaml`. Fixture intents and versions are left untouched. Preview with `pnpm version -r --filter "./packages/*" --dry-run` before applying.
+- `pnpm release:publish` runs `pnpm publish -r --filter "./packages/*" --no-git-checks --access public`. It publishes only versions not already present in the registry and never selects fixtures. The first release of a package publishes the version in its manifest verbatim; pending intents for that package apply from the following release.
+- When no production package exists, both commands exit successfully without changing files or contacting the registry.
+
+The `Release` GitHub Actions workflow (`.github/workflows/release.yml`) runs on pushes to `main` and on manual dispatch. It installs with the frozen lockfile, runs `pnpm change check`, applies `pnpm release:version`, commits and pushes any version, changelog and ledger changes, builds the workspace and runs `pnpm release:publish`. Because `pnpm version -r` does not create commits or tags, the workflow owns the release commit; it does not create a Git tag. With an empty production inventory, the version and publish steps are safe no-ops and require no registry credentials.
+
+### Future publishing prerequisites
+
+Before the first public package can be published:
+
+- Add production packages under `packages/*` with unique, non-private manifest names, an explicit version and public `exports`/`files` entries. Update `pnpm-lock.yaml` and run `pnpm build` before publishing.
+- Reserve the package name (and scope) on the npm registry.
+- Add an `NPM_TOKEN` repository secret: an npm granular access token with publish permission for the production packages. The workflow passes it to `pnpm publish` as `NODE_AUTH_TOKEN` and configures the npm registry through `actions/setup-node`. Alternatively, configure npm trusted publishing for the repository; the workflow already grants `id-token: write`, and publishing can be run with provenance.
+- Ensure the workflow's `GITHUB_TOKEN` may push release commits to `main` (`contents: write` is declared). If branch protection blocks the Actions bot, allow it to bypass or change the release workflow to open a pull request instead.
+- Keep `packages/*` as the only location for production packages. The public release selector is path-based, so fixtures and other directories can never enter a public release, even if a fixture manifest is made publishable.
+
+No public registry writes happen until a production package exists and credentials are configured.
+
+### Rehearsing the release workflow
+
+```sh
+pnpm verify:releases
+```
+
+This command builds the fixtures and runs each rehearsal in a fresh temporary copy of the workspace outside the checkout, with its own clean git baseline. It removes every temporary copy afterwards, so release changes never remain in the checkout and no public registry writes occur. It verifies:
+
+- **Dependent-only change.** Recording a patch intent for `@fixture/beta` and running `pnpm version -r` bumps `@fixture/beta` to `0.1.1`, adds its `CHANGELOG.md` entry, records the intent in `.changeset/ledger.yaml` and removes the intent file. `@fixture/alpha` stays at `0.1.0` with no changelog, and packed `@fixture/beta` declares `@fixture/alpha` range `^0.1.0`. A second `pnpm version -r` finds no pending changes.
+- **Prerequisite update.** Recording a minor intent for `@fixture/alpha` yields `@fixture/alpha@0.2.0` and propagates `@fixture/beta@0.1.1`. Both changelogs update (the dependent records `@fixture/alpha@0.2.0` under updated dependencies), the manifest keeps its `workspace:^` shorthand, and the packed `@fixture/beta` manifest resolves the dependency range to `^0.2.0`. Both tarballs contain only `package.json`, `dist/index.js` and `dist/index.d.ts`.
+- **Public release selection.** Fixture intents are recorded for both fixtures, and the fixture manifests are made non-private in the rehearsal copy to prove selection is by path. `pnpm release:version` changes no versions or changelogs and leaves the intents unconsumed; `pnpm list --filter "./packages/*"` returns no packages; `pnpm release:publish --dry-run --json` against an unreachable registry returns an empty `[]` summary and performs no registry writes.
+
+The rehearsal runs in GitHub Actions in the `verify-releases` job, which also fails if the checkout is left dirty.
+
+#### Repeating the scenarios manually
+
+Start from a fresh copy outside the workspace so the checkout stays clean:
+
+```sh
+rehearsal="$(mktemp -d)/resilience"
+git clone . "$rehearsal"
+cd "$rehearsal"
+pnpm install --frozen-lockfile
+pnpm build
+```
+
+Rehearse a dependent-only change:
+
+```sh
+pnpm change --bump patch --summary "Rehearse dependent release" @fixture/beta
+git add .changeset && git commit -m "rehearse dependent change"
+pnpm change status
+pnpm version -r
+git diff -- fixtures/alpha/package.json fixtures/beta/package.json
+cat fixtures/beta/CHANGELOG.md
+pnpm --filter @fixture/beta pack --out "$rehearsal/beta.tgz" --json
+```
+
+Inspect the diff and packed JSON: `@fixture/beta` is `0.1.1` with the new changelog entry, `@fixture/alpha` is still `0.1.0` with no `CHANGELOG.md`, and the packed `@fixture/beta` manifest declares `@fixture/alpha` as `^0.1.0`.
+
+For a prerequisite update, start again from a fresh copy and record a minor intent for `@fixture/alpha`:
+
+```sh
+pnpm change --bump minor --summary "Rehearse prerequisite release" @fixture/alpha
+git add .changeset && git commit -m "rehearse prerequisite change"
+pnpm change status
+pnpm version -r
+git diff -- fixtures/alpha/package.json fixtures/beta/package.json
+cat fixtures/alpha/CHANGELOG.md fixtures/beta/CHANGELOG.md
+pnpm --filter @fixture/alpha pack --out "$rehearsal/alpha.tgz" --json
+pnpm --filter @fixture/beta pack --out "$rehearsal/beta.tgz" --json
+```
+
+`@fixture/alpha` becomes `0.2.0`, `@fixture/beta` propagates to `0.1.1`, its manifest keeps `workspace:^` and its packed manifest resolves `@fixture/alpha` to `^0.2.0`. Each tarball contains `package.json`, `dist/index.js` and `dist/index.d.ts`.
+
+To confirm public selection ignores fixtures and does nothing with no production packages, record fixture intents in a fresh copy, commit them, then run:
+
+```sh
+pnpm release:version
+pnpm run --silent release:publish --dry-run --json --registry http://127.0.0.1:1
+```
+
+No manifest version, changelog or intent file changes; `pnpm list --recursive --depth -1 --filter "./packages/*" --json` returns `[]`; and the publish dry run prints `[]` without contacting the real registry.

@@ -116,6 +116,24 @@ jobs:
       - name: Verify the checkout is clean
         run: git diff --exit-code
 
+  verify-releases:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.15.1
+          cache: pnpm
+      - name: Install with the committed lockfile
+        run: pnpm install --frozen-lockfile
+      - name: Validate change records and version invariants
+        run: pnpm change check
+      - name: Verify release rehearsals and publication guards
+        run: pnpm verify:releases
+      - name: Verify the checkout is clean
+        run: test -z "$(git status --porcelain --untracked-files=all)"
+
   verify-quality:
     runs-on: ubuntu-latest
     steps:
