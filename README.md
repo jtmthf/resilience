@@ -38,6 +38,8 @@ The frozen install must succeed without changing `pnpm-lock.yaml` or requiring a
 - Each fixture emits ESM and declarations to `dist/` with tsdown, and declares its only public entry point explicitly in `package.json` `exports`.
 - `pnpm-workspace.yaml` declares the workspace packages and the shared `catalog` of tool versions. Packages reference catalog entries with `catalog:` so shared versions stay aligned.
 - `pnpm-lock.yaml` is the committed lockfile.
+- `.oxlintrc.json` configures type-aware Oxlint and `.oxfmtrc.json` configures Oxfmt.
+- `scripts/` contains the fixture workflow, quality check and workspace dependency validations.
 - `renovate.json` configures Renovate to update workspace dependencies and catalog versions. Validate it with `npx --yes --package renovate renovate-config-validator renovate.json`.
 - `docs/` contains the agreed phase scope, architecture decisions and agent documentation.
 
@@ -66,6 +68,46 @@ Delete `fixtures/*/dist` to start from clean outputs. Repeating a build without 
 
 Type checking runs `tsc --noEmit` as a separate task from the tsdown build, with strict options in each fixture's `tsconfig.json`. A deliberate type error fails the check even when bundling succeeds.
 
+## Checking code quality and dependencies
+
+Run the same checks locally and in GitHub Actions:
+
+```sh
+pnpm lint
+pnpm format:check
+pnpm verify:dependencies
+```
+
+- `pnpm lint` runs type-aware Oxlint (`oxlint --type-aware .`) using `.oxlintrc.json`. The `oxlint-tsgolint` package supplies type information; correctness rules and `import/no-cycle` are errors. Type-aware rules such as `typescript/no-floating-promises` are checked against each package's `tsconfig.json`.
+- `pnpm format:check` checks formatting with Oxfmt using `.oxfmtrc.json`. Run `pnpm format` to rewrite files in place.
+- `pnpm verify:dependencies` rejects circular workspace dependencies using the dependencies declared in each workspace package's `package.json`. It discovers workspace packages through pnpm, so it does not hard-code the production package graph.
+
+### Reproducing and fixing failures
+
+`pnpm verify:quality` runs each check before and after the temporary violations below, restores every modified file even if a step fails, and leaves the checkout clean. Reproduce the cases manually as follows.
+
+**Type-aware lint violation.** Add an unawaited promise to a fixture source file, for example in `fixtures/alpha/src/internal.ts`:
+
+```ts
+export function startUnawaitedWork(): void {
+  Promise.resolve('pending')
+}
+```
+
+`pnpm lint` fails with `typescript(no-floating-promises)` for that file. Await or return the promise, handle rejection, or mark an intentionally ignored promise with `void`, then run `pnpm lint` again.
+
+**Formatting violation.** Write an unformatted line in a fixture source file, for example `export const badlyFormatted=   'value'` in `fixtures/beta/src/internal.ts`, then run `pnpm format:check`. Oxfmt lists the file and fails. Run `pnpm format` to fix it and confirm with `pnpm format:check`.
+
+**Dependency cycle.** Add a reverse workspace dependency to `fixtures/alpha/package.json`:
+
+```json
+"dependencies": {
+  "@fixture/beta": "workspace:^"
+}
+```
+
+`pnpm verify:dependencies` reports `@fixture/alpha -> @fixture/beta -> @fixture/alpha` and fails. Remove the reverse dependency, or invert the dependency so the graph stays acyclic, then run `pnpm verify:dependencies` again; it reports that the graph is acyclic.
+
 ## Verifying the fixture workflow
 
 ```sh
@@ -74,4 +116,4 @@ pnpm verify:fixtures
 
 This command checks that selecting the prerequisite skips the dependent, selecting the dependent from clean outputs builds the prerequisite, repeated builds restore cached outputs, changing the prerequisite invalidates affected results, both fixtures type-check, and a deliberate type error fails type checking. It restores any modified source files and runs in GitHub Actions.
 
-No production package exists yet, so test, lint and release commands arrive with the remaining Phase 1 tickets.
+No production package exists yet, so test and release commands arrive with the remaining Phase 1 tickets.

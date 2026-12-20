@@ -32,20 +32,16 @@ function cleanOutputs() {
 }
 
 function runTurbo(args, { expectFailure = false } = {}) {
-  const result = spawnSync(
-    'pnpm',
-    ['exec', 'turbo', 'run', ...args],
-    {
-      cwd: root,
-      encoding: 'utf8',
-      env: {
-        ...process.env,
-        CI: '1',
-        NO_COLOR: '1',
-        TURBO_TELEMETRY_DISABLED: '1',
-      },
+  const result = spawnSync('pnpm', ['exec', 'turbo', 'run', ...args], {
+    cwd: root,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      CI: '1',
+      NO_COLOR: '1',
+      TURBO_TELEMETRY_DISABLED: '1',
     },
-  )
+  })
 
   const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
   if (result.error) {
@@ -126,10 +122,7 @@ try {
   assertFiles(betaDistFiles, true, cachedBuild)
 
   section('Changing the prerequisite invalidates affected results')
-  writeFileSync(
-    alphaSource,
-    `${originalAlpha}\nexport const fixtureCacheMarker = 'changed'\n`,
-  )
+  writeFileSync(alphaSource, `${originalAlpha}\nexport const fixtureCacheMarker = 'changed'\n`)
   const invalidatedBuild = runTurbo(['build', '--filter=@fixture/beta'])
   console.log(invalidatedBuild)
   assert(
@@ -160,8 +153,7 @@ try {
   })
   console.log(failedTypecheck)
   assert(
-    failedTypecheck.includes('@fixture/beta:typecheck') &&
-      /error TS\d+/.test(failedTypecheck),
+    failedTypecheck.includes('@fixture/beta:typecheck') && /error TS\d+/.test(failedTypecheck),
     'Expected the dependent type check to report a TypeScript error',
     failedTypecheck,
   )

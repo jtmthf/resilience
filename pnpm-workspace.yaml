@@ -1,12 +1,13 @@
 packages:
-  - "packages/*"
-  - "fixtures/*"
+  - 'packages/*'
+  - 'fixtures/*'
 
 catalog:
   typescript: 7.1.2
   tsdown: 0.23.11
   turbo: 2.11.17
   oxlint: 1.98.0
+  oxlint-tsgolint: 7.1.2000
   oxfmt: 0.83.0
   vitest: 5.1.2
   fast-check: 5.0.1

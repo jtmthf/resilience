@@ -37,3 +37,25 @@ jobs:
         run: pnpm verify:fixtures
       - name: Verify the checkout is clean
         run: git diff --exit-code
+
+  verify-quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.15.1
+          cache: pnpm
+      - name: Install with the committed lockfile
+        run: pnpm install --frozen-lockfile
+      - name: Lint with type-aware Oxlint
+        run: pnpm lint
+      - name: Check formatting with Oxfmt
+        run: pnpm format:check
+      - name: Verify workspace dependencies are acyclic
+        run: pnpm verify:dependencies
+      - name: Demonstrate quality checks reject violations
+        run: pnpm verify:quality
+      - name: Verify the checkout is clean
+        run: git diff --exit-code
