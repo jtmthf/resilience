@@ -68,6 +68,56 @@ Delete `fixtures/*/dist` to start from clean outputs. Repeating a build without 
 
 Type checking runs `tsc --noEmit` as a separate task from the tsdown build, with strict options in each fixture's `tsconfig.json`. A deliberate type error fails the check even when bundling succeeds.
 
+## Running tests and concurrency stress checks
+
+Each fixture declares `test` and `stress` scripts. Turborepo runs them per package, with `test` and `stress` depending on the prerequisite's build (`^build`):
+
+```sh
+# Run all fixture tests.
+pnpm test
+
+# Run tests for one fixture only. Selecting @fixture/beta builds @fixture/alpha first.
+pnpm exec turbo run test --filter=@fixture/alpha
+pnpm exec turbo run test --filter=@fixture/beta
+
+# Run the concurrency stress suites for all fixtures or one fixture.
+pnpm stress
+pnpm exec turbo run stress --filter=@fixture/beta
+
+# Type-check sources and tests, including expectTypeOf assertions.
+pnpm typecheck
+```
+
+Test suites live under each fixture's `tests/` directory and run through its `vitest.config.ts`:
+
+- `@fixture/alpha` has unit tests for `joinTokens` (`join-tokens.test.ts`), a fast-check property (`join-tokens.property.test.ts`), type assertions (`types.test.ts`) and a concurrency stress suite (`concurrency.stress.test.ts`).
+- `@fixture/beta` has unit tests for `summarizeTokens` (`summarize-tokens.test.ts`), an integration test that consumes `@fixture/alpha` through its public package entry (`alpha-integration.test.ts`), type assertions (`types.test.ts`) and a concurrency stress suite (`concurrency.stress.test.ts`).
+- Stress files match `*.stress.test.ts` and are excluded from `pnpm test`; `pnpm stress` runs them through `vitest.stress.config.ts`.
+
+The `test` and `typecheck` tasks include `tests/**` in their Turbo inputs. `pnpm typecheck` runs `tsc --noEmit` over both `src/` and `tests/`, so the `expectTypeOf` assertions and `@ts-expect-error` rejected-usage cases are validated by TypeScript rather than only at runtime. To check a type regression manually, change `joinTokens`'s parameter in `fixtures/alpha/src/index.ts` from `readonly string[]` to `string[]` and run `pnpm exec turbo run typecheck --filter=@fixture/alpha --force`; `tests/types.test.ts` fails. Restore the file and run `pnpm typecheck` again.
+
+### Replaying a failing property
+
+A fast-check failure reports a `seed` and `path`. Replay the reported case with:
+
+```sh
+pnpm replay:property --seed <seed> --path "<path>"
+```
+
+This runs `fixtures/alpha/tests/join-tokens.property.test.ts` with those values. To reproduce a failure manually, change `const trimmed = token.trim()` to `const trimmed = token` in `fixtures/alpha/src/internal.ts`, run `pnpm exec turbo run test --filter=@fixture/alpha --force`, note the `seed` and `path` from the failure, and pass them to `pnpm replay:property`. Restore the file afterwards and the property passes again.
+
+### Concurrency stress execution
+
+The `stress` task sets `cache: false` in `turbo.json`, so `pnpm stress` and package-filtered stress runs always execute rather than replaying a cached result. Each stress suite launches overlapping asynchronous work across many rounds and checks that every task returns its own expected result and that every task completes.
+
+### Verifying the test workflow
+
+```sh
+pnpm verify:tests
+```
+
+This command checks that package selection runs only the chosen fixture's tests and builds the prerequisite for the dependent, that a deliberate property regression reports a seed and path which `pnpm replay:property` reproduces, that a deliberate type regression fails `typecheck` in the type test, and that repeated stress runs execute both fixture suites. It restores every modified source file and runs in GitHub Actions.
+
 ## Checking code quality and dependencies
 
 Run the same checks locally and in GitHub Actions:
@@ -116,4 +166,4 @@ pnpm verify:fixtures
 
 This command checks that selecting the prerequisite skips the dependent, selecting the dependent from clean outputs builds the prerequisite, repeated builds restore cached outputs, changing the prerequisite invalidates affected results, both fixtures type-check, and a deliberate type error fails type checking. It restores any modified source files and runs in GitHub Actions.
 
-No production package exists yet, so test and release commands arrive with the remaining Phase 1 tickets.
+No production package exists yet, so benchmark and release commands arrive with the remaining Phase 1 tickets.

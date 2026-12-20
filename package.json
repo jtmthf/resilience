@@ -5,12 +5,16 @@
   "scripts": {
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "stress": "turbo run stress",
+    "replay:property": "node scripts/replay-property.mjs",
     "lint": "oxlint --type-aware .",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
     "verify:dependencies": "node scripts/check-workspace-dependencies.mjs",
     "verify:fixtures": "node scripts/verify-fixture-workflow.mjs",
-    "verify:quality": "node scripts/verify-quality-checks.mjs"
+    "verify:quality": "node scripts/verify-quality-checks.mjs",
+    "verify:tests": "node scripts/verify-test-workflow.mjs"
   },
   "devDependencies": {
     "oxfmt": "catalog:",
