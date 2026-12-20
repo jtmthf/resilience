@@ -6,18 +6,16 @@ The production package inventory is intentionally empty while Phase 1 establishe
 
 ## Prerequisites
 
-- Node.js 24 (verified with Node 24.21.0)
-- pnpm 12.30.1, provided through Corepack (bundled with Node.js)
-
-Confirm the versions:
+- Node.js 26.15.1
+- pnpm 12.30.1, pinned through `packageManager` in `package.json`. Node.js 26 no longer bundles Corepack, so install pnpm once with npm:
 
 ```sh
 node --version
-corepack enable
+npm install --global pnpm@12.30.1
 pnpm --version
 ```
 
-`package.json` pins the pnpm version through `packageManager`, so Corepack selects it automatically.
+Confirm that `node --version` reports `v26.15.1` and `pnpm --version` reports `12.30.1`.
 
 ## Setup
 
