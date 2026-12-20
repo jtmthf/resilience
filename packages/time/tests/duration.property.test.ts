@@ -159,3 +159,14 @@ function expectRounded(
     }
   }
 }
+
+it('round-trips compact, ISO and JSON Durations without losing nanoseconds', async () => {
+  await assert(
+    property(nanoseconds, (value) => {
+      const parsed = Duration.parse(`${value}ns`)
+      expect(parsed.nanoseconds).toBe(value)
+      expect(Duration.parse(parsed.toString()).nanoseconds).toBe(value)
+      expect(JSON.stringify(parsed)).toBe(JSON.stringify(parsed.toString()))
+    }),
+  )
+})

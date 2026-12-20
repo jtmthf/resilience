@@ -53,6 +53,13 @@ function probeDurations() {
       Duration.seconds(1).divide(0.3, { roundingMode: 'floor' }),
       Duration.seconds(1).saturatingSubtract(Duration.minutes(1)),
     ].map(nanoseconds),
+    exchange: {
+      iso: Duration.parse('1d 1ns').toString(),
+      json: JSON.stringify(Duration.parse('PT1.5H')),
+      hours: String(
+        Duration.parse('9007199254740993h1ns').toUnit('hour', { roundingMode: 'ceil' }),
+      ),
+    },
     halfEven: [0.5, 1.5, 2.5, 3.5].map((factor) =>
       nanoseconds(Duration.nanoseconds(1).multiply(factor, { roundingMode: 'halfEven' })),
     ),

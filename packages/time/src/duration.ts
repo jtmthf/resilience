@@ -1,16 +1,10 @@
 import { decimalValue, type Rational } from './decimal.js'
 import { divideRounding, type RoundingOptions } from './rounding.js'
+import { NANOSECONDS_PER } from './units.js'
+import { formatDuration, parseDuration } from './duration-text.js'
 
-const NANOSECONDS_PER = {
-  nanosecond: 1n,
-  microsecond: 1_000n,
-  millisecond: 1_000_000n,
-  second: 1_000_000_000n,
-  minute: 60_000_000_000n,
-  hour: 3_600_000_000_000n,
-  day: 86_400_000_000_000n,
-  week: 604_800_000_000_000n,
-} as const
+/** A fixed unit of elapsed time. */
+export type DurationUnit = keyof typeof NANOSECONDS_PER
 
 const CONSTRUCT = Symbol('Duration.construct')
 
@@ -51,6 +45,14 @@ export class Duration {
   static compare(this: void, left: Duration, right: Duration): -1 | 0 | 1 {
     const difference = Duration.#nanosecondsOf(left) - Duration.#nanosecondsOf(right)
     return difference < 0n ? -1 : difference > 0n ? 1 : 0
+  }
+
+  /** Reads ISO time (`PT1H30M`) or a compact sum (`1h 30m`) using w, d, h, m, s,
+   * ms, us, µs or ns. Each term must resolve to whole nanoseconds. ISO
+   * fractions are allowed only on the last field. Use compact d and w for
+   * fixed days and weeks. */
+  static parse(text: string): Duration {
+    return new Duration(CONSTRUCT, parseDuration(text))
   }
 
   static nanoseconds(quantity: number | bigint): Duration {
@@ -97,6 +99,29 @@ export class Duration {
   /** The exact length in whole nanoseconds. */
   get nanoseconds(): bigint {
     return this.#nanoseconds
+  }
+
+  /** Returns a whole unit count. Supply a roundingMode if any remainder is possible. */
+  toUnit(unit: DurationUnit, options?: RoundingOptions): bigint {
+    if (typeof unit !== 'string' || !Object.hasOwn(NANOSECONDS_PER, unit)) {
+      throw new RangeError('Unsupported Duration unit')
+    }
+    return divideRounding(
+      this.#nanoseconds,
+      NANOSECONDS_PER[unit],
+      options,
+      'Duration conversion',
+      unit,
+    )
+  }
+
+  /** Lossless ISO elapsed time, with days and weeks expressed in hours. */
+  toString(): string {
+    return formatDuration(this.#nanoseconds)
+  }
+
+  toJSON(): string {
+    return this.toString()
   }
 
   /** Whether both Durations have the same length. */
@@ -166,7 +191,7 @@ export class Duration {
    */
   valueOf(): never {
     throw new TypeError(
-      'A Duration cannot be converted to a primitive; use equals() or Duration.compare()',
+      'A Duration cannot be implicitly converted to a number; use equals() or Duration.compare()',
     )
   }
 }

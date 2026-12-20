@@ -2,6 +2,10 @@ import { describe, expect, expectTypeOf, it } from 'vitest'
 import { Duration, type RoundingMode, type RoundingOptions } from '../src/index.js'
 
 export function rejectedUsage(duration: Duration): void {
+  // @ts-expect-error configuration must include a unit in text
+  Duration.parse(1)
+  // @ts-expect-error months have no fixed length
+  duration.toUnit('month')
   // @ts-expect-error a raw number is not a Duration
   duration.add(1000)
   // @ts-expect-error a raw bigint is not a Duration
@@ -30,6 +34,8 @@ describe('Duration type contract', () => {
     expect(duration.nanoseconds).toBe(1_500_000n)
     expectTypeOf<typeof Duration.seconds>().parameter(0).toEqualTypeOf<number | bigint>()
     expectTypeOf<typeof Duration.seconds>().returns.toEqualTypeOf<Duration>()
+    expectTypeOf(Duration.parse('1s')).toEqualTypeOf<Duration>()
+    expectTypeOf(duration.toUnit('microsecond')).toEqualTypeOf<bigint>()
     expectTypeOf(duration.nanoseconds).toEqualTypeOf<bigint>()
     expectTypeOf<Duration['add']>().parameter(0).toEqualTypeOf<Duration>()
     expectTypeOf<Duration['multiply']>().parameter(1).toEqualTypeOf<RoundingOptions | undefined>()

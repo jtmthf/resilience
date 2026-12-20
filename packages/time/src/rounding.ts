@@ -1,5 +1,5 @@
 /**
- * How to resolve a result that falls between two whole nanoseconds. Names
+ * How to resolve a result that falls between two whole units. Names
  * follow Temporal. Duration results are never negative, so `trunc` matches
  * `floor`.
  */
@@ -20,6 +20,7 @@ export function divideRounding(
   denominator: bigint,
   options: RoundingOptions | undefined,
   operation: string,
+  unit = 'nanosecond',
 ): bigint {
   const mode = roundingMode(options)
   const quotient = numerator / denominator
@@ -30,7 +31,7 @@ export function divideRounding(
   switch (mode) {
     case undefined:
       throw new RangeError(
-        `${operation} does not produce a whole number of nanoseconds; pass a roundingMode`,
+        `${operation} does not produce a whole number of ${unit}s; pass a roundingMode`,
       )
     case 'floor':
     case 'trunc':

@@ -260,3 +260,83 @@ describe('Duration division', () => {
     expect(() => Duration.seconds(1).divide(Duration.seconds(1) as never)).toThrow(TypeError)
   })
 })
+
+describe('Duration.parse', () => {
+  it('sums compact units exactly, including fractions beyond safe integer precision', () => {
+    expect(Duration.parse('1h 30m').nanoseconds).toBe(5_400_000_000_000n)
+    expect(Duration.parse('1w 0.5d 1s2ms3us4ns').nanoseconds).toBe(648_001_002_003_004n)
+    expect(Duration.parse('9007199254740993.000000001s').nanoseconds).toBe(
+      9007199254740993000000001n,
+    )
+  })
+})
+
+it('reads ISO elapsed time with a fraction on the smallest unit', () => {
+  expect(Duration.parse('PT24H30M0.000000001S').nanoseconds).toBe(88_200_000_000_001n)
+  expect(Duration.parse('PT1.5H').equals(Duration.minutes(90))).toBe(true)
+  expect(Duration.parse('PT1H0,5M').equals(Duration.seconds(3630))).toBe(true)
+})
+
+it.each([
+  '',
+  ' ',
+  '1',
+  '1h 30',
+  '-1s',
+  '1s!',
+  '1s junk 2m',
+  '1mo',
+  '1e3s',
+  '0.5ns 0.5ns',
+  'P',
+  'PT',
+  'P1Y',
+  'P1M',
+  'P1W',
+  'P1DT1H',
+  'PT1',
+  'PT1S2M',
+  'PT1H1H',
+  'PT1.5H1M',
+  'PT1.5M1S',
+  'PT0.0000000001S',
+  'PT1Sx',
+])('rejects invalid Duration text %j', (input) => {
+  expect(() => Duration.parse(input)).toThrow(RangeError)
+})
+
+it.each([
+  [Duration.zero, 'PT0S'],
+  [Duration.days(1), 'PT24H'],
+  [Duration.nanoseconds(1), 'PT0.000000001S'],
+  [Duration.parse('1h2m3s40ms'), 'PT1H2M3.04S'],
+  [Duration.hours(9007199254740993n), 'PT9007199254740993H'],
+] as const)('uses the same canonical ISO string for text and JSON (%s)', (duration, iso) => {
+  expect(String(duration)).toBe(iso)
+  expect(JSON.stringify(duration)).toBe(JSON.stringify(iso))
+})
+
+describe('Duration.toUnit', () => {
+  it('returns exact bigint counts through fixed weeks', () => {
+    const week = Duration.weeks(1)
+    expect(week.toUnit('week')).toBe(1n)
+    expect(week.toUnit('day')).toBe(7n)
+    expect(week.toUnit('hour')).toBe(168n)
+    expect(week.toUnit('minute')).toBe(10080n)
+    expect(week.toUnit('second')).toBe(604800n)
+    expect(week.toUnit('millisecond')).toBe(604800000n)
+    expect(week.toUnit('microsecond')).toBe(604800000000n)
+    expect(week.toUnit('nanosecond')).toBe(604800000000000n)
+  })
+
+  it('requires rounding even one nanosecond past an exact large value', () => {
+    const large = 9007199254740993n
+    const value = Duration.hours(large).add(Duration.nanoseconds(1))
+    expect(() => value.toUnit('hour')).toThrow(/roundingMode/)
+    expect(value.toUnit('hour', { roundingMode: 'floor' })).toBe(large)
+    expect(value.toUnit('hour', { roundingMode: 'trunc' })).toBe(large)
+    expect(value.toUnit('hour', { roundingMode: 'ceil' })).toBe(large + 1n)
+    expect(Duration.seconds(90).toUnit('minute', { roundingMode: 'halfEven' })).toBe(2n)
+    expect(Duration.seconds(150).toUnit('minute', { roundingMode: 'halfEven' })).toBe(2n)
+  })
+})

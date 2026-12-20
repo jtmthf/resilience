@@ -152,6 +152,11 @@ const expectedResult = {
         '3333333333',
         '0',
       ],
+      exchange: {
+        iso: 'PT24H0.000000001S',
+        json: '"PT1H30M"',
+        hours: '9007199254740994',
+      },
       halfEven: ['0', '2', '2', '4'],
       rejected: [
         'RangeError',
