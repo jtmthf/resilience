@@ -1,9 +1,3 @@
-import { runPortableScenario } from './portable.mjs'
-import { runUsingScenario } from './using.mjs'
+import { runPortableChecks } from './portable-checks.mjs'
 
-const result = {
-  scenario: await runPortableScenario(),
-  using: runUsingScenario(),
-}
-
-console.log(JSON.stringify(result))
+console.log(JSON.stringify(await runPortableChecks()))

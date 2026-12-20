@@ -45,16 +45,10 @@ function browserHtml(consumerDir) {
   <body>
     <script type="module">
       try {
-        const [{ runPortableScenario }, { runUsingScenario }] = await Promise.all([
-          import('/portable.mjs'),
-          import('/using.mjs'),
-        ])
+        const { runPortableChecks } = await import('/portable-checks.mjs')
         globalThis.__portableHostResult = {
           ok: true,
-          result: {
-            scenario: await runPortableScenario(),
-            using: runUsingScenario(),
-          },
+          result: await runPortableChecks(),
         }
       } catch (error) {
         globalThis.__portableHostResult = {

@@ -14,7 +14,7 @@ const minimumVersions = {
   'Node.js': '24.24.0',
   Bun: '1.5.0',
   Deno: '2.9.9',
-  Chromium: '161.0.0',
+  Chromium: '161.0.8219.4',
   workerd: '1.20261216.1',
   TypeScript: '7.0.2',
 }
@@ -148,11 +148,15 @@ const expectedResult = {
     },
     timers: {
       events: ['zero', 'ten'],
+      preAbortedSleepStartedTimer: false,
       sleepCancelled: true,
       sleepPreAborted: true,
       zeroSleepAsync: true,
     },
-    disposalHook: ['hook'],
+    disposalHook: {
+      disposed: true,
+      events: ['hook'],
+    },
     capabilities: {
       abortSignalAny: true,
       disposableStack: true,
@@ -169,8 +173,17 @@ const expectedResult = {
 
 const expectedTemporal = {
   available: true,
+  unavailableConversionThrows: false,
+  arithmeticNanoseconds: '10800000000000',
   duration: 'PT1H30M',
-  instantEpochNanoseconds: '5400000000000',
+  durationRoundTrip: true,
+  instantEpochNanoseconds: '0',
+  instantRoundTrip: true,
+}
+
+const expectedUnavailableTemporal = {
+  available: false,
+  unavailableConversionThrows: true,
 }
 
 function comparableResult(result) {
@@ -190,18 +203,18 @@ function parseScenarioOutput(output, label) {
   }
 }
 
-function checkHostResult(host, result) {
+function checkHostResult(host, result, expectsTemporal) {
   const temporal = result.scenario.temporal
   assert.equal(
     result.scenario.capabilities.temporal,
     temporal.available,
     `${host} temporal capability marker`,
   )
-  if (temporal.available) {
-    assert.deepEqual(temporal, expectedTemporal, `${host} Temporal conversion behavior`)
-  } else {
-    assert.deepEqual(temporal, { available: false }, `${host} Temporal availability report`)
-  }
+  assert.deepEqual(
+    temporal,
+    expectsTemporal ? expectedTemporal : expectedUnavailableTemporal,
+    `${host} Temporal behavior`,
+  )
   assert.deepEqual(
     comparableResult(result),
     expectedResult,
@@ -209,42 +222,44 @@ function checkHostResult(host, result) {
   )
 }
 
-function reportHost(host, version, result) {
+function reportHost(host, version, result, expectsTemporal) {
   assertMinimumVersion(host, version, minimumVersions[host])
-  checkHostResult(host, result)
+  checkHostResult(host, result, expectsTemporal)
   const temporal = result.scenario.temporal.available ? 'available' : 'unavailable'
   console.log(
     `${host} ${version} matched portable shared-capability behavior (Temporal ${temporal}).`,
   )
 }
 
-function runCommandHost(host, command, args, version) {
+function runCommandHost(host, command, args, version, expectsTemporal) {
   const output = execFileSync(command, args, {
     cwd: consumer.path,
     encoding: 'utf8',
   })
   const result = parseScenarioOutput(output, `${host} ${version}`)
-  reportHost(host, version, result)
+  reportHost(host, version, result, expectsTemporal)
 }
 
 const nodeVersion = process.versions.node
-runCommandHost('Node.js', process.execPath, ['portable-runner.mjs'], nodeVersion)
+const nodeMajor = Number.parseInt(nodeVersion.split('.')[0] ?? '0', 10)
+runCommandHost('Node.js', process.execPath, ['portable-runner.mjs'], nodeVersion, nodeMajor >= 26)
 
 const bunVersion = commandVersion('Bun', 'bun', ['--version'])
-runCommandHost('Bun', 'bun', ['portable-runner.mjs'], bunVersion)
+runCommandHost('Bun', 'bun', ['portable-runner.mjs'], bunVersion, true)
 
 const denoVersionOutput = commandVersion('Deno', 'deno', ['--version'])
 const denoVersion = denoVersionOutput.match(/^deno (\S+)/)?.[1] ?? denoVersionOutput
-runCommandHost('Deno', 'deno', ['run', 'portable-runner.mjs'], denoVersion)
+runCommandHost('Deno', 'deno', ['run', 'portable-runner.mjs'], denoVersion, true)
 
 const browser = await runInBrowser(consumer.path)
 reportHost(
   'Chromium',
   browser.version.match(/Chromium (\S+)/)?.[1] ?? browser.version,
   browser.result,
+  true,
 )
 
 const edge = await runInEdge(consumer.path)
-reportHost('workerd', edge.version.match(/workerd (\S+)/)?.[1] ?? edge.version, edge.result)
+reportHost('workerd', edge.version.match(/workerd (\S+)/)?.[1] ?? edge.version, edge.result, true)
 
 console.log('\nAll packed-consumer compatibility checks passed.')

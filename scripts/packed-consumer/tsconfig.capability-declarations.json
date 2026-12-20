@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "lib": ["ES2022", "ESNext.Disposable", "ESNext.Temporal"],
+    "lib": ["ES2022", "DOM", "ESNext.Disposable", "ESNext.Temporal"],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "strict": true,

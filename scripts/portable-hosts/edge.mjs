@@ -9,15 +9,11 @@ export async function runInEdge(consumerDir) {
   const bundle = await build({
     stdin: {
       contents: `
-        import { runPortableScenario } from './portable.mjs'
-        import { runUsingScenario } from './using.mjs'
+        import { runPortableChecks } from './portable-checks.mjs'
 
         export default {
           async fetch() {
-            return Response.json({
-              scenario: await runPortableScenario(),
-              using: runUsingScenario(),
-            })
+            return Response.json(await runPortableChecks())
           },
         }
       `,

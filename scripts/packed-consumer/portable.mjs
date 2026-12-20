@@ -17,12 +17,27 @@ const portableInputs = [
   ['  mixed CASE ', 'multi   space', 'tokens'],
 ]
 
+function captureScheduling(callback) {
+  const originalSetTimeout = globalThis.setTimeout
+  let calls = 0
+  globalThis.setTimeout = (...args) => {
+    calls += 1
+    return Reflect.apply(originalSetTimeout, globalThis, args)
+  }
+  try {
+    return { calls, value: callback() }
+  } finally {
+    globalThis.setTimeout = originalSetTimeout
+  }
+}
+
 export async function runPortableScenario() {
   const before = monotonicNow()
 
   const timerEvents = []
   schedule(0, () => timerEvents.push('zero'))
   const cancel = schedule(0, () => timerEvents.push('cancelled'))
+  cancel()
   cancel()
   schedule(10, () => timerEvents.push('ten'))
 
@@ -41,14 +56,16 @@ export async function runPortableScenario() {
 
   const preAborted = new AbortController()
   preAborted.abort('already')
-  const preAbortedOutcome = await sleep(100, preAborted.signal)
+  const preAbortedProbe = captureScheduling(() => sleep(100, preAborted.signal))
+  const preAbortedOutcome = await preAbortedProbe.value
 
   await sleep(20)
   const after = monotonicNow()
 
-  const disposalHook = []
-  const resource = createResource(disposalHook, 'hook')
+  const disposalEvents = []
+  const resource = createResource(disposalEvents, 'hook')
   resource[Symbol.dispose]()
+  resource.dispose()
 
   return {
     joinTokens: portableInputs.map((tokens) => joinTokens(tokens)),
@@ -62,11 +79,15 @@ export async function runPortableScenario() {
     },
     timers: {
       events: timerEvents,
+      preAbortedSleepStartedTimer: preAbortedProbe.calls > 0,
       sleepCancelled: cancelledOutcome === 'cancelled',
       sleepPreAborted: preAbortedOutcome === 'cancelled',
       zeroSleepAsync: !zeroResolvedSynchronously && zeroResolved,
     },
-    disposalHook,
+    disposalHook: {
+      disposed: resource.disposed,
+      events: disposalEvents,
+    },
     temporal: probeTemporal(),
     capabilities: runtimeCapabilities(),
   }

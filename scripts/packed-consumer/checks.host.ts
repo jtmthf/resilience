@@ -1,18 +1,27 @@
 import {
+  createCompatDuration,
+  createCompatInstant,
   createResource,
+  fromTemporalDuration,
+  fromTemporalInstant,
   monotonicNow,
   probeSignalComposition,
   probeTemporal,
   runtimeCapabilities,
   schedule,
   sleep,
+  type CompatDuration,
+  type CompatInstant,
+  type DisposableScope,
   type RuntimeCapabilities,
   type SignalCompositionProbe,
   type SleepOutcome,
   type TemporalProbe,
 } from '@fixture/alpha/compat'
 
-const resource: Disposable = createResource([], 'resource')
+const resource: DisposableScope = createResource([], 'resource')
+const disposed: boolean = resource.disposed
+resource.dispose()
 const outcome: Promise<SleepOutcome> = sleep(0)
 const cancel: () => void = schedule(0, () => {})
 const now: number = monotonicNow()
@@ -21,7 +30,17 @@ const temporal: TemporalProbe = probeTemporal()
 const capabilities: RuntimeCapabilities = runtimeCapabilities()
 const controller = new AbortController()
 const cancelled: Promise<SleepOutcome> = sleep(1, controller.signal)
+const duration: CompatDuration = createCompatDuration(5n).add(createCompatDuration(5n))
+const durationNanoseconds: bigint = duration.nanoseconds
+const instant: CompatInstant = createCompatInstant(0n)
+const instantEpochNanoseconds: bigint = instant.epochNanoseconds
 
+// @ts-expect-error Temporal declarations are not loaded in this consumer
+type DurationToTemporal = typeof duration.toTemporal
+// @ts-expect-error Temporal conversion is unavailable without Temporal declarations
+fromTemporalDuration({})
+// @ts-expect-error Temporal conversion is unavailable without Temporal declarations
+fromTemporalInstant({})
 // @ts-expect-error delay must be a number
 schedule('soon', () => {})
 // @ts-expect-error signal must be an AbortSignal
@@ -42,6 +61,7 @@ export function consumeWithUsing(): string[] {
 
 export type HostConsumerChecks = [
   typeof resource,
+  typeof disposed,
   typeof outcome,
   typeof cancel,
   typeof now,
@@ -49,6 +69,11 @@ export type HostConsumerChecks = [
   typeof temporal,
   typeof capabilities,
   typeof cancelled,
+  typeof duration,
+  typeof durationNanoseconds,
+  typeof instant,
+  typeof instantEpochNanoseconds,
+  DurationToTemporal,
   AlphaCompatInternal,
   AlphaCompatSource,
   ReturnType<typeof consumeWithUsing>,

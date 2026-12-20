@@ -12,13 +12,9 @@ export function probeSignalComposition(): SignalCompositionProbe {
   const second = new AbortController()
   const combined = AbortSignal.any([first.signal, second.signal])
   let events = 0
-  combined.addEventListener(
-    'abort',
-    () => {
-      events += 1
-    },
-    { once: true },
-  )
+  combined.addEventListener('abort', () => {
+    events += 1
+  })
   first.abort('first')
   second.abort('second')
 
@@ -100,31 +96,147 @@ export function schedule(delayMs: number, callback: () => void): () => void {
   }
 }
 
-export function createResource(events: string[], name: string): Disposable {
+export interface DisposableScope extends Disposable {
+  readonly disposed: boolean
+  dispose(): void
+}
+
+export function createResource(events: string[], name: string): DisposableScope {
+  let disposed = false
+  const dispose = () => {
+    if (disposed) {
+      return
+    }
+    disposed = true
+    events.push(name)
+  }
+
   return {
+    get disposed() {
+      return disposed
+    },
+    dispose,
     [Symbol.dispose]() {
-      events.push(name)
+      dispose()
     },
   }
 }
 
+type TemporalDurationDeclaration = typeof globalThis extends {
+  Temporal: { Duration: { prototype: infer Duration } }
+}
+  ? Duration
+  : never
+
+type TemporalInstantDeclaration = typeof globalThis extends {
+  Temporal: { Instant: { prototype: infer Instant } }
+}
+  ? Instant
+  : never
+
+type HasTemporalDuration = [TemporalDurationDeclaration] extends [never] ? false : true
+type HasTemporalInstant = [TemporalInstantDeclaration] extends [never] ? false : true
+
+export type CompatDuration = {
+  readonly nanoseconds: bigint
+  add(other: CompatDuration): CompatDuration
+} & (HasTemporalDuration extends true ? { toTemporal(): TemporalDurationDeclaration } : {})
+
+export type CompatInstant = {
+  readonly epochNanoseconds: bigint
+} & (HasTemporalInstant extends true ? { toTemporal(): TemporalInstantDeclaration } : {})
+
+function requireTemporal(): typeof Temporal {
+  if (typeof Temporal === 'undefined') {
+    throw new Error('Temporal is not available in this runtime')
+  }
+  return Temporal
+}
+
+function durationFromNanoseconds(nanoseconds: bigint): CompatDuration {
+  const duration = {
+    nanoseconds,
+    add(other: CompatDuration): CompatDuration {
+      return durationFromNanoseconds(nanoseconds + other.nanoseconds)
+    },
+    toTemporal() {
+      const temporal = requireTemporal()
+      return temporal.Duration.from({
+        nanoseconds: Number(nanoseconds),
+      }) as TemporalDurationDeclaration
+    },
+  }
+  return duration as CompatDuration
+}
+
+export function createCompatDuration(nanoseconds: bigint): CompatDuration {
+  return durationFromNanoseconds(nanoseconds)
+}
+
+export function fromTemporalDuration(value: TemporalDurationDeclaration): CompatDuration {
+  const temporal = requireTemporal()
+  const duration = temporal.Duration.from(value as Temporal.Duration)
+  return durationFromNanoseconds(BigInt(duration.total({ unit: 'nanoseconds' })))
+}
+
+function instantFromEpochNanoseconds(epochNanoseconds: bigint): CompatInstant {
+  const instant = {
+    epochNanoseconds,
+    toTemporal() {
+      const temporal = requireTemporal()
+      return temporal.Instant.fromEpochNanoseconds(epochNanoseconds) as TemporalInstantDeclaration
+    },
+  }
+  return instant as CompatInstant
+}
+
+export function createCompatInstant(epochNanoseconds: bigint): CompatInstant {
+  return instantFromEpochNanoseconds(epochNanoseconds)
+}
+
+export function fromTemporalInstant(value: TemporalInstantDeclaration): CompatInstant {
+  requireTemporal()
+  const instant = value as Temporal.Instant
+  return instantFromEpochNanoseconds(instant.epochNanoseconds)
+}
+
 export interface TemporalProbe {
   readonly available: boolean
+  readonly unavailableConversionThrows: boolean
+  readonly arithmeticNanoseconds?: string
   readonly duration?: string
+  readonly durationRoundTrip?: boolean
   readonly instantEpochNanoseconds?: string
+  readonly instantRoundTrip?: boolean
 }
 
 export function probeTemporal(): TemporalProbe {
   if (typeof Temporal === 'undefined') {
-    return { available: false }
+    let unavailableConversionThrows = false
+    try {
+      createCompatDuration(0n).toTemporal()
+    } catch {
+      unavailableConversionThrows = true
+    }
+    return { available: false, unavailableConversionThrows }
   }
 
-  const duration = Temporal.Duration.from({ hours: 1, minutes: 30 })
-  const instant = Temporal.Instant.fromEpochMilliseconds(0).add(duration)
+  const temporal = requireTemporal()
+  const duration = temporal.Duration.from({ hours: 1, minutes: 30 })
+  const instant = temporal.Instant.fromEpochMilliseconds(0)
+  const convertedDuration = fromTemporalDuration(duration)
+  const convertedInstant = fromTemporalInstant(instant)
+
   return {
     available: true,
+    unavailableConversionThrows: false,
+    arithmeticNanoseconds: convertedDuration.add(convertedDuration).nanoseconds.toString(),
     duration: duration.toString(),
+    durationRoundTrip:
+      convertedDuration.toTemporal().total({ unit: 'nanoseconds' }) ===
+      duration.total({ unit: 'nanoseconds' }),
     instantEpochNanoseconds: instant.epochNanoseconds.toString(),
+    instantRoundTrip: convertedInstant.toTemporal().equals(instant),
   }
 }
 
