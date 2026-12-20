@@ -19,7 +19,7 @@ const expectedBenchmarks = {
   },
 }
 
-function runPnpm(args, { expectFailure = false } = {}) {
+function runPnpm(args) {
   const result = spawnSync('pnpm', args, {
     cwd: root,
     encoding: 'utf8',
@@ -35,18 +35,14 @@ function runPnpm(args, { expectFailure = false } = {}) {
   if (result.error) {
     throw result.error
   }
-  if (expectFailure) {
-    if (result.status === 0) {
-      throw new Error(`Expected command to fail: pnpm ${args.join(' ')}\n${output}`)
-    }
-  } else if (result.status !== 0) {
+  if (result.status !== 0) {
     throw new Error(`Command failed: pnpm ${args.join(' ')}\n${output}`)
   }
   return output
 }
 
-function runTurbo(args, options) {
-  return runPnpm(['exec', 'turbo', 'run', ...args], options)
+function runTurbo(args) {
+  return runPnpm(['exec', 'turbo', 'run', ...args])
 }
 
 function assert(condition, message, output) {

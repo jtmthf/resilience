@@ -7,6 +7,14 @@ const operationsPerSample = 20_000
 const allocationIterations = 2_000
 const eventLoopResolutionMs = 1
 
+export const benchmarkWorkloadTokens = Object.freeze([
+  '  hello ',
+  'WORLD',
+  '',
+  '  mixed CASE  tokens ',
+  'final',
+])
+
 const units = {
   time: 'ms',
   executionOverhead: 'ms/operation',
@@ -48,27 +56,37 @@ function yieldToEventLoop() {
   return new Promise((resolve) => setTimeout(resolve, 0))
 }
 
-function measureBatch(operation, tokens, iterations, expectedResult) {
+function assertCaseResult(benchmarkCase, tokens) {
+  const result = benchmarkCase.run(tokens)
+  if (result !== benchmarkCase.expectedResult) {
+    throw new Error(
+      `${benchmarkCase.name} returned ${JSON.stringify(result)} instead of ${JSON.stringify(benchmarkCase.expectedResult)}`,
+    )
+  }
+}
+
+function measureBatch(benchmarkCase, tokens, iterations) {
   let checksum = 0
   const startedAt = performance.now()
   for (let index = 0; index < iterations; index += 1) {
-    checksum += operation(tokens).length
+    checksum += benchmarkCase.run(tokens).length
   }
   const elapsedMs = performance.now() - startedAt
-  if (checksum !== expectedResult.length * iterations) {
+  const expectedChecksum = benchmarkCase.expectedResult.length * iterations
+  if (checksum !== expectedChecksum) {
     throw new Error(
-      `Benchmark checksum mismatch: expected ${expectedResult.length * iterations}, received ${checksum}`,
+      `Benchmark checksum mismatch for ${benchmarkCase.name}: expected ${expectedChecksum}, received ${checksum}`,
     )
   }
   return elapsedMs
 }
 
-function measureRetainedBytesPerOperation(operation, tokens, iterations, expectedResult) {
+function measureRetainedBytesPerOperation(benchmarkCase, tokens, iterations) {
   forceGarbageCollection()
   const beforeBytes = process.memoryUsage().heapUsed
   const retained = Array.from({ length: iterations })
   for (let index = 0; index < iterations; index += 1) {
-    retained[index] = operation(tokens)
+    retained[index] = benchmarkCase.run(tokens)
   }
   forceGarbageCollection()
   const afterBytes = process.memoryUsage().heapUsed
@@ -77,9 +95,10 @@ function measureRetainedBytesPerOperation(operation, tokens, iterations, expecte
   for (const result of retained) {
     checksum += result.length
   }
-  if (checksum !== expectedResult.length * iterations) {
+  const expectedChecksum = benchmarkCase.expectedResult.length * iterations
+  if (checksum !== expectedChecksum) {
     throw new Error(
-      `Allocation measurement checksum mismatch: expected ${expectedResult.length * iterations}, received ${checksum}`,
+      `Allocation measurement checksum mismatch for ${benchmarkCase.name}: expected ${expectedChecksum}, received ${checksum}`,
     )
   }
 
@@ -90,34 +109,16 @@ function histogramDelayMs(value) {
   return Number.isFinite(value) ? value / 1e6 : 0
 }
 
-export async function runBenchmark({
-  fixture,
-  label,
-  operationName,
-  operation,
-  controlName,
-  control,
-  tokens,
-  expectedOperationResult,
-  expectedControlResult,
-}) {
-  if (operation(tokens) !== expectedOperationResult) {
-    throw new Error(
-      `Operation ${operationName} returned ${JSON.stringify(operation(tokens))} instead of ${JSON.stringify(expectedOperationResult)}`,
-    )
-  }
-  if (control(tokens) !== expectedControlResult) {
-    throw new Error(
-      `Control ${controlName} returned ${JSON.stringify(control(tokens))} instead of ${JSON.stringify(expectedControlResult)}`,
-    )
-  }
+export async function runBenchmark({ fixture, label, operation, control, tokens }) {
+  assertCaseResult(operation, tokens)
+  assertCaseResult(control, tokens)
 
   const marker = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${process.pid}`
   const startedAt = new Date().toISOString()
   const benchmarkStartedAt = performance.now()
 
-  measureBatch(operation, tokens, warmupIterations, expectedOperationResult)
-  measureBatch(control, tokens, warmupIterations, expectedControlResult)
+  measureBatch(operation, tokens, warmupIterations)
+  measureBatch(control, tokens, warmupIterations)
 
   const histogram = monitorEventLoopDelay({ resolution: eventLoopResolutionMs })
   histogram.enable()
@@ -128,15 +129,11 @@ export async function runBenchmark({
   const controlSamples = []
   for (let sample = 0; sample < samples; sample += 1) {
     if (sample % 2 === 0) {
-      operationSamples.push(
-        measureBatch(operation, tokens, operationsPerSample, expectedOperationResult),
-      )
-      controlSamples.push(measureBatch(control, tokens, operationsPerSample, expectedControlResult))
+      operationSamples.push(measureBatch(operation, tokens, operationsPerSample))
+      controlSamples.push(measureBatch(control, tokens, operationsPerSample))
     } else {
-      controlSamples.push(measureBatch(control, tokens, operationsPerSample, expectedControlResult))
-      operationSamples.push(
-        measureBatch(operation, tokens, operationsPerSample, expectedOperationResult),
-      )
+      controlSamples.push(measureBatch(control, tokens, operationsPerSample))
+      operationSamples.push(measureBatch(operation, tokens, operationsPerSample))
     }
     await yieldToEventLoop()
   }
@@ -162,13 +159,11 @@ export async function runBenchmark({
     control,
     tokens,
     allocationIterations,
-    expectedControlResult,
   )
   const operationBytesPerOperation = measureRetainedBytesPerOperation(
     operation,
     tokens,
     allocationIterations,
-    expectedOperationResult,
   )
   const overheadBytesPerOperation = operationBytesPerOperation - controlBytesPerOperation
 
@@ -183,12 +178,12 @@ export async function runBenchmark({
     benchmark: {
       fixture,
       label,
-      operation: operationName,
-      control: controlName,
+      operation: operation.name,
+      control: control.name,
       workload: {
         tokens: [...tokens],
-        expectedOperationResult,
-        expectedControlResult,
+        expectedOperationResult: operation.expectedResult,
+        expectedControlResult: control.expectedResult,
       },
     },
     run: {
@@ -247,7 +242,7 @@ export async function runBenchmark({
   }
 
   console.log(`${label} benchmark run marker: ${marker}`)
-  console.log(`  operation: ${operationName} vs control: ${controlName}`)
+  console.log(`  operation: ${operation.name} vs control: ${control.name}`)
   console.log(
     `  execution overhead: ${report.executionOverhead.overheadMsPerOperation} ms/operation (${report.executionOverhead.overheadPercentOfControl}% of control)`,
   )

@@ -1,7 +1,5 @@
-import { runBenchmark } from '../../benchmark-harness.mjs'
+import { benchmarkWorkloadTokens, runBenchmark } from '../../benchmark-harness.mjs'
 import { joinTokens } from '../dist/index.js'
-
-const tokens = Object.freeze(['  hello ', 'WORLD', '', '  mixed CASE  tokens ', 'final'])
 
 function noopControl() {
   return ''
@@ -10,11 +8,15 @@ function noopControl() {
 await runBenchmark({
   fixture: '@fixture/alpha',
   label: 'alpha',
-  operationName: 'joinTokens',
-  operation: joinTokens,
-  controlName: 'noop',
-  control: noopControl,
-  tokens,
-  expectedOperationResult: 'Hello World Mixed case  tokens Final',
-  expectedControlResult: '',
+  operation: {
+    name: 'joinTokens',
+    run: joinTokens,
+    expectedResult: 'Hello World Mixed case  tokens Final',
+  },
+  control: {
+    name: 'noop',
+    run: noopControl,
+    expectedResult: '',
+  },
+  tokens: benchmarkWorkloadTokens,
 })
