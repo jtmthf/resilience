@@ -1,9 +1,11 @@
 # Resilience
 
 A TypeScript workspace for resilience primitives, policies and optional platform adapters.
-`@resilience/time` provides exact elapsed [Durations](packages/time/src/duration.ts) and
-stays private until publishing is enabled. Two private fixtures exercise independent builds,
-tests and packaging. `@fixture/beta` depends on `@fixture/alpha` through `workspace:^`.
+`@resilience/time` provides exact elapsed [Durations](packages/time/src/duration.ts), immutable
+wall-clock and monotonic instants and the structural `Clock` contract, and stays private until
+publishing is enabled. Its `@resilience/time/system` entry point supplies the production clock.
+Two private fixtures exercise independent builds, tests and packaging. `@fixture/beta` depends
+on `@fixture/alpha` through `workspace:^`.
 `@fixture/alpha/compat` exercises the shared host capabilities used by the
 [compatibility baseline](docs/compatibility.md).
 

@@ -67,7 +67,15 @@ const packedFiles = {
     'package.json',
   ],
   '@fixture/beta': ['dist/index.d.ts', 'dist/index.js', 'package.json'],
-  '@resilience/time': ['dist/index.d.ts', 'dist/index.js', 'package.json'],
+  '@resilience/time': [
+    'dist/index.d.ts',
+    'dist/index.js',
+    'dist/instants-1ec4cfd8.d.ts',
+    'dist/instants-81408bc3.js',
+    'dist/system.d.ts',
+    'dist/system.js',
+    'package.json',
+  ],
 }
 
 function pack(name) {
@@ -181,6 +189,13 @@ const expectedResult = {
       finite: true,
       nonDecreasing: true,
       nonNegative: true,
+    },
+    systemClock: {
+      advanced: true,
+      elapsedMatches: true,
+      nonDecreasing: true,
+      wallEpochAligned: true,
+      wallMatchesHost: true,
     },
     timers: {
       events: ['zero', 'ten'],

@@ -18,6 +18,13 @@ import {
   type SleepOutcome,
   type TemporalProbe,
 } from '@fixture/alpha/compat'
+import { type Clock, type MonotonicInstant, type WallClockInstant } from '@resilience/time'
+import { systemClock } from '@resilience/time/system'
+
+const system: Clock = systemClock
+const systemWall: WallClockInstant = system.wallNow()
+const systemMonotonic: MonotonicInstant = system.monotonicNow()
+const systemElapsed = systemMonotonic.since(system.monotonicNow())
 
 const resource: DisposableScope = createResource([], 'resource')
 const disposed: boolean = resource.disposed
@@ -47,6 +54,10 @@ schedule('soon', () => {})
 sleep(0, 'signal')
 // @ts-expect-error resource names are strings
 createResource([], 1)
+// @ts-expect-error epoch nanoseconds must be a bigint
+systemWall.epochNanoseconds = 0
+// @ts-expect-error monotonic instants are immutable
+systemMonotonic.nanoseconds = 0n
 // @ts-expect-error internal modules are not declared in package exports
 type AlphaCompatInternal = typeof import('@fixture/alpha/compat/internal')
 // @ts-expect-error source files are not declared in package exports
@@ -73,6 +84,10 @@ export type HostConsumerChecks = [
   typeof durationNanoseconds,
   typeof instant,
   typeof instantEpochNanoseconds,
+  typeof system,
+  typeof systemWall,
+  typeof systemMonotonic,
+  typeof systemElapsed,
   DurationToTemporal,
   AlphaCompatInternal,
   AlphaCompatSource,

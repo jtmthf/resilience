@@ -1,5 +1,51 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
-import { Duration, type RoundingMode, type RoundingOptions } from '../src/index.js'
+import {
+  createMonotonicTimeline,
+  Duration,
+  MonotonicInstant,
+  WallClockInstant,
+  type Clock,
+  type MonotonicTimeline,
+  type RoundingMode,
+  type RoundingOptions,
+} from '../src/index.js'
+import { systemClock } from '../src/system.js'
+
+export function rejectedInstantUsage(
+  wall: WallClockInstant,
+  monotonic: MonotonicInstant,
+  timeline: MonotonicTimeline,
+): void {
+  // @ts-expect-error epoch nanoseconds must be a bigint
+  WallClockInstant.fromEpochNanoseconds(0)
+  // @ts-expect-error mixed instant types are rejected at compile time
+  WallClockInstant.compare(wall, monotonic)
+  // @ts-expect-error mixed instant types are rejected at compile time
+  MonotonicInstant.compare(wall, monotonic)
+  // @ts-expect-error mixed instant types cannot be compared
+  wall.equals(monotonic)
+  // @ts-expect-error mixed instant types cannot be measured
+  monotonic.since(wall)
+  // @ts-expect-error mixed instant types cannot be measured
+  wall.since(monotonic)
+  // @ts-expect-error monotonic instants must be built from a timeline
+  timeline.instant(0)
+  // @ts-expect-error a raw number is not a Duration
+  wall.add(1000)
+  // @ts-expect-error a raw number is not a Duration
+  monotonic.add(1000)
+  // @ts-expect-error instants are created through factories
+  new WallClockInstant(0n)
+  // @ts-expect-error instants are created through timelines
+  new MonotonicInstant(0n)
+  // @ts-expect-error wall-clock instants are immutable
+  wall.epochNanoseconds = 0n
+  // @ts-expect-error monotonic instants are immutable
+  monotonic.nanoseconds = 0n
+  // @ts-expect-error a clock must provide both readings
+  const incompleteClock: Clock = { wallNow: () => wall }
+  incompleteClock.wallNow()
+}
 
 export function rejectedUsage(duration: Duration): void {
   // @ts-expect-error configuration must include a unit in text
@@ -41,5 +87,26 @@ describe('Duration type contract', () => {
     expectTypeOf<Duration['multiply']>().parameter(1).toEqualTypeOf<RoundingOptions | undefined>()
     expectTypeOf(Duration.compare).returns.toEqualTypeOf<-1 | 0 | 1>()
     expectTypeOf<RoundingMode>().toEqualTypeOf<'floor' | 'ceil' | 'trunc' | 'halfEven'>()
+  })
+})
+
+describe('Instant and Clock type contract', () => {
+  it('exposes separate instant types, timelines and the structural Clock contract', () => {
+    const timeline = createMonotonicTimeline()
+    const monotonic = timeline.instant(0n)
+    const wall = WallClockInstant.fromEpochNanoseconds(0n)
+    expectTypeOf(createMonotonicTimeline).returns.toEqualTypeOf<MonotonicTimeline>()
+    expectTypeOf(timeline).toEqualTypeOf<MonotonicTimeline>()
+    expectTypeOf(monotonic).toEqualTypeOf<MonotonicInstant>()
+    expectTypeOf(wall).toEqualTypeOf<WallClockInstant>()
+    expectTypeOf(wall.epochNanoseconds).toEqualTypeOf<bigint>()
+    expectTypeOf(monotonic.nanoseconds).toEqualTypeOf<bigint>()
+    expectTypeOf(wall.since(wall)).toEqualTypeOf<Duration>()
+    expectTypeOf(monotonic.since(monotonic)).toEqualTypeOf<Duration>()
+    expectTypeOf(WallClockInstant.compare).returns.toEqualTypeOf<-1 | 0 | 1>()
+    expectTypeOf(MonotonicInstant.compare).returns.toEqualTypeOf<-1 | 0 | 1>()
+    expectTypeOf<Clock['wallNow']>().returns.toEqualTypeOf<WallClockInstant>()
+    expectTypeOf<Clock['monotonicNow']>().returns.toEqualTypeOf<MonotonicInstant>()
+    expectTypeOf(systemClock).toEqualTypeOf<Clock>()
   })
 })

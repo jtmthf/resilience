@@ -10,6 +10,7 @@ import {
 } from '@fixture/alpha/compat'
 import { summarizeTokens } from '@fixture/beta'
 import { Duration } from '@resilience/time'
+import { systemClock } from '@resilience/time/system'
 
 const portableInputs = [
   [' hello ', 'WORLD'],
@@ -76,6 +77,8 @@ function probeDurations() {
 }
 
 export async function runPortableScenario() {
+  const clockBefore = systemClock.monotonicNow()
+  const wallBefore = systemClock.wallNow()
   const before = monotonicNow()
 
   const timerEvents = []
@@ -105,6 +108,11 @@ export async function runPortableScenario() {
 
   await sleep(20)
   const after = monotonicNow()
+  const clockAfter = systemClock.monotonicNow()
+  const wallAfter = systemClock.wallNow()
+  const elapsed = clockAfter.since(clockBefore)
+  const wallMilliseconds = wallAfter.epochNanoseconds / 1_000_000n
+  const wallDifference = wallMilliseconds - BigInt(Date.now())
 
   const disposalEvents = []
   const resource = createResource(disposalEvents, 'hook')
@@ -121,6 +129,16 @@ export async function runPortableScenario() {
       finite: Number.isFinite(before) && Number.isFinite(after),
       nonDecreasing: after >= before,
       nonNegative: before >= 0 && after >= 0,
+    },
+    systemClock: {
+      advanced: elapsed.nanoseconds > 0n,
+      elapsedMatches: elapsed.nanoseconds === clockAfter.nanoseconds - clockBefore.nanoseconds,
+      nonDecreasing:
+        clockAfter.nanoseconds >= clockBefore.nanoseconds && clockBefore.nanoseconds >= 0n,
+      wallEpochAligned:
+        wallBefore.epochNanoseconds % 1_000_000n === 0n &&
+        wallAfter.epochNanoseconds % 1_000_000n === 0n,
+      wallMatchesHost: wallDifference >= -5_000n && wallDifference <= 5_000n,
     },
     timers: {
       events: timerEvents,

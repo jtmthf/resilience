@@ -1,6 +1,15 @@
 import { joinTokens } from '@fixture/alpha'
 import { summarizeTokens } from '@fixture/beta'
-import { Duration, type RoundingMode, type RoundingOptions } from '@resilience/time'
+import {
+  createMonotonicTimeline,
+  Duration,
+  MonotonicInstant,
+  WallClockInstant,
+  type Clock,
+  type MonotonicTimeline,
+  type RoundingMode,
+  type RoundingOptions,
+} from '@resilience/time'
 
 const joined: string = joinTokens([' hello ', 'WORLD'])
 const summarized: string = summarizeTokens([' hello ', 'WORLD'])
@@ -32,8 +41,26 @@ new Duration()
 // @ts-expect-error unsupported rounding mode
 budget.divide(3, { roundingMode: 'halfUp' })
 
+const timeline: MonotonicTimeline = createMonotonicTimeline()
+const wall: WallClockInstant = WallClockInstant.fromEpochNanoseconds(0n)
+const monotonic: MonotonicInstant = timeline.instant(0n)
+const instantElapsed: Duration = monotonic.since(timeline.instant(0n))
+const clock: Clock = { wallNow: () => wall, monotonicNow: () => monotonic }
+
+// @ts-expect-error epoch nanoseconds must be a bigint
+WallClockInstant.fromEpochNanoseconds(0)
+// @ts-expect-error mixed instant types are rejected at compile time
+WallClockInstant.compare(wall, monotonic)
+// @ts-expect-error mixed instant types cannot be measured
+wall.since(monotonic)
+// @ts-expect-error a clock must provide both readings
+const incompleteClock: Clock = { wallNow: () => wall }
+incompleteClock.wallNow()
+
 // @ts-expect-error internal modules are not declared in package exports
 type TimeInternal = typeof import('@resilience/time/duration')
+// @ts-expect-error internal modules are not declared in package exports
+type TimeInstants = typeof import('@resilience/time/instants')
 // @ts-expect-error source files are not declared in package exports
 type TimeSource = typeof import('@resilience/time/src/duration.ts')
 // @ts-expect-error bundled files are not reachable without an export
@@ -64,7 +91,10 @@ export type ConsumerChecks = [
   BetaDist,
   typeof order,
   typeof exact,
+  typeof instantElapsed,
+  typeof clock,
   TimeInternal,
+  TimeInstants,
   TimeSource,
   TimeDist,
 ]
