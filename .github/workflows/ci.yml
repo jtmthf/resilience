@@ -38,6 +38,30 @@ jobs:
       - name: Verify the checkout is clean
         run: git diff --exit-code
 
+  verify-portable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.15.1
+          cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.9
+      - name: Install with the committed lockfile
+        run: pnpm install --frozen-lockfile
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Verify portable behavior across runtime families
+        run: pnpm verify:portable
+      - name: Verify the checkout is clean
+        run: git diff --exit-code
+
   verify-fixtures:
     runs-on: ubuntu-latest
     steps:

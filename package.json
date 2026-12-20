@@ -14,13 +14,17 @@
     "verify:dependencies": "node scripts/check-workspace-dependencies.mjs",
     "verify:consumer": "node scripts/verify-packed-consumer.mjs",
     "verify:fixtures": "node scripts/verify-fixture-workflow.mjs",
+    "verify:portable": "node scripts/verify-portable-hosts.mjs",
     "verify:quality": "node scripts/verify-quality-checks.mjs",
     "verify:tests": "node scripts/verify-test-workflow.mjs"
   },
   "devDependencies": {
+    "esbuild": "catalog:",
+    "miniflare": "catalog:",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
     "oxlint-tsgolint": "catalog:",
+    "playwright": "catalog:",
     "turbo": "catalog:"
   },
   "engines": {

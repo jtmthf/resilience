@@ -39,7 +39,7 @@ The frozen install must succeed without changing `pnpm-lock.yaml` or requiring a
 - `pnpm-workspace.yaml` declares the workspace packages and the shared `catalog` of tool versions. Packages reference catalog entries with `catalog:` so shared versions stay aligned.
 - `pnpm-lock.yaml` is the committed lockfile.
 - `.oxlintrc.json` configures type-aware Oxlint and `.oxfmtrc.json` configures Oxfmt.
-- `scripts/` contains the fixture workflow, packed consumer scenario, quality check and workspace dependency validations.
+- `scripts/` contains the fixture workflow, packed consumer scenario, portable host harnesses, quality check and workspace dependency validations.
 - `renovate.json` configures Renovate to update workspace dependencies and catalog versions. Validate it with `npx --yes --package renovate renovate-config-validator renovate.json`.
 - `docs/` contains the agreed phase scope, architecture decisions and agent documentation.
 
@@ -190,5 +190,55 @@ pnpm --dir "$OLDPWD/fixtures/alpha" exec tsc --project "$consumer/tsconfig.json"
 ```
 
 The `runtime.mjs` scenario uses only standard ESM imports and has no Node.js-specific APIs, so another runtime can execute it from the same installed consumer directory. The TypeScript project is checked with the repository's pinned `tsc`; the consumer keeps no development dependencies of its own.
+
+## Verifying portable behavior across runtime families
+
+```sh
+pnpm verify:portable
+```
+
+This command builds and packs both fixtures, installs the tarballs in a fresh consumer outside the workspace with `pnpm install --offline`, and runs the same portable scenario from `scripts/packed-consumer/portable.mjs` on five runtime families. The scenario imports only the public `@fixture/alpha` and `@fixture/beta` entry points, uses standard ESM and no host APIs, and returns deterministic results for fixed inputs. The verifier compares every host's result with a literal expected result and fails if a host cannot load the packed packages or returns a different value.
+
+Each host keeps its setup outside the portable scenario:
+
+- **Node.js** runs `portable-runner.mjs` in the installed consumer.
+- **Bun** runs the same runner with the packed packages installed in the consumer's `node_modules`.
+- **Deno** runs the same runner with Node-compatible module resolution from the consumer's `node_modules`.
+- **Browser** serves the consumer directory over local HTTP and loads `portable.mjs` in Chromium through an import map that points the two package specifiers at the installed packed ESM files. Playwright drives Chromium.
+- **Edge** bundles the consumer's `portable.mjs` with esbuild into a Cloudflare Workers module and executes it in local `workerd` through Miniflare.
+
+### Tested versions and representative hosts
+
+GitHub Actions pins the same versions on every run:
+
+| Runtime family | Representative host                            | Tested version                                     |
+| -------------- | ---------------------------------------------- | -------------------------------------------------- |
+| Node.js        | Node.js                                        | 26.15.1                                            |
+| Bun            | Bun                                            | 1.5.0                                              |
+| Deno           | Deno                                           | 2.9.9                                              |
+| Browser        | Chromium via Playwright                        | Chromium 161.0.8219.4 with Playwright 1.66.1       |
+| Edge           | Cloudflare Workers via `workerd` and Miniflare | `workerd` 1.20261216.1 with Miniflare 5.20261216.0 |
+
+### Reproducing locally
+
+Install Bun 1.5.0 and Deno 2.9.9 and make both available on `PATH`. Then install the pinned workspace dependencies and the Playwright Chromium build:
+
+```sh
+bun --version   # 1.5.0
+deno --version  # deno 2.9.9
+pnpm install --frozen-lockfile
+pnpm exec playwright install chromium
+pnpm verify:portable
+```
+
+On Debian or Ubuntu, use `pnpm exec playwright install --with-deps chromium` to install the browser system dependencies as CI does. The packed consumer install remains offline; only installing the host tools and the Playwright browser needs network access.
+
+### Host-specific limitations
+
+- Node.js is tested on the documented Node.js 26.15.1 prerequisite. The verifier uses the Node.js process that runs it.
+- Bun and Deno must be installed separately; they are not package dependencies. Deno resolves the bare package specifiers through the consumer's `node_modules` rather than `npm:` specifiers, and Deno Deploy is not exercised.
+- The browser check covers Chromium only and needs an import map because browsers do not resolve bare package specifiers from `node_modules` themselves. Firefox, WebKit and mobile browsers are not exercised.
+- The edge check uses local Cloudflare Workers `workerd` and an esbuild-produced bundle. It does not deploy to Cloudflare, use provider bindings, or exercise other edge runtimes such as Deno Deploy, Vercel Edge or Fastly Compute.
+- The portable scenario covers public package execution and result equivalence. Type declarations and undeclared entry-point rejection remain covered by `pnpm verify:consumer`.
 
 No production package exists yet, so benchmark and release commands arrive with the remaining Phase 1 tickets.
