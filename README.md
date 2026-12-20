@@ -72,6 +72,6 @@ Type checking runs `tsc --noEmit` as a separate task from the tsdown build, with
 pnpm verify:fixtures
 ```
 
-This command checks that selecting the prerequisite skips the dependent, selecting the dependent from clean outputs builds the prerequisite, repeated builds reuse cached outputs, changing the prerequisite invalidates affected results, and a deliberate type error fails type checking. It restores any modified source files and runs in GitHub Actions.
+This command checks that selecting the prerequisite skips the dependent, selecting the dependent from clean outputs builds the prerequisite, repeated builds restore cached outputs, changing the prerequisite invalidates affected results, both fixtures type-check, and a deliberate type error fails type checking. It restores any modified source files and runs in GitHub Actions.
 
 No production package exists yet, so test, lint and release commands arrive with the remaining Phase 1 tickets.

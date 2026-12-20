@@ -112,7 +112,9 @@ try {
     dependentFromClean,
   )
 
-  section('Repeated builds reuse cached outputs')
+  section('Repeated builds restore cached outputs')
+  rmSync(resolve(root, 'fixtures/alpha/dist'), { recursive: true, force: true })
+  rmSync(resolve(root, 'fixtures/beta/dist'), { recursive: true, force: true })
   const cachedBuild = runTurbo(['build', '--filter=@fixture/beta'])
   console.log(cachedBuild)
   assert(
@@ -120,6 +122,8 @@ try {
     'Expected both fixture builds to be cache hits',
     cachedBuild,
   )
+  assertFiles(alphaDistFiles, true, cachedBuild)
+  assertFiles(betaDistFiles, true, cachedBuild)
 
   section('Changing the prerequisite invalidates affected results')
   writeFileSync(
@@ -136,12 +140,13 @@ try {
   )
   restoreSources()
 
-  section('Type checking the dependent and its prerequisite succeeds')
-  const typecheck = runTurbo(['typecheck', '--filter=@fixture/beta'])
+  section('Type checking both fixtures succeeds')
+  const typecheck = runTurbo(['typecheck'])
   console.log(typecheck)
   assert(
-    typecheck.includes('@fixture/beta:typecheck: cache miss'),
-    'Expected the dependent type check to run',
+    typecheck.includes('@fixture/alpha:typecheck: cache miss') &&
+      typecheck.includes('@fixture/beta:typecheck: cache miss'),
+    'Expected both fixture type checks to run',
     typecheck,
   )
 
@@ -150,7 +155,7 @@ try {
     betaSource,
     `${originalBeta}\nexport const deliberateTypeError: number = 'not a number'\n`,
   )
-  const failedTypecheck = runTurbo(['typecheck', '--filter=@fixture/beta'], {
+  const failedTypecheck = runTurbo(['typecheck'], {
     expectFailure: true,
   })
   console.log(failedTypecheck)
@@ -163,7 +168,7 @@ try {
   restoreSources()
 
   section('Restored sources type-check successfully')
-  const restoredTypecheck = runTurbo(['typecheck', '--filter=@fixture/beta'])
+  const restoredTypecheck = runTurbo(['typecheck'])
   console.log(restoredTypecheck)
   assertFiles(alphaDistFiles, true, restoredTypecheck)
   assertFiles(betaDistFiles, true, restoredTypecheck)
