@@ -24,13 +24,14 @@ CI runs the packed-consumer compatibility job on the minimum Node.js, Bun, Deno 
 - `@fixture/alpha` is host-independent and ES-only.
 - `@fixture/alpha/compat` uses shared web standards only: native `AbortSignal.any`, `performance.now()`, `setTimeout`/`clearTimeout`, `Symbol.dispose`, `using`, and optional `Temporal`.
 
-Neither fixture declares third-party runtime dependencies. The packed-consumer verifier asserts that the packed `@fixture/alpha` manifest has an empty `dependencies` object.
+Neither fixture declares third-party runtime dependencies. The packed-consumer verifier asserts that the packed `@fixture/alpha` and `@resilience/time` manifests have empty `dependencies` objects.
 
 The same packed scenario runs on all five host families and compares their observable results:
 
 - **Native signal composition** uses `AbortSignal.any()` directly. It checks first-to-cancel reason order for already-aborted inputs and live aborts, single abort event delivery, preservation of a falsy reason and the idle non-aborted composition. The sleep check also cancels a pending sleep through a native `AbortSignal`.
 - **Monotonic readings** call `performance.now()` before and after awaited host timers and check finite, non-negative, non-decreasing and advancing readings.
 - **Timers** check one-shot callback ordering, idempotent cancellation, asynchronous zero-delay settlement, sleep completion, cancellation during sleep and a pre-aborted sleep that starts no timer. The scenario instruments the host timer function to prove the pre-aborted path allocates no timer.
+- **Durations** from `@resilience/time` check exact factory, arithmetic and rounding results, decimal reading of numeric quantities and the error types for rejected inputs, so bigint and number handling match on every host.
 - **Resource disposal** checks a scope with a `dispose()` method and an idempotent `Symbol.dispose` hook that delegates to it, invoking the hook directly and then calling `dispose()` again. A separate packed scenario consumes a resource through native `using` syntax for both normal and throwing scopes, so hook support and `using` syntax are verified independently.
 
 The host harnesses keep host setup outside the scenario. Node.js, Bun and Deno execute the same ES module runner from the installed consumer. The browser serves the consumer over local HTTP, generates an import map from the consumer's installed package exports and executes the runner in Chromium through Playwright. The edge host bundles the runner with esbuild without lowering `using`, then executes it in local `workerd` through Miniflare. The browser import map and host harnesses derive package entry points from the installed manifests so production packages can reuse them.

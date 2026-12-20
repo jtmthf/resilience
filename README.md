@@ -38,16 +38,17 @@ CI runs these checks in two jobs. Use `pnpm format` to apply formatting.
 TypeScript checks both source and tests, including rejected usage examples.
 tsdown emits ESM and declarations. Turbo builds prerequisites before dependent tasks.
 
-To work on a single fixture, filter the task from the workspace root.
+To work on a single package or fixture, filter the task from the workspace root.
 
 ```sh
 pnpm exec turbo run build --filter=@fixture/beta
-pnpm exec turbo run test --filter=@fixture/alpha
+pnpm exec turbo run test --filter=@resilience/time
 ```
 
 To replay a failing property, temporarily pass the reported `{ seed, path }` as the
-second argument to `assert` in [the property test](fixtures/alpha/tests/join-tokens.property.test.ts)
-and rerun the alpha test command. Remove the replay options afterward.
+second argument to the failing `assert` call, for example in
+[the Duration properties](packages/time/tests/duration.property.test.ts), and rerun that
+package's test command. Remove the replay options afterward.
 
 ## Packaging, compatibility and benchmarks
 

@@ -41,6 +41,11 @@ describe('Duration factories', () => {
     expect(construct).toThrow(RangeError)
   })
 
+  it('reports nonfinite quantities as nonfinite rather than unsafe', () => {
+    expect(() => Duration.seconds(Number.NEGATIVE_INFINITY)).toThrow(/finite/)
+    expect(() => Duration.seconds(Number.POSITIVE_INFINITY)).toThrow(/finite/)
+  })
+
   it.each([
     ['a string', '1'],
     ['a boolean', true],
@@ -104,6 +109,16 @@ describe('Duration comparison', () => {
     }).toThrow(TypeError)
     expect(duration.nanoseconds).toBe(1_000_000_000n)
   })
+
+  it('keeps zero and the shared behavior immutable', () => {
+    expect(() => {
+      ;(Duration as { zero: Duration }).zero = Duration.seconds(5)
+    }).toThrow(TypeError)
+    expect(() => {
+      Duration.prototype.valueOf = () => 1 as never
+    }).toThrow(TypeError)
+    expect(Duration.seconds(1).saturatingSubtract(Duration.minutes(1)).nanoseconds).toBe(0n)
+  })
 })
 
 describe('Duration addition and subtraction', () => {
@@ -145,7 +160,7 @@ describe('Duration multiplication', () => {
     expect(Duration.seconds(1).multiply(0.1).equals(Duration.milliseconds(100))).toBe(true)
     expect(Duration.seconds(1).multiply(0).equals(Duration.zero)).toBe(true)
     expect(Duration.weeks(10n ** 20n).multiply(10n ** 20n).nanoseconds).toBe(604_800n * 10n ** 49n)
-    expect(Duration.nanoseconds(1).multiply(1e300).nanoseconds).toBe(10n ** 300n)
+    expect(Duration.nanoseconds(1).multiply(10n ** 300n).nanoseconds).toBe(10n ** 300n)
   })
 
   it('requires a rounding mode when the product is not a whole number of nanoseconds', () => {
@@ -177,6 +192,7 @@ describe('Duration multiplication', () => {
     ['a negative bigint', -1n],
     ['NaN', Number.NaN],
     ['infinity', Number.POSITIVE_INFINITY],
+    ['an unsafe integer', 2 ** 60],
   ])('rejects %s factor with a RangeError', (_label, factor) => {
     expect(() => Duration.seconds(1).multiply(factor)).toThrow(RangeError)
   })
@@ -214,7 +230,7 @@ describe('Duration division', () => {
     [5n, 2, 2n, 3n, 2n, 2n],
     [7n, 2n, 3n, 4n, 3n, 4n],
     [1n, 4, 0n, 1n, 0n, 0n],
-    [1n, 1e300, 0n, 1n, 0n, 0n],
+    [1n, 10n ** 300n, 0n, 1n, 0n, 0n],
   ] as const)(
     'rounds %i ns ÷ %d explicitly',
     (nanoseconds, divisor, floor, ceil, trunc, halfEven) => {
@@ -234,6 +250,7 @@ describe('Duration division', () => {
     ['a negative bigint', -2n],
     ['NaN', Number.NaN],
     ['infinity', Number.POSITIVE_INFINITY],
+    ['an unsafe integer', 2 ** 60],
   ])('rejects %s divisor with a RangeError', (_label, divisor) => {
     expect(() => Duration.seconds(1).divide(divisor, { roundingMode: 'floor' })).toThrow(RangeError)
   })

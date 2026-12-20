@@ -91,28 +91,27 @@ describe('Duration arithmetic properties', () => {
     await assert(
       property(nanoseconds, positive, roundingMode, (n, k, mode) => {
         const result = Duration.nanoseconds(n).divide(k, { roundingMode: mode }).nanoseconds
-        const below = result * k <= n
-        const above = (result + 1n) * k > n
-        const ceilBelow = (result - 1n) * k < n && result * k >= n
-        switch (mode) {
-          case 'floor':
-          case 'trunc':
-            expect(below && above).toBe(true)
-            break
-          case 'ceil':
-            expect(ceilBelow).toBe(true)
-            break
-          case 'halfEven': {
-            const error = result * k - n
-            const twiceError = 2n * (error < 0n ? -error : error)
-            expect(twiceError <= k).toBe(true)
-            if (twiceError === k) {
-              expect(result % 2n).toBe(0n)
-            }
-            break
-          }
-        }
+        expectRounded(result, n, k, mode)
       }),
+    )
+  })
+
+  it('rounds products with decimal factors as requested', async () => {
+    await assert(
+      property(
+        nanoseconds,
+        integer({ min: 0, max: 1_000_000_000 }),
+        integer({ min: 0, max: 6 }),
+        roundingMode,
+        (n, digits, scale, mode) => {
+          // Up to 15 significant digits, this number reads back as exactly digits / 10^scale.
+          const factor = digits / 10 ** scale
+          const result = Duration.nanoseconds(n).multiply(factor, {
+            roundingMode: mode,
+          }).nanoseconds
+          expectRounded(result, n * BigInt(digits), 10n ** BigInt(scale), mode)
+        },
+      ),
     )
   })
 
@@ -129,3 +128,34 @@ describe('Duration arithmetic properties', () => {
     )
   })
 })
+
+/** Asserts `result` is `numerator / denominator` rounded by `mode`, from the definition of each mode. */
+function expectRounded(
+  result: bigint,
+  numerator: bigint,
+  denominator: bigint,
+  mode: RoundingMode,
+): void {
+  const atOrBelow = result * denominator <= numerator
+  const nextIsAbove = (result + 1n) * denominator > numerator
+  const atOrAbove = result * denominator >= numerator
+  const previousIsBelow = (result - 1n) * denominator < numerator
+  switch (mode) {
+    case 'floor':
+    case 'trunc':
+      expect(atOrBelow && nextIsAbove).toBe(true)
+      break
+    case 'ceil':
+      expect(atOrAbove && previousIsBelow).toBe(true)
+      break
+    case 'halfEven': {
+      const error = result * denominator - numerator
+      const twiceError = 2n * (error < 0n ? -error : error)
+      expect(twiceError <= denominator).toBe(true)
+      if (twiceError === denominator) {
+        expect(result % 2n).toBe(0n)
+      }
+      break
+    }
+  }
+}

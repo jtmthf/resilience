@@ -39,16 +39,17 @@ export class Duration {
     Object.freeze(this)
   }
 
-  static #require(value: Duration): Duration {
+  /** Reads another Duration's nanoseconds, rejecting anything else. */
+  static #nanosecondsOf(value: Duration): bigint {
     if (typeof value !== 'object' || value === null || !(#nanoseconds in value)) {
-      throw new TypeError(`Expected a Duration, received ${describe(value)}`)
+      throw new TypeError(`Expected a Duration, received ${typeName(value)}`)
     }
-    return value
+    return value.#nanoseconds
   }
 
   /** Orders two Durations by length: -1, 0 or 1. Usable as a sort comparator. */
   static compare(this: void, left: Duration, right: Duration): -1 | 0 | 1 {
-    const difference = Duration.#require(left).#nanoseconds - Duration.#require(right).#nanoseconds
+    const difference = Duration.#nanosecondsOf(left) - Duration.#nanosecondsOf(right)
     return difference < 0n ? -1 : difference > 0n ? 1 : 0
   }
 
@@ -85,9 +86,6 @@ export class Duration {
   }
 
   static #of(quantity: number | bigint, unit: bigint): Duration {
-    if (typeof quantity === 'number' && Math.abs(quantity) > Number.MAX_SAFE_INTEGER) {
-      throw new RangeError(`Duration quantity ${quantity} is not a safe integer`)
-    }
     const { numerator, denominator } = nonNegativeValue(quantity, 'Duration quantity')
     const scaled = numerator * unit
     if (scaled % denominator !== 0n) {
@@ -103,17 +101,17 @@ export class Duration {
 
   /** Whether both Durations have the same length. */
   equals(other: Duration): boolean {
-    return this.#nanoseconds === Duration.#require(other).#nanoseconds
+    return this.#nanoseconds === Duration.#nanosecondsOf(other)
   }
 
   /** The sum of both Durations. */
   add(other: Duration): Duration {
-    return new Duration(CONSTRUCT, this.#nanoseconds + Duration.#require(other).#nanoseconds)
+    return new Duration(CONSTRUCT, this.#nanoseconds + Duration.#nanosecondsOf(other))
   }
 
   /** The difference between both Durations. Throws a RangeError if `other` is longer. */
   subtract(other: Duration): Duration {
-    const difference = this.#nanoseconds - Duration.#require(other).#nanoseconds
+    const difference = this.#nanoseconds - Duration.#nanosecondsOf(other)
     if (difference < 0n) {
       throw new RangeError(
         'Duration subtraction underflowed; use saturatingSubtract() to clamp at zero',
@@ -124,7 +122,7 @@ export class Duration {
 
   /** The difference between both Durations, or zero if `other` is longer. */
   saturatingSubtract(other: Duration): Duration {
-    const difference = this.#nanoseconds - Duration.#require(other).#nanoseconds
+    const difference = this.#nanoseconds - Duration.#nanosecondsOf(other)
     return difference > 0n ? new Duration(CONSTRUCT, difference) : Duration.zero
   }
 
@@ -173,6 +171,15 @@ export class Duration {
   }
 }
 
+// Freezing the class also makes `Duration.zero` non-writable.
+Object.freeze(Duration.prototype)
+Object.freeze(Duration)
+
+/**
+ * Reads a non-negative scalar exactly. Numbers must be finite safe values and
+ * are read by their shortest decimal representation; use a bigint for larger
+ * integers.
+ */
 function nonNegativeValue(value: number | bigint, label: string): Rational {
   if (typeof value === 'bigint') {
     if (value < 0n) {
@@ -181,14 +188,17 @@ function nonNegativeValue(value: number | bigint, label: string): Rational {
     return { numerator: value, denominator: 1n }
   }
   if (typeof value !== 'number') {
-    throw new TypeError(`${label} must be a number or bigint, received ${describe(value)}`)
+    throw new TypeError(`${label} must be a number or bigint, received ${typeName(value)}`)
   }
   if (!Number.isFinite(value) || value < 0) {
     throw new RangeError(`${label} must be finite and non-negative, received ${value}`)
   }
+  if (value > Number.MAX_SAFE_INTEGER) {
+    throw new RangeError(`${label} ${value} is not a safe integer; pass a bigint instead`)
+  }
   return decimalValue(value)
 }
 
-function describe(value: unknown): string {
+function typeName(value: unknown): string {
   return value === null ? 'null' : typeof value
 }

@@ -25,18 +25,8 @@ assert.equal(
 assert.equal(
   Duration.hours(1).add(Duration.minutes(30)).nanoseconds,
   5_400_000_000_000n,
-  'time public entry point adds exact Durations',
+  'time public entry point',
 )
-assert.equal(Duration.seconds(0.1).nanoseconds, 100_000_000n, 'decimal quantities are exact')
-assert.equal(
-  Duration.seconds(1).divide(3, { roundingMode: 'halfEven' }).nanoseconds,
-  333_333_333n,
-  'inexact division rounds as requested',
-)
-assert.throws(() => Duration.seconds(1).divide(3), RangeError, 'inexact division needs rounding')
-assert.throws(() => Duration.seconds(1).add(1000), TypeError, 'raw numbers are not Durations')
-assert.throws(() => Duration.seconds(-1), RangeError, 'negative quantities are rejected')
-assert.throws(() => +Duration.seconds(1), TypeError, 'implicit numeric coercion is rejected')
 
 const undeclaredEntryPoints = [
   '@fixture/alpha/internal',

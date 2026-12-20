@@ -3,13 +3,13 @@
  * follow Temporal. Duration results are never negative, so `trunc` matches
  * `floor`.
  */
-export type RoundingMode = 'floor' | 'ceil' | 'trunc' | 'halfEven'
+export type RoundingMode = (typeof ROUNDING_MODES)[number]
 
 export interface RoundingOptions {
   readonly roundingMode: RoundingMode
 }
 
-const ROUNDING_MODES: ReadonlySet<string> = new Set(['floor', 'ceil', 'trunc', 'halfEven'])
+const ROUNDING_MODES = ['floor', 'ceil', 'trunc', 'halfEven'] as const
 
 /**
  * Divides a non-negative numerator by a positive denominator. Exact results
@@ -58,10 +58,14 @@ function roundingMode(options: RoundingOptions | undefined): RoundingMode | unde
   if (mode === undefined) {
     return undefined
   }
-  if (typeof mode !== 'string' || !ROUNDING_MODES.has(mode)) {
+  if (!isRoundingMode(mode)) {
     throw new RangeError(
       `Unsupported roundingMode ${typeof mode === 'string' ? mode : typeof mode}`,
     )
   }
-  return mode as RoundingMode
+  return mode
+}
+
+function isRoundingMode(value: unknown): value is RoundingMode {
+  return (ROUNDING_MODES as readonly unknown[]).includes(value)
 }
