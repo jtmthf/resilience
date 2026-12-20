@@ -9,7 +9,12 @@ import {
   sleep,
 } from '@fixture/alpha/compat'
 import { summarizeTokens } from '@fixture/beta'
-import { Duration, MonotonicInstant, createMonotonicTimeline } from '@resilience/time'
+import {
+  Duration,
+  MonotonicInstant,
+  WallClockInstant,
+  createMonotonicTimeline,
+} from '@resilience/time'
 import { systemClock } from '@resilience/time/system'
 
 const portableInputs = [
@@ -73,6 +78,76 @@ function probeDurations() {
       () => Duration.seconds(1).add(1000),
       () => +Duration.seconds(1),
     ].map(errorName),
+  }
+}
+
+const TEMPORAL_DURATION_LIMIT_NANOSECONDS = 2n ** 53n * 1_000_000_000n
+const TEMPORAL_INSTANT_LIMIT_NANOSECONDS = 8_640_000_000_000_000_000_000n
+
+function probeTimeTemporal() {
+  const arithmetic = String(Duration.hours(1).add(Duration.minutes(30)).nanoseconds)
+  if (typeof Temporal === 'undefined') {
+    return {
+      available: false,
+      arithmetic,
+      conversionUnavailable: errorName(() => Duration.seconds(1).toTemporal()),
+      fromTemporalUnavailable: errorName(() => Duration.fromTemporal({})),
+      instantConversionUnavailable: errorName(() =>
+        WallClockInstant.fromEpochNanoseconds(0n).toTemporal(),
+      ),
+    }
+  }
+
+  const temporalDuration = Temporal.Duration.from({ hours: 1, minutes: 30 })
+  const duration = Duration.fromTemporal(temporalDuration)
+  const durationRoundTrip = duration.toTemporal()
+  const maxDuration = Duration.nanoseconds(TEMPORAL_DURATION_LIMIT_NANOSECONDS - 1n)
+  const maxDurationRoundTrip = Duration.fromTemporal(maxDuration.toTemporal()).equals(maxDuration)
+  const calendarDurations = [
+    Temporal.Duration.from({ years: 1 }),
+    Temporal.Duration.from({ months: 1 }),
+    Temporal.Duration.from({ weeks: 1 }),
+    Temporal.Duration.from({ days: 1 }),
+  ]
+  const temporalInstant = Temporal.Instant.fromEpochNanoseconds(-123_456_789n)
+  const instant = WallClockInstant.fromTemporal(temporalInstant)
+  const instantRoundTrip = instant.toTemporal()
+  const monotonic = createMonotonicTimeline().instant(0n)
+
+  return {
+    available: true,
+    arithmetic,
+    durationNativeType: durationRoundTrip instanceof Temporal.Duration,
+    durationRoundTrip: Duration.fromTemporal(durationRoundTrip).equals(duration),
+    maxDurationRoundTrip,
+    negativeRejected: errorName(() =>
+      Duration.fromTemporal(Temporal.Duration.from({ seconds: -1 })),
+    ),
+    calendarRejected: calendarDurations.map((value) =>
+      errorName(() => Duration.fromTemporal(value)),
+    ),
+    outOfRangeRejected: errorName(() =>
+      Duration.nanoseconds(TEMPORAL_DURATION_LIMIT_NANOSECONDS).toTemporal(),
+    ),
+    nonNativeRejected: [
+      errorName(() => Duration.fromTemporal({})),
+      errorName(() => WallClockInstant.fromTemporal({})),
+    ],
+    instantNativeType: instantRoundTrip instanceof Temporal.Instant,
+    instantRoundTrip: instantRoundTrip.equals(temporalInstant),
+    instantEpochNanoseconds: String(instant.epochNanoseconds),
+    instantOutOfRangeRejected: [
+      errorName(() =>
+        WallClockInstant.fromEpochNanoseconds(TEMPORAL_INSTANT_LIMIT_NANOSECONDS + 1n).toTemporal(),
+      ),
+      errorName(() =>
+        WallClockInstant.fromEpochNanoseconds(
+          -TEMPORAL_INSTANT_LIMIT_NANOSECONDS - 1n,
+        ).toTemporal(),
+      ),
+    ],
+    monotonicExcluded:
+      MonotonicInstant.fromTemporal === undefined && monotonic.toTemporal === undefined,
   }
 }
 
@@ -159,6 +234,7 @@ export async function runPortableScenario() {
       events: disposalEvents,
     },
     temporal: probeTemporal(),
+    timeTemporal: probeTimeTemporal(),
     capabilities: runtimeCapabilities(),
   }
 }

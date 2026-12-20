@@ -13,7 +13,8 @@ for (const name of ['@fixture/alpha', '@fixture/beta', '@resilience/time']) {
 
 const alpha = await import('@fixture/alpha')
 const beta = await import('@fixture/beta')
-const { Duration, MonotonicInstant, createMonotonicTimeline } = await import('@resilience/time')
+const { Duration, MonotonicInstant, WallClockInstant, createMonotonicTimeline } =
+  await import('@resilience/time')
 const { systemClock } = await import('@resilience/time/system')
 
 assert.equal(alpha.joinTokens([' hello ', 'WORLD']), 'Hello World', 'alpha public entry point')
@@ -28,6 +29,57 @@ assert.equal(
   5_400_000_000_000n,
   'time public entry point',
 )
+
+assert.equal(
+  typeof MonotonicInstant.fromTemporal,
+  'undefined',
+  'monotonic instants have no Temporal conversion',
+)
+assert.equal(
+  typeof createMonotonicTimeline().instant(0n).toTemporal,
+  'undefined',
+  'monotonic instants have no Temporal conversion',
+)
+
+if (typeof Temporal !== 'undefined') {
+  const temporalDuration = Temporal.Duration.from({ hours: 1, minutes: 30 })
+  const convertedDuration = Duration.fromTemporal(temporalDuration)
+  assert.equal(convertedDuration.nanoseconds, 5_400_000_000_000n, 'Temporal Duration conversion')
+  assert.ok(
+    convertedDuration.toTemporal() instanceof Temporal.Duration,
+    'converted Duration returns a native Temporal.Duration',
+  )
+  assert.throws(
+    () => Duration.seconds(2n ** 53n).toTemporal(),
+    RangeError,
+    'out-of-range Duration rejects instead of truncating',
+  )
+
+  const temporalInstant = Temporal.Instant.fromEpochNanoseconds(-123n)
+  const convertedInstant = WallClockInstant.fromTemporal(temporalInstant)
+  assert.equal(convertedInstant.epochNanoseconds, -123n, 'Temporal Instant conversion')
+  assert.equal(
+    convertedInstant.toTemporal().epochNanoseconds,
+    -123n,
+    'converted Instant returns a native Temporal.Instant',
+  )
+  assert.throws(
+    () => WallClockInstant.fromEpochNanoseconds(8_640_000_000_000_000_000_001n).toTemporal(),
+    RangeError,
+    'out-of-range Instant rejects instead of truncating',
+  )
+} else {
+  assert.throws(
+    () => Duration.seconds(1).toTemporal(),
+    /Temporal is not available/,
+    'Duration conversion checks availability when Temporal is absent',
+  )
+  assert.throws(
+    () => WallClockInstant.fromEpochNanoseconds(0n).toTemporal(),
+    /Temporal is not available/,
+    'Instant conversion checks availability when Temporal is absent',
+  )
+}
 
 const monotonicBefore = systemClock.monotonicNow()
 const monotonicAfter = systemClock.monotonicNow()

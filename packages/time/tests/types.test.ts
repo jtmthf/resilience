@@ -74,6 +74,25 @@ export function rejectedUsage(duration: Duration): void {
   duration.nanoseconds = 1n
 }
 
+export function temporalUsage(
+  temporalDuration: Temporal.Duration,
+  temporalInstant: Temporal.Instant,
+): [Temporal.Duration, Temporal.Instant] {
+  const duration: Duration = Duration.fromTemporal(temporalDuration)
+  const instant: WallClockInstant = WallClockInstant.fromTemporal(temporalInstant)
+  const durationRoundTrip: Temporal.Duration = duration.toTemporal()
+  const instantRoundTrip: Temporal.Instant = instant.toTemporal()
+  // @ts-expect-error monotonic instants have no Temporal conversion
+  MonotonicInstant.fromTemporal(temporalInstant)
+  // @ts-expect-error monotonic instants have no Temporal conversion
+  createMonotonicTimeline().instant(0n).toTemporal()
+  // @ts-expect-error a Temporal.Instant is not a Temporal.Duration
+  Duration.fromTemporal(temporalInstant)
+  // @ts-expect-error a Temporal.Duration is not a Temporal.Instant
+  WallClockInstant.fromTemporal(temporalDuration)
+  return [durationRoundTrip, instantRoundTrip]
+}
+
 describe('Duration type contract', () => {
   it('exposes factories, exact readings and arithmetic over Durations', () => {
     const duration = Duration.milliseconds(1.5)
@@ -108,5 +127,14 @@ describe('Instant and Clock type contract', () => {
     expectTypeOf<Clock['wallNow']>().returns.toEqualTypeOf<WallClockInstant>()
     expectTypeOf<Clock['monotonicNow']>().returns.toEqualTypeOf<MonotonicInstant>()
     expectTypeOf(systemClock).toEqualTypeOf<Clock>()
+  })
+})
+
+describe('Temporal type contract', () => {
+  it('exposes native Temporal conversions on Duration and wall-clock instants', () => {
+    expectTypeOf(Duration.fromTemporal).returns.toEqualTypeOf<Duration>()
+    expectTypeOf(WallClockInstant.fromTemporal).returns.toEqualTypeOf<WallClockInstant>()
+    expectTypeOf<Duration['toTemporal']>().returns.toEqualTypeOf<Temporal.Duration>()
+    expectTypeOf<WallClockInstant['toTemporal']>().returns.toEqualTypeOf<Temporal.Instant>()
   })
 })

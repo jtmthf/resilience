@@ -238,9 +238,35 @@ const expectedUnavailableTemporal = {
   unavailableConversionThrows: true,
 }
 
+const expectedTimeTemporal = {
+  available: true,
+  arithmetic: '5400000000000',
+  durationNativeType: true,
+  durationRoundTrip: true,
+  maxDurationRoundTrip: true,
+  negativeRejected: 'RangeError',
+  calendarRejected: ['RangeError', 'RangeError', 'RangeError', 'RangeError'],
+  outOfRangeRejected: 'RangeError',
+  nonNativeRejected: ['TypeError', 'TypeError'],
+  instantNativeType: true,
+  instantRoundTrip: true,
+  instantEpochNanoseconds: '-123456789',
+  instantOutOfRangeRejected: ['RangeError', 'RangeError'],
+  monotonicExcluded: true,
+}
+
+const expectedUnavailableTimeTemporal = {
+  available: false,
+  arithmetic: '5400000000000',
+  conversionUnavailable: 'Error',
+  fromTemporalUnavailable: 'Error',
+  instantConversionUnavailable: 'Error',
+}
+
 function comparableResult(result) {
   const copy = structuredClone(result)
   delete copy.scenario.temporal
+  delete copy.scenario.timeTemporal
   delete copy.scenario.capabilities.temporal
   return copy
 }
@@ -266,6 +292,11 @@ function checkHostResult(host, result, expectsTemporal) {
     temporal,
     expectsTemporal ? expectedTemporal : expectedUnavailableTemporal,
     `${host} Temporal behavior`,
+  )
+  assert.deepEqual(
+    result.scenario.timeTemporal,
+    expectsTemporal ? expectedTimeTemporal : expectedUnavailableTimeTemporal,
+    `${host} time Temporal behavior`,
   )
   assert.deepEqual(
     comparableResult(result),

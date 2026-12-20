@@ -57,6 +57,19 @@ wall.since(monotonic)
 const incompleteClock: Clock = { wallNow: () => wall }
 incompleteClock.wallNow()
 
+// @ts-expect-error Temporal declarations are not loaded in this consumer
+Duration.fromTemporal({})
+// @ts-expect-error Temporal conversions are unavailable without Temporal declarations
+budget.toTemporal()
+// @ts-expect-error Temporal declarations are not loaded in this consumer
+WallClockInstant.fromTemporal({})
+// @ts-expect-error Temporal conversions are unavailable without Temporal declarations
+wall.toTemporal()
+// @ts-expect-error monotonic instants have no Temporal conversion
+MonotonicInstant.fromTemporal({})
+// @ts-expect-error monotonic instants have no Temporal conversion
+monotonic.toTemporal()
+
 // @ts-expect-error internal modules are not declared in package exports
 type TimeInternal = typeof import('@resilience/time/duration')
 // @ts-expect-error internal modules are not declared in package exports

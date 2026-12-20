@@ -18,7 +18,7 @@ import {
   type SleepOutcome,
   type TemporalProbe,
 } from '@fixture/alpha/compat'
-import { type Clock, type MonotonicInstant, type WallClockInstant } from '@resilience/time'
+import { Duration, MonotonicInstant, WallClockInstant, type Clock } from '@resilience/time'
 import { systemClock } from '@resilience/time/system'
 
 const system: Clock = systemClock
@@ -41,6 +41,24 @@ const duration: CompatDuration = createCompatDuration(5n).add(createCompatDurati
 const durationNanoseconds: bigint = duration.nanoseconds
 const instant: CompatInstant = createCompatInstant(0n)
 const instantEpochNanoseconds: bigint = instant.epochNanoseconds
+const timeDuration: Duration = Duration.seconds(1).add(Duration.milliseconds(500))
+const timeDurationNanoseconds: bigint = timeDuration.nanoseconds
+const timeInstant: WallClockInstant =
+  WallClockInstant.fromEpochNanoseconds(1_000_000_000n).add(timeDuration)
+const timeInstantEpochNanoseconds: bigint = timeInstant.epochNanoseconds
+
+// @ts-expect-error Duration conversions are unavailable without Temporal declarations
+Duration.fromTemporal({})
+// @ts-expect-error Duration conversions are unavailable without Temporal declarations
+timeDuration.toTemporal()
+// @ts-expect-error Instant conversions are unavailable without Temporal declarations
+WallClockInstant.fromTemporal({})
+// @ts-expect-error Instant conversions are unavailable without Temporal declarations
+timeInstant.toTemporal()
+// @ts-expect-error monotonic instants have no Temporal conversion
+MonotonicInstant.fromTemporal({})
+// @ts-expect-error monotonic instants have no Temporal conversion
+systemMonotonic.toTemporal()
 
 // @ts-expect-error Temporal declarations are not loaded in this consumer
 type DurationToTemporal = typeof duration.toTemporal
@@ -84,6 +102,10 @@ export type HostConsumerChecks = [
   typeof durationNanoseconds,
   typeof instant,
   typeof instantEpochNanoseconds,
+  typeof timeDuration,
+  typeof timeDurationNanoseconds,
+  typeof timeInstant,
+  typeof timeInstantEpochNanoseconds,
   typeof system,
   typeof systemWall,
   typeof systemMonotonic,
