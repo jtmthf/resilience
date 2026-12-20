@@ -35,7 +35,7 @@ export function cleanOutputs() {
   }
 }
 
-export function run(command, args, { cwd = root } = {}) {
+export function run(command, args, { cwd = root, env = {} } = {}) {
   const result = spawnSync(command, args, {
     cwd,
     encoding: 'utf8',
@@ -44,6 +44,7 @@ export function run(command, args, { cwd = root } = {}) {
       CI: '1',
       NO_COLOR: '1',
       TURBO_TELEMETRY_DISABLED: '1',
+      ...env,
     },
   })
 

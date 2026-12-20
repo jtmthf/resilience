@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process'
 import {
   cpSync,
   existsSync,
@@ -10,77 +9,35 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative, resolve, sep } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { stripVTControlCharacters } from 'node:util'
+import { join, relative, resolve, sep } from 'node:path'
+import { assert, root, run, runPnpm, section } from './packed-consumer-harness.mjs'
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const expectedTarballFiles = ['dist/index.d.ts', 'dist/index.js', 'package.json']
 const excludedDirectoryNames = new Set(['.git', 'node_modules', '.turbo', 'coverage'])
 const unreachableRegistry = 'http://127.0.0.1:1'
-
-function run(command, args, { cwd = root, env = {}, expectFailure = false } = {}) {
-  const result = spawnSync(command, args, {
-    cwd,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      CI: '1',
-      NO_COLOR: '1',
-      TURBO_TELEMETRY_DISABLED: '1',
-      ...env,
-    },
-  })
-
-  const stdout = stripVTControlCharacters(result.stdout ?? '')
-  const stderr = stripVTControlCharacters(result.stderr ?? '')
-  const output = `${stdout}${stderr}`
-
-  if (result.error) {
-    throw result.error
-  }
-  if (expectFailure) {
-    if (result.status === 0) {
-      throw new Error(`Expected command to fail: ${command} ${args.join(' ')}\n${output}`)
-    }
-  } else if (result.status !== 0) {
-    throw new Error(`Command failed: ${command} ${args.join(' ')}\n${output}`)
-  }
-
-  return { output, stdout }
-}
-
-function runPnpm(args, options) {
-  return run('pnpm', args, options)
-}
 
 function runGit(args, options) {
   return run('git', args, options)
 }
 
-function assert(condition, message, output) {
-  if (!condition) {
-    throw new Error(`${message}${output ? `\n\nCommand output:\n${output}` : ''}`)
-  }
-}
+function copyWorkspace(sourceDir, destination) {
+  cpSync(sourceDir, destination, {
+    recursive: true,
+    filter(source) {
+      const relativePath = relative(sourceDir, source)
+      if (!relativePath) {
+        return true
+      }
 
-function section(title) {
-  console.log(`\n## ${title}`)
-}
+      const parts = relativePath.split(sep)
+      if (parts.some((part) => excludedDirectoryNames.has(part))) {
+        return false
+      }
 
-function shouldCopy(source) {
-  const relativePath = relative(root, source)
-  if (!relativePath) {
-    return true
-  }
-
-  const parts = relativePath.split(sep)
-  if (parts.some((part) => excludedDirectoryNames.has(part))) {
-    return false
-  }
-
-  const name = parts.at(-1)
-  return name !== '.DS_Store' && !name.endsWith('.tgz') && !name.startsWith('pnpm-debug.log')
+      const name = parts.at(-1)
+      return name !== '.DS_Store' && !name.endsWith('.tgz') && !name.startsWith('pnpm-debug.log')
+    },
+  })
 }
 
 function commitAll(workspaceDir, message) {
@@ -88,13 +45,14 @@ function commitAll(workspaceDir, message) {
   runGit(['commit', '-qm', message], { cwd: workspaceDir })
 }
 
-function withIsolatedWorkspace(scenario) {
+function withIsolatedWorkspace(scenario, sourceRoot = root) {
   const tempRoot = mkdtempSync(join(tmpdir(), 'resilience-release-rehearsal-'))
   const workspaceDir = resolve(tempRoot, 'workspace')
   mkdirSync(workspaceDir)
 
   try {
-    cpSync(root, workspaceDir, { recursive: true, filter: shouldCopy })
+    copyWorkspace(sourceRoot, workspaceDir)
+    rmSync(resolve(workspaceDir, '.changeset'), { recursive: true, force: true })
     runGit(['init', '-q'], { cwd: workspaceDir })
     runGit(['config', 'user.email', 'release-rehearsal@example.invalid'], { cwd: workspaceDir })
     runGit(['config', 'user.name', 'Release Rehearsal'], { cwd: workspaceDir })
@@ -102,6 +60,27 @@ function withIsolatedWorkspace(scenario) {
     return scenario({ tempRoot, workspaceDir })
   } finally {
     rmSync(tempRoot, { recursive: true, force: true })
+  }
+}
+
+function withSeededCheckout(scenario) {
+  const seededRoot = mkdtempSync(join(tmpdir(), 'resilience-release-seeded-'))
+  try {
+    copyWorkspace(root, seededRoot)
+    const changesetDir = resolve(seededRoot, '.changeset')
+    rmSync(changesetDir, { recursive: true, force: true })
+    mkdirSync(changesetDir)
+    writeFileSync(
+      resolve(changesetDir, 'historical-change.md'),
+      '---\n"@fixture/alpha": patch\n---\n\nHistorical change\n',
+    )
+    writeFileSync(
+      resolve(changesetDir, 'ledger.yaml'),
+      '"@fixture/alpha@0.0.1":\n  dir: fixtures/alpha\n  intents:\n    - historical-change\n',
+    )
+    return scenario(seededRoot)
+  } finally {
+    rmSync(seededRoot, { recursive: true, force: true })
   }
 }
 
@@ -155,13 +134,13 @@ function assertIntentNames(workspaceDir, intentFile, name, bump, summary) {
   )
 }
 
-function assertLedger(workspaceDir, name, version, directory, intentFile) {
+function assertLedger(workspaceDir, name, version, intentFile) {
   const ledgerPath = resolve(workspaceDir, '.changeset', 'ledger.yaml')
   assert(existsSync(ledgerPath), `Expected pnpm version -r to write ${ledgerPath}`)
   const ledger = readFileSync(ledgerPath, 'utf8')
   assert(
     ledger.includes(`"@fixture/${name}@${version}":`) &&
-      ledger.includes(`dir: fixtures/${directory}`) &&
+      ledger.includes(`dir: fixtures/${name}`) &&
       ledger.includes(`- ${intentFile}`),
     `Expected the ledger to record @fixture/${name}@${version} consuming ${intentFile}`,
     ledger,
@@ -212,7 +191,7 @@ function assertPackagedVersion(tarball, name, version, output) {
   )
 }
 
-function rehearseDependentOnly() {
+function rehearseDependentOnly(sourceRoot) {
   withIsolatedWorkspace(({ tempRoot, workspaceDir }) => {
     section('Rehearsing a change to the dependent fixture only')
     const summary = 'Rehearse a dependent-only change'
@@ -261,7 +240,7 @@ function rehearseDependentOnly() {
     )
 
     assertConsumedIntent(workspaceDir, intentFile, versioned.output)
-    assertLedger(workspaceDir, 'beta', '0.1.1', 'beta', intentFile)
+    assertLedger(workspaceDir, 'beta', '0.1.1', intentFile)
 
     const artifactsDir = resolve(tempRoot, 'artifacts')
     mkdirSync(artifactsDir)
@@ -283,10 +262,10 @@ function rehearseDependentOnly() {
       'Expected the consumed intent to produce no second release',
       repeated.output,
     )
-  })
+  }, sourceRoot)
 }
 
-function rehearsePrerequisiteUpdate() {
+function rehearsePrerequisiteUpdate(sourceRoot) {
   withIsolatedWorkspace(({ tempRoot, workspaceDir }) => {
     section('Rehearsing a prerequisite update and dependent range propagation')
     const summary = 'Rehearse a prerequisite change'
@@ -333,7 +312,7 @@ function rehearsePrerequisiteUpdate() {
     )
 
     assertConsumedIntent(workspaceDir, intentFile, versioned.output)
-    assertLedger(workspaceDir, 'alpha', '0.2.0', 'alpha', intentFile)
+    assertLedger(workspaceDir, 'alpha', '0.2.0', intentFile)
 
     const artifactsDir = resolve(tempRoot, 'artifacts')
     mkdirSync(artifactsDir)
@@ -349,10 +328,10 @@ function rehearsePrerequisiteUpdate() {
     console.log(
       'Packed prerequisite and dependent tarballs carry the propagated versions and range.',
     )
-  })
+  }, sourceRoot)
 }
 
-function rehearsePublicReleaseSelection() {
+function rehearsePublicReleaseSelection(sourceRoot) {
   withIsolatedWorkspace(({ workspaceDir }) => {
     section('Public release selection excludes fixtures and safely does nothing')
     const alphaSummary = 'Fixture alpha selection rehearsal'
@@ -450,15 +429,18 @@ function rehearsePublicReleaseSelection() {
       'Expected the publication rehearsal to leave the rehearsal workspace clean',
       publishStatus.output,
     )
-  })
+  }, sourceRoot)
 }
 
 section('Build fixtures for packed release rehearsals')
 const build = runPnpm(['build'])
 console.log(build.output)
 
-rehearseDependentOnly()
-rehearsePrerequisiteUpdate()
-rehearsePublicReleaseSelection()
+section('Pre-existing change intents and ledger are excluded from rehearsals')
+withSeededCheckout((seededRoot) => {
+  rehearseDependentOnly(seededRoot)
+  rehearsePrerequisiteUpdate(seededRoot)
+  rehearsePublicReleaseSelection(seededRoot)
+})
 
 console.log('\nAll release workflow checks passed.')
