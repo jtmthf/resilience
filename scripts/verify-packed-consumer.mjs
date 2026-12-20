@@ -1,21 +1,14 @@
 import { resolve } from 'node:path'
 import {
   assert,
-  preparePackedConsumer,
-  removeConsumer,
   root,
   runNode,
   runPnpm,
   section,
+  withPackedConsumer,
 } from './packed-consumer-harness.mjs'
 
-let consumerRoot
-
-try {
-  const prepared = preparePackedConsumer()
-  consumerRoot = prepared.consumerRoot
-  const { consumerDir } = prepared
-
+await withPackedConsumer(({ consumerDir }) => {
   section('Public ESM imports execute and undeclared entry points are inaccessible')
   const runtime = runNode(['runtime.mjs'], { cwd: consumerDir })
   console.log(runtime.output)
@@ -45,6 +38,4 @@ try {
   )
 
   console.log('\nAll packed consumer checks passed.')
-} finally {
-  removeConsumer(consumerRoot)
-}
+})

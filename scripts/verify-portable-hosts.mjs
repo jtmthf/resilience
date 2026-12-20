@@ -1,11 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
-import {
-  assert,
-  preparePackedConsumer,
-  removeConsumer,
-  run,
-  section,
-} from './packed-consumer-harness.mjs'
+import { assert, run, section, withPackedConsumer } from './packed-consumer-harness.mjs'
 import { runInBrowser } from './portable-hosts/browser.mjs'
 import { runInEdge } from './portable-hosts/edge.mjs'
 
@@ -13,8 +7,6 @@ const expectedPortableResult = {
   joinTokens: ['Hello World', '', '', 'Mixed case Multi   space Tokens'],
   summarizeTokens: ['[Hello World]', '(none)', '(none)', '[Mixed case Multi   space Tokens]'],
 }
-
-let consumerRoot
 
 function parseScenarioResult(output, label) {
   try {
@@ -35,9 +27,14 @@ function assertEquivalentResult(host, result) {
   )
 }
 
-function hostVersion(command, args = ['--version']) {
+function reportHostResult(host, result) {
+  assertEquivalentResult(host, result)
+  console.log(`${host} matched expected portable behavior.`)
+}
+
+function hostVersion(command) {
   try {
-    return run(command, args).output.trim()
+    return run(command, ['--version']).output.trim()
   } catch (error) {
     throw new Error(
       `Missing required host executable "${command}". Install the tested version documented in README.md.\n${error.message}`,
@@ -49,15 +46,10 @@ function hostVersion(command, args = ['--version']) {
 function runCommandHost(label, command, args, consumerDir, version) {
   const host = `${label} (${version})`
   const result = run(command, args, { cwd: consumerDir })
-  assertEquivalentResult(host, parseScenarioResult(result.output, host))
-  console.log(`${host} matched expected portable behavior.`)
+  reportHostResult(host, parseScenarioResult(result.output, host))
 }
 
-try {
-  const prepared = preparePackedConsumer()
-  consumerRoot = prepared.consumerRoot
-  const { consumerDir } = prepared
-
+await withPackedConsumer(async ({ consumerDir }) => {
   section('Node.js executes the portable scenario from the packed consumer')
   runCommandHost('Node.js', process.execPath, ['portable-runner.mjs'], consumerDir, process.version)
 
@@ -71,15 +63,11 @@ try {
 
   section('Chromium executes the portable scenario from the packed consumer')
   const browser = await runInBrowser(consumerDir)
-  assertEquivalentResult(`Browser (${browser.version})`, browser.result)
-  console.log(`Browser (${browser.version}) matched expected portable behavior.`)
+  reportHostResult(`Browser (${browser.version})`, browser.result)
 
   section('Cloudflare Workers executes the portable scenario from the packed consumer')
   const edge = await runInEdge(consumerDir)
-  assertEquivalentResult(`Edge (${edge.version})`, edge.result)
-  console.log(`Edge (${edge.version}) matched expected portable behavior.`)
+  reportHostResult(`Edge (${edge.version})`, edge.result)
 
   console.log('\nAll portable host checks passed.')
-} finally {
-  removeConsumer(consumerRoot)
-}
+})

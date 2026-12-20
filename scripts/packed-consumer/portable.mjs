@@ -1,7 +1,7 @@
 import { joinTokens } from '@fixture/alpha'
 import { summarizeTokens } from '@fixture/beta'
 
-export const portableInputs = [
+const portableInputs = [
   [' hello ', 'WORLD'],
   [],
   ['', '   '],

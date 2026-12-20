@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-export const templateDir = resolve(root, 'scripts/packed-consumer')
+const templateDir = resolve(root, 'scripts/packed-consumer')
 const dependencyFields = [
   'dependencies',
   'devDependencies',
@@ -136,13 +136,22 @@ function packFixture(name, consumerDir) {
   return packed
 }
 
-export function removeConsumer(consumerRoot) {
+function removeConsumer(consumerRoot) {
   if (consumerRoot) {
     rmSync(consumerRoot, { recursive: true, force: true })
   }
 }
 
-export function preparePackedConsumer() {
+export async function withPackedConsumer(scenario) {
+  const { consumerRoot, consumerDir } = preparePackedConsumer()
+  try {
+    return await scenario({ consumerDir })
+  } finally {
+    removeConsumer(consumerRoot)
+  }
+}
+
+function preparePackedConsumer() {
   section('Pack the built fixtures with complete manifests')
   cleanOutputs()
   const build = runPnpm(['build'])
@@ -235,11 +244,6 @@ export function preparePackedConsumer() {
     return {
       consumerRoot,
       consumerDir,
-      alphaPack,
-      betaPack,
-      alphaInstalledDir,
-      betaInstalledDir,
-      alphaRange,
     }
   } catch (error) {
     removeConsumer(consumerRoot)

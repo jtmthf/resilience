@@ -51,9 +51,7 @@ export async function runInEdge(consumerDir) {
 
     return {
       result: await response.json(),
-      version: `Cloudflare Workers workerd ${
-        miniflarePackage.dependencies?.workerd ?? 'unknown'
-      } (Miniflare ${miniflarePackage.version})`,
+      version: `Cloudflare Workers workerd ${miniflarePackage.dependencies.workerd} (Miniflare ${miniflarePackage.version})`,
     }
   } finally {
     await miniflare.dispose()
