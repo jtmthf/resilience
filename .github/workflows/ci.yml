@@ -22,6 +22,22 @@ jobs:
       - name: Verify the lockfile is unchanged
         run: git diff --exit-code -- pnpm-lock.yaml
 
+  verify-consumer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.15.1
+          cache: pnpm
+      - name: Install with the committed lockfile
+        run: pnpm install --frozen-lockfile
+      - name: Verify packed fixtures in a clean consumer
+        run: pnpm verify:consumer
+      - name: Verify the checkout is clean
+        run: git diff --exit-code
+
   verify-fixtures:
     runs-on: ubuntu-latest
     steps:

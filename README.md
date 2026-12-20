@@ -39,7 +39,7 @@ The frozen install must succeed without changing `pnpm-lock.yaml` or requiring a
 - `pnpm-workspace.yaml` declares the workspace packages and the shared `catalog` of tool versions. Packages reference catalog entries with `catalog:` so shared versions stay aligned.
 - `pnpm-lock.yaml` is the committed lockfile.
 - `.oxlintrc.json` configures type-aware Oxlint and `.oxfmtrc.json` configures Oxfmt.
-- `scripts/` contains the fixture workflow, quality check and workspace dependency validations.
+- `scripts/` contains the fixture workflow, packed consumer scenario, quality check and workspace dependency validations.
 - `renovate.json` configures Renovate to update workspace dependencies and catalog versions. Validate it with `npx --yes --package renovate renovate-config-validator renovate.json`.
 - `docs/` contains the agreed phase scope, architecture decisions and agent documentation.
 
@@ -165,5 +165,30 @@ pnpm verify:fixtures
 ```
 
 This command checks that selecting the prerequisite skips the dependent, selecting the dependent from clean outputs builds the prerequisite, repeated builds restore cached outputs, changing the prerequisite invalidates affected results, both fixtures type-check, and a deliberate type error fails type checking. It restores any modified source files and runs in GitHub Actions.
+
+## Verifying packed packages in a clean consumer
+
+```sh
+pnpm verify:consumer
+```
+
+This command builds both fixtures and packs each with `pnpm pack` into a fixed tarball name. It checks that each tarball contains only `package.json`, `dist/index.js` and `dist/index.d.ts`, that packed dependency ranges are usable semver ranges with no `workspace:` or `catalog:` references, and that `@fixture/beta` depends on the packed `@fixture/alpha` version. It then copies the reusable consumer in `scripts/packed-consumer/` to a temporary directory outside the workspace, installs both tarballs offline there, and verifies that no link points into the workspace. From the installed `@fixture/beta`, it confirms that `@fixture/alpha` resolves from the packed installation inside the consumer, executes both public ESM entry points through `runtime.mjs`, and confirms undeclared entry points are inaccessible. TypeScript checks `checks.ts` against the installed declarations and rejects both invalid calls and undeclared entry points. The command runs in GitHub Actions from a clean checkout and removes its temporary directory afterwards.
+
+To reproduce the consumer scenario manually or reuse it on another host or runtime, copy `scripts/packed-consumer/` and install the packed tarballs into it:
+
+```sh
+pnpm build
+consumer="$(mktemp -d)/consumer"
+cp -R scripts/packed-consumer "$consumer"
+mkdir -p "$consumer/artifacts"
+pnpm --filter @fixture/alpha pack --out "$consumer/artifacts/fixture-alpha.tgz"
+pnpm --filter @fixture/beta pack --out "$consumer/artifacts/fixture-beta.tgz"
+cd "$consumer"
+pnpm install --offline
+node runtime.mjs
+pnpm --dir "$OLDPWD/fixtures/alpha" exec tsc --project "$consumer/tsconfig.json"
+```
+
+The `runtime.mjs` scenario uses only standard ESM imports and has no Node.js-specific APIs, so another runtime can execute it from the same installed consumer directory. The TypeScript project is checked with the repository's pinned `tsc`; the consumer keeps no development dependencies of its own.
 
 No production package exists yet, so benchmark and release commands arrive with the remaining Phase 1 tickets.

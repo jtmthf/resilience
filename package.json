@@ -12,6 +12,7 @@
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
     "verify:dependencies": "node scripts/check-workspace-dependencies.mjs",
+    "verify:consumer": "node scripts/verify-packed-consumer.mjs",
     "verify:fixtures": "node scripts/verify-fixture-workflow.mjs",
     "verify:quality": "node scripts/verify-quality-checks.mjs",
     "verify:tests": "node scripts/verify-test-workflow.mjs"
