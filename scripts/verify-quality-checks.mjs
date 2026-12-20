@@ -53,19 +53,23 @@ function restoreFiles() {
   writeFileSync(alphaManifest, originalAlphaManifest)
 }
 
+function assertQualityChecksPass() {
+  const lint = runPnpm(['lint'])
+  console.log(lint)
+  const format = runPnpm(['format:check'])
+  console.log(format)
+  const dependencies = runPnpm(['verify:dependencies'])
+  console.log(dependencies)
+  assert(
+    dependencies.includes('acyclic'),
+    'Expected the workspace dependency graph to be acyclic',
+    dependencies,
+  )
+}
+
 try {
   section('Lint, formatting and dependency checks pass on the acyclic workspace')
-  const baselineLint = runPnpm(['lint'])
-  console.log(baselineLint)
-  const baselineFormat = runPnpm(['format:check'])
-  console.log(baselineFormat)
-  const baselineDependencies = runPnpm(['verify:dependencies'])
-  console.log(baselineDependencies)
-  assert(
-    baselineDependencies.includes('acyclic'),
-    'Expected the workspace dependency graph to be acyclic',
-    baselineDependencies,
-  )
+  assertQualityChecksPass()
 
   section('A type-aware lint violation fails the lint check')
   writeFileSync(
@@ -108,17 +112,7 @@ try {
   restoreFiles()
 
   section('Restored workspace passes lint, formatting and dependency checks')
-  const restoredLint = runPnpm(['lint'])
-  console.log(restoredLint)
-  const restoredFormat = runPnpm(['format:check'])
-  console.log(restoredFormat)
-  const restoredDependencies = runPnpm(['verify:dependencies'])
-  console.log(restoredDependencies)
-  assert(
-    restoredDependencies.includes('acyclic'),
-    'Expected the restored dependency graph to be acyclic',
-    restoredDependencies,
-  )
+  assertQualityChecksPass()
 
   console.log('\nAll quality check demonstrations passed.')
 } finally {
