@@ -21,6 +21,12 @@
       "cache": false,
       "inputs": ["src/**", "tests/**", "package.json", "tsconfig.json", "vitest.stress.config.ts"],
       "outputs": []
+    },
+    "benchmark": {
+      "dependsOn": ["build"],
+      "cache": false,
+      "inputs": ["src/**", "bench/**", "package.json", "tsconfig.json"],
+      "outputs": []
     }
   }
 }

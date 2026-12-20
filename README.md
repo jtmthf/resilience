@@ -34,6 +34,7 @@ The frozen install must succeed without changing `pnpm-lock.yaml` or requiring a
 - `fixtures/` holds two disposable, domain-neutral fixtures kept out of the production inventory:
   - `@fixture/alpha` (`fixtures/alpha`) is the prerequisite.
   - `@fixture/beta` (`fixtures/beta`) depends on `@fixture/alpha` through a workspace dependency.
+  - Each fixture has a `bench/benchmark.mjs` entry point that measures its built public operation against a control through the shared `fixtures/benchmark-harness.mjs`.
 - Neither fixture exposes resilience APIs, declares third-party runtime dependencies or is published (`private: true`).
 - Each fixture emits ESM and declarations to `dist/` with tsdown, and declares its only public entry point explicitly in `package.json` `exports`.
 - `pnpm-workspace.yaml` declares the workspace packages and the shared `catalog` of tool versions. Packages reference catalog entries with `catalog:` so shared versions stay aligned.
@@ -117,6 +118,54 @@ pnpm verify:tests
 ```
 
 This command checks that package selection runs only the chosen fixture's tests, that the dependent's tests build and consume its prerequisite, that a deliberate property regression reports a seed and path which `pnpm replay:property` reproduces, that a deliberate type regression fails `typecheck` in the type test, and that repeated stress runs execute both fixture suites with distinct run markers. It restores every modified source file and runs in GitHub Actions.
+
+## Benchmarking fixtures
+
+Each fixture declares a `benchmark` script that measures its built public operation against an appropriate control. Turborepo's `benchmark` task depends on the fixture build and sets `cache: false`, so a requested benchmark always executes fresh measurements even when the fixture builds are cache hits.
+
+```sh
+# Benchmark every fixture.
+pnpm benchmark
+
+# Benchmark one fixture. Selecting @fixture/beta builds @fixture/alpha first.
+pnpm exec turbo run benchmark --filter=@fixture/alpha
+pnpm exec turbo run benchmark --filter=@fixture/beta
+```
+
+Each run prints a `<fixture> benchmark run marker:` line, a short human-readable summary and a single-line JSON report prefixed with `<fixture> benchmark report:`. The report includes:
+
+- `benchmark`: fixture, operation, control, fixed workload tokens and expected results.
+- `run`: unique marker, ISO start timestamp and total duration in ms.
+- `environment`: Node.js and V8 versions, platform, architecture, OS release, CPU model, CPU count and total memory in bytes.
+- `sampling`: warmup iterations, sample count, operations per sample, allocation iterations and event-loop monitor resolution.
+- `executionOverhead`: median ms/operation for the operation and control, their difference in ms/operation and as a percentage of the control.
+- `throughput`: operations per second for the operation and control.
+- `allocations`: estimated retained heap bytes/operation for the operation, control and their overhead.
+- `memory`: RSS, heap used, heap total, external memory and peak RSS in bytes.
+- `eventLoop`: event-loop utilization percent, active and idle time in ms, and mean, p99 and maximum event-loop delay in ms.
+- `units`: explicit unit labels for each measurement family.
+
+`@fixture/alpha` compares `joinTokens` with a no-op control that returns an empty string, so its execution overhead measures the fixture call above the benchmark loop. `@fixture/beta` compares `summarizeTokens` with `joinTokens` imported from `@fixture/alpha`, so its execution overhead isolates the dependent fixture's work above its prerequisite.
+
+### Warmup, workload and sampling
+
+Before timing, both the operation and control are called for 2,000 warmup iterations to allow JIT compilation. The fixed workload is the token list `['  hello ', 'WORLD', '', '  mixed CASE  tokens ', 'final']`, whose expected results are checked before sampling and used to detect dropped work during timing. The timing phase runs 5 samples, alternating operation and control order, with 20,000 calls per sample per function; each sample is reported as ms/operation and converted to operations per second. Allocation measurement calls each function 2,000 times while retaining results, forces garbage collection twice with `--expose-gc` before and after, and divides the heap-used delta by the call count. Memory figures are snapshots taken after forced garbage collection. Event-loop impact is recorded during the timing phase with `monitorEventLoopDelay` at 1 ms resolution; short yields between samples let the monitor timer observe blocked time. Event-loop utilization is measured with `performance.eventLoopUtilization` across the whole sampling phase.
+
+### Sampling limitations
+
+These are single-process Node.js microbenchmarks on one fixed input, not production workload simulations. Run-to-run variation from JIT compilation, garbage collection, CPU frequency scaling, background load and timer granularity can be significant. The allocation figure is a retained-heap delta estimate after forced garbage collection, not total allocated bytes or transient garbage; it is sensitive to V8 string representation and garbage-collection timing. Event-loop delay has 1 ms timer resolution, includes the short yields between samples, and measures blocking on the benchmark process only. When the operation and control are within measurement noise—as with the small wrapper added by `@fixture/beta`—the reported difference can be negative. The numbers are informational and no numerical regression thresholds are enforced.
+
+### Comparing repeated runs
+
+Compare runs only on a consistent host: use the same machine, Node.js version, power mode and comparable background load, and confirm the environment metadata in the reports matches. Run `pnpm benchmark` or a package-filtered selection repeatedly and compare the reported medians rather than relying on one sample. Builds may be cached, but the `benchmark` task never caches measurements; each request prints a distinct run marker and a fresh report. Do not compare absolute numbers across different hosts or runtimes; rely on the environment metadata recorded in each report.
+
+To verify selection, controls, report completeness and fresh repeated execution:
+
+```sh
+pnpm verify:benchmarks
+```
+
+This command runs each fixture selection and checks that only the selected benchmark executes, that the report contains every measurement category with units and environment metadata, and that repeated requests execute fresh measurements with distinct run markers while the fixture builds remain cache hits. It runs in GitHub Actions.
 
 ## Checking code quality and dependencies
 
@@ -241,4 +290,4 @@ On Debian or Ubuntu, use `pnpm exec playwright install --with-deps chromium` to 
 - The edge check uses local Cloudflare Workers `workerd` and an esbuild-produced bundle. It does not deploy to Cloudflare, use provider bindings, or exercise other edge runtimes such as Deno Deploy, Vercel Edge or Fastly Compute.
 - The portable scenario covers public package execution and result equivalence. Type declarations and undeclared entry-point rejection remain covered by `pnpm verify:consumer`.
 
-No production package exists yet, so benchmark and release commands arrive with the remaining Phase 1 tickets.
+No production package exists yet, so release commands arrive with the remaining Phase 1 ticket.

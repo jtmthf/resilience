@@ -7,6 +7,7 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "stress": "turbo run stress",
+    "benchmark": "turbo run benchmark",
     "replay:property": "node scripts/replay-property.mjs",
     "lint": "oxlint --type-aware .",
     "format": "oxfmt .",
@@ -16,7 +17,8 @@
     "verify:fixtures": "node scripts/verify-fixture-workflow.mjs",
     "verify:portable": "node scripts/verify-portable-hosts.mjs",
     "verify:quality": "node scripts/verify-quality-checks.mjs",
-    "verify:tests": "node scripts/verify-test-workflow.mjs"
+    "verify:tests": "node scripts/verify-test-workflow.mjs",
+    "verify:benchmarks": "node scripts/verify-benchmarks.mjs"
   },
   "devDependencies": {
     "esbuild": "catalog:",
