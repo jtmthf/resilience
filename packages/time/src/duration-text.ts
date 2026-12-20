@@ -1,4 +1,4 @@
-import { NANOSECONDS_PER } from './units.js'
+import { exactNanoseconds, NANOSECONDS_PER } from './units.js'
 
 const compactUnits = new Map([
   ['w', NANOSECONDS_PER.week],
@@ -12,14 +12,12 @@ const compactUnits = new Map([
   ['ns', NANOSECONDS_PER.nanosecond],
 ])
 
-function term(quantity: string, unit: bigint): bigint {
+function termNanoseconds(quantity: string, nanosecondsPerUnit: bigint): bigint {
   const [whole = '', fraction = ''] = quantity.split(/[.,]/)
-  const scaled = BigInt(whole + fraction) * unit
-  const denominator = 10n ** BigInt(fraction.length)
-  if (scaled % denominator !== 0n) {
-    throw new RangeError('Duration term does not resolve to whole nanoseconds')
-  }
-  return scaled / denominator
+  return exactNanoseconds(
+    { numerator: BigInt(whole + fraction), denominator: 10n ** BigInt(fraction.length) },
+    nanosecondsPerUnit,
+  )
 }
 
 export function parseDuration(text: string): bigint {
@@ -38,7 +36,7 @@ export function parseDuration(text: string): bigint {
     if (!match?.[1] || unit === undefined) {
       throw new RangeError('Invalid compact Duration')
     }
-    total += term(match[1], unit)
+    total += termNanoseconds(match[1], unit)
   } while (token.lastIndex < input.length)
   return total
 }
@@ -55,9 +53,9 @@ function parseIso(input: string): bigint {
     throw new RangeError('Expected ISO elapsed time such as PT1H30M')
   }
   return (
-    term(hours ?? '0', NANOSECONDS_PER.hour) +
-    term(minutes ?? '0', NANOSECONDS_PER.minute) +
-    term(seconds ?? '0', NANOSECONDS_PER.second)
+    termNanoseconds(hours ?? '0', NANOSECONDS_PER.hour) +
+    termNanoseconds(minutes ?? '0', NANOSECONDS_PER.minute) +
+    termNanoseconds(seconds ?? '0', NANOSECONDS_PER.second)
   )
 }
 

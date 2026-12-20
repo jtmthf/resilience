@@ -1,3 +1,5 @@
+import type { Rational } from './decimal.js'
+
 export const NANOSECONDS_PER = {
   nanosecond: 1n,
   microsecond: 1_000n,
@@ -8,3 +10,11 @@ export const NANOSECONDS_PER = {
   day: 86_400_000_000_000n,
   week: 604_800_000_000_000n,
 } as const
+
+export function exactNanoseconds(quantity: Rational, nanosecondsPerUnit: bigint): bigint {
+  const scaled = quantity.numerator * nanosecondsPerUnit
+  if (scaled % quantity.denominator !== 0n) {
+    throw new RangeError('Duration quantity does not resolve to whole nanoseconds')
+  }
+  return scaled / quantity.denominator
+}

@@ -1,6 +1,6 @@
 import { decimalValue, type Rational } from './decimal.js'
 import { divideRounding, type RoundingOptions } from './rounding.js'
-import { NANOSECONDS_PER } from './units.js'
+import { exactNanoseconds, NANOSECONDS_PER } from './units.js'
 import { formatDuration, parseDuration } from './duration-text.js'
 
 /** A fixed unit of elapsed time. */
@@ -88,12 +88,8 @@ export class Duration {
   }
 
   static #of(quantity: number | bigint, unit: bigint): Duration {
-    const { numerator, denominator } = nonNegativeValue(quantity, 'Duration quantity')
-    const scaled = numerator * unit
-    if (scaled % denominator !== 0n) {
-      throw new RangeError(`Duration quantity ${quantity} does not resolve to whole nanoseconds`)
-    }
-    return new Duration(CONSTRUCT, scaled / denominator)
+    const value = nonNegativeValue(quantity, 'Duration quantity')
+    return new Duration(CONSTRUCT, exactNanoseconds(value, unit))
   }
 
   /** The exact length in whole nanoseconds. */
