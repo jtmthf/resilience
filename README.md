@@ -3,11 +3,15 @@
 A TypeScript workspace for resilience primitives, policies and optional platform adapters.
 There are no production packages yet. Two private fixtures exercise independent builds,
 tests and packaging. `@fixture/beta` depends on `@fixture/alpha` through `workspace:^`.
+`@fixture/alpha/compat` exercises the shared host capabilities used by the
+[compatibility baseline](docs/compatibility.md).
 
 ## Getting started
 
-Use the Node.js version in [`.node-version`](.node-version) and the pnpm version pinned
-in [`package.json`](package.json). Install pnpm once if needed.
+Use the Node.js version in [`.node-version`](.node-version) for development and the pnpm
+version pinned in [`package.json`](package.json). The minimum supported runtime and
+TypeScript versions are recorded in the [compatibility baseline](docs/compatibility.md).
+Install pnpm once if needed.
 
 ```sh
 npm install --global pnpm@12.30.1
@@ -44,13 +48,29 @@ To replay a failing property, temporarily pass the reported `{ seed, path }` as 
 second argument to `assert` in [the property test](fixtures/alpha/tests/join-tokens.property.test.ts)
 and rerun the alpha test command. Remove the replay options afterward.
 
-## Packaging and benchmarks
+## Packaging, compatibility and benchmarks
 
 `pnpm verify:consumer` builds both fixtures, checks the packed file lists and
 dependency range, then installs both tarballs offline in a temporary directory.
-Node checks public imports and rejects undeclared paths. TypeScript compiles a
-consumer against the installed declarations. The temporary consumer overrides
-alpha with its tarball because the fixtures are private.
+Node checks public imports and rejects undeclared paths. TypeScript compiles
+ES-only and host-typed consumers against the installed declarations with
+`skipLibCheck: false`, using both the minimum and current TypeScript versions.
+The same packed consumer runs the portable shared-capability scenario on Node.js,
+Bun, Deno, Chromium and Cloudflare Workers (`workerd` via Miniflare). The
+temporary consumer overrides alpha with its tarball because the fixtures are
+private.
+
+To reproduce locally, install the minimum Bun and Deno versions from the
+[compatibility baseline](docs/compatibility.md), install the pinned workspace
+dependencies and the Playwright Chromium build, then run the checks:
+
+```sh
+bun --version   # at least 1.5.0
+deno --version  # at least 2.9.9
+pnpm install --frozen-lockfile
+pnpm exec playwright install chromium
+pnpm verify:consumer
+```
 
 Run `pnpm benchmark` on demand, or select one fixture with
 `pnpm exec turbo run benchmark --filter=@fixture/beta`. Vitest compares source
@@ -59,6 +79,8 @@ runs on the same host. These examples have no performance thresholds.
 
 ## Project scope
 
+[Phase 2](docs/phase-2.md) describes the planned time, cancellation and scheduling primitives and how to verify deterministic behavior. The [compatibility baseline](docs/compatibility.md) records the minimum runtime and TypeScript versions and the launch decisions for Temporal and explicit resource management.
+
 [Phase 1](docs/phase-1.md) records the original tooling exercises. Publishing is
 disabled. Revisit native pnpm change records, versioning and publication when
 the first public package is ready. Keep production packages under `packages/*`
@@ -66,4 +88,5 @@ and fixtures private.
 
 [Architecture decisions](docs/adr/0001-defer-concrete-architecture.md) defer
 production design until requirements are clear. The [portable core decision](docs/adr/0002-portable-core.md)
-applies to future primitives and policies.
+applies to future primitives and policies. [ADR 0006](docs/adr/0006-launch-capability-baseline.md)
+records the launch capability decision.

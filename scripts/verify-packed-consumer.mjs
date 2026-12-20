@@ -1,42 +1,250 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempDisposableSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { runInBrowser } from './portable-hosts/browser.mjs'
+import { runInEdge } from './portable-hosts/edge.mjs'
+
+const root = resolve(import.meta.dirname, '..')
+const require = createRequire(import.meta.url)
+
+const minimumVersions = {
+  'Node.js': '24.24.0',
+  Bun: '1.5.0',
+  Deno: '2.9.9',
+  Chromium: '161.0.0',
+  workerd: '1.20261216.1',
+  TypeScript: '7.0.2',
+}
+
+function numericVersion(value) {
+  const match = String(value).match(/\d+(?:\.\d+)*/)
+  return (match?.[0] ?? '0').split('.').map((part) => Number.parseInt(part, 10))
+}
+
+function compareVersions(left, right) {
+  const a = numericVersion(left)
+  const b = numericVersion(right)
+  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
+    const difference = (a[index] ?? 0) - (b[index] ?? 0)
+    if (difference !== 0) {
+      return difference
+    }
+  }
+  return 0
+}
+
+function assertMinimumVersion(label, actual, minimum) {
+  assert.ok(
+    compareVersions(actual, minimum) >= 0,
+    `${label} ${actual} is older than the documented minimum ${minimum}`,
+  )
+}
+
+function commandVersion(label, command, args) {
+  try {
+    return execFileSync(command, args, { encoding: 'utf8' }).trim()
+  } catch (error) {
+    throw new Error(
+      `Missing required ${label} executable "${command}". Install the minimum version documented in docs/compatibility.md.\n${error.message}`,
+      { cause: error },
+    )
+  }
+}
 
 using consumer = mkdtempDisposableSync(join(tmpdir(), 'resilience-consumer-'))
 cpSync(join(import.meta.dirname, 'packed-consumer'), consumer.path, { recursive: true })
 mkdirSync(join(consumer.path, 'artifacts'))
+
+const packedFiles = {
+  alpha: ['dist/compat.d.ts', 'dist/compat.js', 'dist/index.d.ts', 'dist/index.js', 'package.json'],
+  beta: ['dist/index.d.ts', 'dist/index.js', 'package.json'],
+}
 
 function pack(name) {
   const file = join(consumer.path, 'artifacts', `fixture-${name}.tgz`)
   const output = execFileSync(
     'pnpm',
     ['--filter', `@fixture/${name}`, 'pack', '--out', file, '--json'],
-    {
-      encoding: 'utf8',
-    },
+    { cwd: root, encoding: 'utf8' },
   )
   const { files, manifest } = JSON.parse(output)
   assert.equal(manifest.name, `@fixture/${name}`)
-  assert.deepEqual(files.map(({ path }) => path).sort(), [
-    'dist/index.d.ts',
-    'dist/index.js',
-    'package.json',
-  ])
+  assert.deepEqual(
+    files.map(({ path }) => path).sort(),
+    packedFiles[name],
+    `${manifest.name} tarball contents`,
+  )
   return manifest
 }
 
 const alpha = pack('alpha')
 const beta = pack('beta')
-assert.deepEqual(alpha.dependencies ?? {}, {})
+assert.deepEqual(
+  alpha.dependencies ?? {},
+  {},
+  'core packages have no third-party runtime dependencies',
+)
 assert.deepEqual(beta.dependencies, { '@fixture/alpha': `^${alpha.version}` })
 
 const options = { cwd: consumer.path, stdio: 'inherit' }
 execFileSync('pnpm', ['install', '--offline'], options)
 execFileSync(process.execPath, ['runtime.mjs'], options)
-execFileSync(
-  'pnpm',
-  ['--filter', '@fixture/alpha', 'exec', 'tsc', '--project', join(consumer.path, 'tsconfig.json')],
-  { stdio: 'inherit' },
+
+const currentTsc = join(
+  dirname(
+    createRequire(join(root, 'fixtures/alpha/package.json')).resolve('typescript/package.json'),
+  ),
+  'lib/tsc.js',
 )
+const minimumTsc = join(dirname(require.resolve('typescript-min/package.json')), 'lib/tsc.js')
+
+function typescriptVersion(tsc) {
+  return execFileSync(process.execPath, [tsc, '--version'], { encoding: 'utf8' }).trim()
+}
+
+const currentTypescript = typescriptVersion(currentTsc)
+const minimumTypescript = typescriptVersion(minimumTsc)
+assertMinimumVersion('TypeScript minimum', minimumTypescript, minimumVersions.TypeScript)
+
+function typecheck(tsc, config) {
+  execFileSync(process.execPath, [tsc, '--project', join(consumer.path, config)], {
+    cwd: consumer.path,
+    stdio: 'inherit',
+  })
+}
+
+for (const config of [
+  'tsconfig.es-only.json',
+  'tsconfig.host.json',
+  'tsconfig.capability-declarations.json',
+]) {
+  typecheck(currentTsc, config)
+  typecheck(minimumTsc, config)
+}
+console.log(
+  `Packed declarations type-checked with ${currentTypescript} and ${minimumTypescript} (ES-only, host-typed and capability declaration consumers).`,
+)
+
+const expectedResult = {
+  scenario: {
+    joinTokens: ['Hello World', '', '', 'Mixed case Multi   space Tokens'],
+    summarizeTokens: ['[Hello World]', '(none)', '(none)', '[Mixed case Multi   space Tokens]'],
+    signals: {
+      aborted: true,
+      events: 1,
+      falsyReasonPreserved: true,
+      firstReason: 'first',
+      idleAborted: false,
+      preAbortedReason: 'pre-first',
+    },
+    monotonic: {
+      advanced: true,
+      finite: true,
+      nonDecreasing: true,
+      nonNegative: true,
+    },
+    timers: {
+      events: ['zero', 'ten'],
+      sleepCancelled: true,
+      sleepPreAborted: true,
+      zeroSleepAsync: true,
+    },
+    disposalHook: ['hook'],
+    capabilities: {
+      abortSignalAny: true,
+      disposableStack: true,
+      disposalHook: true,
+      monotonicPerformance: true,
+      timers: true,
+    },
+  },
+  using: {
+    normal: ['body', 'using'],
+    failure: ['throwing', 'error', 'expected'],
+  },
+}
+
+const expectedTemporal = {
+  available: true,
+  duration: 'PT1H30M',
+  instantEpochNanoseconds: '5400000000000',
+}
+
+function comparableResult(result) {
+  const copy = structuredClone(result)
+  delete copy.scenario.temporal
+  delete copy.scenario.capabilities.temporal
+  return copy
+}
+
+function parseScenarioOutput(output, label) {
+  try {
+    return JSON.parse(output.trim())
+  } catch (error) {
+    throw new Error(`${label} did not produce a JSON scenario result:\n${output}`, {
+      cause: error,
+    })
+  }
+}
+
+function checkHostResult(host, result) {
+  const temporal = result.scenario.temporal
+  assert.equal(
+    result.scenario.capabilities.temporal,
+    temporal.available,
+    `${host} temporal capability marker`,
+  )
+  if (temporal.available) {
+    assert.deepEqual(temporal, expectedTemporal, `${host} Temporal conversion behavior`)
+  } else {
+    assert.deepEqual(temporal, { available: false }, `${host} Temporal availability report`)
+  }
+  assert.deepEqual(
+    comparableResult(result),
+    expectedResult,
+    `${host} produced different observable shared-capability results`,
+  )
+}
+
+function reportHost(host, version, result) {
+  assertMinimumVersion(host, version, minimumVersions[host])
+  checkHostResult(host, result)
+  const temporal = result.scenario.temporal.available ? 'available' : 'unavailable'
+  console.log(
+    `${host} ${version} matched portable shared-capability behavior (Temporal ${temporal}).`,
+  )
+}
+
+function runCommandHost(host, command, args, version) {
+  const output = execFileSync(command, args, {
+    cwd: consumer.path,
+    encoding: 'utf8',
+  })
+  const result = parseScenarioOutput(output, `${host} ${version}`)
+  reportHost(host, version, result)
+}
+
+const nodeVersion = process.versions.node
+runCommandHost('Node.js', process.execPath, ['portable-runner.mjs'], nodeVersion)
+
+const bunVersion = commandVersion('Bun', 'bun', ['--version'])
+runCommandHost('Bun', 'bun', ['portable-runner.mjs'], bunVersion)
+
+const denoVersionOutput = commandVersion('Deno', 'deno', ['--version'])
+const denoVersion = denoVersionOutput.match(/^deno (\S+)/)?.[1] ?? denoVersionOutput
+runCommandHost('Deno', 'deno', ['run', 'portable-runner.mjs'], denoVersion)
+
+const browser = await runInBrowser(consumer.path)
+reportHost(
+  'Chromium',
+  browser.version.match(/Chromium (\S+)/)?.[1] ?? browser.version,
+  browser.result,
+)
+
+const edge = await runInEdge(consumer.path)
+reportHost('workerd', edge.version.match(/workerd (\S+)/)?.[1] ?? edge.version, edge.result)
+
+console.log('\nAll packed-consumer compatibility checks passed.')

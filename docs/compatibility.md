@@ -1,0 +1,61 @@
+# Compatibility baseline
+
+Phase 2 establishes its support matrix and shared host capabilities before production contracts are fixed. The packed-consumer workflow exercises the baseline from published tarballs in a clean consumer directory. The baseline was established on 2026-12-20.
+
+## Support matrix
+
+| Runtime family | Representative host                            | Minimum supported version                                                   |
+| -------------- | ---------------------------------------------- | --------------------------------------------------------------------------- |
+| Node.js        | Node.js                                        | 24.24.0 (Krypton maintenance LTS; the current workspace version is 26.15.1) |
+| Bun            | Bun                                            | 1.5.0                                                                       |
+| Deno           | Deno                                           | 2.9.9 (V8 15.8)                                                             |
+| Browser        | Chromium via Playwright                        | Chromium 161.0.8219.4 with Playwright 1.66.1                                |
+| Edge           | Cloudflare Workers via `workerd` and Miniflare | `workerd` 1.20261216.1 with Miniflare 5.20261216.0                          |
+| TypeScript     | TypeScript compiler                            | 7.0.2 (workspace toolchain: 7.1.2)                                          |
+
+We support the current Node.js LTS line and the preceding LTS line while it remains in support. Node.js 24 is the oldest line with at least a year of support remaining; Bun and Deno have no LTS lines, so the current stable release is the minimum. Browsers and edge runtimes are tested through the representative hosts pinned by the workspace catalog. TypeScript has no LTS policy, so the current and previous minor releases are checked.
+
+CI runs the packed-consumer compatibility job on the minimum Node.js, Bun, Deno and TypeScript versions above. The workspace verification job runs on Node.js 26.15.1 and TypeScript 7.1.2. `pnpm verify:consumer` asserts that the executable and compiler versions meet the documented minimums.
+
+## Shared capability checks
+
+`@fixture/alpha` has two public entry points that mirror the future core/host split:
+
+- `@fixture/alpha` is host-independent and ES-only.
+- `@fixture/alpha/compat` uses shared web standards only: native `AbortSignal.any`, `performance.now()`, `setTimeout`/`clearTimeout`, `Symbol.dispose`, `using`, and optional `Temporal`.
+
+Neither fixture declares third-party runtime dependencies. The packed-consumer verifier asserts that the packed `@fixture/alpha` manifest has an empty `dependencies` object.
+
+The same packed scenario runs on all five host families and compares their observable results:
+
+- **Native signal composition** uses `AbortSignal.any()` directly. It checks first-to-cancel reason order for already-aborted inputs and live aborts, single abort event delivery, preservation of a falsy reason and the idle non-aborted composition. The sleep check also cancels a pending sleep through a native `AbortSignal`.
+- **Monotonic readings** call `performance.now()` before and after awaited host timers and check finite, non-negative, non-decreasing and advancing readings.
+- **Timers** check one-shot callback ordering, idempotent cancellation, asynchronous zero-delay settlement, sleep completion, cancellation during sleep and a pre-aborted sleep that starts no timer.
+- **Resource disposal** checks the `Symbol.dispose` hook by invoking `resource[Symbol.dispose]()` directly. A separate packed scenario consumes a resource through native `using` syntax for both normal and throwing scopes, so hook support and `using` syntax are verified independently.
+
+The host harnesses keep host setup outside the scenario. Node.js, Bun and Deno execute the same ES module runner from the installed consumer. The browser serves the consumer over local HTTP, generates an import map from the consumer's installed package exports and executes the runner in Chromium through Playwright. The edge host bundles the runner with esbuild without lowering `using`, then executes it in local `workerd` through Miniflare. The browser import map and host harnesses derive package entry points from the installed manifests so production packages can reuse them.
+
+## Temporal and explicit resource management
+
+Each feature is evaluated independently against the four portable-core checks:
+
+| Feature                      | Stage 4                                         | Minimum host behavior                                                                                                            | Minimum compiler declarations                                                    | Cross-runtime verification                                                                                            | Launch decision |
+| ---------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------- |
+| Temporal                     | Stage 4 (finished proposal; expected in ES2027) | **Fails:** Node.js 24.24.0 has no global `Temporal`; Bun 1.5.0, Deno 2.9.9, Chromium 161 and `workerd` 1.20261216.1 implement it | Passes: TypeScript 7.0.2 declares `Temporal` in `ESNext.Temporal`                | Progressive: hosts with Temporal match on conversions; Node.js 24 imports and runs ordinary behavior without Temporal | **Optional**    |
+| Explicit resource management | Stage 4 (finished proposal; expected in ES2027) | Passes: every minimum host supports `Symbol.dispose`, `DisposableStack` and `using`                                              | Passes: TypeScript 7.0.2 declares `ESNext.Disposable` and `using` syntax support | Passes: both the direct disposal hook and `using` for normal and throwing scopes match across all five host families  | **Mandatory**   |
+
+**Temporal is optional at launch.** `fromTemporal()` and `toTemporal()` check global availability when called and use conditional types so consumers without Temporal declarations can import the value types and perform ordinary arithmetic. The packed scenario reports availability and, where available, verifies the same duration and instant conversions on every host; Node.js 24 still imports and executes the non-Temporal behavior.
+
+**Explicit resource management is mandatory at launch.** Scopes expose a `dispose()` method and the `Symbol.dispose` hook, and the packed consumer verifies both direct hook invocation and `using` consumption. The disposal hook remains a separate check from `using` syntax.
+
+The feature decision is recorded in [ADR 0006](adr/0006-launch-capability-baseline.md).
+
+## Declaration type checks
+
+Packed declarations are checked with `skipLibCheck: false` in two consumer configurations, each run with TypeScript 7.0.2 and 7.1.2:
+
+- `scripts/packed-consumer/tsconfig.es-only.json` uses `lib: ["ES2022"]` and `types: []`, and imports only the host-independent public entry points. This proves an ES-only consumer can import core values without adopting host ambient types.
+- `scripts/packed-consumer/tsconfig.host.json` uses `DOM` plus `ESNext.Disposable` without Temporal declarations, imports the host-typed entry point and consumes a disposable through `using`. This proves optional Temporal declarations are not required to use the shared capabilities.
+- `scripts/packed-consumer/tsconfig.capability-declarations.json` includes `ESNext.Disposable` and `ESNext.Temporal` and asserts that both features have declarations in the minimum compiler. This verifies the compiler half of the feature evaluation independently of runtime availability.
+
+The configurations and check files live in `scripts/packed-consumer/` and are reusable by production packages: pack the package into the consumer, add its public imports and rejected-usage cases to the appropriate check file, and rerun `pnpm verify:consumer`. Host harnesses discover installed package exports, so new package entry points do not require host-specific response code.

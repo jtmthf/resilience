@@ -4,6 +4,7 @@ packages:
 
 catalog:
   typescript: 7.1.2
+  typescript-min: npm:typescript@7.0.2
   tsdown: 0.23.11
   turbo: 2.11.17
   oxlint: 1.98.0
@@ -11,8 +12,15 @@ catalog:
   oxfmt: 0.83.0
   vitest: 5.1.2
   fast-check: 5.0.1
+  esbuild: 0.28.2
+  miniflare: 5.20261216.0
+  playwright: 1.66.1
 
 disallowWorkspaceCycles: true
+
+allowBuilds:
+  esbuild: true
+  workerd: true
 
 versioning:
   changelog:

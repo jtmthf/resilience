@@ -1,0 +1,3 @@
+# Require explicit resource management and keep Temporal optional at launch
+
+Explicit resource management passes the Stage 4, minimum-host, minimum-compiler and cross-runtime checks recorded in the [compatibility baseline](../compatibility.md), so disposal hooks and `using` consumption are mandatory from the first release. Temporal also reaches Stage 4 and has minimum compiler declarations, but the minimum Node.js 24 line does not provide it; conversions therefore check runtime availability and use conditional types so ordinary imports and arithmetic work without Temporal until the runtime baseline rises.
