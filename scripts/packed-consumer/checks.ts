@@ -1,5 +1,13 @@
 import { joinTokens } from '@fixture/alpha'
 import { summarizeTokens } from '@fixture/beta'
+import {
+  CancellationError,
+  createCancellationScope,
+  ScopeDisposedError,
+  withCancellationScope,
+  type CancellationScope,
+  type CancellationScopeOptions,
+} from '@resilience/cancellation'
 import { systemRandom, type RandomSource } from '@resilience/schedule'
 import {
   createScriptedRandom,
@@ -120,6 +128,21 @@ virtual.setWallClock(monotonic)
 // @ts-expect-error the pending count is read-only
 virtual.pendingTimerCount = 0
 
+const scope: CancellationScope = createCancellationScope()
+const scopeOptions: CancellationScopeOptions = { parent: scope }
+const scoped: Promise<number> = withCancellationScope(async (child) => {
+  child.cancel('reason')
+  return 1
+}, scopeOptions)
+const cancellationCodes: ['ERR_CANCELLED', 'ERR_SCOPE_DISPOSED'] = [
+  new CancellationError().code,
+  new ScopeDisposedError().code,
+]
+scope.dispose()
+
+// @ts-expect-error parents are scopes
+createCancellationScope({ parent: {} })
+
 const scriptedOptions: ScriptedRandomOptions = { onExhausted: 'repeat' }
 const randomSources: readonly RandomSource[] = [
   systemRandom,
@@ -139,6 +162,12 @@ createScriptedRandom(['0.5'])
 // @ts-expect-error unsupported exhaustion behavior
 createScriptedRandom([0.5], { onExhausted: 'host' })
 
+// @ts-expect-error internal modules are not declared in package exports
+type CancellationInternal = typeof import('@resilience/cancellation/scope')
+// @ts-expect-error source files are not declared in package exports
+type CancellationSource = typeof import('@resilience/cancellation/src/scope.ts')
+// @ts-expect-error bundled files are not reachable without an export
+type CancellationDist = typeof import('@resilience/cancellation/dist/index.js')
 // @ts-expect-error internal modules are not declared in package exports
 type ScheduleInternal = typeof import('@resilience/schedule/random')
 // @ts-expect-error source files are not declared in package exports
@@ -195,6 +224,11 @@ export type ConsumerChecks = [
   typeof advanced,
   typeof limitInstant,
   typeof randomSources,
+  typeof scoped,
+  typeof cancellationCodes,
+  CancellationInternal,
+  CancellationSource,
+  CancellationDist,
   ScheduleInternal,
   ScheduleSource,
   ScheduleDist,

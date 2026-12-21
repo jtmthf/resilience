@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 for (const name of [
   '@fixture/alpha',
   '@fixture/beta',
+  '@resilience/cancellation',
   '@resilience/schedule',
   '@resilience/schedule/testing',
   '@resilience/time',
@@ -111,6 +112,9 @@ const undeclaredEntryPoints = [
   '@fixture/beta/internal',
   '@fixture/beta/src/internal.ts',
   '@fixture/beta/dist/index.js',
+  '@resilience/cancellation/scope',
+  '@resilience/cancellation/src/scope.ts',
+  '@resilience/cancellation/dist/index.js',
   '@resilience/schedule/random',
   '@resilience/schedule/src/random.ts',
   '@resilience/schedule/dist/index.js',

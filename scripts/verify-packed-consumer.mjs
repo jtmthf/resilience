@@ -67,6 +67,7 @@ const packedFiles = {
     'package.json',
   ],
   '@fixture/beta': ['dist/index.d.ts', 'dist/index.js', 'package.json'],
+  '@resilience/cancellation': ['dist/index.d.ts', 'dist/index.js', 'package.json'],
   '@resilience/schedule': [
     'README.md',
     'dist/index.d.ts',
@@ -111,7 +112,8 @@ const alpha = pack('@fixture/alpha')
 const beta = pack('@fixture/beta')
 const time = pack('@resilience/time')
 const schedule = pack('@resilience/schedule')
-for (const core of [alpha, time, schedule]) {
+const cancellation = pack('@resilience/cancellation')
+for (const core of [alpha, time, schedule, cancellation]) {
   assert.deepEqual(
     core.dependencies ?? {},
     {},
@@ -236,6 +238,20 @@ const expectedResult = {
       idleAborted: false,
       preAbortedReason: 'pre-first',
     },
+    cancellation: {
+      codes: ['ERR_CANCELLED', 'ERR_SCOPE_DISPOSED'],
+      parentFirst: 'parent',
+      falsyReason: true,
+      nativeDefault: 'AbortError',
+      descendants: ['left', 'left'],
+      isolated: [false, false],
+      competing: ['first', 'first'],
+      disposed: ['ScopeDisposedError', 'ScopeDisposedError', 'ScopeDisposedError'],
+      result: 'done',
+      failure: false,
+      skipped: ['pre-cancelled', 0],
+      stress: { settled: true, released: true, parentActive: true, listeners: 0, timers: 0 },
+    },
     monotonic: {
       advanced: true,
       finite: true,
@@ -279,6 +295,7 @@ const expectedResult = {
   using: {
     normal: ['body', 'using'],
     failure: ['throwing', 'error', 'expected'],
+    scope: [false, 'ERR_SCOPE_DISPOSED'],
   },
 }
 

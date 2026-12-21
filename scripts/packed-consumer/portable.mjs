@@ -9,6 +9,7 @@ import {
   sleep,
 } from '@fixture/alpha/compat'
 import { summarizeTokens } from '@fixture/beta'
+import { createCancellationScope, withCancellationScope } from '@resilience/cancellation'
 import { systemRandom } from '@resilience/schedule'
 import { createScriptedRandom, createSeededRandom } from '@resilience/schedule/testing'
 import {
@@ -174,6 +175,106 @@ function probeRandomness() {
         ].map(errorName),
       }
     }),
+  }
+}
+
+async function probeCancellation() {
+  const cancelled = (reason, options) => {
+    const scope = createCancellationScope(options)
+    scope.cancel(reason)
+    return scope
+  }
+  const disposed = createCancellationScope()
+  disposed.dispose()
+
+  const external = new AbortController()
+  const following = createCancellationScope({ signal: external.signal })
+  external.abort()
+
+  const root = createCancellationScope()
+  const right = createCancellationScope({ parent: root })
+  const left = createCancellationScope({ parent: root })
+  const leaf = createCancellationScope({ parent: left })
+  left.cancel('left')
+  const isolated = [root.signal.aborted, right.signal.aborted]
+  const rightLeaf = createCancellationScope({ parent: right })
+  root.signal.addEventListener('abort', () => rightLeaf.cancel('competing'))
+  root.cancel('first')
+
+  const owner = createCancellationScope()
+  const child = createCancellationScope({ parent: owner })
+  const grandchild = createCancellationScope({ parent: child })
+  owner[Symbol.dispose]()
+
+  let calls = 0
+  const skipped = await withCancellationScope(() => (calls += 1), {
+    signal: AbortSignal.abort('pre-cancelled'),
+  }).catch((reason) => reason)
+
+  return {
+    codes: [cancelled().signal.reason.code, disposed.signal.reason.code],
+    parentFirst: createCancellationScope({
+      parent: cancelled('parent'),
+      signal: AbortSignal.abort('external'),
+    }).signal.reason,
+    falsyReason: cancelled(false).signal.reason === false,
+    nativeDefault: following.signal.reason.name,
+    descendants: [left.signal.reason, leaf.signal.reason],
+    isolated,
+    competing: [right.signal.reason, rightLeaf.signal.reason],
+    disposed: [
+      child.signal.reason.name,
+      grandchild.signal.reason.name,
+      errorName(() => createCancellationScope({ parent: grandchild })),
+    ],
+    result: await withCancellationScope(() => 'done'),
+    failure: await withCancellationScope(() => Promise.reject(false)).catch((reason) => reason),
+    skipped: [skipped, calls],
+    stress: await stressCancellation(),
+  }
+}
+
+async function stressCancellation() {
+  const external = new AbortController()
+  let listeners = 0
+  for (const [method, change] of [
+    ['addEventListener', 1],
+    ['removeEventListener', -1],
+  ]) {
+    const original = external.signal[method]
+    external.signal[method] = function (...args) {
+      listeners += change
+      return Reflect.apply(original, this, args)
+    }
+  }
+  const parent = createCancellationScope()
+  const signals = []
+  const run = (index) =>
+    withCancellationScope(
+      async (scope) => {
+        signals.push(scope.signal)
+        const child = createCancellationScope({ parent: scope })
+        signals.push(child.signal)
+        await Promise.resolve()
+        if (index % 3 === 0) return index
+        if (index % 3 === 1) throw index
+        scope.cancel(index)
+        throw child.signal.reason
+      },
+      { parent, signal: external.signal },
+    )
+  const { calls: timers, value } = captureScheduling(() =>
+    Promise.allSettled(Array.from({ length: 1_000 }, (_, index) => run(index))),
+  )
+  const results = await value
+  return {
+    settled: results.every((result, index) =>
+      index % 3 === 0 ? result.value === index : result.reason === index,
+    ),
+    released: signals.length === 2_000 && signals.every((signal) => signal.aborted),
+    parentActive: !parent.signal.aborted && !external.signal.aborted,
+    listeners,
+    timers,
   }
 }
 
@@ -394,6 +495,7 @@ export async function runPortableScenario() {
     deadlines: await withoutHostTime(probeDeadlines),
     randomness: probeRandomness(),
     signals: probeSignalComposition(),
+    cancellation: await withoutHostTime(probeCancellation),
     monotonic: {
       advanced: after > before,
       finite: Number.isFinite(before) && Number.isFinite(after),

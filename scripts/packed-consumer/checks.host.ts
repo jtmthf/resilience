@@ -19,6 +19,11 @@ import {
   type TemporalProbe,
 } from '@fixture/alpha/compat'
 import {
+  createCancellationScope,
+  withCancellationScope,
+  type CancellationScope,
+} from '@resilience/cancellation'
+import {
   Duration,
   MonotonicInstant,
   WallClockInstant,
@@ -46,6 +51,16 @@ source.sleep(Duration.seconds(1), 'signal')
 
 const virtualSource: TimeSource = createVirtualClock()
 void virtualSource.sleep(Duration.seconds(1), new AbortController().signal)
+
+const scope: CancellationScope = createCancellationScope({ signal: new AbortController().signal })
+const scopeSignal: AbortSignal = scope.signal
+const disposableScope: Disposable = scope
+const scopedWait: Promise<void> = withCancellationScope(
+  (child) => sleeper.sleep(Duration.seconds(1), child.signal),
+  { parent: scope },
+)
+// @ts-expect-error external cancellation takes a native AbortSignal
+createCancellationScope({ signal: 'signal' })
 
 const system: Clock = systemClock
 const systemWall: WallClockInstant = system.wallNow()
@@ -110,7 +125,8 @@ type AlphaCompatSource = typeof import('@fixture/alpha/src/compat.ts')
 export function consumeWithUsing(): string[] {
   const events: string[] = []
   using scoped = createResource(events, 'using')
-  events.push(scoped ? 'ready' : 'missing')
+  using child = createCancellationScope({ parent: scope })
+  events.push(scoped && !child.signal.aborted ? 'ready' : 'missing')
   return events
 }
 
@@ -133,6 +149,9 @@ export type HostConsumerChecks = [
   typeof timeInstant,
   typeof timeInstantEpochNanoseconds,
   typeof wait,
+  typeof scopeSignal,
+  typeof disposableScope,
+  typeof scopedWait,
   typeof system,
   typeof systemWall,
   typeof systemMonotonic,

@@ -13,6 +13,11 @@ documents its synchronous and asynchronous controls, failure behavior and execut
 `@resilience/schedule` provides the [random sources](packages/schedule/README.md) that later
 scheduling primitives draw from. Its `@resilience/schedule/testing` entry point supplies seeded
 and scripted sources, and it also stays private until publishing is enabled.
+`@resilience/cancellation` groups work into scopes. `createCancellationScope({ parent, signal })`
+returns a scope with a native `signal`, `cancel(reason?)` and `dispose()`, and also works with
+`using`. `withCancellationScope(callback, options?)` disposes its scope when the callback
+settles. The [CancellationScope contract](packages/cancellation/src/scope.ts) documents reasons,
+propagation and ownership. It stays private until publishing is enabled too.
 Two private fixtures exercise independent builds, tests and packaging. `@fixture/beta` depends
 on `@fixture/alpha` through `workspace:^`.
 `@fixture/alpha/compat` exercises the shared host capabilities used by the

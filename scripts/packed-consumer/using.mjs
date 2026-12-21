@@ -1,4 +1,5 @@
 import { createResource } from '@fixture/alpha/compat'
+import { createCancellationScope } from '@resilience/cancellation'
 
 export function runUsingScenario() {
   const normal = []
@@ -18,5 +19,14 @@ export function runUsingScenario() {
     failure.push(error instanceof Error ? error.message : String(error))
   }
 
-  return { normal, failure }
+  const scope = []
+  let signal
+  {
+    using current = createCancellationScope()
+    signal = current.signal
+    scope.push(signal.aborted)
+  }
+  scope.push(signal.reason.code)
+
+  return { normal, failure, scope }
 }
