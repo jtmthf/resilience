@@ -1,7 +1,8 @@
-import { decimalValue, type Rational } from '@resilience/decimal'
+import { decimalValue } from '@resilience/decimal'
 import { Duration } from '@resilience/time'
 import { describeType } from './describe-type.js'
 import type { RandomSource } from './random.js'
+import { requireSample } from './require-sample.js'
 import { createSchedule, type Schedule } from './schedule.js'
 
 /** A reusable, stateless rule for randomly varying a delay. */
@@ -16,6 +17,7 @@ export interface Jitter {
  * delays, and once it stops nothing more is drawn.
  */
 export function jittered<Input>(schedule: Schedule<Input>, jitter: Jitter): Schedule<Input> {
+  requireJitter(jitter)
   return createSchedule(
     (environment) => ({ driver: schedule.driver(environment), random: environment.random }),
     ({ driver, random }, { input }) => {
@@ -61,7 +63,7 @@ export function proportionalJitter(proportion: number): Jitter {
 function scaling(least: bigint, most: bigint, denominator: bigint): Jitter {
   return Object.freeze({
     vary(delay: Duration, random: RandomSource): Duration {
-      const sample = drawSample(random)
+      const sample = decimalValue(requireSample(random.next(), 'random sample'))
       const factor = least * sample.denominator + (most - least) * sample.numerator
       const floored = (delay.nanoseconds * factor) / (denominator * sample.denominator)
       // Flooring can only cross the lower bound, whose least whole nanosecond is rounded up.
@@ -71,11 +73,9 @@ function scaling(least: bigint, most: bigint, denominator: bigint): Jitter {
   })
 }
 
-/** Draws one sample, read by its shortest decimal representation like every other number. */
-function drawSample(random: RandomSource): Rational {
-  const sample = random.next()
-  if (!(sample >= 0 && sample < 1)) {
-    throw new RangeError(`Random samples must be in [0, 1), received ${sample}`)
+/** Rejects other values at definition, notably a factory that was never called. */
+function requireJitter(value: unknown): void {
+  if (typeof value !== 'object' || value === null || !('vary' in value)) {
+    throw new TypeError(`Expected a Jitter, received ${describeType(value)}`)
   }
-  return decimalValue(sample)
 }

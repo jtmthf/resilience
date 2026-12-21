@@ -129,7 +129,7 @@ describe('every jitter', () => {
           random,
         })
         expect(() => driver.next('input')).toThrow(
-          `Random samples must be in [0, 1), received ${sample}`,
+          `Expected random sample in [0, 1), received ${sample}`,
         )
         expect(() => driver.next('input')).toThrow('This schedule driver has failed')
       }
@@ -138,6 +138,25 @@ describe('every jitter', () => {
 })
 
 describe('jittered', () => {
+  it('rejects a value that is not a jitter before any traversal', () => {
+    // @ts-expect-error the factory must be called
+    expect(() => jittered(fixed(Duration.zero), fullJitter)).toThrow(
+      'Expected a Jitter, received function',
+    )
+  })
+
+  it('fails the driver when a source draws something other than a number', () => {
+    // @ts-expect-error samples are numbers
+    const random: RandomSource = { next: () => '0.5' }
+    const driver = jittered(fixed(Duration.seconds(1)), fullJitter()).driver({
+      time: createVirtualClock(),
+      random,
+    })
+    expect(() => driver.next('input')).toThrow(
+      'Expected random sample as a number, received string',
+    )
+  })
+
   it('passes input through and preserves stop without drawing', () => {
     const schedule = createSchedule(
       () => undefined,
@@ -154,11 +173,9 @@ describe('jittered', () => {
     expect(random.next()).toBe(0.25)
   })
 
-  it('replays a seed and leaves the original definitions reusable', () => {
+  it('replays a seed whatever other traversals of the definition draw', () => {
     const time = createVirtualClock()
-    const backoff = exponential(Duration.nanoseconds(1000))
-    const full = fullJitter()
-    const schedule = jittered(backoff, full)
+    const schedule = jittered(exponential(Duration.nanoseconds(1000)), fullJitter())
     const begin = (seed: number) => schedule.driver({ time, random: createSeededRandom(seed) })
     const left = begin(0)
     const right = begin(1234567)
@@ -167,10 +184,16 @@ describe('jittered', () => {
     expect([outcome(right, 0), outcome(left, 0)]).toEqual([347n, 105n])
     const replay = begin(0)
     expect([outcome(replay, 0), outcome(replay, 0), outcome(replay, 0)]).toEqual([883n, 863n, 105n])
+  })
 
+  it('leaves the original schedule unvaried', () => {
+    const time = createVirtualClock()
+    const backoff = exponential(Duration.nanoseconds(1000))
+    const varied = jittered(backoff, fullJitter())
+    outcome(varied.driver({ time, random: createScriptedRandom([0.5]) }), 'input')
+    // Any draw would exhaust the empty script and throw.
     const plain = backoff.driver({ time, random: createScriptedRandom([]) })
-    expect([outcome(plain, 0), outcome(plain, 0)]).toEqual([1000n, 2000n])
-    expect(sampled(full, 10n, [0.5])).toEqual([5n])
+    expect([outcome(plain, 'input'), outcome(plain, 'input')]).toEqual([1000n, 2000n])
   })
 
   it('applies transformations in the order they wrap the schedule', () => {

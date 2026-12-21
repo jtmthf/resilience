@@ -89,9 +89,6 @@ least 2 ns.
 Each permitted recurrence draws one sample from the driver's random source, even if its delay is zero.
 Stop draws nothing. A sample outside `[0, 1)` throws a `RangeError` and fails the driver.
 
-A `Jitter` is any object whose `vary(delay, random)` returns a `Duration`. One value can serve many
-schedules, so keep per-traversal state out of it.
-
 ### Custom schedules
 
 `initialize` creates each traversal's state from its `{ time, random }`. `step` receives that state

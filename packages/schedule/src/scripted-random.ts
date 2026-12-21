@@ -1,5 +1,6 @@
 import { describeType } from './describe-type.js'
 import type { RandomSource } from './random.js'
+import { requireSample } from './require-sample.js'
 
 export interface ScriptedRandomOptions {
   /**
@@ -47,13 +48,5 @@ function scriptSamples(samples: unknown): readonly number[] {
   if (!Array.isArray(samples)) {
     throw new TypeError(`Expected an array of samples, received ${describeType(samples)}`)
   }
-  return Array.from(samples, (sample: unknown, index) => {
-    if (typeof sample !== 'number') {
-      throw new TypeError(`Expected sample ${index} as a number, received ${describeType(sample)}`)
-    }
-    if (!(sample >= 0 && sample < 1)) {
-      throw new RangeError(`Sample ${index} must be in [0, 1), received ${sample}`)
-    }
-    return sample
-  })
+  return Array.from(samples, (sample: unknown, index) => requireSample(sample, `sample ${index}`))
 }
