@@ -12,6 +12,7 @@ import { summarizeTokens } from '@fixture/beta'
 import { systemRandom } from '@resilience/schedule'
 import { createScriptedRandom, createSeededRandom } from '@resilience/schedule/testing'
 import {
+  Deadline,
   Duration,
   MonotonicInstant,
   WallClockInstant,
@@ -81,6 +82,51 @@ function probeDurations() {
       () => Duration.seconds(1).add(1000),
       () => +Duration.seconds(1),
     ].map(errorName),
+  }
+}
+
+function probeDeadlines() {
+  const timeline = createMonotonicTimeline()
+  let monotonic = 100n
+  let wall = 1_000n
+  const clock = {
+    wallNow: () => WallClockInstant.fromEpochNanoseconds(wall),
+    monotonicNow: () => timeline.instant(monotonic),
+  }
+  const remaining = (deadline) => String(deadline.remaining().nanoseconds)
+
+  const relative = Deadline.after(Duration.nanoseconds(10), clock)
+  const absolute = Deadline.at(WallClockInstant.fromEpochNanoseconds(1_010n), clock)
+  const expiredTarget = Deadline.at(WallClockInstant.fromEpochNanoseconds(999n), clock)
+  const boundaryTarget = Deadline.at(WallClockInstant.fromEpochNanoseconds(1_000n), clock)
+
+  monotonic = 105n
+  wall = 5_000n
+  const child = Deadline.after(Duration.nanoseconds(2), clock)
+  const nested = absolute.constrain(child)
+  const relativeRemaining = remaining(relative)
+  const absoluteAfterCorrection = remaining(absolute)
+  const nestedRemaining = remaining(nested)
+  const unlimitedCombinations =
+    nested.constrain(Deadline.never) === nested && Deadline.never.constrain(nested) === nested
+
+  monotonic = 107n
+  const otherTimeline = createMonotonicTimeline()
+  const foreign = Deadline.after(Duration.nanoseconds(1), {
+    monotonicNow: () => otherTimeline.instant(monotonic),
+  })
+
+  return {
+    relative: relativeRemaining,
+    absoluteAfterCorrection,
+    nested: nestedRemaining,
+    expired: remaining(nested),
+    expiredTarget: remaining(expiredTarget),
+    boundaryTarget: remaining(boundaryTarget),
+    unlimited: Deadline.never.isUnlimited,
+    unlimitedRemaining: Deadline.never.remaining() === undefined,
+    unlimitedCombinations,
+    mixedTimeline: errorName(() => nested.constrain(foreign)),
   }
 }
 
@@ -345,6 +391,7 @@ export async function runPortableScenario() {
     joinTokens: portableInputs.map((tokens) => joinTokens(tokens)),
     summarizeTokens: portableInputs.map((tokens) => summarizeTokens(tokens)),
     durations: probeDurations(),
+    deadlines: await withoutHostTime(probeDeadlines),
     randomness: probeRandomness(),
     signals: probeSignalComposition(),
     monotonic: {

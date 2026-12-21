@@ -8,6 +8,7 @@ import {
 } from '@resilience/schedule/testing'
 import {
   createMonotonicTimeline,
+  Deadline,
   Duration,
   MonotonicInstant,
   WallClockInstant,
@@ -58,6 +59,22 @@ const wall: WallClockInstant = WallClockInstant.fromEpochNanoseconds(0n)
 const monotonic: MonotonicInstant = timeline.instant(0n)
 const instantElapsed: Duration = monotonic.since(timeline.instant(0n))
 const clock: Clock = { wallNow: () => wall, monotonicNow: () => monotonic }
+const deadline: Deadline = Deadline.after(Duration.seconds(1), {
+  monotonicNow: () => monotonic,
+}).constrain(Deadline.at(wall.add(Duration.seconds(1)), clock))
+const deadlineRemaining: ReturnType<Deadline['remaining']> = deadline.remaining()
+const unlimitedDeadline: Deadline = Deadline.never
+const unlimitedRemaining: ReturnType<Deadline['remaining']> = unlimitedDeadline.remaining()
+const deadlineIsUnlimited: boolean = unlimitedDeadline.isUnlimited
+
+// @ts-expect-error a raw number is not a Duration
+Deadline.after(1000, clock)
+// @ts-expect-error absolute targets are wall-clock instants
+Deadline.at(monotonic, clock)
+// @ts-expect-error a plain object is not a Deadline
+deadline.constrain({})
+// @ts-expect-error deadlines are created through factories
+new Deadline()
 
 // @ts-expect-error epoch nanoseconds must be a bigint
 WallClockInstant.fromEpochNanoseconds(0)
@@ -134,6 +151,10 @@ type TimeInternal = typeof import('@resilience/time/duration')
 type TimeInstants = typeof import('@resilience/time/instants')
 // @ts-expect-error source files are not declared in package exports
 type TimeSource = typeof import('@resilience/time/src/duration.ts')
+// @ts-expect-error internal modules are not declared in package exports
+type TimeDeadlineInternal = typeof import('@resilience/time/deadline')
+// @ts-expect-error source files are not declared in package exports
+type TimeDeadlineSource = typeof import('@resilience/time/src/deadline.ts')
 // @ts-expect-error bundled files are not reachable without an export
 type TimeDist = typeof import('@resilience/time/dist/index.js')
 // @ts-expect-error internal modules are not declared in package exports
@@ -164,6 +185,11 @@ export type ConsumerChecks = [
   typeof exact,
   typeof instantElapsed,
   typeof clock,
+  typeof deadline,
+  typeof deadlineRemaining,
+  typeof unlimitedDeadline,
+  typeof unlimitedRemaining,
+  typeof deadlineIsUnlimited,
   typeof virtualClock,
   typeof pendingTimers,
   typeof advanced,
@@ -175,5 +201,7 @@ export type ConsumerChecks = [
   TimeInternal,
   TimeInstants,
   TimeSource,
+  TimeDeadlineInternal,
+  TimeDeadlineSource,
   TimeDist,
 ]

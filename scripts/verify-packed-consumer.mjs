@@ -189,6 +189,18 @@ const expectedResult = {
         'TypeError',
       ],
     },
+    deadlines: {
+      relative: '5',
+      absoluteAfterCorrection: '5',
+      nested: '2',
+      expired: '0',
+      expiredTarget: '0',
+      boundaryTarget: '0',
+      unlimited: true,
+      unlimitedRemaining: true,
+      unlimitedCombinations: true,
+      mixedTimeline: 'RangeError',
+    },
     randomness: {
       system: { inRange: true, varies: true },
       // The published reference sequences in packages/schedule/README.md.

@@ -20,7 +20,7 @@ for (const name of [
 
 const alpha = await import('@fixture/alpha')
 const beta = await import('@fixture/beta')
-const { Duration, MonotonicInstant, WallClockInstant, createMonotonicTimeline } =
+const { Deadline, Duration, MonotonicInstant, WallClockInstant, createMonotonicTimeline } =
   await import('@resilience/time')
 const { systemClock } = await import('@resilience/time/system')
 
@@ -36,6 +36,8 @@ assert.equal(
   5_400_000_000_000n,
   'time public entry point',
 )
+assert.ok(Deadline.never.isUnlimited, 'unlimited deadline public export')
+assert.equal(Deadline.never.remaining(), undefined, 'unlimited deadline remaining time')
 
 assert.equal(
   typeof MonotonicInstant.fromTemporal,
@@ -114,8 +116,10 @@ const undeclaredEntryPoints = [
   '@resilience/schedule/dist/index.js',
   '@resilience/schedule/dist/testing.js',
   '@resilience/time/duration',
+  '@resilience/time/deadline',
   '@resilience/time/instants',
   '@resilience/time/src/duration.ts',
+  '@resilience/time/src/deadline.ts',
   '@resilience/time/src/instants.ts',
   '@resilience/time/src/system.ts',
   '@resilience/time/dist/index.js',
