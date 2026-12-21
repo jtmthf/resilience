@@ -3,6 +3,9 @@ packages:
   - 'fixtures/*'
 
 catalog:
+  '@cloudflare/vitest-plugin': 1.13.0
+  '@vitest/browser-playwright': 5.1.2
+  expect: 30.2.0
   typescript: 7.1.2
   typescript-min: npm:typescript@7.0.2
   tsdown: 0.23.11

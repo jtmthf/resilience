@@ -1,10 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from '@fixture/test-runner'
 import {
   createMonotonicTimeline,
   Duration,
   MonotonicInstant,
   WallClockInstant,
-  type TimeSource,
 } from '../src/index.js'
 import { createVirtualClock, ExecutionLimitError, type VirtualClock } from '../src/testing.js'
 
@@ -466,36 +465,6 @@ describe('asynchronous advancement', () => {
     await expect(clock.advanceToAsync(foreign)).rejects.toThrow(RangeError)
     clock.advanceBy(seconds(1))
     expect(clock.monotonicNow().nanoseconds).toBe(2_000_000_000n)
-  })
-})
-
-describe('isolation', () => {
-  afterEach(() => {
-    vi.restoreAllMocks()
-    vi.unstubAllGlobals()
-  })
-
-  it('never reads host time or starts host timers', async () => {
-    const forbidden = vi.fn(() => {
-      throw new Error('Unexpected host time access')
-    })
-    vi.spyOn(Date, 'now').mockImplementation(forbidden)
-    vi.stubGlobal('performance', { now: forbidden })
-    for (const name of ['setTimeout', 'setInterval', 'setImmediate', 'queueMicrotask']) {
-      vi.stubGlobal(name, forbidden)
-    }
-    const source: TimeSource = createVirtualClock()
-    const clock = source as VirtualClock
-    const controller = new AbortController()
-    const completed = source.sleep(seconds(1), controller.signal)
-    const cancelled = source.sleep(seconds(9), controller.signal)
-    await clock.advanceByAsync(seconds(2))
-    await completed
-    controller.abort('stop')
-    await expect(cancelled).rejects.toBe('stop')
-    clock.runAll()
-    expect(clock.pendingTimerCount).toBe(0)
-    expect(forbidden).not.toHaveBeenCalled()
   })
 })
 

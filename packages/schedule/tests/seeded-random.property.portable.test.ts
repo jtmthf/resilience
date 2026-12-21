@@ -1,5 +1,5 @@
 import { assert, bigInt, integer, property } from 'fast-check'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from '@fixture/test-runner'
 import { createSeededRandom } from '../src/testing.js'
 
 const seeds = bigInt({ min: 0n, max: 2n ** 64n - 1n })

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from '@fixture/test-runner'
 import { Duration, WallClockInstant, type Clock } from '../src/index.js'
 import { systemClock, systemSleeper, systemTimeSource } from '../src/system.js'
 
@@ -54,4 +54,12 @@ it('lets previously queued host timers run before a zero sleep completes', async
   }, 0)
   await systemSleeper.sleep(Duration.nanoseconds(0))
   expect(ran).toBe(true)
+})
+
+it('preserves a falsy abort reason even when an earlier listener stops propagation', async () => {
+  const controller = new AbortController()
+  controller.signal.addEventListener('abort', (event) => event.stopImmediatePropagation())
+  const pending = systemSleeper.sleep(Duration.zero, controller.signal)
+  controller.abort(false)
+  await expect(pending).rejects.toBe(false)
 })

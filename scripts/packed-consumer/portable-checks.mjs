@@ -1,9 +1,40 @@
-import { runPortableScenario } from './portable.mjs'
+import { runtimeCapabilities, probeSignalComposition, createResource } from '@fixture/alpha/compat'
+import { summarizeTokens } from '@fixture/beta'
+import { Duration } from '@resilience/time'
+import { systemTimeSource } from '@resilience/time/system'
+import { systemRandom } from '@resilience/schedule'
+import { createSeededRandom } from '@resilience/schedule/testing'
 import { runUsingScenario } from './using.mjs'
 
+// Keep this small. Only exercise installed entry points and native host capabilities.
 export async function runPortableChecks() {
+  const capabilities = runtimeCapabilities()
+  const events = []
+  const resource = createResource(events, 'hook')
+  resource[Symbol.dispose]()
+  resource.dispose()
+  const duration = Duration.seconds(1)
+  if (capabilities.temporal) {
+    if (Duration.fromTemporal(duration.toTemporal()).nanoseconds !== duration.nanoseconds) {
+      throw new Error('Packed Temporal round trip failed')
+    }
+  } else {
+    let rejected = false
+    try {
+      duration.toTemporal()
+    } catch (error) {
+      rejected = /Temporal is not available/.test(error.message)
+    }
+    if (!rejected) throw new Error('Expected Temporal conversion to be unavailable')
+  }
+  await systemTimeSource.sleep(Duration.zero)
   return {
-    scenario: await runPortableScenario(),
+    capabilities,
+    signals: probeSignalComposition(),
     using: runUsingScenario(),
+    events,
+    tokens: summarizeTokens([' hello ', 'WORLD']),
+    random: typeof systemRandom.next(),
+    seeded: typeof createSeededRandom(0).next(),
   }
 }

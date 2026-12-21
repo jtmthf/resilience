@@ -1,4 +1,6 @@
 import { createResource } from '@fixture/alpha/compat'
+import { Deadline, Duration } from '@resilience/time'
+import { createVirtualClock } from '@resilience/time/testing'
 import { createCancellationScope } from '@resilience/cancellation'
 
 export function runUsingScenario() {
@@ -22,7 +24,12 @@ export function runUsingScenario() {
   const scope = []
   let signal
   {
-    using current = createCancellationScope()
+    // Exercise the installed time peer across the cancellation package boundary.
+    const time = createVirtualClock()
+    using current = createCancellationScope({
+      time,
+      deadline: Deadline.after(Duration.seconds(1), time),
+    })
     signal = current.signal
     scope.push(signal.aborted)
   }

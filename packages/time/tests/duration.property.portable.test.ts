@@ -1,5 +1,5 @@
 import { assert, bigInt, constantFrom, integer, property, tuple } from 'fast-check'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from '@fixture/test-runner'
 import { Duration, type RoundingMode } from '../src/index.js'
 
 const LARGE = 2n ** 200n

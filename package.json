@@ -10,9 +10,12 @@
     "lint": "oxlint --type-aware .",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
-    "verify:consumer": "pnpm build && node scripts/verify-packed-consumer.mjs"
+    "verify:consumer": "pnpm build && node scripts/verify-packed-consumer.mjs",
+    "test:portable": "pnpm build && vitest run --config scripts/vitest.portable.mjs && node scripts/test-native.mjs"
   },
   "devDependencies": {
+    "@cloudflare/vitest-plugin": "catalog:",
+    "@vitest/browser-playwright": "catalog:",
     "esbuild": "catalog:",
     "miniflare": "catalog:",
     "oxfmt": "catalog:",
@@ -20,7 +23,8 @@
     "oxlint-tsgolint": "catalog:",
     "playwright": "catalog:",
     "turbo": "catalog:",
-    "typescript-min": "catalog:"
+    "typescript-min": "catalog:",
+    "vitest": "catalog:"
   },
   "engines": {
     "node": ">=24.24.0"

@@ -44,7 +44,7 @@ sample is exactly representable as a number, and the largest is `1 - 2^-53`.
 ## Reference sequences
 
 These are the first five outputs and samples for each seed. They were generated with a separate
-C implementation of the algorithm above, and the packed-consumer checks verify the samples on every supported
+C implementation of the algorithm above, and the portable tests verify the samples on every supported
 host. Changing the sequence for an existing seed is a breaking change.
 
 | Seed                   | Output `z`           | Sample                 |

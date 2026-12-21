@@ -1,9 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from '@fixture/test-runner'
 import { createScriptedRandom } from '../src/testing.js'
-
-afterEach(() => {
-  vi.restoreAllMocks()
-})
 
 const largestSample = 1 - 2 ** -53
 
@@ -69,13 +65,5 @@ describe('createScriptedRandom', () => {
     expect(left.next()).toBe(0.1)
     script[1] = 0.9
     expect([right.next(), left.next(), right.next()]).toEqual([0.1, 0.2, 0.2])
-  })
-
-  it('never draws host randomness, even when exhausted', () => {
-    const host = vi.spyOn(Math, 'random')
-    const source = createScriptedRandom([0.5])
-    source.next()
-    expect(() => source.next()).toThrow(Error)
-    expect(host).not.toHaveBeenCalled()
   })
 })

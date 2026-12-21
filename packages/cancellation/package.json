@@ -19,6 +19,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
+    "@fixture/test-runner": "workspace:*",
     "@resilience/time": "workspace:^",
     "tsdown": "catalog:",
     "typescript": "catalog:",

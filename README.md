@@ -47,6 +47,7 @@ pnpm format:check
 pnpm typecheck
 pnpm test
 pnpm build
+pnpm test:portable
 pnpm verify:consumer
 ```
 
@@ -63,20 +64,20 @@ pnpm exec turbo run test --filter=@resilience/time
 
 To replay a failing property, temporarily pass the reported `{ seed, path }` as the
 second argument to the failing `assert` call, for example in
-[the Duration properties](packages/time/tests/duration.property.test.ts), and rerun that
+[the Duration properties](packages/time/tests/duration.property.portable.test.ts), and rerun that
 package's test command. Remove the replay options afterward.
 
 ## Packaging, compatibility and benchmarks
 
-`pnpm verify:consumer` builds the fixtures and production packages, checks the packed
-file lists and dependency ranges, then installs the tarballs offline in a temporary directory.
-Node checks public imports and rejects undeclared paths. TypeScript compiles
-ES-only and host-typed consumers against the installed declarations with
-`skipLibCheck: false`, using both the minimum and current TypeScript versions.
-The same packed consumer runs the portable shared-capability scenario on Node.js,
-Bun, Deno, Chromium and Cloudflare Workers (`workerd` via Miniflare). The
-temporary consumer overrides alpha with its tarball because the fixtures are
-private.
+`pnpm test:portable` runs shared package tests in Node.js, Chromium, Cloudflare
+Workers, Bun and Deno. Use `*.portable.test.ts` for shared cases and import
+`describe`, `it` and `expect` from `@fixture/test-runner`. See
+[choosing a test](docs/compatibility.md#choosing-a-test) for runner-specific cases.
+
+`pnpm verify:consumer` checks the packed exports, files and dependency ranges,
+then installs the tarballs offline in a temporary directory. It smoke-tests native
+imports and host capabilities and checks declarations with both supported
+TypeScript versions under ES-only, host and Temporal configurations.
 
 To reproduce locally, install the minimum Bun and Deno versions from the
 [compatibility baseline](docs/compatibility.md), install the pinned workspace
@@ -87,6 +88,7 @@ bun --version   # at least 1.5.0
 deno --version  # at least 2.9.9
 pnpm install --frozen-lockfile
 pnpm exec playwright install chromium
+pnpm test:portable
 pnpm verify:consumer
 ```
 

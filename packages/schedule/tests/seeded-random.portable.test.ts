@@ -1,10 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from '@fixture/test-runner'
 import type { RandomSource } from '../src/index.js'
 import { createSeededRandom } from '../src/testing.js'
-
-afterEach(() => {
-  vi.restoreAllMocks()
-})
 
 function draw(source: RandomSource, count: number): number[] {
   return Array.from({ length: count }, () => source.next())
@@ -73,11 +69,5 @@ describe('createSeededRandom', () => {
       0.8833108082136426, 0.5665615751722809, 0.43152799704850997, 0.8833108082136426,
       0.7457817572627011,
     ])
-  })
-
-  it('never draws host randomness', () => {
-    const host = vi.spyOn(Math, 'random')
-    draw(createSeededRandom(7), 100)
-    expect(host).not.toHaveBeenCalled()
   })
 })

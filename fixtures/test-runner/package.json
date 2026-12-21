@@ -1,0 +1,16 @@
+{
+  "name": "@fixture/test-runner",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "types": "./vitest.ts",
+    "bun": "./bun.mjs",
+    "deno": "./deno.mjs",
+    "default": "./vitest.ts"
+  },
+  "dependencies": {
+    "expect": "catalog:",
+    "vitest": "catalog:"
+  }
+}

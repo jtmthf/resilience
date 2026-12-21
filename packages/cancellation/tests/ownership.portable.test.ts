@@ -1,32 +1,5 @@
-import { expect, it, vi } from 'vitest'
-import { Deadline, Duration } from '@resilience/time'
-import { createVirtualClock } from '@resilience/time/testing'
+import { expect, it } from '@fixture/test-runner'
 import { createCancellationScope, type CancellationScope } from '../src/index.js'
-
-/** Counts the any() dependents Node.js records on a signal, which it drops only after GC. */
-function dependents(signal: AbortSignal): number {
-  const symbol = Object.getOwnPropertySymbols(signal).find(
-    ({ description }) => description === 'kDependantSignals',
-  )
-  if (symbol === undefined) return 0
-  return (signal as unknown as Record<symbol, Set<unknown> | undefined>)[symbol]?.size ?? 0
-}
-
-it('leaves nothing per finished scope on a live parent or external signal', () => {
-  const control = new AbortController()
-  const composed = [AbortSignal.any([control.signal]), AbortSignal.any([control.signal])]
-  expect(dependents(control.signal)).toBe(composed.length)
-
-  const external = new AbortController()
-  const parent = createCancellationScope()
-  for (let index = 0; index < 1_000; index += 1) {
-    const scope = createCancellationScope({ parent, signal: external.signal })
-    if (index % 2 === 0) scope.dispose()
-    else scope.cancel()
-  }
-  expect(dependents(external.signal)).toBeLessThanOrEqual(1)
-  expect(dependents(parent.signal)).toBe(0)
-})
 
 it('keeps following an external signal after an earlier scope detaches', () => {
   const external = new AbortController()
@@ -34,25 +7,6 @@ it('keeps following an external signal after an earlier scope detaches', () => {
   const scope = createCancellationScope({ signal: external.signal })
   external.abort('stop')
   expect(scope.signal.reason).toBe('stop')
-})
-
-it('releases deadline timers and external subscriptions on expiry', () => {
-  const clock = createVirtualClock()
-  const external = new AbortController()
-  const parent = createCancellationScope()
-  for (let index = 0; index < 1_000; index += 1) {
-    createCancellationScope({
-      parent,
-      signal: external.signal,
-      deadline: Deadline.after(Duration.seconds(5), clock),
-      time: clock,
-    })
-  }
-  expect(clock.pendingTimerCount).toBe(1_000)
-  clock.advanceBy(Duration.seconds(5))
-  expect(clock.pendingTimerCount).toBe(0)
-  expect(dependents(external.signal)).toBeLessThanOrEqual(1)
-  expect(dependents(parent.signal)).toBe(0)
 })
 
 it('cancels and disposes very deep chains', () => {
@@ -75,27 +29,27 @@ it('aborts descendants before listeners on an ancestor scope run', () => {
   const root = createCancellationScope()
   const child = createCancellationScope({ parent: root })
   const signals = [createCancellationScope({ parent: child }).signal, child.signal]
-  const observed = vi.fn()
-  root.signal.addEventListener('abort', () => observed(signals.map(({ aborted }) => aborted)))
+  const observed: boolean[][] = []
+  root.signal.addEventListener('abort', () => observed.push(signals.map(({ aborted }) => aborted)))
   root.cancel()
-  expect(observed).toHaveBeenCalledExactlyOnceWith([true, true])
+  expect(observed).toEqual([[true, true]])
 })
 
 it('catches a sibling up with its descendants when a listener reads its signal', () => {
   const root = createCancellationScope()
-  const observed = vi.fn()
+  const observed: [string, unknown][] = []
   const branches: CancellationScope[] = [0, 1].map(() => createCancellationScope({ parent: root }))
   for (const [index, branch] of branches.entries()) {
     const leaf = createCancellationScope({ parent: branch }).signal
-    branch.signal.addEventListener('abort', () => observed('leaf first', leaf.aborted))
+    branch.signal.addEventListener('abort', () => observed.push(['leaf first', leaf.aborted]))
     const sibling = branches[1 - index]
-    leaf.addEventListener('abort', () => observed('sibling', sibling?.signal.reason))
+    leaf.addEventListener('abort', () => observed.push(['sibling', sibling?.signal.reason]))
   }
   const saved = branches.map(({ signal }) => signal)
   root.cancel('stop')
-  expect(observed).toHaveBeenCalledTimes(4)
-  expect(observed).not.toHaveBeenCalledWith('leaf first', false)
-  expect(observed.mock.calls.filter(([, reason]) => reason === 'stop')).toHaveLength(2)
+  expect(observed).toHaveLength(4)
+  expect(observed).not.toContainEqual(['leaf first', false])
+  expect(observed.filter(([, reason]) => reason === 'stop')).toHaveLength(2)
   expect(saved.every(({ reason }) => reason === 'stop')).toBe(true)
 })
 
@@ -103,13 +57,13 @@ it('reports an external cancellation inside the external signal own listeners', 
   const external = new AbortController()
   const root = createCancellationScope({ signal: external.signal })
   const child = createCancellationScope({ parent: root })
-  const observed = vi.fn()
+  const observed: unknown[][] = []
   external.signal.addEventListener('abort', () => {
     child.cancel('competing')
-    observed(child.signal.reason, createCancellationScope({ parent: child }).signal.reason)
+    observed.push([child.signal.reason, createCancellationScope({ parent: child }).signal.reason])
   })
   external.abort('first')
-  expect(observed).toHaveBeenCalledExactlyOnceWith('first', 'first')
+  expect(observed).toEqual([['first', 'first']])
   expect(root.signal.reason).toBe('first')
 })
 

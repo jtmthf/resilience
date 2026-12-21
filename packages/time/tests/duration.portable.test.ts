@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from '@fixture/test-runner'
 import { Duration } from '../src/index.js'
 
 describe('Duration factories', () => {

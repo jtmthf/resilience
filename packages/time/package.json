@@ -27,6 +27,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
+    "@fixture/test-runner": "workspace:*",
     "fast-check": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:",

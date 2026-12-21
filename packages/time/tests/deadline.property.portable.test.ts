@@ -1,5 +1,5 @@
 import { array, assert, bigInt, constantFrom, option, property, tuple } from 'fast-check'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from '@fixture/test-runner'
 import { Deadline, Duration, WallClockInstant } from '../src/index.js'
 import { createVirtualClock } from '../src/testing.js'
 

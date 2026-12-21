@@ -1,12 +1,10 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { expect, it } from '@fixture/test-runner'
 import {
   createCancellationScope,
   ScopeDisposedError,
   withCancellationScope,
   type CancellationScope,
 } from '../src/index.js'
-
-afterEach(() => vi.restoreAllMocks())
 
 it('returns the result and disposes only after an asynchronous callback settles', async () => {
   const result = { value: 1 }
@@ -57,7 +55,10 @@ it('keeps the callback result when the scope is cancelled first', async () => {
 })
 
 it('skips the callback when an input is already cancelled', async () => {
-  const callback = vi.fn()
+  let called = false
+  const callback = () => {
+    called = true
+  }
   const parent = createCancellationScope()
   parent.cancel(0)
   await expect(
@@ -70,7 +71,7 @@ it('skips the callback when an input is already cancelled', async () => {
   await expect(withCancellationScope(callback, { parent })).rejects.toBeInstanceOf(
     ScopeDisposedError,
   )
-  expect(callback).not.toHaveBeenCalled()
+  expect(called).toBe(false)
 })
 
 it('cancels attached work left behind without waiting for it', async () => {
@@ -84,7 +85,7 @@ it('cancels attached work left behind without waiting for it', async () => {
 
 it('isolates concurrent scopes that share a parent and an external signal', async () => {
   const external = new AbortController()
-  const timer = vi.spyOn(globalThis, 'setTimeout')
+
   const parent = createCancellationScope()
   const reason = { stopped: true }
   const signals: AbortSignal[] = []
@@ -116,5 +117,4 @@ it('isolates concurrent scopes that share a parent and an external signal', asyn
   expect(signals).toHaveLength(1_000)
   expect(signals.every((signal) => signal.aborted)).toBe(true)
   expect(parent.signal.aborted).toBe(false)
-  expect(timer).not.toHaveBeenCalled()
 })

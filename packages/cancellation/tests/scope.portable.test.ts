@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from '@fixture/test-runner'
 import { CancellationError, createCancellationScope, ScopeDisposedError } from '../src/index.js'
 
 describe('explicit cancellation', () => {
@@ -10,12 +10,14 @@ describe('explicit cancellation', () => {
 
   it.each([false, 0, '', null, { stopped: true }])('preserves the first reason %j', (reason) => {
     const scope = createCancellationScope()
-    const aborted = vi.fn()
-    scope.signal.addEventListener('abort', aborted)
+    let events = 0
+    scope.signal.addEventListener('abort', () => {
+      events++
+    })
     scope.cancel(reason)
     scope.cancel('later')
     expect(scope.signal.reason).toBe(reason)
-    expect(aborted).toHaveBeenCalledOnce()
+    expect(events).toBe(1)
   })
 
   it('gives reasonless cancellation a stable code', () => {
@@ -114,8 +116,10 @@ describe('hierarchy', () => {
 describe('disposal', () => {
   it('cancels an active scope with a stable code, once', () => {
     const scope = createCancellationScope()
-    const aborted = vi.fn()
-    scope.signal.addEventListener('abort', aborted)
+    let events = 0
+    scope.signal.addEventListener('abort', () => {
+      events++
+    })
     scope.dispose()
     const { reason } = scope.signal
     expect(reason).toBeInstanceOf(ScopeDisposedError)
@@ -123,7 +127,7 @@ describe('disposal', () => {
     scope.dispose()
     scope.cancel('later')
     expect(scope.signal.reason).toBe(reason)
-    expect(aborted).toHaveBeenCalledOnce()
+    expect(events).toBe(1)
   })
 
   it('preserves an earlier reason', () => {
@@ -165,25 +169,28 @@ describe('disposal', () => {
 
   it('prevents use from listeners notified by the disposal itself', () => {
     const scope = createCancellationScope()
-    const attach = vi.fn(() => createCancellationScope({ parent: scope }))
+    let events = 0
     scope.signal.addEventListener('abort', () => {
-      expect(attach).toThrow(ScopeDisposedError)
+      events++
+      expect(() => createCancellationScope({ parent: scope })).toThrow(ScopeDisposedError)
     })
     scope.dispose()
-    expect(attach).toHaveBeenCalledOnce()
+    expect(events).toBe(1)
   })
 
   it('ignores inputs that abort after disposal', () => {
     const external = new AbortController()
     const parent = createCancellationScope()
     const scope = createCancellationScope({ parent, signal: external.signal })
-    const aborted = vi.fn()
-    scope.signal.addEventListener('abort', aborted)
+    let events = 0
+    scope.signal.addEventListener('abort', () => {
+      events++
+    })
     scope.dispose()
     external.abort('late')
     parent.cancel('late')
     expect(scope.signal.reason).toBeInstanceOf(ScopeDisposedError)
-    expect(aborted).toHaveBeenCalledOnce()
+    expect(events).toBe(1)
   })
 
   it('disposes through Symbol.dispose', () => {

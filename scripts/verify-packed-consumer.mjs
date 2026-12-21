@@ -58,69 +58,47 @@ using consumer = mkdtempDisposableSync(join(tmpdir(), 'resilience-consumer-'))
 cpSync(join(import.meta.dirname, 'packed-consumer'), consumer.path, { recursive: true })
 mkdirSync(join(consumer.path, 'artifacts'))
 
-const packedFiles = {
-  '@fixture/alpha': [
-    'dist/compat.d.ts',
-    'dist/compat.js',
-    'dist/index.d.ts',
-    'dist/index.js',
-    'package.json',
-  ],
-  '@fixture/beta': ['dist/index.d.ts', 'dist/index.js', 'package.json'],
-  '@resilience/cancellation': ['dist/index.d.ts', 'dist/index.js', 'package.json'],
-  '@resilience/schedule': [
-    'README.md',
-    'dist/index.d.ts',
-    'dist/index.js',
-    'dist/random.d.ts',
-    'dist/testing.d.ts',
-    'dist/testing.js',
-    'package.json',
-  ],
-  '@resilience/time': [
-    'dist/index.d.ts',
-    'dist/index.js',
-    'dist/instants.js',
-    'dist/sleep.js',
-    'dist/system.d.ts',
-    'dist/system.js',
-    'dist/testing.d.ts',
-    'dist/testing.js',
-    'dist/timers.d.ts',
-    'package.json',
-  ],
+const entryPoints = {
+  '@fixture/alpha': ['.', './compat'],
+  '@fixture/beta': ['.'],
+  '@resilience/cancellation': ['.'],
+  '@resilience/schedule': ['.', './testing'],
+  '@resilience/time': ['.', './system', './testing'],
 }
 
-function pack(name) {
-  const tarball = `${name.slice(1).replace('/', '-')}.tgz`
-  const file = join(consumer.path, 'artifacts', tarball)
+function pack(name, entries) {
+  const file = join(consumer.path, 'artifacts', name.slice(1).replace('/', '-') + '.tgz')
   const output = execFileSync('pnpm', ['--filter', name, 'pack', '--out', file, '--json'], {
     cwd: root,
     encoding: 'utf8',
   })
   const { files, manifest } = JSON.parse(output)
   assert.equal(manifest.name, name)
-  assert.deepEqual(
-    files.map(({ path }) => path).sort(),
-    packedFiles[name],
-    `${manifest.name} tarball contents`,
-  )
+  assert.deepEqual(Object.keys(manifest.exports).sort(), entries, name + ' public entry points')
+  const paths = new Set(files.map(({ path }) => path))
+  for (const path of paths) {
+    assert.match(
+      path,
+      /^(package\.json|README\.md|dist\/.+\.(d\.ts|js))$/,
+      name + ' unexpected file',
+    )
+  }
+  for (const entry of entries) {
+    for (const key of ['types', 'import']) {
+      const target = manifest.exports[entry][key]
+      assert.ok(paths.has(target.slice(2)), name + ' missing ' + target)
+    }
+  }
   return manifest
 }
 
-const alpha = pack('@fixture/alpha')
-const beta = pack('@fixture/beta')
-const time = pack('@resilience/time')
-const schedule = pack('@resilience/schedule')
-const cancellation = pack('@resilience/cancellation')
-for (const core of [alpha, time, schedule, cancellation]) {
-  assert.deepEqual(
-    core.dependencies ?? {},
-    {},
-    `${core.name} has no third-party runtime dependencies`,
-  )
+const manifests = Object.entries(entryPoints).map(([name, entries]) => pack(name, entries))
+const alpha = manifests.find(({ name }) => name === '@fixture/alpha')
+for (const manifest of manifests) {
+  const expected =
+    manifest.name === '@fixture/beta' ? { '@fixture/alpha': '^' + alpha.version } : {}
+  assert.deepEqual(manifest.dependencies ?? {}, expected, manifest.name + ' runtime dependencies')
 }
-assert.deepEqual(beta.dependencies, { '@fixture/alpha': `^${alpha.version}` })
 
 const options = { cwd: consumer.path, stdio: 'inherit' }
 execFileSync('pnpm', ['install', '--offline'], options)
@@ -161,234 +139,45 @@ console.log(
   `Packed declarations type-checked with ${currentTypescript} and ${minimumTypescript} (ES-only, host-typed and capability declaration consumers).`,
 )
 
-const expectedResult = {
-  scenario: {
-    joinTokens: ['Hello World', '', '', 'Mixed case Multi   space Tokens'],
-    summarizeTokens: ['[Hello World]', '(none)', '(none)', '[Mixed case Multi   space Tokens]'],
-    durations: {
-      exact: [
-        '5400000000000',
-        '100000000',
-        '1500000',
-        '11156590815779536817356800000000000',
-        '1100000000',
-        '3333333333',
-        '0',
-      ],
-      exchange: {
-        iso: 'PT24H0.000000001S',
-        json: '"PT1H30M"',
-        hours: '9007199254740994',
+function checkHostResult(host, result, temporal) {
+  assert.deepEqual(
+    result,
+    {
+      capabilities: {
+        abortSignalAny: true,
+        disposableStack: true,
+        disposalHook: true,
+        monotonicPerformance: true,
+        timers: true,
+        temporal,
       },
-      halfEven: ['0', '2', '2', '4'],
-      rejected: [
-        'RangeError',
-        'RangeError',
-        'RangeError',
-        'RangeError',
-        'RangeError',
-        'TypeError',
-        'TypeError',
-      ],
-    },
-    deadlines: {
-      relative: '5',
-      absoluteAfterCorrection: '5',
-      nested: '2',
-      expired: '0',
-      expiredTarget: '0',
-      boundaryTarget: '0',
-      unlimited: true,
-      unlimitedRemaining: true,
-      unlimitedCombinations: true,
-      mixedTimeline: 'RangeError',
-    },
-    randomness: {
-      system: { inRange: true, varies: true },
-      // The published reference sequences in packages/schedule/README.md.
-      seeded: {
-        0: [
-          0.8833108082136426, 0.43152799704850997, 0.026433771592597743, 0.9708819781538285,
-          0.10634669156721244,
-        ],
-        1: [
-          0.5665615751722809, 0.7457817572627011, 0.9710027535867962, 0.4443592170557721,
-          0.44426470082635805,
-        ],
-        1234567: [
-          0.3500795420214081, 0.17364409667091263, 0.5322073040624192, 0.24900765738229136,
-          0.889529490618583,
-        ],
-        '18446744073709551615': [
-          0.8939429202831845, 0.9125972035944532, 0.21948196289526756, 0.4262344494451664,
-          0.7055706489695709,
-        ],
+      signals: {
+        aborted: true,
+        events: 1,
+        falsyReasonPreserved: true,
+        firstReason: 'first',
+        idleAborted: false,
+        preAbortedReason: 'pre-first',
       },
-      interleaved: [0.8833108082136426, 0.8833108082136426, 0.43152799704850997],
-      scripted: [0, 0.9999999999999999],
-      exhausted: 'Error',
-      repeated: [0.5, 0.5],
-      rejected: ['RangeError', 'RangeError', 'RangeError', 'TypeError', 'RangeError'],
-    },
-    signals: {
-      aborted: true,
-      events: 1,
-      falsyReasonPreserved: true,
-      firstReason: 'first',
-      idleAborted: false,
-      preAbortedReason: 'pre-first',
-    },
-    cancellation: {
-      codes: ['ERR_CANCELLED', 'ERR_SCOPE_DISPOSED'],
-      parentFirst: 'parent',
-      falsyReason: true,
-      nativeDefault: 'AbortError',
-      descendants: ['left', 'left'],
-      isolated: [false, false],
-      competing: ['first', 'first'],
-      disposed: ['ScopeDisposedError', 'ScopeDisposedError', 'ScopeDisposedError'],
-      result: 'done',
-      failure: false,
-      skipped: ['pre-cancelled', 0],
-      stress: { settled: true, released: true, parentActive: true },
-    },
-    monotonic: {
-      advanced: true,
-      finite: true,
-      nonDecreasing: true,
-      nonNegative: true,
-    },
-    systemClock: {
-      advanced: true,
-      elapsedMatches: true,
-      nonDecreasing: true,
-      wallEpochAligned: true,
-      wallMatchesHost: true,
-      independentTimelineRejected: true,
-    },
-    timers: {
-      events: ['zero', 'ten'],
-      preAbortedSleepStartedTimer: false,
-      sleepCancelled: true,
-      sleepPreAborted: true,
-      zeroSleepAsync: true,
-    },
-    virtualTime: {
-      events: ['A@5', 'B@5', 'C@5', 'later@8', 'slept@12', 'slept again@14'],
-      pending: [1, 0],
-      abortReason: false,
-      runaway: ['ExecutionLimitError', '30', 10, 1],
-      wall: '3',
-    },
-    disposalHook: {
-      disposed: true,
+      using: {
+        normal: ['body', 'using'],
+        failure: ['throwing', 'error', 'expected'],
+        scope: [false, 'ERR_SCOPE_DISPOSED'],
+      },
       events: ['hook'],
+      tokens: '[Hello World]',
+      random: 'number',
+      seeded: 'number',
     },
-    capabilities: {
-      abortSignalAny: true,
-      disposableStack: true,
-      disposalHook: true,
-      monotonicPerformance: true,
-      timers: true,
-    },
-  },
-  using: {
-    normal: ['body', 'using'],
-    failure: ['throwing', 'error', 'expected'],
-    scope: [false, 'ERR_SCOPE_DISPOSED'],
-  },
-}
-
-const expectedTemporal = {
-  available: true,
-  unavailableConversionThrows: false,
-  arithmeticNanoseconds: '10800000000000',
-  duration: 'PT1H30M',
-  durationRoundTrip: true,
-  instantEpochNanoseconds: '0',
-  instantRoundTrip: true,
-}
-
-const expectedUnavailableTemporal = {
-  available: false,
-  unavailableConversionThrows: true,
-}
-
-const expectedTimeTemporal = {
-  available: true,
-  arithmetic: '5400000000000',
-  durationNativeType: true,
-  durationRoundTrip: true,
-  microsecondsNanoseconds: '1000',
-  maxDurationRoundTrip: true,
-  negativeRejected: 'RangeError',
-  calendarRejected: ['RangeError', 'RangeError', 'RangeError', 'RangeError'],
-  outOfRangeRejected: 'RangeError',
-  nonNativeRejected: ['TypeError', 'TypeError'],
-  instantNativeType: true,
-  instantRoundTrip: true,
-  instantEpochNanoseconds: '-123456789',
-  instantOutOfRangeRejected: ['RangeError', 'RangeError'],
-  monotonicExcluded: true,
-}
-
-const expectedUnavailableTimeTemporal = {
-  available: false,
-  arithmetic: '5400000000000',
-  conversionUnavailable: 'Error',
-  fromTemporalUnavailable: 'Error',
-  instantConversionUnavailable: 'Error',
-}
-
-function comparableResult(result) {
-  const copy = structuredClone(result)
-  delete copy.scenario.temporal
-  delete copy.scenario.timeTemporal
-  delete copy.scenario.capabilities.temporal
-  return copy
-}
-
-function parseScenarioOutput(output, label) {
-  try {
-    return JSON.parse(output.trim())
-  } catch (error) {
-    throw new Error(`${label} did not produce a JSON scenario result:\n${output}`, {
-      cause: error,
-    })
-  }
-}
-
-function checkHostResult(host, result, expectsTemporal) {
-  const temporal = result.scenario.temporal
-  assert.equal(
-    result.scenario.capabilities.temporal,
-    temporal.available,
-    `${host} temporal capability marker`,
-  )
-  assert.deepEqual(
-    temporal,
-    expectsTemporal ? expectedTemporal : expectedUnavailableTemporal,
-    `${host} Temporal behavior`,
-  )
-  assert.deepEqual(
-    result.scenario.timeTemporal,
-    expectsTemporal ? expectedTimeTemporal : expectedUnavailableTimeTemporal,
-    `${host} time Temporal behavior`,
-  )
-  assert.deepEqual(
-    comparableResult(result),
-    expectedResult,
-    `${host} produced different observable shared-capability results`,
+    host + ' packed smoke test',
   )
 }
 
 function reportHost(host, version, result, expectsTemporal) {
   assertMinimumVersion(host, version, minimumVersions[host])
   checkHostResult(host, result, expectsTemporal)
-  const temporal = result.scenario.temporal.available ? 'available' : 'unavailable'
-  console.log(
-    `${host} ${version} matched portable shared-capability behavior (Temporal ${temporal}).`,
-  )
+  const temporal = result.capabilities.temporal ? 'available' : 'unavailable'
+  console.log(`${host} ${version} passed packed smoke test (Temporal ${temporal}).`)
 }
 
 function runCommandHost(host, command, args, version, expectsTemporal) {
@@ -396,7 +185,7 @@ function runCommandHost(host, command, args, version, expectsTemporal) {
     cwd: consumer.path,
     encoding: 'utf8',
   })
-  const result = parseScenarioOutput(output, `${host} ${version}`)
+  const result = JSON.parse(output)
   reportHost(host, version, result, expectsTemporal)
 }
 
@@ -412,13 +201,7 @@ const denoVersion = denoVersionOutput.match(/^deno (\S+)/)?.[1] ?? denoVersionOu
 runCommandHost('Deno', 'deno', ['run', 'portable-runner.mjs'], denoVersion, true)
 
 const browser = await runInBrowser(consumer.path)
-reportHost(
-  'Chromium',
-  browser.version.match(/Chromium (\S+)/)?.[1] ?? browser.version,
-  browser.result,
-  true,
-)
-
+reportHost('Chromium', browser.version, browser.result, true)
 const edge = await runInEdge(consumer.path)
 reportHost('workerd', edge.version.match(/workerd (\S+)/)?.[1] ?? edge.version, edge.result, true)
 

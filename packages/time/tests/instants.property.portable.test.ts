@@ -1,5 +1,5 @@
 import { assert, bigInt, property } from 'fast-check'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from '@fixture/test-runner'
 import {
   createMonotonicTimeline,
   Duration,
