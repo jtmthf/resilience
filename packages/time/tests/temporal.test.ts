@@ -119,6 +119,16 @@ describe.skipIf(!temporalAvailable)('Temporal conversions', () => {
     }
   })
 
+  it('uses native Temporal values even when own properties shadow their fields', () => {
+    const day = Temporal.Duration.from({ days: 1 })
+    Object.defineProperty(day, 'days', { value: 0 })
+    expect(() => Duration.fromTemporal(day)).toThrow(RangeError)
+
+    const instant = Temporal.Instant.fromEpochNanoseconds(12n)
+    Object.defineProperty(instant, 'epochNanoseconds', { value: 0n })
+    expect(WallClockInstant.fromTemporal(instant).epochNanoseconds).toBe(12n)
+  })
+
   it('rejects non-native Temporal values for Duration and wall-clock instant conversions', () => {
     expect(() => Duration.fromTemporal({ seconds: 1 } as never)).toThrow(TypeError)
     expect(() =>

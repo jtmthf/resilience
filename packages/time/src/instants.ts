@@ -1,17 +1,11 @@
 import { Duration } from './duration.js'
-import { isNativeTemporalInstant, requireTemporal } from './temporal.js'
+import { requireTemporal, type TemporalValue, type TemporalReceiver } from './temporal.js'
 
 const WALL_CONSTRUCT = Symbol('WallClockInstant.construct')
 const MONOTONIC_CONSTRUCT = Symbol('MonotonicInstant.construct')
 const MAX_TEMPORAL_INSTANT_NANOSECONDS = 8_640_000_000_000_000_000_000n
 
-type TemporalInstantDeclaration = typeof globalThis extends {
-  Temporal: { Instant: { prototype: infer Instant } }
-}
-  ? Instant
-  : never
-
-type HasTemporalInstant = [TemporalInstantDeclaration] extends [never] ? false : true
+type TemporalInstant = TemporalValue<'Instant'>
 
 let constructMonotonicInstant: (timeline: object, nanoseconds: bigint) => MonotonicInstant = () => {
   throw new Error('MonotonicInstant is not initialized')
@@ -24,7 +18,7 @@ let constructMonotonicInstant: (timeline: object, nanoseconds: bigint) => Monoto
  * A clock correction can move the wall-clock timeline in either direction, so
  * measure elapsed time with {@link MonotonicInstant} instead.
  */
-class WallClockInstantValue {
+export class WallClockInstant {
   readonly #epochNanoseconds: bigint
 
   private constructor(token: typeof WALL_CONSTRUCT, epochNanoseconds: bigint) {
@@ -39,10 +33,7 @@ class WallClockInstantValue {
 
   /** Creates a wall-clock instant from exact signed nanoseconds since the Unix epoch. */
   static fromEpochNanoseconds(epochNanoseconds: bigint): WallClockInstant {
-    return new WallClockInstantValue(
-      WALL_CONSTRUCT,
-      wallNanoseconds(epochNanoseconds),
-    ) as unknown as WallClockInstant
+    return new WallClockInstant(WALL_CONSTRUCT, wallNanoseconds(epochNanoseconds))
   }
 
   /** Reads the exact signed nanoseconds since the Unix epoch. */
@@ -50,11 +41,37 @@ class WallClockInstantValue {
     return this.#epochNanoseconds
   }
 
+  /** Converts a native Temporal.Instant without rounding. */
+  static fromTemporal(this: void, value: TemporalInstant): WallClockInstant {
+    const temporal = requireTemporal()
+    // Read the native getter directly to check the brand and ignore shadowing properties.
+    let epochNanoseconds: bigint
+    try {
+      epochNanoseconds = Reflect.get(temporal.Instant.prototype, 'epochNanoseconds', value)
+    } catch {
+      throw new TypeError(`Expected a Temporal.Instant, received ${describe(value)}`)
+    }
+    return WallClockInstant.fromEpochNanoseconds(epochNanoseconds)
+  }
+
+  /** Converts to a native Temporal.Instant when available. */
+  toTemporal(this: TemporalReceiver<WallClockInstant, TemporalInstant>): TemporalInstant {
+    const temporal = requireTemporal()
+    const epochNanoseconds = this.#epochNanoseconds
+    if (
+      epochNanoseconds < -MAX_TEMPORAL_INSTANT_NANOSECONDS ||
+      epochNanoseconds > MAX_TEMPORAL_INSTANT_NANOSECONDS
+    ) {
+      throw new RangeError('Wall-clock instant is out of range for Temporal.Instant')
+    }
+    return temporal.Instant.fromEpochNanoseconds(epochNanoseconds)
+  }
+
   /** Orders two wall-clock instants: -1, 0 or 1. Usable as a sort comparator. */
   static compare(this: void, left: WallClockInstant, right: WallClockInstant): -1 | 0 | 1 {
     return compareNanoseconds(
-      WallClockInstantValue.#nanosecondsOf(left),
-      WallClockInstantValue.#nanosecondsOf(right),
+      WallClockInstant.#nanosecondsOf(left),
+      WallClockInstant.#nanosecondsOf(right),
     )
   }
 
@@ -67,19 +84,21 @@ class WallClockInstantValue {
 
   /** Whether both wall-clock instants name the same point in time. */
   equals(other: WallClockInstant): boolean {
-    return this.#epochNanoseconds === WallClockInstantValue.#nanosecondsOf(other)
+    return this.#epochNanoseconds === WallClockInstant.#nanosecondsOf(other)
   }
 
   /** The wall-clock instant this Duration later. */
   add(duration: Duration): WallClockInstant {
-    return WallClockInstantValue.fromEpochNanoseconds(
+    return new WallClockInstant(
+      WALL_CONSTRUCT,
       this.#epochNanoseconds + durationNanoseconds(duration),
     )
   }
 
   /** The wall-clock instant this Duration earlier. */
   subtract(duration: Duration): WallClockInstant {
-    return WallClockInstantValue.fromEpochNanoseconds(
+    return new WallClockInstant(
+      WALL_CONSTRUCT,
       this.#epochNanoseconds - durationNanoseconds(duration),
     )
   }
@@ -87,7 +106,7 @@ class WallClockInstantValue {
   /** The Duration elapsed from `earlier` to this instant. Throws a RangeError if `earlier` is later. */
   since(earlier: WallClockInstant): Duration {
     return elapsedDuration(
-      this.#epochNanoseconds - WallClockInstantValue.#nanosecondsOf(earlier),
+      this.#epochNanoseconds - WallClockInstant.#nanosecondsOf(earlier),
       'Wall-clock instant difference is negative; the other instant is later',
     )
   }
@@ -95,7 +114,7 @@ class WallClockInstantValue {
   /** The Duration until `later`. Throws a RangeError if `later` is earlier. */
   until(later: WallClockInstant): Duration {
     return elapsedDuration(
-      WallClockInstantValue.#nanosecondsOf(later) - this.#epochNanoseconds,
+      WallClockInstant.#nanosecondsOf(later) - this.#epochNanoseconds,
       'Wall-clock instant difference is negative; the other instant is earlier',
     )
   }
@@ -112,53 +131,8 @@ class WallClockInstantValue {
   }
 }
 
-/** A wall-clock instant, with direct Temporal conversion when Temporal is declared. */
-export type WallClockInstant = WallClockInstantValue &
-  (HasTemporalInstant extends true ? { toTemporal(): TemporalInstantDeclaration } : {})
-
-/**
- * A point on the external timeline, held exactly as signed nanoseconds since
- * the Unix epoch. Wall-clock instants are immutable and compare by value.
- */
-export const WallClockInstant: typeof WallClockInstantValue &
-  (HasTemporalInstant extends true
-    ? { fromTemporal(this: void, value: TemporalInstantDeclaration): WallClockInstant }
-    : {}) = WallClockInstantValue as unknown as typeof WallClockInstantValue &
-  (HasTemporalInstant extends true
-    ? { fromTemporal(this: void, value: TemporalInstantDeclaration): WallClockInstant }
-    : {})
-
-function wallClockInstantFromTemporal(value: unknown): WallClockInstant {
-  const temporal = requireTemporal()
-  if (!isNativeTemporalInstant(value, temporal)) {
-    throw new TypeError(`Expected a Temporal.Instant, received ${describe(value)}`)
-  }
-  const instant = value as { readonly epochNanoseconds: bigint }
-  return WallClockInstantValue.fromEpochNanoseconds(instant.epochNanoseconds)
-}
-
-function wallClockInstantToTemporal(this: WallClockInstantValue): unknown {
-  const temporal = requireTemporal()
-  const epochNanoseconds = this.epochNanoseconds
-  if (
-    epochNanoseconds < -MAX_TEMPORAL_INSTANT_NANOSECONDS ||
-    epochNanoseconds > MAX_TEMPORAL_INSTANT_NANOSECONDS
-  ) {
-    throw new RangeError('Wall-clock instant is out of range for Temporal.Instant')
-  }
-  return temporal.Instant.fromEpochNanoseconds(epochNanoseconds)
-}
-
-Object.defineProperty(WallClockInstantValue.prototype, 'toTemporal', {
-  value: wallClockInstantToTemporal,
-})
-Object.defineProperty(WallClockInstantValue, 'fromTemporal', {
-  value: wallClockInstantFromTemporal,
-})
-Object.defineProperty(WallClockInstantValue, 'name', { value: 'WallClockInstant' })
-
-Object.freeze(WallClockInstantValue.prototype)
-Object.freeze(WallClockInstantValue)
+Object.freeze(WallClockInstant.prototype)
+Object.freeze(WallClockInstant)
 
 /**
  * A point on one clock's nondecreasing timeline, held exactly as whole

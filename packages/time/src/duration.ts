@@ -1,6 +1,6 @@
 import { decimalValue, type Rational } from './decimal.js'
 import { divideRounding, type RoundingOptions } from './rounding.js'
-import { isNativeTemporalDuration, requireTemporal } from './temporal.js'
+import { requireTemporal, type TemporalValue, type TemporalReceiver } from './temporal.js'
 import { exactNanoseconds, NANOSECONDS_PER } from './units.js'
 import { formatDuration, parseDuration } from './duration-text.js'
 
@@ -10,27 +10,7 @@ export type DurationUnit = keyof typeof NANOSECONDS_PER
 const CONSTRUCT = Symbol('Duration.construct')
 const MAX_TEMPORAL_DURATION_NANOSECONDS = 2n ** 53n * NANOSECONDS_PER.second
 
-type TemporalDurationDeclaration = typeof globalThis extends {
-  Temporal: { Duration: { prototype: infer Duration } }
-}
-  ? Duration
-  : never
-
-type HasTemporalDuration = [TemporalDurationDeclaration] extends [never] ? false : true
-
-interface NativeTemporalDuration {
-  readonly years: number
-  readonly months: number
-  readonly weeks: number
-  readonly days: number
-  readonly hours: number
-  readonly minutes: number
-  readonly seconds: number
-  readonly milliseconds: number
-  readonly microseconds: number
-  readonly nanoseconds: number
-  readonly sign: number
-}
+type TemporalDuration = TemporalValue<'Duration'>
 
 /**
  * A finite, non-negative amount of elapsed time, held exactly as whole
@@ -43,15 +23,11 @@ interface NativeTemporalDuration {
  * `Duration.seconds(0.1)` is exactly 100 milliseconds. A quantity that does
  * not resolve to whole nanoseconds is rejected.
  */
-class DurationValue {
+export class Duration {
   readonly #nanoseconds: bigint
 
   /** A Duration of no elapsed time. */
-  static readonly zero: Duration = new DurationValue(CONSTRUCT, 0n) as unknown as Duration
-
-  static #create(nanoseconds: bigint): Duration {
-    return new DurationValue(CONSTRUCT, nanoseconds) as unknown as Duration
-  }
+  static readonly zero: Duration = new Duration(CONSTRUCT, 0n)
 
   private constructor(token: typeof CONSTRUCT, nanoseconds: bigint) {
     if (token !== CONSTRUCT) {
@@ -69,9 +45,58 @@ class DurationValue {
     return value.#nanoseconds
   }
 
+  /** Converts a native Temporal.Duration without rounding. */
+  static fromTemporal(this: void, value: TemporalDuration): Duration {
+    const temporal = requireTemporal()
+    // The native getter checks the brand across realms. Duration.from alone also accepts bags.
+    try {
+      Reflect.get(temporal.Duration.prototype, 'sign', value)
+    } catch {
+      throw new TypeError(`Expected a Temporal.Duration, received ${typeName(value)}`)
+    }
+    // Copy from internal slots so own properties cannot hide calendar fields.
+    const duration = temporal.Duration.from(value)
+    if (
+      duration.years !== 0 ||
+      duration.months !== 0 ||
+      duration.weeks !== 0 ||
+      duration.days !== 0
+    ) {
+      throw new RangeError(
+        'Temporal.Duration calendar components have no fixed length; resolve years, months, weeks and days before converting',
+      )
+    }
+    if (duration.sign < 0) {
+      throw new RangeError('Temporal.Duration must not be negative')
+    }
+    const nanoseconds =
+      BigInt(duration.hours) * NANOSECONDS_PER.hour +
+      BigInt(duration.minutes) * NANOSECONDS_PER.minute +
+      BigInt(duration.seconds) * NANOSECONDS_PER.second +
+      BigInt(duration.milliseconds) * NANOSECONDS_PER.millisecond +
+      BigInt(duration.microseconds) * NANOSECONDS_PER.microsecond +
+      BigInt(duration.nanoseconds) * NANOSECONDS_PER.nanosecond
+    return Duration.nanoseconds(nanoseconds)
+  }
+
+  /** Converts to a native Temporal.Duration when available. */
+  toTemporal(this: TemporalReceiver<Duration, TemporalDuration>): TemporalDuration {
+    const temporal = requireTemporal()
+    const nanoseconds = this.#nanoseconds
+    if (nanoseconds >= MAX_TEMPORAL_DURATION_NANOSECONDS) {
+      throw new RangeError('Duration is out of range for Temporal.Duration')
+    }
+    const seconds = nanoseconds / NANOSECONDS_PER.second
+    const remainder = nanoseconds % NANOSECONDS_PER.second
+    return temporal.Duration.from({
+      seconds: Number(seconds),
+      nanoseconds: Number(remainder),
+    })
+  }
+
   /** Orders two Durations by length: -1, 0 or 1. Usable as a sort comparator. */
   static compare(this: void, left: Duration, right: Duration): -1 | 0 | 1 {
-    const difference = DurationValue.#nanosecondsOf(left) - DurationValue.#nanosecondsOf(right)
+    const difference = Duration.#nanosecondsOf(left) - Duration.#nanosecondsOf(right)
     return difference < 0n ? -1 : difference > 0n ? 1 : 0
   }
 
@@ -80,44 +105,44 @@ class DurationValue {
    * fractions are allowed only on the last field. Use compact d and w for
    * fixed days and weeks. */
   static parse(text: string): Duration {
-    return DurationValue.#create(parseDuration(text))
+    return new Duration(CONSTRUCT, parseDuration(text))
   }
 
   static nanoseconds(quantity: number | bigint): Duration {
-    return DurationValue.#of(quantity, NANOSECONDS_PER.nanosecond)
+    return Duration.#of(quantity, NANOSECONDS_PER.nanosecond)
   }
 
   static microseconds(quantity: number | bigint): Duration {
-    return DurationValue.#of(quantity, NANOSECONDS_PER.microsecond)
+    return Duration.#of(quantity, NANOSECONDS_PER.microsecond)
   }
 
   static milliseconds(quantity: number | bigint): Duration {
-    return DurationValue.#of(quantity, NANOSECONDS_PER.millisecond)
+    return Duration.#of(quantity, NANOSECONDS_PER.millisecond)
   }
 
   static seconds(quantity: number | bigint): Duration {
-    return DurationValue.#of(quantity, NANOSECONDS_PER.second)
+    return Duration.#of(quantity, NANOSECONDS_PER.second)
   }
 
   static minutes(quantity: number | bigint): Duration {
-    return DurationValue.#of(quantity, NANOSECONDS_PER.minute)
+    return Duration.#of(quantity, NANOSECONDS_PER.minute)
   }
 
   static hours(quantity: number | bigint): Duration {
-    return DurationValue.#of(quantity, NANOSECONDS_PER.hour)
+    return Duration.#of(quantity, NANOSECONDS_PER.hour)
   }
 
   static days(quantity: number | bigint): Duration {
-    return DurationValue.#of(quantity, NANOSECONDS_PER.day)
+    return Duration.#of(quantity, NANOSECONDS_PER.day)
   }
 
   static weeks(quantity: number | bigint): Duration {
-    return DurationValue.#of(quantity, NANOSECONDS_PER.week)
+    return Duration.#of(quantity, NANOSECONDS_PER.week)
   }
 
   static #of(quantity: number | bigint, unit: bigint): Duration {
     const value = nonNegativeValue(quantity, 'Duration quantity')
-    return DurationValue.#create(exactNanoseconds(value, unit))
+    return new Duration(CONSTRUCT, exactNanoseconds(value, unit))
   }
 
   /** The exact length in whole nanoseconds. */
@@ -150,29 +175,29 @@ class DurationValue {
 
   /** Whether both Durations have the same length. */
   equals(other: Duration): boolean {
-    return this.#nanoseconds === DurationValue.#nanosecondsOf(other)
+    return this.#nanoseconds === Duration.#nanosecondsOf(other)
   }
 
   /** The sum of both Durations. */
   add(other: Duration): Duration {
-    return DurationValue.#create(this.#nanoseconds + DurationValue.#nanosecondsOf(other))
+    return new Duration(CONSTRUCT, this.#nanoseconds + Duration.#nanosecondsOf(other))
   }
 
   /** The difference between both Durations. Throws a RangeError if `other` is longer. */
   subtract(other: Duration): Duration {
-    const difference = this.#nanoseconds - DurationValue.#nanosecondsOf(other)
+    const difference = this.#nanoseconds - Duration.#nanosecondsOf(other)
     if (difference < 0n) {
       throw new RangeError(
         'Duration subtraction underflowed; use saturatingSubtract() to clamp at zero',
       )
     }
-    return DurationValue.#create(difference)
+    return new Duration(CONSTRUCT, difference)
   }
 
   /** The difference between both Durations, or zero if `other` is longer. */
   saturatingSubtract(other: Duration): Duration {
-    const difference = this.#nanoseconds - DurationValue.#nanosecondsOf(other)
-    return difference > 0n ? DurationValue.#create(difference) : Duration.zero
+    const difference = this.#nanoseconds - Duration.#nanosecondsOf(other)
+    return difference > 0n ? new Duration(CONSTRUCT, difference) : Duration.zero
   }
 
   /**
@@ -182,7 +207,8 @@ class DurationValue {
    */
   multiply(factor: number | bigint, options?: RoundingOptions): Duration {
     const { numerator, denominator } = nonNegativeValue(factor, 'Duration factor')
-    return DurationValue.#create(
+    return new Duration(
+      CONSTRUCT,
       divideRounding(
         this.#nanoseconds * numerator,
         denominator,
@@ -202,7 +228,8 @@ class DurationValue {
     if (numerator === 0n) {
       throw new RangeError('Duration divisor must be positive')
     }
-    return DurationValue.#create(
+    return new Duration(
+      CONSTRUCT,
       divideRounding(this.#nanoseconds * denominator, numerator, options, 'Duration division'),
     )
   }
@@ -218,72 +245,9 @@ class DurationValue {
   }
 }
 
-/** A Duration, with direct Temporal conversion when Temporal is declared. */
-export type Duration = DurationValue &
-  (HasTemporalDuration extends true ? { toTemporal(): TemporalDurationDeclaration } : {})
-
-/**
- * A finite, non-negative amount of elapsed time, held exactly as whole
- * nanoseconds.
- */
-export const Duration: typeof DurationValue &
-  (HasTemporalDuration extends true
-    ? { fromTemporal(this: void, value: TemporalDurationDeclaration): Duration }
-    : {}) = DurationValue as unknown as typeof DurationValue &
-  (HasTemporalDuration extends true
-    ? { fromTemporal(this: void, value: TemporalDurationDeclaration): Duration }
-    : {})
-
-function fromTemporalDuration(value: unknown): Duration {
-  const temporal = requireTemporal()
-  if (!isNativeTemporalDuration(value, temporal)) {
-    throw new TypeError(`Expected a Temporal.Duration, received ${typeName(value)}`)
-  }
-  const duration = value as NativeTemporalDuration
-  if (
-    duration.years !== 0 ||
-    duration.months !== 0 ||
-    duration.weeks !== 0 ||
-    duration.days !== 0
-  ) {
-    throw new RangeError(
-      'Temporal.Duration calendar components have no fixed length; resolve years, months, weeks and days before converting',
-    )
-  }
-  if (duration.sign < 0) {
-    throw new RangeError('Temporal.Duration must not be negative')
-  }
-  const nanoseconds =
-    BigInt(duration.hours) * NANOSECONDS_PER.hour +
-    BigInt(duration.minutes) * NANOSECONDS_PER.minute +
-    BigInt(duration.seconds) * NANOSECONDS_PER.second +
-    BigInt(duration.milliseconds) * NANOSECONDS_PER.millisecond +
-    BigInt(duration.microseconds) * NANOSECONDS_PER.microsecond +
-    BigInt(duration.nanoseconds) * NANOSECONDS_PER.nanosecond
-  return DurationValue.nanoseconds(nanoseconds)
-}
-
-function durationToTemporal(this: DurationValue): unknown {
-  const temporal = requireTemporal()
-  const nanoseconds = this.nanoseconds
-  if (nanoseconds >= MAX_TEMPORAL_DURATION_NANOSECONDS) {
-    throw new RangeError('Duration is out of range for Temporal.Duration')
-  }
-  const seconds = nanoseconds / NANOSECONDS_PER.second
-  const remainder = nanoseconds % NANOSECONDS_PER.second
-  return temporal.Duration.from({
-    seconds: Number(seconds),
-    nanoseconds: Number(remainder),
-  })
-}
-
-Object.defineProperty(DurationValue.prototype, 'toTemporal', { value: durationToTemporal })
-Object.defineProperty(DurationValue, 'fromTemporal', { value: fromTemporalDuration })
-Object.defineProperty(DurationValue, 'name', { value: 'Duration' })
-
 // Freezing the class also makes `Duration.zero` non-writable.
-Object.freeze(DurationValue.prototype)
-Object.freeze(DurationValue)
+Object.freeze(Duration.prototype)
+Object.freeze(Duration)
 
 /**
  * Reads a non-negative scalar exactly. Numbers must be finite safe values and

@@ -138,3 +138,14 @@ describe('Temporal type contract', () => {
     expectTypeOf<WallClockInstant['toTemporal']>().returns.toEqualTypeOf<Temporal.Instant>()
   })
 })
+
+export function narrowedTemporalValues(value: unknown): void {
+  if (value instanceof Duration) {
+    Duration.zero.add(value)
+    expectTypeOf(value.toTemporal()).toEqualTypeOf<Temporal.Duration>()
+  }
+  if (value instanceof WallClockInstant) {
+    WallClockInstant.compare(value, value)
+    expectTypeOf(value.toTemporal()).toEqualTypeOf<Temporal.Instant>()
+  }
+}
