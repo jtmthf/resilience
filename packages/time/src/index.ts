@@ -1,3 +1,4 @@
+export { Deadline } from './deadline.js'
 export { Duration, type DurationUnit } from './duration.js'
 export {
   createMonotonicTimeline,

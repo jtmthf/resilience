@@ -1,6 +1,7 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import {
   createMonotonicTimeline,
+  Deadline,
   Duration,
   MonotonicInstant,
   WallClockInstant,
@@ -74,6 +75,25 @@ export function rejectedUsage(duration: Duration): void {
   duration.nanoseconds = 1n
 }
 
+export function rejectedDeadlineUsage(
+  deadline: Deadline,
+  monotonic: MonotonicInstant,
+  clock: Clock,
+): void {
+  // @ts-expect-error a raw number is not a Duration
+  Deadline.after(1000, clock)
+  // @ts-expect-error a MonotonicInstant is not a wall-clock target
+  Deadline.at(monotonic, clock)
+  // @ts-expect-error a plain object is not a Deadline
+  deadline.constrain({})
+  // @ts-expect-error deadlines are created through factories
+  new Deadline()
+  // @ts-expect-error unlimited deadlines are immutable
+  Deadline.never = deadline
+  // @ts-expect-error deadline expiry state is read-only
+  deadline.isUnlimited = true
+}
+
 export function temporalUsage(
   temporalDuration: Temporal.Duration,
   temporalInstant: Temporal.Instant,
@@ -106,6 +126,26 @@ describe('Duration type contract', () => {
     expectTypeOf<Duration['multiply']>().parameter(1).toEqualTypeOf<RoundingOptions | undefined>()
     expectTypeOf(Duration.compare).returns.toEqualTypeOf<-1 | 0 | 1>()
     expectTypeOf<RoundingMode>().toEqualTypeOf<'floor' | 'ceil' | 'trunc' | 'halfEven'>()
+  })
+})
+
+describe('Deadline type contract', () => {
+  it('tracks remaining time against a monotonic-only structural clock', () => {
+    let now = createMonotonicTimeline().instant(0n)
+    const clock = { monotonicNow: () => now }
+    const deadline = Deadline.after(Duration.seconds(5), clock)
+
+    expect(deadline.isUnlimited).toBe(false)
+    expect(deadline.remaining()?.equals(Duration.seconds(5))).toBe(true)
+
+    now = now.add(Duration.seconds(2))
+    expect(deadline.remaining()?.equals(Duration.seconds(3))).toBe(true)
+
+    expectTypeOf<typeof Deadline.after>().returns.toEqualTypeOf<Deadline>()
+    expectTypeOf<typeof Deadline.at>().returns.toEqualTypeOf<Deadline>()
+    expectTypeOf(deadline.constrain(deadline)).toEqualTypeOf<Deadline>()
+    expectTypeOf(deadline.remaining()).toEqualTypeOf<Duration | undefined>()
+    expectTypeOf(deadline.isUnlimited).toEqualTypeOf<boolean>()
   })
 })
 

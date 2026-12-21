@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest'
+import { Deadline, Duration } from '../src/index.js'
+import { createVirtualClock } from '../src/testing.js'
+
+describe('Deadline', () => {
+  it('tracks remaining time against a virtual clock without allocating timers', () => {
+    const clock = createVirtualClock()
+    const deadline = Deadline.after(Duration.seconds(5), clock)
+
+    expect(deadline.isUnlimited).toBe(false)
+    expect(deadline.remaining()?.equals(Duration.seconds(5))).toBe(true)
+    expect(clock.pendingTimerCount).toBe(0)
+
+    clock.advanceBy(Duration.seconds(2))
+    expect(deadline.remaining()?.equals(Duration.seconds(3))).toBe(true)
+    expect(clock.pendingTimerCount).toBe(0)
+
+    clock.advanceBy(Duration.seconds(3))
+    expect(deadline.remaining()?.equals(Duration.zero)).toBe(true)
+    expect(clock.pendingTimerCount).toBe(0)
+
+    clock.advanceBy(Duration.seconds(10))
+    expect(deadline.remaining()?.equals(Duration.zero)).toBe(true)
+    expect(clock.pendingTimerCount).toBe(0)
+  })
+
+  it('distinguishes an unlimited deadline from an expired finite one', () => {
+    const clock = createVirtualClock()
+
+    expect(Deadline.never.isUnlimited).toBe(true)
+    expect(Deadline.never.remaining()).toBeUndefined()
+
+    const expired = Deadline.after(Duration.zero, clock)
+    expect(expired.isUnlimited).toBe(false)
+    expect(expired.remaining()?.equals(Duration.zero)).toBe(true)
+    expect(clock.pendingTimerCount).toBe(0)
+
+    clock.advanceBy(Duration.seconds(60))
+    expect(Deadline.never.isUnlimited).toBe(true)
+    expect(Deadline.never.remaining()).toBeUndefined()
+    expect(expired.remaining()?.equals(Duration.zero)).toBe(true)
+    expect(clock.pendingTimerCount).toBe(0)
+  })
+
+  it('rejects constraining finite deadlines from independent clocks', () => {
+    const first = createVirtualClock()
+    const second = createVirtualClock()
+    const parent = Deadline.after(Duration.seconds(5), first)
+    const child = Deadline.after(Duration.seconds(3), second)
+
+    expect(() => parent.constrain(child)).toThrow(RangeError)
+    expect(() => child.constrain(parent)).toThrow(RangeError)
+    expect(first.pendingTimerCount).toBe(0)
+    expect(second.pendingTimerCount).toBe(0)
+  })
+})
