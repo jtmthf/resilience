@@ -42,6 +42,8 @@ class Scope implements CancellationScope {
     this.#parent = parent
     // Already aborted sources take precedence in this order. A live source aborts every
     // dependent signal before notifying any listener, so listeners cannot change the reason.
+    // Sources hold dependents weakly. Aborting one ends its subscription, though the host may
+    // keep the empty weak entry until garbage collection because any() cannot unsubscribe.
     const sources = [parent?.signal, external, this.#controller.signal]
     this.#signal = AbortSignal.any(sources.filter((source) => source !== undefined))
   }
@@ -77,6 +79,7 @@ class Scope implements CancellationScope {
  * Creates a scope that its owner must dispose. It starts cancelled if the
  * parent is cancelled or, failing that, if the external signal is aborted.
  *
+ * @throws {TypeError} if the parent was not created by this package.
  * @throws {ScopeDisposedError} if the parent or one of its ancestors was disposed.
  */
 export function createCancellationScope(options: CancellationScopeOptions = {}): CancellationScope {

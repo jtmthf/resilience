@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { realpathSync } from 'node:fs'
 import { sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 
 for (const name of [
   '@fixture/alpha',
@@ -104,6 +106,33 @@ assert.throws(
   RangeError,
   'system and independent monotonic timelines are rejected',
 )
+
+const { createCancellationScope } = await import('@resilience/cancellation')
+setFlagsFromString('--expose-gc')
+const collectGarbage = runInNewContext('gc')
+
+/** Counts subscribed scope signals that long-lived inputs keep alive. */
+async function retainedSignals(finish) {
+  const external = new AbortController()
+  const parent = createCancellationScope()
+  const signals = Array.from({ length: 1_000 }, () => {
+    const scope = createCancellationScope({ parent, signal: external.signal })
+    scope.signal.addEventListener('abort', () => {})
+    finish(scope)
+    return new WeakRef(scope.signal)
+  })
+  for (let turn = 0; turn < 5; turn += 1) {
+    await new Promise((resolve) => setImmediate(resolve))
+    collectGarbage()
+  }
+  const retained = signals.filter((signal) => signal.deref() !== undefined).length
+  assert.ok(!parent.signal.aborted && !external.signal.aborted, 'inputs outlive their scopes')
+  return retained
+}
+
+assert.equal(await retainedSignals(() => {}), 1_000, 'active scopes stay subscribed')
+assert.equal(await retainedSignals((scope) => scope.dispose()), 0, 'disposal releases scopes')
+assert.equal(await retainedSignals((scope) => scope.cancel()), 0, 'cancellation releases scopes')
 
 const undeclaredEntryPoints = [
   '@fixture/alpha/internal',

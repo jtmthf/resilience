@@ -236,17 +236,6 @@ async function probeCancellation() {
 
 async function stressCancellation() {
   const external = new AbortController()
-  let listeners = 0
-  for (const [method, change] of [
-    ['addEventListener', 1],
-    ['removeEventListener', -1],
-  ]) {
-    const original = external.signal[method]
-    external.signal[method] = function (...args) {
-      listeners += change
-      return Reflect.apply(original, this, args)
-    }
-  }
   const parent = createCancellationScope()
   const signals = []
   const run = (index) =>
@@ -263,18 +252,13 @@ async function stressCancellation() {
       },
       { parent, signal: external.signal },
     )
-  const { calls: timers, value } = captureScheduling(() =>
-    Promise.allSettled(Array.from({ length: 1_000 }, (_, index) => run(index))),
-  )
-  const results = await value
+  const results = await Promise.allSettled(Array.from({ length: 1_000 }, (_, index) => run(index)))
   return {
     settled: results.every((result, index) =>
       index % 3 === 0 ? result.value === index : result.reason === index,
     ),
     released: signals.length === 2_000 && signals.every((signal) => signal.aborted),
     parentActive: !parent.signal.aborted && !external.signal.aborted,
-    listeners,
-    timers,
   }
 }
 
@@ -285,7 +269,7 @@ async function withoutHostTime(callback) {
   ])
   const originalDateNow = Date.now
   const forbidden = () => {
-    throw new Error('Virtual time used the host clock or timers')
+    throw new Error('Deterministic code used the host clock or timers')
   }
   const replace = (name, value) =>
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })

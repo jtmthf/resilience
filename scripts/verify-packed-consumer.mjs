@@ -250,7 +250,7 @@ const expectedResult = {
       result: 'done',
       failure: false,
       skipped: ['pre-cancelled', 0],
-      stress: { settled: true, released: true, parentActive: true, listeners: 0, timers: 0 },
+      stress: { settled: true, released: true, parentActive: true },
     },
     monotonic: {
       advanced: true,
