@@ -75,7 +75,7 @@ const production = globSync('packages/*/package.json', { cwd: root }).map(
   (path) => readJson(path).name,
 )
 assert.deepEqual(
-  production.filter((name) => !(name in entryPoints) && !bundled.includes(name)),
+  production.filter((name) => !Object.hasOwn(entryPoints, name) && !bundled.includes(name)),
   [],
   'Add new packages to entryPoints, or to bundled if they are never published',
 )

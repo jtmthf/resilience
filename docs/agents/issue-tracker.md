@@ -22,7 +22,7 @@ File issues only into the user's own repo. Never file into `mattpocock/skills` (
 
 Work reaches `main` through a pull request, and merging it closes the ticket. Put `Closes #<n>` in the PR body for each ticket it finishes. Before requesting the merge, tick the acceptance criteria the PR meets in the ticket body, and wait for both CI jobs to pass.
 
-A parent spec closes when its last child does: tick its own acceptance criteria against `main`, then close it with a comment linking the PRs.
+When a parent spec's last child closes, check the parent's own acceptance criteria against `main` and tick those that pass. Once all pass, close it with a comment linking the PRs. Otherwise leave it open and comment with the remaining work.
 
 ## Pull requests as a triage surface
 
