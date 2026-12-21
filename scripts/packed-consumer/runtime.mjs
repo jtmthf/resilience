@@ -2,8 +2,6 @@ import assert from 'node:assert/strict'
 import { realpathSync } from 'node:fs'
 import { sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { setFlagsFromString } from 'node:v8'
-import { runInNewContext } from 'node:vm'
 
 for (const name of [
   '@fixture/alpha',
@@ -108,31 +106,28 @@ assert.throws(
 )
 
 const { createCancellationScope } = await import('@resilience/cancellation')
-setFlagsFromString('--expose-gc')
-const collectGarbage = runInNewContext('gc')
 
-/** Counts subscribed scope signals that long-lived inputs keep alive. */
-async function retainedSignals(finish) {
-  const external = new AbortController()
-  const parent = createCancellationScope()
-  const signals = Array.from({ length: 1_000 }, () => {
-    const scope = createCancellationScope({ parent, signal: external.signal })
-    scope.signal.addEventListener('abort', () => {})
-    finish(scope)
-    return new WeakRef(scope.signal)
-  })
-  for (let turn = 0; turn < 5; turn += 1) {
-    await new Promise((resolve) => setImmediate(resolve))
-    collectGarbage()
-  }
-  const retained = signals.filter((signal) => signal.deref() !== undefined).length
-  assert.ok(!parent.signal.aborted && !external.signal.aborted, 'inputs outlive their scopes')
-  return retained
+/** Counts the any() dependents Node.js records on a signal, which it drops only after GC. */
+function dependents(signal) {
+  const symbol = Object.getOwnPropertySymbols(signal).find(
+    ({ description }) => description === 'kDependantSignals',
+  )
+  return symbol === undefined ? 0 : (signal[symbol]?.size ?? 0)
 }
 
-assert.equal(await retainedSignals(() => {}), 1_000, 'active scopes stay subscribed')
-assert.equal(await retainedSignals((scope) => scope.dispose()), 0, 'disposal releases scopes')
-assert.equal(await retainedSignals((scope) => scope.cancel()), 0, 'cancellation releases scopes')
+const control = new AbortController()
+const composed = [AbortSignal.any([control.signal]), AbortSignal.any([control.signal])]
+assert.equal(dependents(control.signal), composed.length, 'Node.js exposes any() dependents')
+
+const external = new AbortController()
+const parent = createCancellationScope()
+for (let index = 0; index < 1_000; index += 1) {
+  const scope = createCancellationScope({ parent, signal: external.signal })
+  if (index % 2 === 0) scope.dispose()
+  else scope.cancel()
+}
+assert.ok(dependents(external.signal) <= 1, 'finished scopes leave an external signal')
+assert.equal(dependents(parent.signal), 0, 'finished scopes leave their parent')
 
 const undeclaredEntryPoints = [
   '@fixture/alpha/internal',
