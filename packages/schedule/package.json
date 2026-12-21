@@ -25,9 +25,13 @@
   },
   "devDependencies": {
     "@fixture/test-runner": "workspace:*",
+    "@resilience/time": "workspace:^",
     "fast-check": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
+  },
+  "peerDependencies": {
+    "@resilience/time": "^0.1.0"
   }
 }

@@ -2,7 +2,7 @@ import { runtimeCapabilities, probeSignalComposition, createResource } from '@fi
 import { summarizeTokens } from '@fixture/beta'
 import { Duration } from '@resilience/time'
 import { systemTimeSource } from '@resilience/time/system'
-import { systemRandom } from '@resilience/schedule'
+import { fixed, systemRandom } from '@resilience/schedule'
 import { createSeededRandom } from '@resilience/schedule/testing'
 import { runUsingScenario } from './using.mjs'
 
@@ -28,6 +28,7 @@ export async function runPortableChecks() {
     if (!rejected) throw new Error('Expected Temporal conversion to be unavailable')
   }
   await systemTimeSource.sleep(Duration.zero)
+  const decision = fixed(duration).driver().next('input')
   return {
     capabilities,
     signals: probeSignalComposition(),
@@ -36,5 +37,7 @@ export async function runPortableChecks() {
     tokens: summarizeTokens([' hello ', 'WORLD']),
     random: typeof systemRandom.next(),
     seeded: typeof createSeededRandom(0).next(),
+    // Installed packages must share one Duration class.
+    schedule: decision.type === 'continue' && decision.delay === duration,
   }
 }

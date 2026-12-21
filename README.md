@@ -10,9 +10,10 @@ three. Call `schedule(duration, callback)` for a one-shot handle with `cancel()`
 In tests, `createVirtualClock()` from `@resilience/time/testing` supplies a `TimeSource` that
 moves only when advanced. The [VirtualClock contract](packages/time/src/virtual-clock.ts)
 documents its synchronous and asynchronous controls, failure behavior and execution limit.
-`@resilience/schedule` provides the [random sources](packages/schedule/README.md) that later
-scheduling primitives draw from. Its `@resilience/schedule/testing` entry point supplies seeded
-and scripted sources, and it also stays private until publishing is enabled.
+`@resilience/schedule` provides reusable [schedules](packages/schedule/README.md) that decide
+whether and when work may recur, leaving waiting and execution to the caller. Its
+`@resilience/schedule/testing` entry point supplies seeded and scripted random sources, and it
+also stays private until publishing is enabled.
 `@resilience/cancellation` groups work into scopes. `createCancellationScope({ parent, signal })`
 returns a scope with a native `signal`, `cancel(reason?)` and `dispose()`, and also works with
 `using`. `withCancellationScope(callback, options?)` disposes its scope when the callback

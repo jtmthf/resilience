@@ -34,7 +34,7 @@ Start with a portable test. Examples include the [deadline properties](../packag
 
 ## Packed smoke tests
 
-`pnpm verify:consumer` packs every package listed in the [verifier](../scripts/verify-packed-consumer.mjs), checks public exports and their targets, rejects unexpected files and runtime dependencies, then installs offline. The private beta fixture exercises rewriting a workspace dependency on alpha. The cancellation smoke test consumes a deadline from its installed time peer.
+`pnpm verify:consumer` packs every package listed in the [verifier](../scripts/verify-packed-consumer.mjs), checks public exports and their targets, rejects unexpected files and runtime dependencies, then installs offline. The private beta fixture exercises rewriting a workspace dependency on alpha. The cancellation and schedule smoke tests consume a deadline and a Duration from their installed time peer.
 
 Node verifies resolution stays inside the consumer and rejects private subpaths. All five hosts load installed code and check native capabilities, including signal composition, untransformed `using` syntax and Temporal availability. Chromium loads native modules through a Playwright route and an import map. The Workers harness bundles for ESNext and runs inside Miniflare. These checks catch packaging and syntax issues that a source test transformed by a test runner can miss.
 

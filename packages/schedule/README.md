@@ -1,7 +1,58 @@
 # @resilience/schedule
 
-Synchronous random sources for scheduling. The package has no runtime dependencies, and both
-entry points type-check with ECMAScript declarations alone.
+Reusable schedules and the synchronous random sources they draw from. The package's only peer is
+`@resilience/time`, and both entry points type-check with ECMAScript declarations alone.
+
+## Schedules
+
+A `Schedule` decides whether a recurrence is permitted and how long to wait. It never waits or
+runs work itself. Each `driver()` call begins an independent traversal, so concurrent operations
+can share one definition.
+
+```ts
+import { fixed } from '@resilience/schedule'
+import { Duration } from '@resilience/time'
+
+const everySecond = fixed(Duration.seconds(1))
+const driver = everySecond.driver()
+const decision = driver.next('any input')
+if (decision.type === 'continue') console.log(`Wait ${decision.delay.toString()}`)
+```
+
+- `fixed(delay)` permits every recurrence after the same delay, which may be zero.
+- `immediate()` permits every recurrence with zero delay.
+- `createSchedule(initialize, step)` defines a custom schedule.
+
+Drivers read the system clock and `systemRandom` unless given `driver({ time, random })`. In tests,
+pass a virtual clock from `@resilience/time/testing` and a source from `@resilience/schedule/testing`.
+
+### Custom schedules
+
+`initialize` creates each traversal's state from its `{ time, random }`. `step` receives that state
+with the input, the number of recurrences already permitted, the time elapsed since `driver()` and
+the previous delay.
+
+```ts
+import { createSchedule } from '@resilience/schedule'
+import { Duration } from '@resilience/time'
+
+const threeSpreadRecurrences = createSchedule(
+  ({ random }) => random,
+  (random, { recurrences }) =>
+    recurrences < 3
+      ? { type: 'continue', delay: Duration.milliseconds(Math.floor(random.next() * 1000)) }
+      : { type: 'stop' },
+)
+```
+
+Stop is terminal, and later calls evaluate nothing. If a step throws, the original error propagates
+and that driver throws on every later call. Other drivers are unaffected.
+
+To wrap another schedule, create its driver in `initialize` with the traversal and advance it in
+`step`. The traversal's `time` holds one reading per evaluation, so nested drivers all observe the
+same instant.
+
+## Random sources
 
 A `RandomSource` is any object whose `next()` returns a uniform sample in `[0, 1)`.
 

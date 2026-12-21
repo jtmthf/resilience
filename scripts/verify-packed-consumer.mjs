@@ -168,6 +168,7 @@ function checkHostResult(host, result, temporal) {
       tokens: '[Hello World]',
       random: 'number',
       seeded: 'number',
+      schedule: true,
     },
     host + ' packed smoke test',
   )

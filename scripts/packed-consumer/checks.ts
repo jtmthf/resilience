@@ -2,7 +2,14 @@
 import { joinTokens } from '@fixture/alpha'
 import { summarizeTokens } from '@fixture/beta'
 import { createCancellationScope, withCancellationScope } from '@resilience/cancellation'
-import { systemRandom, type RandomSource } from '@resilience/schedule'
+import {
+  createSchedule,
+  fixed,
+  systemRandom,
+  type RandomSource,
+  type Schedule,
+  type ScheduleContext,
+} from '@resilience/schedule'
 import { createScriptedRandom, createSeededRandom } from '@resilience/schedule/testing'
 import { Deadline, Duration, WallClockInstant, type Clock } from '@resilience/time'
 import { createVirtualClock } from '@resilience/time/testing'
@@ -19,6 +26,11 @@ export const clock: Clock = time
 const deadline = Deadline.after(budget, clock)
 const parent = createCancellationScope({ deadline, time })
 export const result: Promise<number> = withCancellationScope(() => 1, { parent })
+export const schedule: Schedule<string> = createSchedule(
+  (traversal) => fixed(budget).driver(traversal),
+  (inner, { input }: ScheduleContext<string>) => inner.next(input),
+)
+schedule.driver({ time, random: createSeededRandom(1) }).next('input')
 time.advanceBy(budget)
 parent.dispose()
 

@@ -330,6 +330,9 @@ importers:
       '@fixture/test-runner':
         specifier: workspace:*
         version: link:../../fixtures/test-runner
+      '@resilience/time':
+        specifier: workspace:^
+        version: link:../time
       fast-check:
         specifier: 'catalog:'
         version: 5.0.1
