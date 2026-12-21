@@ -1,5 +1,5 @@
 import { Duration } from './duration.js'
-import { requireTemporal } from './temporal.js'
+import { isNativeTemporalInstant, requireTemporal } from './temporal.js'
 
 const WALL_CONSTRUCT = Symbol('WallClockInstant.construct')
 const MONOTONIC_CONSTRUCT = Symbol('MonotonicInstant.construct')
@@ -72,18 +72,16 @@ class WallClockInstantValue {
 
   /** The wall-clock instant this Duration later. */
   add(duration: Duration): WallClockInstant {
-    return new WallClockInstantValue(
-      WALL_CONSTRUCT,
+    return WallClockInstantValue.fromEpochNanoseconds(
       this.#epochNanoseconds + durationNanoseconds(duration),
-    ) as unknown as WallClockInstant
+    )
   }
 
   /** The wall-clock instant this Duration earlier. */
   subtract(duration: Duration): WallClockInstant {
-    return new WallClockInstantValue(
-      WALL_CONSTRUCT,
+    return WallClockInstantValue.fromEpochNanoseconds(
       this.#epochNanoseconds - durationNanoseconds(duration),
-    ) as unknown as WallClockInstant
+    )
   }
 
   /** The Duration elapsed from `earlier` to this instant. Throws a RangeError if `earlier` is later. */
@@ -132,7 +130,7 @@ export const WallClockInstant: typeof WallClockInstantValue &
 
 function wallClockInstantFromTemporal(value: unknown): WallClockInstant {
   const temporal = requireTemporal()
-  if (typeof value !== 'object' || value === null || !(value instanceof temporal.Instant)) {
+  if (!isNativeTemporalInstant(value, temporal)) {
     throw new TypeError(`Expected a Temporal.Instant, received ${describe(value)}`)
   }
   const instant = value as { readonly epochNanoseconds: bigint }
@@ -157,6 +155,7 @@ Object.defineProperty(WallClockInstantValue.prototype, 'toTemporal', {
 Object.defineProperty(WallClockInstantValue, 'fromTemporal', {
   value: wallClockInstantFromTemporal,
 })
+Object.defineProperty(WallClockInstantValue, 'name', { value: 'WallClockInstant' })
 
 Object.freeze(WallClockInstantValue.prototype)
 Object.freeze(WallClockInstantValue)

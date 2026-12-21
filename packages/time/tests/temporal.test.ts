@@ -41,6 +41,12 @@ describe('Temporal availability', () => {
     ).toBeUndefined()
     expect((monotonic as unknown as { readonly toTemporal?: unknown }).toTemporal).toBeUndefined()
   })
+
+  it('preserves the public constructor names of value types', () => {
+    expect(Duration.name).toBe('Duration')
+    expect(WallClockInstant.name).toBe('WallClockInstant')
+    expect(MonotonicInstant.name).toBe('MonotonicInstant')
+  })
 })
 
 describe.skipIf(!temporalAvailable)('Temporal conversions', () => {
@@ -49,6 +55,7 @@ describe.skipIf(!temporalAvailable)('Temporal conversions', () => {
       [Temporal.Duration.from('PT0S'), 0n],
       [Temporal.Duration.from({ hours: 1, minutes: 30 }), 5_400_000_000_000n],
       [Temporal.Duration.from({ nanoseconds: 1 }), 1n],
+      [Temporal.Duration.from({ microseconds: 1 }), 1_000n],
       [Temporal.Duration.from({ milliseconds: 100 }), 100_000_000n],
       [Temporal.Duration.from({ nanoseconds: 1e20 }), 100_000_000_000_000_000_000n],
       [
@@ -114,11 +121,33 @@ describe.skipIf(!temporalAvailable)('Temporal conversions', () => {
 
   it('rejects non-native Temporal values for Duration and wall-clock instant conversions', () => {
     expect(() => Duration.fromTemporal({ seconds: 1 } as never)).toThrow(TypeError)
+    expect(() =>
+      Duration.fromTemporal({
+        [Symbol.toStringTag]: 'Temporal.Duration',
+        years: 0,
+        months: 0,
+        weeks: 0,
+        days: 0,
+        hours: 1,
+        minutes: 0,
+        seconds: 0,
+        milliseconds: 0,
+        microseconds: 0,
+        nanoseconds: 0,
+        sign: 1,
+      } as never),
+    ).toThrow(TypeError)
     expect(() => Duration.fromTemporal(Duration.seconds(1) as never)).toThrow(TypeError)
     expect(() => Duration.fromTemporal('PT1S' as never)).toThrow(TypeError)
     expect(() => WallClockInstant.fromTemporal({ epochNanoseconds: 0n } as never)).toThrow(
       TypeError,
     )
+    expect(() =>
+      WallClockInstant.fromTemporal({
+        [Symbol.toStringTag]: 'Temporal.Instant',
+        epochNanoseconds: 0n,
+      } as never),
+    ).toThrow(TypeError)
     expect(() =>
       WallClockInstant.fromTemporal(WallClockInstant.fromEpochNanoseconds(0n) as never),
     ).toThrow(TypeError)

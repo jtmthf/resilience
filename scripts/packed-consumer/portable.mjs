@@ -119,6 +119,9 @@ function probeTimeTemporal() {
     arithmetic,
     durationNativeType: durationRoundTrip instanceof Temporal.Duration,
     durationRoundTrip: Duration.fromTemporal(durationRoundTrip).equals(duration),
+    microsecondsNanoseconds: String(
+      Duration.fromTemporal(Temporal.Duration.from({ microseconds: 1 })).nanoseconds,
+    ),
     maxDurationRoundTrip,
     negativeRejected: errorName(() =>
       Duration.fromTemporal(Temporal.Duration.from({ seconds: -1 })),

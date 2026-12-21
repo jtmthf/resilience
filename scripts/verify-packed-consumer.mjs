@@ -243,6 +243,7 @@ const expectedTimeTemporal = {
   arithmetic: '5400000000000',
   durationNativeType: true,
   durationRoundTrip: true,
+  microsecondsNanoseconds: '1000',
   maxDurationRoundTrip: true,
   negativeRejected: 'RangeError',
   calendarRejected: ['RangeError', 'RangeError', 'RangeError', 'RangeError'],

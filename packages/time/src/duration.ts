@@ -1,6 +1,6 @@
 import { decimalValue, type Rational } from './decimal.js'
 import { divideRounding, type RoundingOptions } from './rounding.js'
-import { requireTemporal } from './temporal.js'
+import { isNativeTemporalDuration, requireTemporal } from './temporal.js'
 import { exactNanoseconds, NANOSECONDS_PER } from './units.js'
 import { formatDuration, parseDuration } from './duration-text.js'
 
@@ -49,6 +49,10 @@ class DurationValue {
   /** A Duration of no elapsed time. */
   static readonly zero: Duration = new DurationValue(CONSTRUCT, 0n) as unknown as Duration
 
+  static #create(nanoseconds: bigint): Duration {
+    return new DurationValue(CONSTRUCT, nanoseconds) as unknown as Duration
+  }
+
   private constructor(token: typeof CONSTRUCT, nanoseconds: bigint) {
     if (token !== CONSTRUCT) {
       throw new TypeError('Construct a Duration with a unit factory such as Duration.seconds()')
@@ -76,7 +80,7 @@ class DurationValue {
    * fractions are allowed only on the last field. Use compact d and w for
    * fixed days and weeks. */
   static parse(text: string): Duration {
-    return new DurationValue(CONSTRUCT, parseDuration(text)) as unknown as Duration
+    return DurationValue.#create(parseDuration(text))
   }
 
   static nanoseconds(quantity: number | bigint): Duration {
@@ -113,7 +117,7 @@ class DurationValue {
 
   static #of(quantity: number | bigint, unit: bigint): Duration {
     const value = nonNegativeValue(quantity, 'Duration quantity')
-    return new DurationValue(CONSTRUCT, exactNanoseconds(value, unit)) as unknown as Duration
+    return DurationValue.#create(exactNanoseconds(value, unit))
   }
 
   /** The exact length in whole nanoseconds. */
@@ -151,10 +155,7 @@ class DurationValue {
 
   /** The sum of both Durations. */
   add(other: Duration): Duration {
-    return new DurationValue(
-      CONSTRUCT,
-      this.#nanoseconds + DurationValue.#nanosecondsOf(other),
-    ) as unknown as Duration
+    return DurationValue.#create(this.#nanoseconds + DurationValue.#nanosecondsOf(other))
   }
 
   /** The difference between both Durations. Throws a RangeError if `other` is longer. */
@@ -165,15 +166,13 @@ class DurationValue {
         'Duration subtraction underflowed; use saturatingSubtract() to clamp at zero',
       )
     }
-    return new DurationValue(CONSTRUCT, difference) as unknown as Duration
+    return DurationValue.#create(difference)
   }
 
   /** The difference between both Durations, or zero if `other` is longer. */
   saturatingSubtract(other: Duration): Duration {
     const difference = this.#nanoseconds - DurationValue.#nanosecondsOf(other)
-    return difference > 0n
-      ? (new DurationValue(CONSTRUCT, difference) as unknown as Duration)
-      : Duration.zero
+    return difference > 0n ? DurationValue.#create(difference) : Duration.zero
   }
 
   /**
@@ -183,15 +182,14 @@ class DurationValue {
    */
   multiply(factor: number | bigint, options?: RoundingOptions): Duration {
     const { numerator, denominator } = nonNegativeValue(factor, 'Duration factor')
-    return new DurationValue(
-      CONSTRUCT,
+    return DurationValue.#create(
       divideRounding(
         this.#nanoseconds * numerator,
         denominator,
         options,
         'Duration multiplication',
       ),
-    ) as unknown as Duration
+    )
   }
 
   /**
@@ -204,10 +202,9 @@ class DurationValue {
     if (numerator === 0n) {
       throw new RangeError('Duration divisor must be positive')
     }
-    return new DurationValue(
-      CONSTRUCT,
+    return DurationValue.#create(
       divideRounding(this.#nanoseconds * denominator, numerator, options, 'Duration division'),
-    ) as unknown as Duration
+    )
   }
 
   /**
@@ -239,7 +236,7 @@ export const Duration: typeof DurationValue &
 
 function fromTemporalDuration(value: unknown): Duration {
   const temporal = requireTemporal()
-  if (typeof value !== 'object' || value === null || !(value instanceof temporal.Duration)) {
+  if (!isNativeTemporalDuration(value, temporal)) {
     throw new TypeError(`Expected a Temporal.Duration, received ${typeName(value)}`)
   }
   const duration = value as NativeTemporalDuration
@@ -282,6 +279,7 @@ function durationToTemporal(this: DurationValue): unknown {
 
 Object.defineProperty(DurationValue.prototype, 'toTemporal', { value: durationToTemporal })
 Object.defineProperty(DurationValue, 'fromTemporal', { value: fromTemporalDuration })
+Object.defineProperty(DurationValue, 'name', { value: 'Duration' })
 
 // Freezing the class also makes `Duration.zero` non-writable.
 Object.freeze(DurationValue.prototype)
