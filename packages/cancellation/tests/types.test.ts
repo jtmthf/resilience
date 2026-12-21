@@ -1,10 +1,14 @@
 import { expect, expectTypeOf, it } from 'vitest'
+import { Deadline, Duration } from '@resilience/time'
+import { createVirtualClock } from '@resilience/time/testing'
 import {
   CancellationError,
   createCancellationScope,
+  DeadlineExceededError,
   ScopeDisposedError,
   withCancellationScope,
   type CancellationScope,
+  type CancellationScopeOptions,
 } from '../src/index.js'
 
 export function rejectedUsage(scope: CancellationScope): void {
@@ -22,8 +26,10 @@ it('exposes native signals, disposal and stable codes', () => {
   using scope = createCancellationScope()
   expectTypeOf(scope).toEqualTypeOf<CancellationScope>()
   expectTypeOf(scope.signal).toEqualTypeOf<AbortSignal>()
+  expectTypeOf(scope.deadline).toEqualTypeOf<Deadline>()
   expectTypeOf(scope).toExtend<Disposable>()
   expectTypeOf<CancellationError['code']>().toEqualTypeOf<'ERR_CANCELLED'>()
+  expectTypeOf<DeadlineExceededError['code']>().toEqualTypeOf<'ERR_DEADLINE_EXCEEDED'>()
   expectTypeOf<ScopeDisposedError['code']>().toEqualTypeOf<'ERR_SCOPE_DISPOSED'>()
 })
 
@@ -35,10 +41,22 @@ it('awaits synchronous and asynchronous callback results', async () => {
   expect(await Promise.all([synchronous, asynchronous])).toEqual([1, 'one'])
 })
 
+it('accepts a deadline and a compatible time source', () => {
+  const clock = createVirtualClock()
+  const deadline = Deadline.after(Duration.seconds(1), clock)
+  const options: CancellationScopeOptions = {
+    deadline,
+    time: clock,
+  }
+  expectTypeOf(clock).toExtend<NonNullable<CancellationScopeOptions['time']>>()
+  expect(createCancellationScope(options).deadline).toBe(deadline)
+})
+
 it('rejects a parent that is not a scope', () => {
   const scope = createCancellationScope()
   const lookalike: CancellationScope = {
     signal: scope.signal,
+    deadline: Deadline.never,
     cancel() {},
     dispose() {},
     [Symbol.dispose]() {},

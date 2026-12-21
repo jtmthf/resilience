@@ -19,8 +19,12 @@
     "test": "vitest run"
   },
   "devDependencies": {
+    "@resilience/time": "workspace:^",
     "tsdown": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
+  },
+  "peerDependencies": {
+    "@resilience/time": "^0.1.0"
   }
 }

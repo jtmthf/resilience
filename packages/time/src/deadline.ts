@@ -65,6 +65,23 @@ export class Deadline {
   }
 
   /**
+   * Whether this deadline is anchored to the same monotonic timeline as
+   * `clock`. Unlimited deadlines have no timeline and accept any clock.
+   */
+  isAnchoredTo(clock: MonotonicClock): boolean {
+    const finite = this.#finite
+    if (finite === undefined) return true
+    const now = clock.monotonicNow()
+    try {
+      MonotonicInstant.compare(finite.target, now)
+      return true
+    } catch (error) {
+      if (error instanceof RangeError) return false
+      throw error
+    }
+  }
+
+  /**
    * The time left on this deadline, clamped to zero at and beyond expiry.
    * An unlimited deadline returns undefined.
    */

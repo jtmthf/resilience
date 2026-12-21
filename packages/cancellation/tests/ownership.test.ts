@@ -1,4 +1,6 @@
 import { expect, it, vi } from 'vitest'
+import { Deadline, Duration } from '@resilience/time'
+import { createVirtualClock } from '@resilience/time/testing'
 import { createCancellationScope, type CancellationScope } from '../src/index.js'
 
 /** Counts the any() dependents Node.js records on a signal, which it drops only after GC. */
@@ -32,6 +34,25 @@ it('keeps following an external signal after an earlier scope detaches', () => {
   const scope = createCancellationScope({ signal: external.signal })
   external.abort('stop')
   expect(scope.signal.reason).toBe('stop')
+})
+
+it('releases deadline timers and external subscriptions on expiry', () => {
+  const clock = createVirtualClock()
+  const external = new AbortController()
+  const parent = createCancellationScope()
+  for (let index = 0; index < 1_000; index += 1) {
+    createCancellationScope({
+      parent,
+      signal: external.signal,
+      deadline: Deadline.after(Duration.seconds(5), clock),
+      time: clock,
+    })
+  }
+  expect(clock.pendingTimerCount).toBe(1_000)
+  clock.advanceBy(Duration.seconds(5))
+  expect(clock.pendingTimerCount).toBe(0)
+  expect(dependents(external.signal)).toBeLessThanOrEqual(1)
+  expect(dependents(parent.signal)).toBe(0)
 })
 
 it('cancels and disposes very deep chains', () => {

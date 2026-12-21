@@ -42,6 +42,17 @@ describe('Deadline', () => {
     expect(clock.pendingTimerCount).toBe(0)
   })
 
+  it('reports whether a deadline shares a clock monotonic timeline', () => {
+    const first = createVirtualClock()
+    const second = createVirtualClock()
+    const finite = Deadline.after(Duration.seconds(1), first)
+
+    expect(finite.isAnchoredTo(first)).toBe(true)
+    expect(finite.isAnchoredTo(second)).toBe(false)
+    expect(Deadline.never.isAnchoredTo(first)).toBe(true)
+    expect(Deadline.never.isAnchoredTo(second)).toBe(true)
+  })
+
   it('rejects constraining finite deadlines from independent clocks', () => {
     const first = createVirtualClock()
     const second = createVirtualClock()

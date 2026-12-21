@@ -282,6 +282,9 @@ importers:
 
   packages/cancellation:
     devDependencies:
+      '@resilience/time':
+        specifier: workspace:^
+        version: link:../time
       tsdown:
         specifier: 'catalog:'
         version: 0.23.11(typescript@7.1.2)

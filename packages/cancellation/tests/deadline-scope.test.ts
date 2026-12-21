@@ -1,0 +1,407 @@
+import { describe, expect, it } from 'vitest'
+import {
+  createMonotonicTimeline,
+  Deadline,
+  Duration,
+  type TimeSource,
+  WallClockInstant,
+} from '@resilience/time'
+import { createVirtualClock, type VirtualClock } from '@resilience/time/testing'
+import { createCancellationScope, DeadlineExceededError, ScopeDisposedError } from '../src/index.js'
+
+const seconds = (quantity: number) => Duration.seconds(quantity)
+
+function trackingTime(clock: VirtualClock) {
+  let scheduled = 0
+  const time: TimeSource = {
+    wallNow: () => clock.wallNow(),
+    monotonicNow: () => clock.monotonicNow(),
+    schedule(delay, callback) {
+      scheduled += 1
+      return clock.schedule(delay, callback)
+    },
+    sleep: (delay, signal) => clock.sleep(delay, signal),
+  }
+  return { time, scheduled: () => scheduled }
+}
+
+describe('scope deadlines', () => {
+  it('starts unlimited without allocating a timer', () => {
+    const clock = createVirtualClock()
+    const scope = createCancellationScope({ time: clock })
+    expect(scope.deadline).toBe(Deadline.never)
+    expect(scope.deadline.isUnlimited).toBe(true)
+    expect(scope.signal.aborted).toBe(false)
+    expect(clock.pendingTimerCount).toBe(0)
+    scope.dispose()
+  })
+
+  it('cancels at the effective deadline with a stable error code and releases its timer', () => {
+    const clock = createVirtualClock()
+    const deadline = Deadline.after(seconds(5), clock)
+    const scope = createCancellationScope({ deadline, time: clock })
+    expect(scope.deadline).toBe(deadline)
+    expect(clock.pendingTimerCount).toBe(1)
+
+    clock.advanceBy(seconds(4))
+    expect(scope.signal.aborted).toBe(false)
+    clock.advanceBy(seconds(1))
+    expect(scope.signal.aborted).toBe(true)
+    const reason = scope.signal.reason
+    expect(reason).toBeInstanceOf(DeadlineExceededError)
+    expect(reason).toMatchObject({ name: 'DeadlineExceededError', code: 'ERR_DEADLINE_EXCEEDED' })
+    expect(clock.pendingTimerCount).toBe(0)
+
+    scope.cancel('later')
+    expect(scope.signal.reason).toBe(reason)
+    scope.dispose()
+    expect(scope.signal.reason).toBe(reason)
+  })
+
+  it('cancels an already expired scope without scheduling a timer', () => {
+    const clock = createVirtualClock()
+    const { time, scheduled } = trackingTime(clock)
+    const deadline = Deadline.after(Duration.zero, clock)
+    const scope = createCancellationScope({ deadline, time })
+    expect(scope.signal.aborted).toBe(true)
+    expect(scope.signal.reason).toBeInstanceOf(DeadlineExceededError)
+    expect(scheduled()).toBe(0)
+    expect(clock.pendingTimerCount).toBe(0)
+  })
+
+  it('rejects a deadline from another timeline before acquiring resources', () => {
+    const clock = createVirtualClock()
+    const other = createVirtualClock()
+    const { time, scheduled } = trackingTime(clock)
+    const external = new AbortController()
+    const deadline = Deadline.after(seconds(5), other)
+    expect(() => createCancellationScope({ deadline, time, signal: external.signal })).toThrow(
+      RangeError,
+    )
+    expect(scheduled()).toBe(0)
+    expect(clock.pendingTimerCount).toBe(0)
+    expect(external.signal.aborted).toBe(false)
+  })
+
+  it('checks a cancelled parent, external signal and expired deadline in that order', () => {
+    const clock = createVirtualClock()
+    const deadline = Deadline.after(Duration.zero, clock)
+    const external = AbortSignal.abort('external')
+
+    const cancelledParent = createCancellationScope()
+    cancelledParent.cancel('parent')
+    const first = createCancellationScope({
+      parent: cancelledParent,
+      signal: external,
+      deadline,
+      time: clock,
+    })
+    expect(first.signal.reason).toBe('parent')
+
+    const activeParent = createCancellationScope()
+    const second = createCancellationScope({
+      parent: activeParent,
+      signal: external,
+      deadline,
+      time: clock,
+    })
+    expect(second.signal.reason).toBe('external')
+
+    const third = createCancellationScope({ signal: external, deadline, time: clock })
+    expect(third.signal.reason).toBe('external')
+
+    const fourth = createCancellationScope({ deadline, time: clock })
+    expect(fourth.signal.reason).toBeInstanceOf(DeadlineExceededError)
+    expect(clock.pendingTimerCount).toBe(0)
+  })
+})
+
+/** A TimeSource with a manually moved monotonic reading and a timer that never fires on its own. */
+function manualTime(): {
+  source: TimeSource & { advanceBy(duration: Duration): void; deliver(): void }
+  pending: () => number
+} {
+  let now = createMonotonicTimeline().instant(0n)
+  const timers: Array<{ at: bigint; callback: () => void }> = []
+  const source = {
+    monotonicNow: () => now,
+    wallNow: () => WallClockInstant.fromEpochNanoseconds(0n),
+    schedule(delay: Duration, callback: () => void) {
+      const timer = { at: now.nanoseconds + delay.nanoseconds, callback }
+      timers.push(timer)
+      return {
+        cancel() {
+          const index = timers.indexOf(timer)
+          if (index >= 0) timers.splice(index, 1)
+        },
+      }
+    },
+    sleep: () => Promise.resolve(),
+    advanceBy(duration: Duration) {
+      now = now.add(duration)
+    },
+    deliver() {
+      const due = timers.filter((timer) => timer.at <= now.nanoseconds)
+      for (const timer of due) {
+        const index = timers.indexOf(timer)
+        if (index >= 0) timers.splice(index, 1)
+        timer.callback()
+      }
+    },
+  }
+  return { source, pending: () => timers.length }
+}
+
+describe('observed expiry and child deadlines', () => {
+  it('observes expiry from monotonic time before a delayed timer callback is delivered', () => {
+    const { source, pending } = manualTime()
+    const deadline = Deadline.after(seconds(5), source)
+    const scope = createCancellationScope({ deadline, time: source })
+    expect(pending()).toBe(1)
+
+    source.advanceBy(seconds(5))
+    expect(scope.signal.aborted).toBe(true)
+    expect(scope.signal.reason).toBeInstanceOf(DeadlineExceededError)
+    expect(pending()).toBe(0)
+  })
+
+  it('cancels the timer when expiry is observed and ignores later delivery', () => {
+    const { source, pending } = manualTime()
+    const scope = createCancellationScope({
+      deadline: Deadline.after(seconds(5), source),
+      time: source,
+    })
+    source.advanceBy(seconds(5))
+    expect(scope.signal.reason).toBeInstanceOf(DeadlineExceededError)
+    expect(pending()).toBe(0)
+    source.deliver()
+    expect(scope.signal.reason).toBeInstanceOf(DeadlineExceededError)
+  })
+
+  it('reuses a parent timer for an unchanged or looser inherited deadline', () => {
+    const clock = createVirtualClock()
+    const parentDeadline = Deadline.after(seconds(5), clock)
+    const parent = createCancellationScope({ deadline: parentDeadline, time: clock })
+    const unchanged = createCancellationScope({ parent, time: clock })
+    const looser = createCancellationScope({
+      parent,
+      deadline: Deadline.after(seconds(10), clock),
+      time: clock,
+    })
+    expect(unchanged.deadline).toBe(parentDeadline)
+    expect(looser.deadline).toBe(parentDeadline)
+    expect(clock.pendingTimerCount).toBe(1)
+
+    clock.advanceBy(seconds(5))
+    expect(unchanged.signal.reason).toBe(parent.signal.reason)
+    expect(looser.signal.reason).toBe(parent.signal.reason)
+    expect(clock.pendingTimerCount).toBe(0)
+  })
+
+  it('allocates a timer only for a stricter child limit and isolates its expiry', () => {
+    const clock = createVirtualClock()
+    const parentDeadline = Deadline.after(seconds(10), clock)
+    const parent = createCancellationScope({ deadline: parentDeadline, time: clock })
+    const stricter = Deadline.after(seconds(2), clock)
+    const child = createCancellationScope({ parent, deadline: stricter, time: clock })
+    const sibling = createCancellationScope({ parent })
+    expect(child.deadline).toBe(stricter)
+    expect(clock.pendingTimerCount).toBe(2)
+
+    clock.advanceBy(seconds(2))
+    expect(child.signal.reason).toBeInstanceOf(DeadlineExceededError)
+    expect(parent.signal.aborted).toBe(false)
+    expect(sibling.signal.aborted).toBe(false)
+    expect(clock.pendingTimerCount).toBe(1)
+
+    clock.advanceBy(seconds(8))
+    expect(parent.signal.reason).toBeInstanceOf(DeadlineExceededError)
+    expect(sibling.signal.reason).toBe(parent.signal.reason)
+    expect(clock.pendingTimerCount).toBe(0)
+  })
+
+  it('inherits the parent time source when a child adds a stricter deadline', () => {
+    const clock = createVirtualClock()
+    const parent = createCancellationScope({
+      deadline: Deadline.after(seconds(10), clock),
+      time: clock,
+    })
+    const child = createCancellationScope({
+      parent,
+      deadline: Deadline.after(seconds(5), clock),
+    })
+    expect(clock.pendingTimerCount).toBe(2)
+    clock.advanceBy(seconds(5))
+    expect(child.signal.reason).toBeInstanceOf(DeadlineExceededError)
+    expect(parent.signal.aborted).toBe(false)
+    child.dispose()
+    expect(clock.pendingTimerCount).toBe(1)
+  })
+
+  it('rejects a child time source or stricter deadline from another timeline before acquiring resources', () => {
+    const clock = createVirtualClock()
+    const other = createVirtualClock()
+    const parent = createCancellationScope({
+      deadline: Deadline.after(seconds(10), clock),
+      time: clock,
+    })
+    expect(() =>
+      createCancellationScope({ parent, deadline: Deadline.after(seconds(5), other), time: other }),
+    ).toThrow(RangeError)
+    expect(() => createCancellationScope({ parent, time: other })).toThrow(RangeError)
+    expect(clock.pendingTimerCount).toBe(1)
+    expect(other.pendingTimerCount).toBe(0)
+  })
+
+  it('cancels an expired stricter child without allocating a child timer', () => {
+    const clock = createVirtualClock()
+    const parent = createCancellationScope({
+      deadline: Deadline.after(seconds(10), clock),
+      time: clock,
+    })
+    const child = createCancellationScope({
+      parent,
+      deadline: Deadline.after(Duration.zero, clock),
+      time: clock,
+    })
+    expect(child.signal.reason).toBeInstanceOf(DeadlineExceededError)
+    expect(parent.signal.aborted).toBe(false)
+    expect(clock.pendingTimerCount).toBe(1)
+  })
+
+  it('requires a time source when a finite deadline still needs a timer', () => {
+    const clock = createVirtualClock()
+    const deadline = Deadline.after(seconds(5), clock)
+    expect(() => createCancellationScope({ deadline })).toThrow(TypeError)
+    expect(clock.pendingTimerCount).toBe(0)
+  })
+
+  it('cancels child timers and inherited deadline work when the parent disposes', () => {
+    const clock = createVirtualClock()
+    const parent = createCancellationScope({
+      deadline: Deadline.after(seconds(10), clock),
+      time: clock,
+    })
+    const child = createCancellationScope({
+      parent,
+      deadline: Deadline.after(seconds(5), clock),
+      time: clock,
+    })
+    expect(clock.pendingTimerCount).toBe(2)
+    parent.dispose()
+    expect(parent.signal.reason).toBeInstanceOf(ScopeDisposedError)
+    expect(child.signal.reason).toBeInstanceOf(ScopeDisposedError)
+    expect(clock.pendingTimerCount).toBe(0)
+  })
+
+  it('expires a cancellation-aware sleep and releases its timer', async () => {
+    const clock = createVirtualClock()
+    const scope = createCancellationScope({
+      deadline: Deadline.after(seconds(3), clock),
+      time: clock,
+    })
+    const sleeping = clock.sleep(seconds(10), scope.signal)
+    expect(clock.pendingTimerCount).toBe(2)
+    await clock.advanceByAsync(seconds(3))
+    const reason = scope.signal.reason
+    expect(reason).toBeInstanceOf(DeadlineExceededError)
+    await expect(sleeping).rejects.toBe(reason)
+    expect(clock.pendingTimerCount).toBe(0)
+  })
+
+  it('cancels a child timer when the parent is cancelled first', () => {
+    const clock = createVirtualClock()
+    const parent = createCancellationScope({
+      deadline: Deadline.after(seconds(10), clock),
+      time: clock,
+    })
+    const child = createCancellationScope({
+      parent,
+      deadline: Deadline.after(seconds(2), clock),
+    })
+    parent.cancel('stop')
+    expect(child.signal.reason).toBe('stop')
+    expect(clock.pendingTimerCount).toBe(0)
+    clock.advanceBy(seconds(10))
+    expect(child.signal.reason).toBe('stop')
+  })
+
+  it('keeps a child expiry when the parent later disposes', () => {
+    const clock = createVirtualClock()
+    const parent = createCancellationScope({
+      deadline: Deadline.after(seconds(10), clock),
+      time: clock,
+    })
+    const child = createCancellationScope({
+      parent,
+      deadline: Deadline.after(seconds(2), clock),
+    })
+    clock.advanceBy(seconds(2))
+    const reason = child.signal.reason
+    expect(reason).toBeInstanceOf(DeadlineExceededError)
+    parent.dispose()
+    expect(child.signal.reason).toBe(reason)
+    expect(parent.signal.reason).toBeInstanceOf(ScopeDisposedError)
+    expect(clock.pendingTimerCount).toBe(0)
+  })
+
+  it('lets an earlier external abort win and cancels the pending deadline timer', () => {
+    const clock = createVirtualClock()
+    const external = new AbortController()
+    const scope = createCancellationScope({
+      deadline: Deadline.after(seconds(5), clock),
+      time: clock,
+      signal: external.signal,
+    })
+    clock.advanceBy(seconds(4))
+    external.abort('external')
+    expect(scope.signal.reason).toBe('external')
+    expect(clock.pendingTimerCount).toBe(0)
+    clock.advanceBy(seconds(1))
+    expect(scope.signal.reason).toBe('external')
+  })
+
+  it('lets the deadline win when delivery precedes a same-instant external abort', () => {
+    const clock = createVirtualClock()
+    const external = new AbortController()
+    const scope = createCancellationScope({
+      deadline: Deadline.after(seconds(5), clock),
+      time: clock,
+      signal: external.signal,
+    })
+    clock.schedule(seconds(5), () => external.abort('external'))
+    clock.advanceBy(seconds(5))
+    expect(scope.signal.reason).toBeInstanceOf(DeadlineExceededError)
+  })
+
+  it('keeps the monotonic budget through wall-clock corrections', () => {
+    const clock = createVirtualClock()
+    const deadline = Deadline.at(clock.wallNow().add(seconds(5)), clock)
+    const scope = createCancellationScope({ deadline, time: clock })
+    clock.setWallClock(clock.wallNow().add(seconds(100)))
+    clock.advanceBy(seconds(4))
+    expect(scope.signal.aborted).toBe(false)
+    clock.advanceBy(seconds(1))
+    expect(scope.signal.reason).toBeInstanceOf(DeadlineExceededError)
+  })
+
+  it('keeps the first observed cancellation when explicit cancellation races expiry', () => {
+    const clock = createVirtualClock()
+    const manual = createCancellationScope({
+      deadline: Deadline.after(seconds(5), clock),
+      time: clock,
+    })
+    manual.cancel('manual')
+    clock.advanceBy(seconds(5))
+    expect(manual.signal.reason).toBe('manual')
+
+    const expired = createCancellationScope({
+      deadline: Deadline.after(seconds(5), clock),
+      time: clock,
+    })
+    clock.advanceBy(seconds(5))
+    const reason = expired.signal.reason
+    expired.cancel('later')
+    expect(expired.signal.reason).toBe(reason)
+  })
+})

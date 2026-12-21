@@ -8,6 +8,16 @@ export class CancellationError extends Error {
   }
 }
 
+/** The reason an expired deadline cancels its scope. */
+export class DeadlineExceededError extends Error {
+  readonly code = 'ERR_DEADLINE_EXCEEDED'
+
+  constructor(message = 'The cancellation scope deadline was exceeded') {
+    super(message)
+    this.name = 'DeadlineExceededError'
+  }
+}
+
 /** The reason disposal cancels an active scope, also thrown when a disposed scope is used as a parent. */
 export class ScopeDisposedError extends Error {
   readonly code = 'ERR_SCOPE_DISPOSED'

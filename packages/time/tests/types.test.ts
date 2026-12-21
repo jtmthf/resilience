@@ -146,6 +146,7 @@ describe('Deadline type contract', () => {
     expectTypeOf(deadline.constrain(deadline)).toEqualTypeOf<Deadline>()
     expectTypeOf(deadline.remaining()).toEqualTypeOf<Duration | undefined>()
     expectTypeOf(deadline.isUnlimited).toEqualTypeOf<boolean>()
+    expectTypeOf(deadline.isAnchoredTo(clock)).toEqualTypeOf<boolean>()
   })
 })
 

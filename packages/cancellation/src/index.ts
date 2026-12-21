@@ -1,4 +1,4 @@
-export { CancellationError, ScopeDisposedError } from './errors.js'
+export { CancellationError, DeadlineExceededError, ScopeDisposedError } from './errors.js'
 export {
   createCancellationScope,
   withCancellationScope,
