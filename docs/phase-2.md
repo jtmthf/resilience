@@ -1,8 +1,6 @@
-# Phase 2 — Time and cancellation
+# Phase 2 — Time, cancellation and scheduling
 
-**Design accepted for implementation planning.** The first step is to establish the [runtime and TypeScript support matrix](#compatibility).
-
-Every time-dependent behavior must be testable with controlled time and reproducible randomness. This design covers tasks 7–18. The [verification plan](#verification) defines how to demonstrate that property.
+**[Phase 2](https://github.com/jtmthf/resilience/issues/10) is complete.** Tasks 7–18 delivered three packages whose time-dependent behavior can be [verified](#verification) with controlled time and reproducible randomness.
 
 ## Package boundaries
 
@@ -21,11 +19,11 @@ Both `cancellation` and `schedule` depend on `time`. Neither depends on the othe
 
 ## Compatibility
 
-Before finalizing production declarations, establish minimum actively supported versions for Node.js, Bun, Deno, browsers, edge runtimes and TypeScript. Test the [portable core requirements](adr/0002-portable-core.md) for Temporal and explicit resource management independently. Require each feature from the first release if it passes all four checks. Phase 1's ES2022 tooling target does not determine the release baseline.
+The [compatibility baseline](compatibility.md) lists the minimum runtime and TypeScript versions. [ADR 0006](adr/0006-launch-capability-baseline.md) records how Temporal and explicit resource management meet the [portable core requirements](adr/0002-portable-core.md).
 
-Keep `fromTemporal()` and `toTemporal()` on Duration and wall-clock Instant. While Temporal is optional, use conditional types so consumers without Temporal declarations can import the values and perform ordinary arithmetic. Check runtime availability on conversion. No separate Temporal import is required.
+Temporal is optional. Duration and WallClockInstant expose `fromTemporal()` and `toTemporal()` without a separate import. Conditional types let consumers use ordinary arithmetic without Temporal declarations. Conversions check availability at runtime.
 
-Keep `dispose()` available on scopes. While explicit resource management is optional, expose the disposal hook where supported and keep core imports usable without it. Test the hook and consumption through `using` separately.
+Explicit resource management is required. Cancellation scopes support both `dispose()` and `using`. The packed consumer tests the `Symbol.dispose` hook and `using` separately.
 
 ## Time
 
@@ -122,6 +120,8 @@ Evaluate intersections left to right and skip the right side when the left stops
 
 ## Verification
 
-Exercise arithmetic, nesting, backoff and jitter properties. Test cancellation races, resource cleanup and independent traversals under concurrency. Keep real clock and timer checks separate from deterministic tests. Verify equivalent behavior across supported hosts and check packed declarations with `skipLibCheck: false`, including an ES-only consumer for host-independent imports.
+Run `pnpm check` for workspace checks and `pnpm check:compat` for the portable suites and packed consumer. The [compatibility baseline](compatibility.md) describes the hosts and declaration checks, including ES-only imports with `skipLibCheck: false`.
 
-In isolation, fail deterministic tests on unexpected access to host clocks, timers or randomness. Build a test-only consumer combining virtual time, seeded jitter, limited exponential backoff, cancellable sleeps and nested scopes with a finite deadline. Replay identical inputs and seeds to compare decisions, timestamps and reasons. Cover success, parent cancellation, expiry during sleep, wall-clock corrections, concurrent traversals, cleanup and runaway timer diagnostics.
+The [packed consumer](../scripts/packed-consumer/execution.mjs) combines virtual time, seeded jitter, limited exponential backoff, cancellable sleeps and nested scopes with a finite deadline. It replays concurrent traversals and compares decisions, timestamps and cancellation outcomes across success, parent cancellation and expiry during sleep. It also checks wall-clock corrections, timer cleanup and runaway timer diagnostics.
+
+An [isolated run](../scripts/packed-consumer/isolated.mjs) fails on unexpected access to host clocks, timers or randomness. Separate tests exercise real clocks and timers.

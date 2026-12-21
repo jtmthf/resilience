@@ -114,7 +114,7 @@ runs on the same host. These examples have no performance thresholds.
 
 ## Project scope
 
-[Phase 2](docs/phase-2.md) describes the planned time, cancellation and scheduling primitives and how to verify deterministic behavior. The [compatibility baseline](docs/compatibility.md) records the minimum runtime and TypeScript versions and the launch decisions for Temporal and explicit resource management.
+[Phase 2](docs/phase-2.md) is complete. Its time, cancellation and scheduling primitives support deterministic tests through virtual time and reproducible randomness. The [compatibility baseline](docs/compatibility.md) records the minimum runtime and TypeScript versions and the launch decisions for Temporal and explicit resource management.
 
 [Phase 1](docs/phase-1.md) records the original tooling exercises. Publishing is
 disabled. Revisit native pnpm change records, versioning and publication when
@@ -123,5 +123,5 @@ and fixtures private.
 
 [Architecture decisions](docs/adr/0001-defer-concrete-architecture.md) defer
 production design until requirements are clear. The [portable core decision](docs/adr/0002-portable-core.md)
-applies to future primitives and policies. [ADR 0006](docs/adr/0006-launch-capability-baseline.md)
+applies to all primitives and policies. [ADR 0006](docs/adr/0006-launch-capability-baseline.md)
 records the launch capability decision.
