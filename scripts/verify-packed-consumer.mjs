@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempDisposableSync } from 'node:fs'
+import { cpSync, globSync, mkdirSync, mkdtempDisposableSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -66,6 +66,26 @@ const entryPoints = {
   '@resilience/schedule': ['.', './testing'],
   '@resilience/time': ['.', './system', './testing'],
 }
+
+// Private packages compiled into the packages that import them.
+const bundled = ['@resilience/decimal', '@resilience/subscription']
+
+const readJson = (path) => JSON.parse(readFileSync(join(root, path), 'utf8'))
+const production = globSync('packages/*/package.json', { cwd: root }).map(
+  (path) => readJson(path).name,
+)
+assert.deepEqual(
+  production.filter((name) => !(name in entryPoints) && !bundled.includes(name)),
+  [],
+  'Add new packages to entryPoints, or to bundled if they are never published',
+)
+assert.deepEqual(
+  readJson('turbo.json').tasks['//#consumer'].dependsOn.toSorted(),
+  Object.keys(entryPoints)
+    .map((name) => name + '#build')
+    .toSorted(),
+  'turbo.json must build every package in entryPoints before the consumer task',
+)
 
 function pack(name, entries) {
   const file = join(consumer.path, 'artifacts', name.slice(1).replace('/', '-') + '.tgz')

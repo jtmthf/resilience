@@ -18,6 +18,12 @@ Infer the repo from `git remote -v`; `gh` does this automatically when run insid
 
 File issues only into the user's own repo. Never file into `mattpocock/skills` (the repo these skills come from) unless the user owns it. In a fork, `gh` can default to the upstream parent, so before the first `gh issue create` of a session, check the target with `gh repo view --json nameWithOwner` and confirm it with the user if it is not their repo.
 
+## Closing work
+
+Work reaches `main` through a pull request, and merging it closes the ticket. Put `Closes #<n>` in the PR body for each ticket it finishes. Before requesting the merge, tick the acceptance criteria the PR meets in the ticket body, and wait for both CI jobs to pass.
+
+A parent spec closes when its last child does: tick its own acceptance criteria against `main`, then close it with a comment linking the PRs.
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_
