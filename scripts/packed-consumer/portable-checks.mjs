@@ -1,4 +1,4 @@
-import { runExecution, runOrderChecks, runRunaway } from './execution.mjs'
+import { runDeterministicChecks } from './execution.mjs'
 import { runtimeCapabilities, probeSignalComposition, createResource } from '@fixture/alpha/compat'
 import { summarizeTokens } from '@fixture/beta'
 import { Duration } from '@resilience/time'
@@ -57,8 +57,6 @@ export async function runPortableChecks() {
     // Installed packages must share one Duration class.
     sharedDuration: decision.type === 'continue' && decision.delay === duration,
     schedule: runScheduleScenario(),
-    execution: await runExecution(),
-    order: runOrderChecks(),
-    runaway: runRunaway(),
+    ...(await runDeterministicChecks()),
   }
 }

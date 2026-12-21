@@ -1,24 +1,29 @@
 // This process exits after the scenario. Install traps before loading the packed modules.
 function forbid(target, key) {
-  function unexpected() {
-    process.exitCode = 1
-    throw new Error('Unexpected host access: ' + key)
-  }
-  Object.defineProperty(target, key, { value: unexpected })
+  Object.defineProperty(target, key, {
+    get() {
+      process.exitCode = 1
+      throw new Error('Unexpected host access: ' + key)
+    },
+  })
 }
 
 forbid(Math, 'random')
-forbid(performance, 'now')
-forbid(globalThis, 'Date')
-forbid(Date, 'now')
+forbid(process, 'hrtime')
+forbid(process, 'uptime')
 forbid(AbortSignal, 'timeout')
-forbid(crypto, 'getRandomValues')
-forbid(crypto, 'randomUUID')
 if (globalThis.Temporal) forbid(Temporal, 'Now')
-for (const key of ['setTimeout', 'setInterval', 'setImmediate', 'queueMicrotask']) {
+for (const key of [
+  'Date',
+  'performance',
+  'crypto',
+  'setTimeout',
+  'setInterval',
+  'setImmediate',
+  'queueMicrotask',
+]) {
   forbid(globalThis, key)
 }
-const { runExecution, runOrderChecks, runRunaway } = await import('./execution.mjs')
-await runExecution()
-runOrderChecks()
-runRunaway()
+
+const { runDeterministicChecks } = await import('./execution.mjs')
+await runDeterministicChecks()

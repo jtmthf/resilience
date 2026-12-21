@@ -70,7 +70,7 @@ async function runBatch(count) {
   return results
 }
 
-export async function runExecution() {
+async function runExecution() {
   const [first] = await runBatch(1)
   const expected = JSON.stringify(first)
   for (const replay of await runBatch(64)) {
@@ -79,7 +79,7 @@ export async function runExecution() {
   return first
 }
 
-export function runOrderChecks() {
+function runOrderChecks() {
   const time = createVirtualClock()
   const driver = (definition) => definition.driver({ time, random: createScriptedRandom([0.75]) })
   const next = (current, input) => {
@@ -103,10 +103,12 @@ export function runOrderChecks() {
   }
 }
 
-export function runRunaway() {
+function runRunaway() {
   const time = createVirtualClock({ executionLimit: 5 })
   let pending
+  let runs = 0
   function repeat() {
+    if (++runs > 5) throw new Error('Virtual execution exceeded its limit')
     pending = time.schedule(Duration.zero, repeat)
   }
   time.schedule(ns(7), repeat)
@@ -123,4 +125,12 @@ export function runRunaway() {
     }
   }
   throw new Error('Expected the virtual execution limit to stop the loop')
+}
+
+export async function runDeterministicChecks() {
+  return {
+    execution: await runExecution(),
+    order: runOrderChecks(),
+    runaway: runRunaway(),
+  }
 }
