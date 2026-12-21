@@ -21,10 +21,35 @@ if (decision.type === 'continue') console.log(`Wait ${decision.delay.toString()}
 
 - `fixed(delay)` permits every recurrence after the same delay, which may be zero.
 - `immediate()` permits every recurrence with zero delay.
+- `linear`, `exponential` and `fibonacci` lengthen the delay after each recurrence. See
+  [Backoff](#backoff).
 - `createSchedule(initialize, step)` defines a custom schedule.
 
 Drivers read the system clock and `systemRandom` unless given `driver({ time, random })`. In tests,
 pass a virtual clock from `@resilience/time/testing` and a source from `@resilience/schedule/testing`.
+
+### Backoff
+
+```ts
+import { exponential, fibonacci, linear } from '@resilience/schedule'
+import { Duration } from '@resilience/time'
+
+const initial = Duration.milliseconds(100)
+const maximum = Duration.seconds(30)
+
+linear(initial, Duration.milliseconds(100)) // 100, 200, 300, 400, 500 ms
+exponential(initial) // 100, 200, 400, 800, 1600 ms
+exponential(initial, { factor: 1.5, maximum }) // 100, 150, 225, 337.5, 506.25 ms, up to 30 s
+fibonacci(initial, { maximum }) // 100, 100, 200, 300, 500 ms, up to 30 s
+```
+
+The initial delay and linear increment must be positive. An exponential `factor` must be finite and
+greater than one, and defaults to 2. It is read by its shortest decimal representation, so `1.1` is
+exactly eleven tenths. Each exact term is rounded up to a whole nanosecond independently. A 1 ns
+start with a factor of 1.5 produces 1, 2, 3, 4 and 6 ns.
+
+Every strategy accepts a `maximum` of at least the initial delay. Growth stops there and later
+recurrences repeat it. Without one, delays grow indefinitely. These schedules never stop on their own.
 
 ### Custom schedules
 

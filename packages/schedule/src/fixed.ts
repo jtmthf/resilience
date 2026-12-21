@@ -1,5 +1,5 @@
 import { Duration } from '@resilience/time'
-import { describeType } from './describe-type.js'
+import { requireDuration } from './require-duration.js'
 import { createSchedule, type Schedule, type ScheduleDecision } from './schedule.js'
 
 /**
@@ -7,10 +7,7 @@ import { createSchedule, type Schedule, type ScheduleDecision } from './schedule
  * starts at evaluation, so work between evaluations adds to the interval.
  */
 export function fixed(delay: Duration): Schedule {
-  const value: unknown = delay
-  if (!(value instanceof Duration)) {
-    throw new TypeError(`Expected a Duration, received ${describeType(value)}`)
-  }
+  requireDuration(delay)
   const decision: ScheduleDecision = Object.freeze({ type: 'continue', delay })
   return createSchedule(
     () => undefined,

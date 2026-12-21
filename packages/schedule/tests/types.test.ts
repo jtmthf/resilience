@@ -2,9 +2,14 @@ import { describe, expectTypeOf, it } from 'vitest'
 import { Duration } from '@resilience/time'
 import {
   createSchedule,
+  exponential,
+  fibonacci,
   fixed,
   immediate,
+  linear,
   systemRandom,
+  type BackoffOptions,
+  type ExponentialOptions,
   type RandomSource,
   type Schedule,
   type ScheduleContext,
@@ -71,5 +76,28 @@ describe('Schedule type contract', () => {
     expectTypeOf(fixed).toEqualTypeOf<(delay: Duration) => Schedule>()
     expectTypeOf(immediate).toEqualTypeOf<() => Schedule>()
     expectTypeOf<Schedule>().toExtend<Schedule<number>>()
+  })
+})
+
+export function rejectedBackoffUsage(delay: Duration): void {
+  // @ts-expect-error a linear increment is required
+  linear(delay)
+  // @ts-expect-error only exponential backoff takes a factor
+  fibonacci(delay, { factor: 2 })
+  // @ts-expect-error a maximum is an explicit Duration
+  exponential(delay, { maximum: 1000 })
+}
+
+describe('Backoff type contract', () => {
+  it('returns schedules that accept any input', () => {
+    expectTypeOf(linear).toEqualTypeOf<
+      (initial: Duration, increment: Duration, options?: BackoffOptions) => Schedule
+    >()
+    expectTypeOf(exponential).toEqualTypeOf<
+      (initial: Duration, options?: ExponentialOptions) => Schedule
+    >()
+    expectTypeOf(fibonacci).toEqualTypeOf<
+      (initial: Duration, options?: BackoffOptions) => Schedule
+    >()
   })
 })
