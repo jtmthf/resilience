@@ -106,6 +106,7 @@ assert.throws(
 )
 
 const { createCancellationScope } = await import('@resilience/cancellation')
+const { createVirtualClock } = await import('@resilience/time/testing')
 
 /** Counts the any() dependents Node.js records on a signal, which it drops only after GC. */
 function dependents(signal) {
@@ -128,6 +129,15 @@ for (let index = 0; index < 1_000; index += 1) {
 }
 assert.ok(dependents(external.signal) <= 1, 'finished scopes leave an external signal')
 assert.equal(dependents(parent.signal), 0, 'finished scopes leave their parent')
+
+const sleepSignal = new AbortController().signal
+const virtualClock = createVirtualClock()
+for (let index = 0; index < 1_000; index += 1) {
+  const pending = virtualClock.sleep(Duration.zero, sleepSignal)
+  virtualClock.advanceToNextTimer()
+  await pending
+}
+assert.ok(dependents(sleepSignal) <= 1, 'finished sleeps leave their signal')
 
 const undeclaredEntryPoints = [
   '@fixture/alpha/internal',

@@ -1,4 +1,5 @@
 import type { Duration } from './duration.js'
+import { onExternalAbort } from './external-subscription.js'
 import type { Sleeper, TimerHandle } from './timers.js'
 
 /**
@@ -15,31 +16,31 @@ export function createSleep(
   return function sleep(delay: Duration, input?: AbortSignal): Promise<void> {
     if (input?.aborted) return Promise.reject(input.reason)
     return new Promise<void>((resolve, reject) => {
-      // Other listeners on the input can stop propagation of its abort event.
-      const signal = input && AbortSignal.any([input])
+      let detach: (() => void) | undefined
       const timer = schedule(
         delay,
         () => {
-          signal?.removeEventListener('abort', abort)
-          // The input's own listeners run before the composed signal's and may deliver this timer.
+          detach?.()
+          // The input's own listeners run before its subscribers and may deliver this timer.
           if (input?.aborted) reject(input.reason)
           else resolve()
         },
         fail,
       )
       function fail(error: unknown) {
-        signal?.removeEventListener('abort', abort)
+        detach?.()
         reject(error)
       }
-      function abort() {
-        timer.cancel()
-        reject(signal?.reason)
-      }
+      if (input === undefined) return
       try {
-        signal?.addEventListener('abort', abort, { once: true })
+        detach = onExternalAbort(input, () => {
+          detach?.()
+          timer.cancel()
+          reject(input.reason)
+        })
       } catch (error) {
         timer.cancel()
-        fail(error)
+        reject(error)
       }
     })
   }
