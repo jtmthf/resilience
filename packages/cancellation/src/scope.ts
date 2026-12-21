@@ -1,4 +1,4 @@
-import { Deadline, type TimerHandle, type TimeSource } from '@resilience/time'
+import { Deadline, type Duration, type TimerHandle, type TimeSource } from '@resilience/time'
 import { CancellationError, DeadlineExceededError, ScopeDisposedError } from './errors.js'
 import { onExternalAbort } from './external-subscription.js'
 import type { DisposalHook, NativeSignal } from './host-types.js'
@@ -80,19 +80,10 @@ class Scope implements CancellationScope {
   ) {
     this.#parent = parent
     this.#external = external
-    this.#deadline = parent === undefined ? deadline : parent.#deadline.constrain(deadline)
     const resolvedTime = time ?? (parent === undefined ? undefined : parent.#time)
-    if (
-      !this.#deadline.isUnlimited &&
-      resolvedTime !== undefined &&
-      !this.#deadline.isAnchoredTo(resolvedTime)
-    ) {
-      throw new RangeError('Deadline must use the same monotonic timeline as the scope time source')
-    }
     this.#time = resolvedTime
-    const ownsDeadline = parent === undefined || parent.#deadline !== this.#deadline
     if (parent !== undefined) {
-      parent.#catchUp()
+      parent.#catchUpExternal()
       this.#follower = parent.#follower
       this.#outcome = parent.#outcome
     }
@@ -100,7 +91,19 @@ class Scope implements CancellationScope {
       this.#follower = this
       if (external.aborted) this.#outcome ??= external
     }
-    this.#deadlineEnforcer = this.#deadline.isUnlimited
+    let effective = deadline
+    if (parent !== undefined) {
+      try {
+        effective = parent.#deadline.constrain(deadline)
+      } catch (error) {
+        // Pre-aborted inputs take precedence over an incompatible requested deadline.
+        if (this.#outcome === undefined || !(error instanceof RangeError)) throw error
+        effective = parent.#deadline
+      }
+    }
+    this.#deadline = effective
+    const ownsDeadline = parent === undefined || parent.#deadline !== effective
+    this.#deadlineEnforcer = effective.isUnlimited
       ? undefined
       : ownsDeadline
         ? this
@@ -111,18 +114,28 @@ class Scope implements CancellationScope {
       this.#controller.abort(this.#outcome.reason)
       return
     }
-    const remaining = this.#deadline.remaining()
+    if (parent !== undefined) {
+      parent.#catchUp()
+      if (this.#outcome === undefined) this.#outcome = parent.#outcome
+      if (this.#outcome !== undefined) {
+        this.#controller.abort(this.#outcome.reason)
+        return
+      }
+    }
+    if (
+      !effective.isUnlimited &&
+      resolvedTime !== undefined &&
+      !effective.isAnchoredTo(resolvedTime)
+    ) {
+      throw new RangeError('Deadline must use the same monotonic timeline as the scope time source')
+    }
+    const remaining = effective.remaining()
     if (remaining !== undefined && remaining.nanoseconds === 0n) {
       this.#outcome = { reason: new DeadlineExceededError() }
       this.#controller.abort(this.#outcome.reason)
       return
     }
-    if (ownsDeadline && remaining !== undefined) {
-      if (resolvedTime === undefined) {
-        throw new TypeError('A scope with a finite deadline requires a time source')
-      }
-      this.#deadlineTimer = resolvedTime.schedule(remaining, () => this.#deadlineFired())
-    }
+    if (ownsDeadline && remaining !== undefined) this.#armDeadline(remaining)
     if (external !== undefined) {
       try {
         this.#detach = onExternalAbort(external, () => {
@@ -176,13 +189,16 @@ class Scope implements CancellationScope {
 
   /** Applies any cancellation whose notification has yet to reach this scope. */
   #catchUp(): void {
-    const top = this.#recordExternal() ?? this
-    if (top.#outcome !== undefined) {
-      top.#abort()
-      return
-    }
+    this.#catchUpExternal()
+    if (this.#outcome !== undefined) return
     const enforcer = this.#deadlineEnforcer
     if (enforcer !== undefined) enforcer.#expireIfDue()
+  }
+
+  /** Applies external cancellations without reading any clock. */
+  #catchUpExternal(): void {
+    const top = this.#recordExternal() ?? this
+    if (top.#outcome !== undefined) top.#abort()
   }
 
   /** Cancels the subtree of the scope enforcing a deadline once monotonic time reaches it. */
@@ -205,9 +221,14 @@ class Scope implements CancellationScope {
       this.#expireIfDue()
       return
     }
+    this.#armDeadline(remaining)
+  }
+
+  #armDeadline(remaining: Duration): void {
     const time = this.#time
-    if (time === undefined)
+    if (time === undefined) {
       throw new TypeError('A scope with a finite deadline requires a time source')
+    }
     this.#deadlineTimer = time.schedule(remaining, () => this.#deadlineFired())
   }
 
@@ -272,10 +293,12 @@ class Scope implements CancellationScope {
 
 /**
  * Creates a scope that its owner must dispose. Until it is cancelled or
- * disposed, its parent and external signal keep it alive. It starts cancelled if the
- * parent is cancelled or, failing that, if the external signal is aborted.
+ * disposed, its parent, external signal and deadline keep it alive. It starts
+ * cancelled if the parent is cancelled or, failing that, if the external
+ * signal is aborted or the effective deadline has expired.
  *
- * @throws {TypeError} if the parent was not created by this package.
+ * @throws {TypeError} if the parent was not created by this package or a finite deadline needs a time source.
+ * @throws {RangeError} if a finite deadline is on another monotonic timeline than the time source.
  * @throws {ScopeDisposedError} if the parent or one of its ancestors was disposed.
  */
 export function createCancellationScope(options: CancellationScopeOptions = {}): CancellationScope {

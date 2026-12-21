@@ -69,6 +69,41 @@ describe('scope deadlines', () => {
     expect(clock.pendingTimerCount).toBe(0)
   })
 
+  it('checks pre-aborted inputs before reading a clock or validating timelines', () => {
+    const clock = createVirtualClock()
+    const foreign = Deadline.after(seconds(1), clock)
+    let clockReads = 0
+    let timerAllocations = 0
+    const time = {
+      monotonicNow() {
+        clockReads += 1
+        throw new Error('unexpected clock read')
+      },
+      schedule() {
+        timerAllocations += 1
+        throw new Error('unexpected timer allocation')
+      },
+    }
+
+    const parent = createCancellationScope()
+    parent.cancel('parent')
+    const inherited = createCancellationScope({
+      parent,
+      signal: AbortSignal.abort('external'),
+      deadline: foreign,
+      time,
+    })
+    expect(inherited.signal.reason).toBe('parent')
+
+    const external = createCancellationScope({
+      signal: AbortSignal.abort('external'),
+      deadline: foreign,
+      time,
+    })
+    expect(external.signal.reason).toBe('external')
+    expect({ clockReads, timerAllocations }).toEqual({ clockReads: 0, timerAllocations: 0 })
+  })
+
   it('rejects a deadline from another timeline before acquiring resources', () => {
     const clock = createVirtualClock()
     const other = createVirtualClock()
