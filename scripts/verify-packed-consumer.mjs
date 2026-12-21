@@ -103,6 +103,7 @@ for (const manifest of manifests) {
 const options = { cwd: consumer.path, stdio: 'inherit' }
 execFileSync('pnpm', ['install', '--offline'], options)
 execFileSync(process.execPath, ['runtime.mjs'], options)
+execFileSync(process.execPath, ['isolated.mjs'], options)
 
 const currentTsc = join(
   dirname(
@@ -169,6 +170,30 @@ function checkHostResult(host, result, temporal) {
       random: 'number',
       seeded: 'number',
       sharedDuration: true,
+      runaway: { instant: 7, executed: 5, pending: 1, remaining: 0 },
+      order: { capFirst: 110, capLast: 100, resetFirst: [10, 'stop'], resetLast: [10, 10] },
+      // Seed 0 draws 0.88331… and 0.43152… against 1000 and 2000 ns.
+      execution: {
+        success: [
+          [0, 883],
+          [883, 863],
+          [1746, 'stop'],
+        ],
+        cancelled: [
+          [0, 883],
+          [500, 'parent'],
+        ],
+        expired: [
+          [0, 883],
+          [883, 863],
+          [1200, 'ERR_DEADLINE_EXCEEDED'],
+        ],
+        independent: [
+          [0, 566],
+          [566, 1491],
+          [2057, 'stop'],
+        ],
+      },
       schedule: {
         interleaved: [
           ['PT0.883S', 'PT0.35S'],
