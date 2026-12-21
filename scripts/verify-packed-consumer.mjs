@@ -168,7 +168,15 @@ function checkHostResult(host, result, temporal) {
       tokens: '[Hello World]',
       random: 'number',
       seeded: 'number',
-      schedule: true,
+      sharedDuration: true,
+      schedule: {
+        interleaved: [
+          ['PT0.883S', 'PT0.35S'],
+          ['PT0.431S', 'PT0.173S'],
+          ['stop', 'stop'],
+        ],
+        fresh: 'PT0.883S',
+      },
     },
     host + ' packed smoke test',
   )

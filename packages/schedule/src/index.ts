@@ -7,5 +7,5 @@ export {
   type ScheduleDecision,
   type ScheduleDriver,
   type ScheduleDriverOptions,
-  type ScheduleTraversal,
+  type ScheduleEnvironment,
 } from './schedule.js'

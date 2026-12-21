@@ -48,8 +48,8 @@ const threeSpreadRecurrences = createSchedule(
 Stop is terminal, and later calls evaluate nothing. If a step throws, the original error propagates
 and that driver throws on every later call. Other drivers are unaffected.
 
-To wrap another schedule, create its driver in `initialize` with the traversal and advance it in
-`step`. The traversal's `time` holds one reading per evaluation, so nested drivers all observe the
+To wrap another schedule, pass the whole `{ time, random }` value to its driver in `initialize`, then
+advance that driver in `step`. This `time` holds one reading per evaluation, so nested drivers all observe the
 same instant.
 
 ## Random sources

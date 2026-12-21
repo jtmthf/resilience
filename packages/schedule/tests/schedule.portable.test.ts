@@ -17,6 +17,30 @@ const ms = (quantity: number) => Duration.milliseconds(quantity)
 const outcome = (decision: ScheduleDecision) =>
   decision.type === 'stop' ? 'stop' : decision.delay.toString()
 
+/** Returns what the action threw, wrapped so that a thrown undefined is distinguishable. */
+function thrownBy(action: () => unknown): { readonly error: unknown } | undefined {
+  try {
+    action()
+    return undefined
+  } catch (error) {
+    return { error }
+  }
+}
+
+/** Counts readings of a clock that moves 1 ms before each, so extra readings show. */
+function countingTime() {
+  const clock = createVirtualClock()
+  let readings = 0
+  const time = {
+    monotonicNow() {
+      readings += 1
+      clock.advanceBy(ms(1))
+      return clock.monotonicNow()
+    },
+  }
+  return { time, readings: () => readings }
+}
+
 describe('fixed and immediate schedules', () => {
   it('permits every recurrence after the same delay, whatever the input', () => {
     const driver = fixed(ms(100)).driver({ time: createVirtualClock() })
@@ -64,19 +88,12 @@ describe('createSchedule', () => {
   })
 
   it('stays stopped without reading time, drawing randomness or running user code', () => {
-    const clock = createVirtualClock()
-    let readings = 0
+    const { time, readings } = countingTime()
     let steps = 0
-    const time = {
-      monotonicNow() {
-        readings += 1
-        return clock.monotonicNow()
-      },
-    }
     // A second draw would exhaust the script and throw.
     const random = createScriptedRandom([0.5])
     const schedule = createSchedule(
-      (traversal) => traversal.random,
+      (environment) => environment.random,
       (source) => {
         steps += 1
         return source.next() < 1 ? { type: 'stop' } : { type: 'continue', delay: ms(1) }
@@ -84,13 +101,13 @@ describe('createSchedule', () => {
     )
     const driver = schedule.driver({ time, random })
     expect(outcome(driver.next(1))).toBe('stop')
-    const before = readings
+    const before = readings()
     expect([outcome(driver.next(2)), outcome(driver.next(3))]).toEqual(['stop', 'stop'])
-    expect([readings, steps]).toEqual([before, 1])
+    expect([readings(), steps]).toEqual([before, 1])
   })
 
   it('propagates the original error from a step and fails every later use of that driver', () => {
-    const time = createVirtualClock()
+    const { time, readings } = countingTime()
     for (const error of [new Error('broken step'), undefined]) {
       let steps = 0
       const schedule = createSchedule(
@@ -104,25 +121,17 @@ describe('createSchedule', () => {
       const driver = schedule.driver({ time })
       const sibling = schedule.driver({ time })
       driver.next('good')
-      let caught: unknown = 'nothing thrown'
-      try {
-        driver.next('bad')
-      } catch (thrown) {
-        caught = thrown
-      }
-      expect(caught).toBe(error)
+      const thrown = thrownBy(() => driver.next('bad'))
+      expect(thrown !== undefined && thrown.error === error).toBe(true)
+      const before = readings()
       for (let attempt = 0; attempt < 2; attempt += 1) {
-        let failure: unknown
-        try {
-          driver.next('good')
-        } catch (thrown) {
-          failure = thrown
-        }
+        const failure = thrownBy(() => driver.next('good'))?.error
         expect(failure instanceof Error && failure.message).toBe(
           'This schedule driver has failed; create a new one',
         )
         expect(failure instanceof Error && failure.cause).toBe(error)
       }
+      expect(readings()).toBe(before)
       expect(steps).toBe(2)
       expect(outcome(sibling.next('good'))).toBe('PT0.001S')
       expect(outcome(schedule.driver({ time }).next('good'))).toBe('PT0.001S')
@@ -130,16 +139,7 @@ describe('createSchedule', () => {
   })
 
   it('shares one reading per evaluation across nested schedules', () => {
-    const clock = createVirtualClock()
-    let readings = 0
-    // Every host reading moves time, so a second reading in one evaluation would show.
-    const time = {
-      monotonicNow() {
-        readings += 1
-        clock.advanceBy(ms(1))
-        return clock.monotonicNow()
-      },
-    }
+    const { time, readings } = countingTime()
     const elapsedTimes: string[] = []
     const inner = createSchedule(
       () => undefined,
@@ -149,7 +149,7 @@ describe('createSchedule', () => {
       },
     )
     const outer = createSchedule(
-      (traversal) => [inner.driver(traversal), inner.driver(traversal)] as const,
+      (environment) => [inner.driver(environment), inner.driver(environment)] as const,
       ([left, right], { input, elapsed }) => {
         elapsedTimes.push(`outer ${elapsed.toString()}`)
         left.next(input)
@@ -157,10 +157,10 @@ describe('createSchedule', () => {
       },
     )
     const driver = outer.driver({ time })
-    expect(readings).toBe(1)
+    expect(readings()).toBe(1)
     driver.next('input')
     driver.next('input')
-    expect(readings).toBe(3)
+    expect(readings()).toBe(3)
     expect(elapsedTimes).toEqual([
       'outer PT0.001S',
       'inner PT0.001S',
@@ -210,7 +210,7 @@ describe('createSchedule', () => {
     )
     expect(traversals).toBe(0)
     schedule.driver({ time })
-    expect(() => schedule.driver({ time })).toThrow(error)
+    expect(thrownBy(() => schedule.driver({ time }))?.error).toBe(error)
     schedule.driver({ time })
     expect(traversals).toBe(3)
   })

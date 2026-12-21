@@ -21,8 +21,11 @@ export interface ScheduleContext<Input> {
   readonly previousDelay: Duration | undefined
 }
 
-/** The time and randomness of one traversal. Pass both to the drivers of any nested schedules. */
-export interface ScheduleTraversal {
+/**
+ * The time and randomness available to one traversal. Pass the whole value to
+ * the drivers of nested schedules, which otherwise fall back to system defaults.
+ */
+export interface ScheduleEnvironment {
   /**
    * Reads the instant captured for the current evaluation, or for the creation
    * of the driver during initialization. Nested drivers given this clock
@@ -70,10 +73,10 @@ const STOP: ScheduleDecision = Object.freeze({ type: 'stop' })
  * mutate the state and must decide synchronously, without external I/O.
  *
  * To compose schedules, create their drivers in `initialize` with the
- * traversal it receives, then advance them in `step`.
+ * environment it receives, then advance them in `step`.
  */
 export function createSchedule<State, Input = unknown>(
-  initialize: (traversal: ScheduleTraversal) => State,
+  initialize: (environment: ScheduleEnvironment) => State,
   step: (state: State, context: ScheduleContext<Input>) => ScheduleDecision,
 ): Schedule<Input> {
   return Object.freeze({
