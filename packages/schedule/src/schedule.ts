@@ -120,13 +120,8 @@ export function createSchedule<State, Input = unknown>(
     },
     limitElapsed(budget: Duration) {
       requireDuration(budget)
-      return createSchedule(
-        schedule.driver,
-        (driver, { input, elapsed }: ScheduleContext<Input>) => {
-          const decision = driver.next(input)
-          if (decision.type === 'stop') return decision
-          return Duration.compare(elapsed.add(decision.delay), budget) < 0 ? decision : STOP
-        },
+      return onDelay(schedule, (delay, { elapsed }) =>
+        Duration.compare(elapsed.add(delay), budget) < 0 ? { type: 'continue', delay } : STOP,
       )
     },
     delay(extra: Duration) {
@@ -134,19 +129,17 @@ export function createSchedule<State, Input = unknown>(
       return schedule.mapDelay((delay) => delay.add(extra))
     },
     mapDelay(transform: (delay: Duration) => Duration) {
-      return createSchedule(schedule.driver, (driver, { input }: ScheduleContext<Input>) => {
-        const decision = driver.next(input)
-        if (decision.type === 'stop') return decision
-        return { type: 'continue', delay: transform(decision.delay) }
-      })
+      return onDelay(schedule, (delay) => ({ type: 'continue', delay: transform(delay) }))
     },
     cap(maximum: Duration) {
       requireDuration(maximum)
       return schedule.mapDelay((delay) => (Duration.compare(delay, maximum) > 0 ? maximum : delay))
     },
     while<T extends Input>(predicate: (context: ScheduleContext<T>) => boolean) {
-      return createSchedule(schedule.driver, (driver, context: ScheduleContext<T>) =>
-        predicate(context) ? driver.next(context.input) : STOP,
+      return createSchedule(
+        (environment) => deferDriver(schedule, environment),
+        (driver, context: ScheduleContext<T>) =>
+          predicate(context) ? driver.next(context.input) : STOP,
       )
     },
     until<T extends Input>(predicate: (context: ScheduleContext<T>) => boolean) {
@@ -208,6 +201,25 @@ export function createSchedule<State, Input = unknown>(
   return schedule
 }
 
+/** A rejected input must not consume samples, even in a custom initializer. */
+function deferDriver<Input>(
+  schedule: Schedule<Input>,
+  environment: ScheduleEnvironment,
+): ScheduleDriver<Input> {
+  const start = environment.time.monotonicNow()
+  let driver: ScheduleDriver<Input> | undefined
+  // Initialize at the original start, then follow the enclosing evaluation clock.
+  const time: MonotonicClock = {
+    monotonicNow: () => (driver === undefined ? start : environment.time.monotonicNow()),
+  }
+  return {
+    next(input): ScheduleDecision {
+      driver ??= schedule.driver({ time, random: environment.random })
+      return driver.next(input)
+    },
+  }
+}
+
 function validDecision(value: unknown): ScheduleDecision {
   if (typeof value === 'object' && value !== null && 'type' in value) {
     if (value.type === 'stop') return STOP
@@ -225,12 +237,26 @@ function validDecision(value: unknown): ScheduleDecision {
  */
 export function jittered<Input>(schedule: Schedule<Input>, jitter: Jitter): Schedule<Input> {
   requireJitter(jitter)
+  return onDelay(schedule, (delay, { previousDelay }, random) => ({
+    type: 'continue',
+    delay: jitter.vary(delay, random, previousDelay),
+  }))
+}
+
+function onDelay<Input>(
+  schedule: Schedule<Input>,
+  decide: (
+    delay: Duration,
+    context: ScheduleContext<Input>,
+    random: RandomSource,
+  ) => ScheduleDecision,
+): Schedule<Input> {
   return createSchedule(
     (environment) => ({ driver: schedule.driver(environment), random: environment.random }),
-    ({ driver, random }, { input, previousDelay }) => {
-      const decision = driver.next(input)
+    ({ driver, random }, context: ScheduleContext<Input>) => {
+      const decision = driver.next(context.input)
       if (decision.type === 'stop') return decision
-      return { type: 'continue', delay: jitter.vary(decision.delay, random, previousDelay) }
+      return decide(decision.delay, context, random)
     },
   )
 }

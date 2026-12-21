@@ -121,13 +121,27 @@ it('allows jitter to exceed an earlier cap but respects a final cap', () => {
   expect(outcome(varied.cap(Duration.seconds(10)).driver(options), 0)).toBe(10_000_000_000n)
 })
 
-it('does not initialize an inner random traversal when no recurrences are permitted', () => {
+it('skips inner initialization when a limit or predicate rejects the first input', () => {
   const schedule = createSchedule(
     ({ random }) => random.next(),
     () => ({ type: 'continue', delay: second }),
   )
-  const driver = schedule
-    .limit(0)
-    .driver({ time: createVirtualClock(), random: createScriptedRandom([]) })
+  for (const rejected of [
+    schedule.limit(0),
+    schedule.while(() => false),
+    schedule.until(() => true),
+  ]) {
+    const driver = rejected.driver({ time: createVirtualClock(), random: createScriptedRandom([]) })
+    expect(outcome(driver, 0)).toBe('stop')
+  }
+})
+
+it('measures inner elapsed time from driver creation even before the first accepted input', () => {
+  const time = createVirtualClock()
+  const driver = fixed(second)
+    .limitElapsed(Duration.seconds(3))
+    .while(() => true)
+    .driver({ time })
+  time.advanceBy(Duration.seconds(2))
   expect(outcome(driver, 0)).toBe('stop')
 })

@@ -32,7 +32,8 @@ pass a virtual clock from `@resilience/time/testing` and a source from `@resilie
 ### Composing schedules
 
 Each method returns a new schedule. This example permits up to three recurrences after the initial
-operation. It stops sooner if the input changes or the next wait would reach the ten-second budget.
+operation. It stops sooner if the input differs from `'retry'` or the next wait would reach the
+ten-second budget.
 
 ```ts
 import { fixed, proportionalJitter } from '@resilience/schedule'
@@ -56,7 +57,9 @@ const schedule = fixed(Duration.seconds(1))
   when starting work.
 - `while` stops on false and `until` stops on true. Both inspect the step context
   (`input`, `recurrences`, `elapsed`, `previousDelay`) before advancing the wrapped driver.
-  A thrown predicate or delay transformation fails only that driver.
+  The wrapped driver initializes on the first accepted input, so rejection draws no samples.
+  Its elapsed time still starts at driver creation. A thrown predicate or delay transformation
+  fails only that driver.
 
 ### Backoff
 
