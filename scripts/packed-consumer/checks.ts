@@ -1,5 +1,11 @@
 import { joinTokens } from '@fixture/alpha'
 import { summarizeTokens } from '@fixture/beta'
+import { systemRandom, type RandomSource } from '@resilience/schedule'
+import {
+  createScriptedRandom,
+  createSeededRandom,
+  type ScriptedRandomOptions,
+} from '@resilience/schedule/testing'
 import {
   createMonotonicTimeline,
   Duration,
@@ -70,6 +76,31 @@ MonotonicInstant.fromTemporal({})
 // @ts-expect-error monotonic instants have no Temporal conversion
 monotonic.toTemporal()
 
+const scriptedOptions: ScriptedRandomOptions = { onExhausted: 'repeat' }
+const randomSources: readonly RandomSource[] = [
+  systemRandom,
+  createSeededRandom(1),
+  createSeededRandom(1n),
+  createScriptedRandom([0, 0.5], scriptedOptions),
+  { next: () => 0.5 },
+]
+
+// @ts-expect-error random sources are synchronous
+const asynchronousRandom: RandomSource = { next: async () => 0.5 }
+asynchronousRandom.next()
+// @ts-expect-error seeds must be numbers or bigints
+createSeededRandom('1')
+// @ts-expect-error samples must be numbers
+createScriptedRandom(['0.5'])
+// @ts-expect-error unsupported exhaustion behavior
+createScriptedRandom([0.5], { onExhausted: 'host' })
+
+// @ts-expect-error internal modules are not declared in package exports
+type ScheduleInternal = typeof import('@resilience/schedule/random')
+// @ts-expect-error source files are not declared in package exports
+type ScheduleSource = typeof import('@resilience/schedule/src/random.ts')
+// @ts-expect-error bundled files are not reachable without an export
+type ScheduleDist = typeof import('@resilience/schedule/dist/index.js')
 // @ts-expect-error internal modules are not declared in package exports
 type TimeInternal = typeof import('@resilience/time/duration')
 // @ts-expect-error internal modules are not declared in package exports
@@ -106,6 +137,10 @@ export type ConsumerChecks = [
   typeof exact,
   typeof instantElapsed,
   typeof clock,
+  typeof randomSources,
+  ScheduleInternal,
+  ScheduleSource,
+  ScheduleDist,
   TimeInternal,
   TimeInstants,
   TimeSource,

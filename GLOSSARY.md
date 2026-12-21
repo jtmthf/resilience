@@ -41,6 +41,9 @@ An additional occurrence permitted by a **Schedule**. The initial operation cons
 **Schedule driver**:
 The independent state of one traversal of a **Schedule**. Concurrent traversals can advance without affecting each other.
 
+**Random source**:
+A supplier of uniform samples from zero up to but excluding one. A test can substitute a reproducible source for the production one.
+
 **Backoff**:
 A rule for spacing successive **Recurrences** by a fixed or changing delay.
 

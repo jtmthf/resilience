@@ -67,6 +67,15 @@ const packedFiles = {
     'package.json',
   ],
   '@fixture/beta': ['dist/index.d.ts', 'dist/index.js', 'package.json'],
+  '@resilience/schedule': [
+    'README.md',
+    'dist/index.d.ts',
+    'dist/index.js',
+    'dist/random.d.ts',
+    'dist/testing.d.ts',
+    'dist/testing.js',
+    'package.json',
+  ],
   '@resilience/time': [
     'dist/index.d.ts',
     'dist/index.js',
@@ -98,7 +107,8 @@ function pack(name) {
 const alpha = pack('@fixture/alpha')
 const beta = pack('@fixture/beta')
 const time = pack('@resilience/time')
-for (const core of [alpha, time]) {
+const schedule = pack('@resilience/schedule')
+for (const core of [alpha, time, schedule]) {
   assert.deepEqual(
     core.dependencies ?? {},
     {},
@@ -175,6 +185,33 @@ const expectedResult = {
         'TypeError',
         'TypeError',
       ],
+    },
+    randomness: {
+      system: { inRange: true, varies: true },
+      // The published reference sequences in packages/schedule/README.md.
+      seeded: {
+        0: [
+          0.8833108082136426, 0.43152799704850997, 0.026433771592597743, 0.9708819781538285,
+          0.10634669156721244,
+        ],
+        1: [
+          0.5665615751722809, 0.7457817572627011, 0.9710027535867962, 0.4443592170557721,
+          0.44426470082635805,
+        ],
+        1234567: [
+          0.3500795420214081, 0.17364409667091263, 0.5322073040624192, 0.24900765738229136,
+          0.889529490618583,
+        ],
+        '18446744073709551615': [
+          0.8939429202831845, 0.9125972035944532, 0.21948196289526756, 0.4262344494451664,
+          0.7055706489695709,
+        ],
+      },
+      interleaved: [0.8833108082136426, 0.8833108082136426, 0.43152799704850997],
+      scripted: [0, 0.9999999999999999],
+      exhausted: 'Error',
+      repeated: [0.5, 0.5],
+      rejected: ['RangeError', 'RangeError', 'RangeError', 'TypeError', 'RangeError'],
     },
     signals: {
       aborted: true,

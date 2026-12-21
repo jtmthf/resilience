@@ -3,7 +3,13 @@ import { realpathSync } from 'node:fs'
 import { sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-for (const name of ['@fixture/alpha', '@fixture/beta', '@resilience/time']) {
+for (const name of [
+  '@fixture/alpha',
+  '@fixture/beta',
+  '@resilience/schedule',
+  '@resilience/schedule/testing',
+  '@resilience/time',
+]) {
   const entry = realpathSync(fileURLToPath(import.meta.resolve(name)))
   assert.ok(
     entry.startsWith(import.meta.dirname + sep),
@@ -102,6 +108,10 @@ const undeclaredEntryPoints = [
   '@fixture/beta/internal',
   '@fixture/beta/src/internal.ts',
   '@fixture/beta/dist/index.js',
+  '@resilience/schedule/random',
+  '@resilience/schedule/src/random.ts',
+  '@resilience/schedule/dist/index.js',
+  '@resilience/schedule/dist/testing.js',
   '@resilience/time/duration',
   '@resilience/time/instants',
   '@resilience/time/src/duration.ts',

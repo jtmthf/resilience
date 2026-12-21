@@ -72,7 +72,7 @@ Each call to `schedule.driver()` creates an [independent traversal](adr/0004-sep
 - Capture one monotonic instant per evaluation across the whole composition. Expose input, prior continuation count, elapsed time since traversal began and the previous emitted delay if present.
 - Provide `createSchedule` with a per-traversal state initializer and a step function. Built-ins use the same abstraction where practical.
 - Inject randomness at driver creation or supply a factory for fresh sources. A reusable definition must not share mutable random state across traversals.
-- A synchronous random source supplies uniform samples in `[0, 1)`. Use SplitMix64 for reproducible tests and publish stable reference sequences across runtimes and versions. A scripted test source throws on exhaustion by default.
+- A synchronous random source supplies uniform samples in `[0, 1)`. Use SplitMix64 for reproducible tests and publish [stable reference sequences](../packages/schedule/README.md#reference-sequences) across runtimes and versions. A scripted test source throws on exhaustion by default.
 
 ### Backoff
 

@@ -4,6 +4,9 @@ A TypeScript workspace for resilience primitives, policies and optional platform
 `@resilience/time` provides exact elapsed [Durations](packages/time/src/duration.ts), immutable
 wall-clock and monotonic instants and the structural `Clock` contract, and stays private until
 publishing is enabled. Its `@resilience/time/system` entry point supplies the production clock.
+`@resilience/schedule` provides the [random sources](packages/schedule/README.md) that later
+scheduling primitives draw from. Its `@resilience/schedule/testing` entry point supplies seeded
+and scripted sources, and it also stays private until publishing is enabled.
 Two private fixtures exercise independent builds, tests and packaging. `@fixture/beta` depends
 on `@fixture/alpha` through `workspace:^`.
 `@fixture/alpha/compat` exercises the shared host capabilities used by the
@@ -54,7 +57,7 @@ package's test command. Remove the replay options afterward.
 
 ## Packaging, compatibility and benchmarks
 
-`pnpm verify:consumer` builds the fixtures and `@resilience/time`, checks the packed
+`pnpm verify:consumer` builds the fixtures and production packages, checks the packed
 file lists and dependency ranges, then installs the tarballs offline in a temporary directory.
 Node checks public imports and rejects undeclared paths. TypeScript compiles
 ES-only and host-typed consumers against the installed declarations with

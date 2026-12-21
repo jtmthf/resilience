@@ -9,6 +9,8 @@ import {
   sleep,
 } from '@fixture/alpha/compat'
 import { summarizeTokens } from '@fixture/beta'
+import { systemRandom } from '@resilience/schedule'
+import { createScriptedRandom, createSeededRandom } from '@resilience/schedule/testing'
 import {
   Duration,
   MonotonicInstant,
@@ -78,6 +80,53 @@ function probeDurations() {
       () => Duration.seconds(1).add(1000),
       () => +Duration.seconds(1),
     ].map(errorName),
+  }
+}
+
+function withoutHostRandomness(callback) {
+  const originalRandom = Math.random
+  Math.random = () => {
+    throw new Error('A deterministic source drew host randomness')
+  }
+  try {
+    return callback()
+  } finally {
+    Math.random = originalRandom
+  }
+}
+
+function probeRandomness() {
+  const draw = (source, count) => Array.from({ length: count }, () => source.next())
+  const system = draw(systemRandom, 100)
+  return {
+    system: {
+      inRange: system.every((sample) => sample >= 0 && sample < 1),
+      varies: new Set(system).size > 1,
+    },
+    ...withoutHostRandomness(() => {
+      const left = createSeededRandom(0)
+      const right = createSeededRandom(0n)
+      const scripted = createScriptedRandom([0, 1 - 2 ** -53])
+      return {
+        seeded: Object.fromEntries(
+          [0n, 1n, 1_234_567n, 2n ** 64n - 1n].map((seed) => [
+            String(seed),
+            draw(createSeededRandom(seed), 5),
+          ]),
+        ),
+        interleaved: [left.next(), right.next(), left.next()],
+        scripted: draw(scripted, 2),
+        exhausted: errorName(() => scripted.next()),
+        repeated: draw(createScriptedRandom([0.5], { onExhausted: 'repeat' }), 2),
+        rejected: [
+          () => createSeededRandom(-1),
+          () => createSeededRandom(2n ** 64n),
+          () => createSeededRandom(0.5),
+          () => createSeededRandom('1'),
+          () => createScriptedRandom([1]),
+        ].map(errorName),
+      }
+    }),
   }
 }
 
@@ -207,6 +256,7 @@ export async function runPortableScenario() {
     joinTokens: portableInputs.map((tokens) => joinTokens(tokens)),
     summarizeTokens: portableInputs.map((tokens) => summarizeTokens(tokens)),
     durations: probeDurations(),
+    randomness: probeRandomness(),
     signals: probeSignalComposition(),
     monotonic: {
       advanced: after > before,
