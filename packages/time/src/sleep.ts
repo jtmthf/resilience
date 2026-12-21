@@ -21,7 +21,9 @@ export function createSleep(
         delay,
         () => {
           signal?.removeEventListener('abort', abort)
-          resolve()
+          // The input's own listeners run before the composed signal's and may deliver this timer.
+          if (input?.aborted) reject(input.reason)
+          else resolve()
         },
         fail,
       )

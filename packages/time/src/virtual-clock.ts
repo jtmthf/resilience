@@ -88,8 +88,13 @@ interface PendingTimer {
 /** Creates an independent, manually advanced clock with its own monotonic timeline. */
 export function createVirtualClock(options: VirtualClockOptions = {}): VirtualClock {
   const executionLimit = options.executionLimit ?? DEFAULT_EXECUTION_LIMIT
+  if (typeof executionLimit !== 'number') {
+    throw new TypeError(`Expected executionLimit as a number, received ${typeof executionLimit}`)
+  }
   if (!Number.isSafeInteger(executionLimit) || executionLimit < 1) {
-    throw new RangeError('executionLimit must be a positive safe integer')
+    throw new RangeError(
+      `executionLimit must be a positive safe integer, received ${executionLimit}`,
+    )
   }
   let now = createMonotonicTimeline()
     .instant(0n)
@@ -102,7 +107,10 @@ export function createVirtualClock(options: VirtualClockOptions = {}): VirtualCl
   let advancing = false
 
   function setWallClock(instant: WallClockInstant) {
-    if (!(instant instanceof WallClockInstant)) throw new TypeError('Expected a WallClockInstant')
+    if (!(instant instanceof WallClockInstant)) {
+      const received = instant === null ? 'null' : typeof instant
+      throw new TypeError(`Expected a WallClockInstant, received ${received}`)
+    }
     wallOffset = instant.epochNanoseconds - now.nanoseconds
   }
 

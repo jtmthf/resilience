@@ -251,12 +251,14 @@ describe('failed advancement', () => {
     expect(runs).toBe(6)
   })
 
-  it('allows exactly the limit and bounds zero-delay loops by default', () => {
+  it('allows exactly the limit', () => {
     const clock = createVirtualClock({ executionLimit: 1 })
     clock.schedule(seconds(1), () => {})
     clock.runAll()
     expect(clock.pendingTimerCount).toBe(0)
+  })
 
+  it('bounds zero-delay loops at 10,000 callbacks by default', () => {
     const looping = createVirtualClock()
     const loop = () => {
       looping.schedule(Duration.zero, loop)
@@ -274,6 +276,10 @@ describe('failed advancement', () => {
       expect(() => createVirtualClock({ executionLimit })).toThrow(RangeError)
     },
   )
+
+  it('rejects an execution limit that is not a number', () => {
+    expect(() => createVirtualClock({ executionLimit: '5' as never })).toThrow(TypeError)
+  })
 })
 
 describe('sleep', () => {
@@ -324,6 +330,16 @@ describe('sleep', () => {
     controller.abort(reason)
     expect(clock.pendingTimerCount).toBe(0)
     await expect(work).rejects.toBe(reason)
+  })
+
+  it('rejects when an earlier abort listener advances past the wake-up', async () => {
+    const clock = createVirtualClock()
+    const controller = new AbortController()
+    controller.signal.addEventListener('abort', () => clock.advanceBy(seconds(1)))
+    const work = clock.sleep(seconds(1), controller.signal)
+    controller.abort('stop')
+    await expect(work).rejects.toBe('stop')
+    expect(clock.pendingTimerCount).toBe(0)
   })
 
   it('stays settled when its signal aborts after completion', async () => {
