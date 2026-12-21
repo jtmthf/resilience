@@ -2,14 +2,19 @@ import { describe, expectTypeOf, it } from 'vitest'
 import { Duration } from '@resilience/time'
 import {
   createSchedule,
+  equalJitter,
   exponential,
   fibonacci,
   fixed,
+  fullJitter,
   immediate,
+  jittered,
   linear,
+  proportionalJitter,
   systemRandom,
   type BackoffOptions,
   type ExponentialOptions,
+  type Jitter,
   type RandomSource,
   type Schedule,
   type ScheduleContext,
@@ -99,5 +104,24 @@ describe('Backoff type contract', () => {
     expectTypeOf(fibonacci).toEqualTypeOf<
       (initial: Duration, options?: BackoffOptions) => Schedule
     >()
+  })
+})
+
+export function rejectedJitterUsage(texts: Schedule<string>): void {
+  // @ts-expect-error a proportion is required
+  proportionalJitter()
+  // @ts-expect-error a jitter is a value rather than its factory
+  jittered(texts, fullJitter)
+  // @ts-expect-error jitter does not widen the input a schedule accepts
+  jittered(texts, fullJitter()).driver().next(1)
+}
+
+describe('Jitter type contract', () => {
+  it('preserves the input type of the schedule it varies', () => {
+    expectTypeOf(jittered<string>).returns.toEqualTypeOf<Schedule<string>>()
+    expectTypeOf(jittered(immediate(), equalJitter())).toEqualTypeOf<Schedule>()
+    expectTypeOf(fullJitter).toEqualTypeOf<() => Jitter>()
+    expectTypeOf(equalJitter).toEqualTypeOf<() => Jitter>()
+    expectTypeOf(proportionalJitter).toEqualTypeOf<(proportion: number) => Jitter>()
   })
 })

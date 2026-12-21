@@ -23,6 +23,7 @@ if (decision.type === 'continue') console.log(`Wait ${decision.delay.toString()}
 - `immediate()` permits every recurrence with zero delay.
 - `linear`, `exponential` and `fibonacci` space recurrences by growing delays. See
   [Backoff](#backoff).
+- `jittered(schedule, jitter)` randomly varies the delays of another schedule. See [Jitter](#jitter).
 - `createSchedule(initialize, step)` defines a custom schedule.
 
 Drivers read the system clock and `systemRandom` unless given `driver({ time, random })`. In tests,
@@ -50,6 +51,46 @@ start with a factor of 1.5 produces 1, 2, 3, 4 and 6 ns.
 
 Every strategy accepts a `maximum` of at least the initial delay. Growth stops there and later
 recurrences repeat it. Without one, delays grow indefinitely. These schedules never stop on their own.
+
+### Jitter
+
+Jitter spreads recurrences that would otherwise coincide. `jittered` returns a new schedule and leaves
+the original unchanged.
+
+```ts
+import {
+  equalJitter,
+  exponential,
+  fullJitter,
+  jittered,
+  proportionalJitter,
+} from '@resilience/schedule'
+import { Duration } from '@resilience/time'
+
+const backoff = exponential(Duration.milliseconds(100)) // 100, 200, 400 ms
+
+jittered(backoff, fullJitter()) // 0–100, 0–200, 0–400 ms
+jittered(backoff, equalJitter()) // 50–100, 100–200, 200–400 ms
+jittered(backoff, proportionalJitter(0.2)) // 80–120, 160–240, 320–480 ms
+```
+
+For a delay `d`, a sample `u` in `[0, 1)` and a proportion `p` from zero to one inclusive:
+
+| Jitter                  | Varied delay        |
+| ----------------------- | ------------------- |
+| `fullJitter()`          | `u × d`             |
+| `equalJitter()`         | `(1 + u) × d / 2`   |
+| `proportionalJitter(p)` | `d × (1 − p + 2pu)` |
+
+The result is computed exactly, reading `u` and `p` by their shortest decimal representation, then
+floored to a whole nanosecond. It never falls below the lower bound, so equal jitter on 3 ns emits at
+least 2 ns.
+
+Each permitted recurrence draws one sample from the driver's random source, even if its delay is zero.
+Stop draws nothing. A sample outside `[0, 1)` throws a `RangeError` and fails the driver.
+
+A `Jitter` is any object whose `vary(delay, random)` returns a `Duration`. One value can serve many
+schedules, so keep per-traversal state out of it.
 
 ### Custom schedules
 

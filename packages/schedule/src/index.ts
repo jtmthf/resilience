@@ -7,6 +7,7 @@ export {
   type ExponentialOptions,
 } from './backoff.js'
 export { fixed, immediate } from './fixed.js'
+export { equalJitter, fullJitter, jittered, proportionalJitter, type Jitter } from './jitter.js'
 export {
   createSchedule,
   type Schedule,
