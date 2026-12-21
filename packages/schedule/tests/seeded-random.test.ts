@@ -10,8 +10,8 @@ function draw(source: RandomSource, count: number): number[] {
   return Array.from({ length: count }, () => source.next())
 }
 
-// Generated with Sebastiano Vigna's public-domain splitmix64.c, mapping each
-// output with (z >> 11) * 0x1.0p-53. Changing a vector is a breaking change.
+// Generated with a separate C implementation of SplitMix64, mapping each output
+// with (z >> 11) * 0x1.0p-53. Changing a vector is a breaking change.
 const referenceSequences: readonly (readonly [seed: bigint, samples: readonly number[]])[] = [
   [
     0n,
