@@ -1,4 +1,4 @@
-import { decimalValue, type Rational } from './decimal.js'
+import { decimalValue, type Rational } from '@resilience/decimal'
 import { divideRounding, type RoundingOptions } from './rounding.js'
 import { requireTemporal, type TemporalValue, type TemporalReceiver } from './temporal.js'
 import { exactNanoseconds, NANOSECONDS_PER } from './units.js'

@@ -1,3 +1,4 @@
+import { decimalValue, type Rational } from '@resilience/decimal'
 import { Duration } from '@resilience/time'
 import { describeType } from './describe-type.js'
 import { requireDuration } from './require-duration.js'
@@ -74,7 +75,7 @@ function* linearTerms(initial: Duration, increment: Duration): Terms {
   for (let delay = initial; ; delay = delay.add(increment)) yield delay
 }
 
-function* exponentialTerms(initial: Duration, ratio: Ratio): Terms {
+function* exponentialTerms(initial: Duration, ratio: Rational): Terms {
   let numerator = initial.nanoseconds
   let denominator = 1n
   for (;;) {
@@ -95,16 +96,8 @@ function* fibonacciTerms(initial: Duration): Terms {
   }
 }
 
-interface Ratio {
-  readonly numerator: bigint
-  readonly denominator: bigint
-}
-
-/**
- * Reads a finite factor greater than one by its shortest decimal representation,
- * as `@resilience/time` reads numbers (its decimal.ts, which is not exported).
- */
-function growthRatio(factor: unknown): Ratio {
+/** Reads a finite factor greater than one exactly. */
+function growthRatio(factor: unknown): Rational {
   if (typeof factor !== 'number') {
     throw new TypeError(
       `Expected an exponential factor as a number, received ${describeType(factor)}`,
@@ -113,13 +106,7 @@ function growthRatio(factor: unknown): Ratio {
   if (!(factor > 1 && Number.isFinite(factor))) {
     throw new RangeError(`Exponential factor must be finite and greater than 1, received ${factor}`)
   }
-  const [digits = '', exponent = '0'] = String(factor).split('e')
-  const [integer = '', fraction = ''] = digits.split('.')
-  const numerator = BigInt(integer + fraction)
-  const scale = Number(exponent) - fraction.length
-  return scale >= 0
-    ? { numerator: numerator * 10n ** BigInt(scale), denominator: 1n }
-    : { numerator, denominator: 10n ** BigInt(-scale) }
+  return decimalValue(factor)
 }
 
 function requirePositive(value: unknown, label: string): void {

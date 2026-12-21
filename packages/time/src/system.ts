@@ -1,6 +1,6 @@
 import type { Duration } from './duration.js'
 import type { Sleeper, Timer, TimerHandle, TimeSource } from './timers.js'
-import { decimalValue } from './decimal.js'
+import { decimalValue } from '@resilience/decimal'
 import {
   createMonotonicTimeline,
   WallClockInstant,

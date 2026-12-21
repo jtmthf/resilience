@@ -19,6 +19,8 @@ returns a scope with a native `signal`, `cancel(reason?)` and `dispose()`, and a
 `using`. `withCancellationScope(callback, options?)` disposes its scope when the callback
 settles. The [CancellationScope contract](packages/cancellation/src/scope.ts) documents reasons,
 propagation and ownership. It stays private until publishing is enabled too.
+`@resilience/decimal` is internal. It reads numbers by their shortest decimal representation for
+the time and schedule packages, which bundle it, so it is never published or installed by consumers.
 Two private fixtures exercise independent builds, tests and packaging. `@fixture/beta` depends
 on `@fixture/alpha` through `workspace:^`.
 `@fixture/alpha/compat` exercises the shared host capabilities used by the
@@ -35,6 +37,10 @@ Install pnpm once if needed.
 npm install --global pnpm@12.30.1
 pnpm install --frozen-lockfile
 ```
+
+Bun and Deno are needed only for `pnpm check:compat`. With [mise](https://mise.jdx.dev),
+`mise install` provides the versions pinned in [`mise.toml`](mise.toml), which match the
+documented minimums.
 
 The workspace catalog pins shared tool versions. pnpm rejects workspace dependency
 cycles during installation. After changing dependencies, run `pnpm install` and
