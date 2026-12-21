@@ -68,6 +68,11 @@ export interface Schedule<Input = unknown> {
   readonly limit: (count: number) => Schedule<Input>
   /** Stop when elapsed time plus the proposed delay reaches or exceeds the budget. */
   readonly limitElapsed: (budget: Duration) => Schedule<Input>
+  /**
+   * Permit a recurrence only when both schedules do, after the longer delay.
+   * The other schedule is evaluated second, and not at all once this one stops.
+   */
+  readonly intersect: <Other>(other: Schedule<Other>) => Schedule<Input & Other>
   /** Add a fixed duration to each permitted delay. */
   readonly delay: (extra: Duration) => Schedule<Input>
   /** Transform each permitted delay synchronously. */
@@ -82,6 +87,20 @@ export interface Schedule<Input = unknown> {
   readonly until: <T extends Input = Input>(
     predicate: (context: ScheduleContext<T>) => boolean,
   ) => Schedule<T>
+  /**
+   * Restart this schedule before evaluating an input for which the predicate is
+   * true. The random source keeps its position and enclosing schedules keep
+   * their state. A stopped driver stays stopped.
+   */
+  readonly resetWhen: <T extends Input = Input>(
+    predicate: (context: ScheduleContext<T>) => boolean,
+  ) => Schedule<T>
+  /**
+   * Restart this schedule before an evaluation that follows the previous one by
+   * at least the threshold. The gap includes the wait that the caller made.
+   * Otherwise behaves as {@link Schedule.resetWhen}.
+   */
+  readonly resetAfter: (threshold: Duration) => Schedule<Input>
   /** Vary each permitted delay with the driver's random source. */
   readonly jittered: (jitter: Jitter) => Schedule<Input>
   /** Begins an independent traversal, from which elapsed time is measured. */
@@ -124,6 +143,22 @@ export function createSchedule<State, Input = unknown>(
         Duration.compare(elapsed.add(delay), budget) < 0 ? { type: 'continue', delay } : STOP,
       )
     },
+    intersect<Other>(other: Schedule<Other>) {
+      requireSchedule(other)
+      return createSchedule(
+        (environment) => ({
+          left: schedule.driver(environment),
+          right: deferDriver(other, environment),
+        }),
+        ({ left, right }, { input }: ScheduleContext<Input & Other>) => {
+          const first = left.next(input)
+          if (first.type === 'stop') return STOP
+          const second = right.next(input)
+          if (second.type === 'stop') return STOP
+          return Duration.compare(first.delay, second.delay) >= 0 ? first : second
+        },
+      )
+    },
     delay(extra: Duration) {
       requireDuration(extra)
       return schedule.mapDelay((delay) => delay.add(extra))
@@ -144,6 +179,21 @@ export function createSchedule<State, Input = unknown>(
     },
     until<T extends Input>(predicate: (context: ScheduleContext<T>) => boolean) {
       return schedule.while<T>((context) => !predicate(context))
+    },
+    resetWhen<T extends Input>(predicate: (context: ScheduleContext<T>) => boolean) {
+      return resetting<T>(schedule, () => predicate)
+    },
+    resetAfter(threshold: Duration) {
+      requireDuration(threshold)
+      return resetting(schedule, () => {
+        let previous: Duration | undefined
+        return ({ elapsed }) => {
+          const idle =
+            previous !== undefined && Duration.compare(elapsed.subtract(previous), threshold) >= 0
+          previous = elapsed
+          return idle
+        }
+      })
     },
     jittered(jitter: Jitter) {
       return jittered(schedule, jitter)
@@ -201,7 +251,25 @@ export function createSchedule<State, Input = unknown>(
   return schedule
 }
 
-/** A rejected input must not consume samples, even in a custom initializer. */
+/** Replaces the wrapped traversal whenever a check, created for each driver, returns true. */
+function resetting<Input>(
+  schedule: Schedule<Input>,
+  createCheck: () => (context: ScheduleContext<Input>) => boolean,
+): Schedule<Input> {
+  return createSchedule(
+    (environment) => ({
+      environment,
+      shouldReset: createCheck(),
+      driver: deferDriver(schedule, environment),
+    }),
+    (state, context: ScheduleContext<Input>) => {
+      if (state.shouldReset(context)) state.driver = deferDriver(schedule, state.environment)
+      return state.driver.next(context.input)
+    },
+  )
+}
+
+/** A schedule that is never evaluated must not consume samples, even in a custom initializer. */
 function deferDriver<Input>(
   schedule: Schedule<Input>,
   environment: ScheduleEnvironment,
@@ -265,5 +333,12 @@ function onDelay<Input>(
 function requireJitter(value: unknown): void {
   if (typeof value !== 'object' || value === null || !('vary' in value)) {
     throw new TypeError(`Expected a Jitter, received ${describeType(value)}`)
+  }
+}
+
+/** Rejects other values at definition, notably a factory that was never called. */
+function requireSchedule(value: unknown): void {
+  if (typeof value !== 'object' || value === null || !('driver' in value)) {
+    throw new TypeError(`Expected a Schedule, received ${describeType(value)}`)
   }
 }

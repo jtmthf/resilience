@@ -60,6 +60,37 @@ const schedule = fixed(Duration.seconds(1))
   The wrapped driver initializes on the first accepted input, so rejection draws no samples.
   Its elapsed time still starts at driver creation. A thrown predicate or delay transformation
   fails only that driver.
+- `intersect(other)` stops if either schedule stops and otherwise emits the longer delay. Both observe
+  the same instant. The other schedule is evaluated second, and it initializes only once the first
+  permits a recurrence.
+- `resetWhen(predicate)` and `resetAfter(threshold)` restart the wrapped schedule. See
+  [Resetting](#resetting).
+
+### Resetting
+
+A reset replaces the state of the schedule it wraps, then evaluates the current input. This example
+restarts its backoff after a success or a minute without an evaluation, yet never permits more than
+100 recurrences in total.
+
+```ts
+import { exponential } from '@resilience/schedule'
+import { Duration } from '@resilience/time'
+
+const reconnect = exponential(Duration.milliseconds(100), { maximum: Duration.seconds(10) })
+  .resetWhen<string>(({ input }) => input === 'success')
+  .resetAfter(Duration.minutes(1))
+  .limit(100)
+```
+
+- The wrapped schedule starts over with no recurrences or previous delay, and measures elapsed time
+  from the reset. Combinators written after the reset keep their state.
+- The random source keeps its position, so a reset never replays samples.
+- `resetWhen` inspects the same step context as `while`. If its predicate throws, the driver fails
+  without evaluating the wrapped schedule.
+- `resetAfter` compares the monotonic gap between consecutive evaluations and resets when it equals
+  or exceeds the threshold. The gap includes the wait itself, so choose a threshold longer than the
+  longest delay plus the expected work. The first evaluation has no gap.
+- Stop remains terminal. If the wrapped schedule stops, a later match cannot revive the driver.
 
 ### Backoff
 

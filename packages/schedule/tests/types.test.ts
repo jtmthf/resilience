@@ -84,6 +84,32 @@ describe('Schedule type contract', () => {
   })
 })
 
+export function rejectedCombinatorUsage(texts: Schedule<string>): void {
+  // @ts-expect-error an intersection accepts only what both sides accept
+  fixed(Duration.zero).intersect(texts).driver().next(1)
+  // @ts-expect-error a reset does not widen the input a schedule accepts
+  texts.resetAfter(Duration.zero).driver().next(1)
+  // @ts-expect-error reset predicates are synchronous
+  texts.resetWhen(async () => true)
+}
+
+describe('Combinator type contract', () => {
+  it('requires the input of both sides of an intersection', () => {
+    const named = createSchedule(
+      () => undefined,
+      (_state, { input }: ScheduleContext<{ name: string }>) =>
+        input.name === '' ? { type: 'stop' } : { type: 'continue', delay: Duration.zero },
+    )
+    const counted = immediate().while<{ count: number }>(({ input }) => input.count > 0)
+    expectTypeOf(named.intersect(counted)).toEqualTypeOf<
+      Schedule<{ name: string } & { count: number }>
+    >()
+    expectTypeOf(immediate().intersect(immediate())).toEqualTypeOf<Schedule>()
+    expectTypeOf(immediate().resetWhen<string>(() => true)).toEqualTypeOf<Schedule<string>>()
+    expectTypeOf(named.resetAfter(Duration.zero)).toEqualTypeOf<Schedule<{ name: string }>>()
+  })
+})
+
 export function rejectedBackoffUsage(delay: Duration): void {
   // @ts-expect-error a linear increment is required
   linear(delay)
