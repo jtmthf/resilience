@@ -101,7 +101,7 @@ it('measures the elapsed time of both sides from the creation of the driver', ()
 })
 
 it('fails the whole intersection with the original error from either side', () => {
-  const error = new Error('right failed')
+  const error = new Error('step failed')
   const time = createVirtualClock()
   const failing = createSchedule(
     () => undefined,
@@ -111,7 +111,13 @@ it('fails the whole intersection with the original error from either side', () =
   )
   for (const schedule of [fixed(ms(1)).intersect(failing), failing.intersect(fixed(ms(1)))]) {
     const driver = schedule.driver({ time })
-    expect(() => driver.next(0)).toThrow('right failed')
+    let caught: unknown
+    try {
+      driver.next(0)
+    } catch (cause) {
+      caught = cause
+    }
+    expect(caught).toBe(error)
     expect(() => driver.next(0)).toThrow('This schedule driver has failed')
   }
 })

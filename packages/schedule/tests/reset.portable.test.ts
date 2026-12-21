@@ -96,25 +96,30 @@ describe('resetWhen', () => {
     expect(outcome(driver, 'reset')).toBe('PT0.15S')
   })
 
-  it('never revives a stopped driver or an enclosing limit', () => {
-    let checks = 0
-    const reset = fixed(ms(1))
+  it('never revives a stopped driver, nor checks its input', () => {
+    const checked: string[] = []
+    const driver = fixed(ms(1))
       .limit(1)
       .resetWhen<string>(({ input }) => {
-        checks += 1
+        checked.push(input)
         return input === 'reset'
       })
-    const time = createVirtualClock()
-    const stopped = reset.driver({ time })
-    expect(outcome(stopped, 'a')).toBe('PT0.001S')
-    expect(outcome(stopped, 'a')).toBe('stop')
-    expect(outcome(stopped, 'reset')).toBe('stop')
-    expect(checks).toBe(2)
+      .driver({ time: createVirtualClock() })
+    expect(outcome(driver, 'a')).toBe('PT0.001S')
+    expect(outcome(driver, 'b')).toBe('stop')
+    expect(outcome(driver, 'reset')).toBe('stop')
+    expect(checked).toEqual(['a', 'b'])
+  })
 
-    const limited = reset.limit(2).driver({ time })
-    expect(outcome(limited, 'reset')).toBe('PT0.001S')
-    expect(outcome(limited, 'reset')).toBe('PT0.001S')
-    expect(outcome(limited, 'reset')).toBe('stop')
+  it('does not replenish an enclosing limit', () => {
+    const driver = fixed(ms(1))
+      .limit(1)
+      .resetWhen(() => true)
+      .limit(2)
+      .driver({ time: createVirtualClock() })
+    expect(outcome(driver, 0)).toBe('PT0.001S')
+    expect(outcome(driver, 0)).toBe('PT0.001S')
+    expect(outcome(driver, 0)).toBe('stop')
   })
 
   it('propagates a predicate failure without evaluating the wrapped schedule', () => {
@@ -193,7 +198,7 @@ describe('resetAfter', () => {
     first.next('first')
     time.advanceBy(ms(6))
     second.next('second')
-    time.advanceBy(ms(6))
+    time.advanceBy(ms(4))
     first.next('first')
     second.next('second')
     expect(log).toEqual([
@@ -203,7 +208,7 @@ describe('resetAfter', () => {
       'second #0 at PT0.006S after undefined',
       'start 0.2',
       'first #0 at PT0S after undefined',
-      'second #1 at PT0.012S after PT0.001S',
+      'second #1 at PT0.01S after PT0.001S',
     ])
   })
 
