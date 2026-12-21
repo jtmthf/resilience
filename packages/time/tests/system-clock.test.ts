@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { WallClockInstant, type Clock } from '../src/index.js'
-import { systemClock } from '../src/system.js'
+import { Duration, WallClockInstant, type Clock } from '../src/index.js'
+import { systemClock, systemSleeper, systemTimeSource } from '../src/system.js'
 
 describe('systemClock', () => {
   it('implements the structural Clock contract on the shared system timeline', () => {
@@ -34,4 +34,24 @@ describe('systemClock', () => {
     expect(elapsed.nanoseconds).toBe(after.nanoseconds - before.nanoseconds)
     expect(elapsed.nanoseconds).toBeGreaterThan(0n)
   })
+})
+
+it('delivers a system timer no earlier than its target on the shared timeline', async () => {
+  const delay = Duration.milliseconds(5)
+  const before = systemClock.monotonicNow()
+  await new Promise<void>((resolve) => {
+    systemTimeSource.schedule(delay, resolve)
+  })
+  expect(systemTimeSource.monotonicNow().since(before).nanoseconds).toBeGreaterThanOrEqual(
+    delay.nanoseconds,
+  )
+})
+
+it('lets previously queued host timers run before a zero sleep completes', async () => {
+  let ran = false
+  setTimeout(() => {
+    ran = true
+  }, 0)
+  await systemSleeper.sleep(Duration.nanoseconds(0))
+  expect(ran).toBe(true)
 })

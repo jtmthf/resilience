@@ -17,7 +17,7 @@ import {
   WallClockInstant,
   createMonotonicTimeline,
 } from '@resilience/time'
-import { systemClock } from '@resilience/time/system'
+import { systemClock, systemTimeSource } from '@resilience/time/system'
 
 const portableInputs = [
   [' hello ', 'WORLD'],
@@ -204,7 +204,28 @@ function probeTimeTemporal() {
 }
 
 export async function runPortableScenario() {
-  const clockBefore = systemClock.monotonicNow()
+  const zero = Duration.nanoseconds(0)
+  let delivered = false
+  systemTimeSource.schedule(zero, () => {
+    delivered = true
+  })
+  await systemTimeSource.sleep(zero)
+  if (!delivered) throw new Error('Zero sleep skipped the pending timer turn')
+
+  const cancellation = new AbortController()
+  cancellation.signal.addEventListener('abort', (event) => event.stopImmediatePropagation())
+  const waiting = systemTimeSource.sleep(zero, cancellation.signal)
+  cancellation.abort(false)
+  await waiting.then(
+    () => {
+      throw new Error('Sleep ignored cancellation')
+    },
+    (reason) => {
+      if (reason !== false) throw new Error('Sleep lost the abort reason')
+    },
+  )
+
+  const clockBefore = systemTimeSource.monotonicNow()
   const wallBefore = systemClock.wallNow()
   const before = monotonicNow()
 

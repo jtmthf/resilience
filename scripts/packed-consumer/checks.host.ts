@@ -18,8 +18,30 @@ import {
   type SleepOutcome,
   type TemporalProbe,
 } from '@fixture/alpha/compat'
-import { Duration, MonotonicInstant, WallClockInstant, type Clock } from '@resilience/time'
-import { systemClock } from '@resilience/time/system'
+import {
+  Duration,
+  MonotonicInstant,
+  WallClockInstant,
+  type Clock,
+  type Timer,
+  type TimerHandle,
+  type Sleeper,
+  type TimeSource,
+} from '@resilience/time'
+import { systemClock, systemTimer, systemSleeper, systemTimeSource } from '@resilience/time/system'
+
+const source: TimeSource = systemTimeSource
+const timer: Timer = systemTimer
+const sleeper: Sleeper = systemSleeper
+const handle: TimerHandle = timer.schedule(Duration.seconds(1), () => {})
+handle.cancel()
+const wait: Promise<void> = sleeper.sleep(Duration.seconds(1), new AbortController().signal)
+// @ts-expect-error timers require explicit durations
+source.schedule(1, () => {})
+// @ts-expect-error sleep requires explicit durations
+source.sleep(0)
+// @ts-expect-error cancellation takes a native AbortSignal
+source.sleep(Duration.seconds(1), 'signal')
 
 const system: Clock = systemClock
 const systemWall: WallClockInstant = system.wallNow()
@@ -106,6 +128,7 @@ export type HostConsumerChecks = [
   typeof timeDurationNanoseconds,
   typeof timeInstant,
   typeof timeInstantEpochNanoseconds,
+  typeof wait,
   typeof system,
   typeof systemWall,
   typeof systemMonotonic,

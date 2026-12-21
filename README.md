@@ -2,8 +2,11 @@
 
 A TypeScript workspace for resilience primitives, policies and optional platform adapters.
 `@resilience/time` provides exact elapsed [Durations](packages/time/src/duration.ts), immutable
-wall-clock and monotonic instants and the structural `Clock` contract, and stays private until
-publishing is enabled. Its `@resilience/time/system` entry point supplies the production clock.
+wall-clock and monotonic instants, and structural `Clock`, `Timer`, `Sleeper` and `TimeSource`
+contracts. It stays private until publishing is enabled. Import `systemClock`, `systemTimer`
+and `systemSleeper` separately from `@resilience/time/system` or use `systemTimeSource` for all
+three. Call `schedule(duration, callback)` for a one-shot handle with `cancel()`, or await
+`sleep(duration, signal?)` for a delay that rejects with the original abort reason.
 `@resilience/schedule` provides the [random sources](packages/schedule/README.md) that later
 scheduling primitives draw from. Its `@resilience/schedule/testing` entry point supplies seeded
 and scripted sources, and it also stays private until publishing is enabled.

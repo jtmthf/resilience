@@ -7,3 +7,4 @@ export {
   type MonotonicTimeline,
 } from './instants.js'
 export type { RoundingMode, RoundingOptions } from './rounding.js'
+export type { Sleeper, Timer, TimerHandle, TimeSource } from './timers.js'

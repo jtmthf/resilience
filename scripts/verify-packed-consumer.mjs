@@ -79,10 +79,10 @@ const packedFiles = {
   '@resilience/time': [
     'dist/index.d.ts',
     'dist/index.js',
-    'dist/instants.d.ts',
     'dist/instants.js',
     'dist/system.d.ts',
     'dist/system.js',
+    'dist/timers.d.ts',
     'package.json',
   ],
 }
