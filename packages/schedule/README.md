@@ -21,7 +21,7 @@ if (decision.type === 'continue') console.log(`Wait ${decision.delay.toString()}
 
 - `fixed(delay)` permits every recurrence after the same delay, which may be zero.
 - `immediate()` permits every recurrence with zero delay.
-- `linear`, `exponential` and `fibonacci` lengthen the delay after each recurrence. See
+- `linear`, `exponential` and `fibonacci` space recurrences by growing delays. See
   [Backoff](#backoff).
 - `createSchedule(initialize, step)` defines a custom schedule.
 

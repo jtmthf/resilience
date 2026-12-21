@@ -100,7 +100,10 @@ interface Ratio {
   readonly denominator: bigint
 }
 
-/** Reads a finite factor greater than one by its shortest decimal representation. */
+/**
+ * Reads a finite factor greater than one by its shortest decimal representation,
+ * as `@resilience/time` reads numbers (its decimal.ts, which is not exported).
+ */
 function growthRatio(factor: unknown): Ratio {
   if (typeof factor !== 'number') {
     throw new TypeError(
