@@ -334,6 +334,23 @@ describe('sleep', () => {
     await expect(work).rejects.toBe(reason)
   })
 
+  it('reattaches after the last sleep completes and cancels every new sleep', async () => {
+    const clock = createVirtualClock()
+    const controller = new AbortController()
+    const { signal } = controller
+    signal.addEventListener('abort', (event) => event.stopImmediatePropagation())
+    const first = clock.sleep(seconds(1), signal)
+    clock.advanceBy(seconds(1))
+    await first
+
+    const left = clock.sleep(seconds(1), signal)
+    const right = clock.sleep(seconds(2), signal)
+    controller.abort(false)
+    expect(clock.pendingTimerCount).toBe(0)
+    await expect(left).rejects.toBe(false)
+    await expect(right).rejects.toBe(false)
+  })
+
   it('rejects when an earlier abort listener advances past the wake-up', async () => {
     const clock = createVirtualClock()
     const controller = new AbortController()

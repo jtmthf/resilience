@@ -155,13 +155,13 @@ export class Duration {
     if (typeof unit !== 'string' || !Object.hasOwn(NANOSECONDS_PER, unit)) {
       throw new RangeError('Unsupported Duration unit')
     }
-    return divideRounding(
-      this.#nanoseconds,
-      NANOSECONDS_PER[unit],
+    return divideRounding({
+      numerator: this.#nanoseconds,
+      denominator: NANOSECONDS_PER[unit],
       options,
-      'Duration conversion',
+      operation: 'Duration conversion',
       unit,
-    )
+    })
   }
 
   /** Lossless ISO elapsed time, with days and weeks expressed in hours. */
@@ -209,12 +209,12 @@ export class Duration {
     const { numerator, denominator } = nonNegativeValue(factor, 'Duration factor')
     return new Duration(
       CONSTRUCT,
-      divideRounding(
-        this.#nanoseconds * numerator,
+      divideRounding({
+        numerator: this.#nanoseconds * numerator,
         denominator,
         options,
-        'Duration multiplication',
-      ),
+        operation: 'Duration multiplication',
+      }),
     )
   }
 
@@ -230,7 +230,12 @@ export class Duration {
     }
     return new Duration(
       CONSTRUCT,
-      divideRounding(this.#nanoseconds * denominator, numerator, options, 'Duration division'),
+      divideRounding({
+        numerator: this.#nanoseconds * denominator,
+        denominator: numerator,
+        options,
+        operation: 'Duration division',
+      }),
     )
   }
 

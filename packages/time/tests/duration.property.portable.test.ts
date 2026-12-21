@@ -11,6 +11,7 @@ const roundingMode = constantFrom<RoundingMode>('floor', 'ceil', 'trunc', 'halfE
 describe('Duration arithmetic properties', () => {
   it('adds commutatively and associatively with zero as identity', async () => {
     await assert(
+      // oxlint-disable-next-line max-params -- fast-check passes one argument per generator.
       property(duration, duration, duration, (a, b, c) => {
         expect(a.add(b).equals(b.add(a))).toBe(true)
         expect(
@@ -89,9 +90,10 @@ describe('Duration arithmetic properties', () => {
 
   it('rounds an inexact quotient to an adjacent whole nanosecond as requested', async () => {
     await assert(
+      // oxlint-disable-next-line max-params -- fast-check passes one argument per generator.
       property(nanoseconds, positive, roundingMode, (n, k, mode) => {
         const result = Duration.nanoseconds(n).divide(k, { roundingMode: mode }).nanoseconds
-        expectRounded(result, n, k, mode)
+        expectRounded(result, { numerator: n, denominator: k, mode })
       }),
     )
   })
@@ -103,13 +105,18 @@ describe('Duration arithmetic properties', () => {
         integer({ min: 0, max: 1_000_000_000 }),
         integer({ min: 0, max: 6 }),
         roundingMode,
+        // oxlint-disable-next-line max-params -- fast-check passes one argument per generator.
         (n, digits, scale, mode) => {
           // Up to 15 significant digits, this number reads back as exactly digits / 10^scale.
           const factor = digits / 10 ** scale
           const result = Duration.nanoseconds(n).multiply(factor, {
             roundingMode: mode,
           }).nanoseconds
-          expectRounded(result, n * BigInt(digits), 10n ** BigInt(scale), mode)
+          expectRounded(result, {
+            numerator: n * BigInt(digits),
+            denominator: 10n ** BigInt(scale),
+            mode,
+          })
         },
       ),
     )
@@ -132,9 +139,15 @@ describe('Duration arithmetic properties', () => {
 /** Asserts `result` is `numerator / denominator` rounded by `mode`, from the definition of each mode. */
 function expectRounded(
   result: bigint,
-  numerator: bigint,
-  denominator: bigint,
-  mode: RoundingMode,
+  {
+    numerator,
+    denominator,
+    mode,
+  }: {
+    numerator: bigint
+    denominator: bigint
+    mode: RoundingMode
+  },
 ): void {
   const atOrBelow = result * denominator <= numerator
   const nextIsAbove = (result + 1n) * denominator > numerator

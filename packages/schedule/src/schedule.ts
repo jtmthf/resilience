@@ -257,15 +257,15 @@ function resetting<Input>(
   createCheck: () => (context: ScheduleContext<Input>) => boolean,
 ): Schedule<Input> {
   return createSchedule(
-    (environment) => ({
-      environment,
-      shouldReset: createCheck(),
-      driver: deferDriver(schedule, environment),
-    }),
-    (state, context: ScheduleContext<Input>) => {
-      if (state.shouldReset(context)) state.driver = deferDriver(schedule, state.environment)
-      return state.driver.next(context.input)
+    (environment) => {
+      const shouldReset = createCheck()
+      let driver = deferDriver(schedule, environment)
+      return (context: ScheduleContext<Input>): ScheduleDecision => {
+        if (shouldReset(context)) driver = deferDriver(schedule, environment)
+        return driver.next(context.input)
+      }
     },
+    (advance, context: ScheduleContext<Input>) => advance(context),
   )
 }
 
@@ -305,9 +305,9 @@ function validDecision(value: unknown): ScheduleDecision {
  */
 export function jittered<Input>(schedule: Schedule<Input>, jitter: Jitter): Schedule<Input> {
   requireJitter(jitter)
-  return onDelay(schedule, (delay, { previousDelay }, random) => ({
+  return onDelay(schedule, (delay, { previousDelay, random }) => ({
     type: 'continue',
-    delay: jitter.vary(delay, random, previousDelay),
+    delay: jitter.vary({ delay, random, previousDelay }),
   }))
 }
 
@@ -315,8 +315,11 @@ function onDelay<Input>(
   schedule: Schedule<Input>,
   decide: (
     delay: Duration,
-    context: ScheduleContext<Input>,
-    random: RandomSource,
+    context: {
+      readonly elapsed: Duration
+      readonly previousDelay: Duration | undefined
+      readonly random: RandomSource
+    },
   ) => ScheduleDecision,
 ): Schedule<Input> {
   return createSchedule(
@@ -324,7 +327,11 @@ function onDelay<Input>(
     ({ driver, random }, context: ScheduleContext<Input>) => {
       const decision = driver.next(context.input)
       if (decision.type === 'stop') return decision
-      return decide(decision.delay, context, random)
+      return decide(decision.delay, {
+        elapsed: context.elapsed,
+        previousDelay: context.previousDelay,
+        random,
+      })
     },
   )
 }

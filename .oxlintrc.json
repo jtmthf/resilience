@@ -10,6 +10,7 @@
     "import/no-duplicates": "error",
     "import/no-mutable-exports": "error",
     "import/no-self-import": "error",
+    "max-params": ["error", { "max": 2 }],
     "no-param-reassign": "error",
     "no-promise-executor-return": "error",
     "no-shadow": "error",

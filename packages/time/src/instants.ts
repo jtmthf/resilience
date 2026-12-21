@@ -143,18 +143,21 @@ export class MonotonicInstant {
   readonly #nanoseconds: bigint
   readonly #timeline: object
 
-  private constructor(token: typeof MONOTONIC_CONSTRUCT, timeline: object, nanoseconds: bigint) {
+  private constructor(
+    token: typeof MONOTONIC_CONSTRUCT,
+    parts: { timeline: object; nanoseconds: bigint },
+  ) {
     if (token !== MONOTONIC_CONSTRUCT) {
       throw new TypeError('Construct a MonotonicInstant with a MonotonicTimeline')
     }
-    this.#nanoseconds = nanoseconds
-    this.#timeline = timeline
+    this.#nanoseconds = parts.nanoseconds
+    this.#timeline = parts.timeline
     Object.freeze(this)
   }
 
   static {
     constructMonotonicInstant = (timeline: object, nanoseconds: bigint): MonotonicInstant =>
-      new MonotonicInstant(MONOTONIC_CONSTRUCT, timeline, nanoseconds)
+      new MonotonicInstant(MONOTONIC_CONSTRUCT, { timeline, nanoseconds })
   }
 
   /** Reads the exact nanoseconds from the timeline's origin. */
@@ -189,11 +192,10 @@ export class MonotonicInstant {
 
   /** The instant this Duration later on the same timeline. */
   add(duration: Duration): MonotonicInstant {
-    return new MonotonicInstant(
-      MONOTONIC_CONSTRUCT,
-      this.#timeline,
-      this.#nanoseconds + durationNanoseconds(duration),
-    )
+    return new MonotonicInstant(MONOTONIC_CONSTRUCT, {
+      timeline: this.#timeline,
+      nanoseconds: this.#nanoseconds + durationNanoseconds(duration),
+    })
   }
 
   /** The instant this Duration earlier on the same timeline. Throws a RangeError before the origin. */
@@ -202,7 +204,10 @@ export class MonotonicInstant {
     if (difference < 0n) {
       throw new RangeError('Monotonic instant subtraction underflowed the timeline origin')
     }
-    return new MonotonicInstant(MONOTONIC_CONSTRUCT, this.#timeline, difference)
+    return new MonotonicInstant(MONOTONIC_CONSTRUCT, {
+      timeline: this.#timeline,
+      nanoseconds: difference,
+    })
   }
 
   /** The Duration elapsed from `earlier` to this instant on the same timeline. */

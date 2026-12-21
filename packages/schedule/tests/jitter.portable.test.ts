@@ -27,7 +27,7 @@ function outcome<Input>(driver: ScheduleDriver<Input>, input: Input): bigint | '
 }
 
 /** The delays in nanoseconds that a jittered fixed delay emits, one for each sample. */
-function sampled(jitter: Jitter, delay: bigint, samples: number[]) {
+function sampled({ jitter, delay, samples }: { jitter: Jitter; delay: bigint; samples: number[] }) {
   const driver = jittered(fixed(Duration.nanoseconds(delay)), jitter).driver({
     time: createVirtualClock(),
     random: createScriptedRandom(samples),
@@ -100,40 +100,49 @@ describe('decorrelated jitter and backoff', () => {
     const jitter = decorrelatedJitter(base, { maximum: Duration.nanoseconds(7) })
     const random = createScriptedRandom([0.5])
     // @ts-expect-error a plain object is not an emitted Duration
-    expect(() => jitter.vary(base, random, { nanoseconds: 0n })).toThrow(TypeError)
-    expect(() => jitter.vary(base, random, Duration.zero)).toThrow(RangeError)
-    expect(() => jitter.vary(base, random, Duration.nanoseconds(8))).toThrow(RangeError)
+    expect(() => jitter.vary({ delay: base, random, previousDelay: { nanoseconds: 0n } })).toThrow(
+      TypeError,
+    )
+    expect(() => jitter.vary({ delay: base, random, previousDelay: Duration.zero })).toThrow(
+      RangeError,
+    )
+    expect(() =>
+      jitter.vary({ delay: base, random, previousDelay: Duration.nanoseconds(8) }),
+    ).toThrow(RangeError)
     expect(random.next()).toBe(0.5)
   })
 })
 
 describe('full jitter', () => {
   it('scales the delay by the sample and floors the result', () => {
-    expect(sampled(fullJitter(), 10n, [0, 0.25, 0.5, 0.99, LARGEST_SAMPLE])).toEqual([
-      0n,
-      2n,
-      5n,
-      9n,
-      9n,
-    ])
+    expect(
+      sampled({ jitter: fullJitter(), delay: 10n, samples: [0, 0.25, 0.5, 0.99, LARGEST_SAMPLE] }),
+    ).toEqual([0n, 2n, 5n, 9n, 9n])
   })
 })
 
 describe('equal jitter', () => {
   it('retains half of the delay and randomizes the other half', () => {
-    expect(sampled(equalJitter(), 100n, [0, 0.5, LARGEST_SAMPLE])).toEqual([50n, 75n, 99n])
+    expect(
+      sampled({ jitter: equalJitter(), delay: 100n, samples: [0, 0.5, LARGEST_SAMPLE] }),
+    ).toEqual([50n, 75n, 99n])
   })
 
   it('rounds an odd half up so that it never emits less than half', () => {
-    expect(sampled(equalJitter(), 3n, [0, 0.3, 0.4, LARGEST_SAMPLE])).toEqual([2n, 2n, 2n, 2n])
-    expect(sampled(equalJitter(), 1n, [0, LARGEST_SAMPLE])).toEqual([1n, 1n])
+    expect(
+      sampled({ jitter: equalJitter(), delay: 3n, samples: [0, 0.3, 0.4, LARGEST_SAMPLE] }),
+    ).toEqual([2n, 2n, 2n, 2n])
+    expect(sampled({ jitter: equalJitter(), delay: 1n, samples: [0, LARGEST_SAMPLE] })).toEqual([
+      1n,
+      1n,
+    ])
   })
 })
 
 describe('proportional jitter', () => {
   it('varies the delay symmetrically by the proportion', () => {
     const samples = [0, 0.25, 0.5, 0.75, LARGEST_SAMPLE]
-    expect(sampled(proportionalJitter(0.2), 1000n, samples)).toEqual([
+    expect(sampled({ jitter: proportionalJitter(0.2), delay: 1000n, samples })).toEqual([
       800n,
       900n,
       1000n,
@@ -144,13 +153,15 @@ describe('proportional jitter', () => {
 
   it('accepts the bounds, from no variation to anything below twice the delay', () => {
     const samples = [0, 0.5, LARGEST_SAMPLE]
-    expect(sampled(proportionalJitter(0), 7n, samples)).toEqual([7n, 7n, 7n])
-    expect(sampled(proportionalJitter(1), 7n, samples)).toEqual([0n, 7n, 13n])
+    expect(sampled({ jitter: proportionalJitter(0), delay: 7n, samples })).toEqual([7n, 7n, 7n])
+    expect(sampled({ jitter: proportionalJitter(1), delay: 7n, samples })).toEqual([0n, 7n, 13n])
   })
 
   it('rounds a fractional lower bound up', () => {
     // The interval for 5 ns is [4.5, 5.5), so 5 ns is its only whole nanosecond.
-    expect(sampled(proportionalJitter(0.1), 5n, [0, 0.4, LARGEST_SAMPLE])).toEqual([5n, 5n, 5n])
+    expect(
+      sampled({ jitter: proportionalJitter(0.1), delay: 5n, samples: [0, 0.4, LARGEST_SAMPLE] }),
+    ).toEqual([5n, 5n, 5n])
   })
 
   it('rejects proportions outside zero to one before any traversal', () => {
@@ -183,15 +194,18 @@ describe('delay-scaling jitter', () => {
 
   it('stays exact for delays beyond floating-point precision', () => {
     const delay = 10n ** 30n + 6n
-    expect(sampled(fullJitter(), delay, [0.5])).toEqual([5n * 10n ** 29n + 3n])
-    expect(sampled(equalJitter(), delay, [0])).toEqual([5n * 10n ** 29n + 3n])
-    expect(sampled(proportionalJitter(0.5), delay, [0, 0.5])).toEqual([5n * 10n ** 29n + 3n, delay])
+    expect(sampled({ jitter: fullJitter(), delay, samples: [0.5] })).toEqual([5n * 10n ** 29n + 3n])
+    expect(sampled({ jitter: equalJitter(), delay, samples: [0] })).toEqual([5n * 10n ** 29n + 3n])
+    expect(sampled({ jitter: proportionalJitter(0.5), delay, samples: [0, 0.5] })).toEqual([
+      5n * 10n ** 29n + 3n,
+      delay,
+    ])
   })
 
   it('reads samples and proportions by their shortest decimal representation', () => {
     // The binary value of 0.7 is slightly smaller, which would floor to 6 ns.
-    expect(sampled(fullJitter(), 10n, [0.7, 1e-7])).toEqual([7n, 0n])
-    expect(sampled(proportionalJitter(0.3), 10n, [0])).toEqual([7n])
+    expect(sampled({ jitter: fullJitter(), delay: 10n, samples: [0.7, 1e-7] })).toEqual([7n, 0n])
+    expect(sampled({ jitter: proportionalJitter(0.3), delay: 10n, samples: [0] })).toEqual([7n])
   })
 
   it('fails the driver when a source leaves [0, 1)', () => {

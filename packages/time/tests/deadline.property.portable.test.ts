@@ -23,6 +23,7 @@ describe('Deadline.at properties', () => {
         relation,
         signed,
         nonNegative,
+        // oxlint-disable-next-line max-params -- fast-check passes one argument per generator.
         (initialWall, initialMonotonic, distance, position, wallCorrection, elapsed) => {
           const clock = createVirtualClock({
             wall: WallClockInstant.fromEpochNanoseconds(initialWall),
@@ -54,6 +55,7 @@ describe('Deadline.at properties', () => {
 describe('Deadline.constrain nesting properties', () => {
   it('clamps a chain of deadlines to the earliest finite target across elapsed time', async () => {
     await assert(
+      // oxlint-disable-next-line max-params -- fast-check passes one argument per generator.
       property(nonNegative, gaps, finalElapsed, (initialMonotonic, entries, elapsed) => {
         const clock = createVirtualClock({
           monotonic: Duration.nanoseconds(initialMonotonic),

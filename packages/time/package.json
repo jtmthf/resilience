@@ -30,6 +30,7 @@
   "devDependencies": {
     "@fixture/test-runner": "workspace:*",
     "@resilience/decimal": "workspace:*",
+    "@resilience/subscription": "workspace:*",
     "fast-check": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:",

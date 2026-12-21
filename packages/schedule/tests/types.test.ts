@@ -15,6 +15,7 @@ import {
   type BackoffOptions,
   type ExponentialOptions,
   type Jitter,
+  type LinearOptions,
   type RandomSource,
   type Schedule,
   type ScheduleContext,
@@ -112,7 +113,7 @@ describe('Combinator type contract', () => {
 
 export function rejectedBackoffUsage(delay: Duration): void {
   // @ts-expect-error a linear increment is required
-  linear(delay)
+  linear({ initial: delay })
   // @ts-expect-error only exponential backoff takes a factor
   fibonacci(delay, { factor: 2 })
   // @ts-expect-error a maximum is an explicit Duration
@@ -121,9 +122,7 @@ export function rejectedBackoffUsage(delay: Duration): void {
 
 describe('Backoff type contract', () => {
   it('returns schedules that accept any input', () => {
-    expectTypeOf(linear).toEqualTypeOf<
-      (initial: Duration, increment: Duration, options?: BackoffOptions) => Schedule
-    >()
+    expectTypeOf(linear).toEqualTypeOf<(options: LinearOptions) => Schedule>()
     expectTypeOf(exponential).toEqualTypeOf<
       (initial: Duration, options?: ExponentialOptions) => Schedule
     >()

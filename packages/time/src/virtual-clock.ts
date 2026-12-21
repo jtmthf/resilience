@@ -69,7 +69,15 @@ export class ExecutionLimitError extends Error {
   /** How many timers were still pending, including the one that exceeded the limit. */
   readonly pending: number
 
-  constructor(instant: MonotonicInstant, executed: number, pending: number) {
+  constructor({
+    instant,
+    executed,
+    pending,
+  }: {
+    instant: MonotonicInstant
+    executed: number
+    pending: number
+  }) {
     super(
       `Virtual clock stopped at ${instant.nanoseconds}ns after running ${executed} callbacks with ${pending} still pending; raise executionLimit if this is not a runaway`,
     )
@@ -146,7 +154,8 @@ export function createVirtualClock(options: VirtualClockOptions = {}): VirtualCl
   function runNext(end: MonotonicInstant | undefined, executed: number): boolean {
     const timer = queue[0]
     if (!timer || (end && timer.target.nanoseconds > end.nanoseconds)) return false
-    if (executed === executionLimit) throw new ExecutionLimitError(now, executed, queue.length)
+    if (executed === executionLimit)
+      throw new ExecutionLimitError({ instant: now, executed, pending: queue.length })
     queue.shift()
     now = timer.target
     const run = timer.callback
@@ -193,7 +202,7 @@ export function createVirtualClock(options: VirtualClockOptions = {}): VirtualCl
     wallNow: () => WallClockInstant.fromEpochNanoseconds(now.nanoseconds + wallOffset),
     monotonicNow: () => now,
     schedule,
-    sleep: createSleep(schedule),
+    sleep: createSleep((delay, { callback }) => schedule(delay, callback)),
     get pendingTimerCount() {
       return queue.length
     },

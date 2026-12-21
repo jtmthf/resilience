@@ -1,9 +1,17 @@
+import { createSubscriber } from '@resilience/subscription'
 import { Deadline, type Duration, type TimerHandle, type TimeSource } from '@resilience/time'
 import { CancellationError, DeadlineExceededError, ScopeDisposedError } from './errors.js'
-import { onExternalAbort } from './external-subscription.js'
 import type { DisposalHook, NativeSignal } from './host-types.js'
 
 type DeadlineTimeSource = Pick<TimeSource, 'monotonicNow' | 'schedule'>
+
+// Record every outcome before any scope listener can request cancellation again.
+type AbortHandler = () => () => void
+const onExternalAbort = createSubscriber<AbortHandler>((handlers) => {
+  const steps: (() => void)[] = []
+  for (const handle of handlers) steps.push(handle())
+  for (const notify of steps) notify()
+})
 
 export interface CancellationScopeOptions {
   /** Attaches the scope to a parent, whose cancellation and disposal reach it. */
@@ -72,12 +80,12 @@ class Scope implements CancellationScope {
   #outcome: Outcome | undefined
   #disposed = false
 
-  constructor(
-    parent: Scope | undefined,
-    external: AbortSignal | undefined,
-    deadline: Deadline,
-    time: DeadlineTimeSource | undefined,
-  ) {
+  constructor({
+    parent,
+    signal: external,
+    deadline = Deadline.never,
+    time,
+  }: Omit<CancellationScopeOptions, 'parent'> & { parent: Scope | undefined }) {
     this.#parent = parent
     this.#external = external
     const resolvedTime = time ?? (parent === undefined ? undefined : parent.#time)
@@ -298,12 +306,12 @@ class Scope implements CancellationScope {
  * @throws {ScopeDisposedError} if the parent or one of its ancestors was disposed.
  */
 export function createCancellationScope(options: CancellationScopeOptions = {}): CancellationScope {
-  const { parent, signal, deadline = Deadline.never, time } = options
+  const { parent, signal, deadline, time } = options
   if (parent !== undefined && !(parent instanceof Scope)) {
     throw new TypeError('Expected a parent created by createCancellationScope()')
   }
   if (Scope.isDisposed(parent)) throw new ScopeDisposedError()
-  return new Scope(parent, signal, deadline, time)
+  return new Scope({ parent, signal, deadline, time })
 }
 
 /**

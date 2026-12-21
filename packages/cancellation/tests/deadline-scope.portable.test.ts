@@ -26,6 +26,24 @@ function trackingTime(clock: VirtualClock) {
 }
 
 describe('scope deadlines', () => {
+  it('releases every shared signal deadline before notifying the first scope listener', () => {
+    const time = createVirtualClock()
+    const controller = new AbortController()
+    const { signal } = controller
+    signal.addEventListener('abort', (event) => event.stopImmediatePropagation())
+    const options = { time, signal, deadline: Deadline.after(seconds(1), time) }
+    createCancellationScope(options).dispose()
+    const first = createCancellationScope(options)
+    const second = createCancellationScope(options)
+    const observed: number[] = []
+    first.signal.addEventListener('abort', () => observed.push(time.pendingTimerCount))
+    expect(time.pendingTimerCount).toBe(2)
+    controller.abort(false)
+    expect(observed).toEqual([0])
+    expect(first.signal.reason).toBe(false)
+    expect(second.signal.reason).toBe(false)
+  })
+
   it('starts unlimited without allocating a timer', () => {
     const clock = createVirtualClock()
     const scope = createCancellationScope({ time: clock })

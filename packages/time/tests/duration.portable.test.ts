@@ -178,6 +178,7 @@ describe('Duration multiplication', () => {
     [7n, 0.5, 3n, 4n, 3n, 4n],
   ] as const)(
     'rounds %i ns × %d explicitly',
+    // oxlint-disable-next-line max-params -- it.each passes one argument per column.
     (nanoseconds, factor, floor, ceil, trunc, halfEven) => {
       const duration = Duration.nanoseconds(nanoseconds)
       expect(duration.multiply(factor, { roundingMode: 'floor' }).nanoseconds).toBe(floor)
@@ -233,6 +234,7 @@ describe('Duration division', () => {
     [1n, 10n ** 300n, 0n, 1n, 0n, 0n],
   ] as const)(
     'rounds %i ns ÷ %d explicitly',
+    // oxlint-disable-next-line max-params -- it.each passes one argument per column.
     (nanoseconds, divisor, floor, ceil, trunc, halfEven) => {
       const duration = Duration.nanoseconds(nanoseconds)
       expect(duration.divide(divisor, { roundingMode: 'floor' }).nanoseconds).toBe(floor)

@@ -21,6 +21,9 @@ settles. The [CancellationScope contract](packages/cancellation/src/scope.ts) do
 propagation and ownership. It stays private until publishing is enabled too.
 `@resilience/decimal` is internal. It reads numbers by their shortest decimal representation for
 the time and schedule packages, which bundle it, so it is never published or installed by consumers.
+Time and cancellation each bundle `@resilience/subscription` to manage external abort signals.
+They keep independent registries and notification order as described in [ADR 0007](docs/adr/0007-own-scope-subscriptions.md).
+
 Two private fixtures exercise independent builds, tests and packaging. `@fixture/beta` depends
 on `@fixture/alpha` through `workspace:^`.
 `@fixture/alpha/compat` exercises the shared host capabilities used by the

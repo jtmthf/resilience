@@ -12,11 +12,15 @@ import {
 } from '../src/index.js'
 import { systemClock } from '../src/system.js'
 
-export function rejectedInstantUsage(
-  wall: WallClockInstant,
-  monotonic: MonotonicInstant,
-  timeline: MonotonicTimeline,
-): void {
+export function rejectedInstantUsage({
+  wall,
+  monotonic,
+  timeline,
+}: {
+  wall: WallClockInstant
+  monotonic: MonotonicInstant
+  timeline: MonotonicTimeline
+}): void {
   // @ts-expect-error epoch nanoseconds must be a bigint
   WallClockInstant.fromEpochNanoseconds(0)
   // @ts-expect-error mixed instant types are rejected at compile time
@@ -75,11 +79,15 @@ export function rejectedUsage(duration: Duration): void {
   duration.nanoseconds = 1n
 }
 
-export function rejectedDeadlineUsage(
-  deadline: Deadline,
-  monotonic: MonotonicInstant,
-  clock: Clock,
-): void {
+export function rejectedDeadlineUsage({
+  deadline,
+  monotonic,
+  clock,
+}: {
+  deadline: Deadline
+  monotonic: MonotonicInstant
+  clock: Clock
+}): void {
   // @ts-expect-error a raw number is not a Duration
   Deadline.after(1000, clock)
   // @ts-expect-error a MonotonicInstant is not a wall-clock target

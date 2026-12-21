@@ -36,16 +36,17 @@ function compareVersions(left, right) {
   return 0
 }
 
-function assertMinimumVersion(label, actual, minimum) {
+function assertMinimumVersion(label, actual) {
+  const minimum = minimumVersions[label]
   assert.ok(
     compareVersions(actual, minimum) >= 0,
     `${label} ${actual} is older than the documented minimum ${minimum}`,
   )
 }
 
-function commandVersion(label, command, args) {
+function commandVersion(label, command) {
   try {
-    return execFileSync(command, args, { encoding: 'utf8' }).trim()
+    return execFileSync(command, ['--version'], { encoding: 'utf8' }).trim()
   } catch (error) {
     throw new Error(
       `Missing required ${label} executable "${command}". Install the minimum version documented in docs/compatibility.md.\n${error.message}`,
@@ -119,7 +120,7 @@ function typescriptVersion(tsc) {
 
 const currentTypescript = typescriptVersion(currentTsc)
 const minimumTypescript = typescriptVersion(minimumTsc)
-assertMinimumVersion('TypeScript minimum', minimumTypescript, minimumVersions.TypeScript)
+assertMinimumVersion('TypeScript', minimumTypescript)
 
 function typecheck(tsc, config) {
   execFileSync(process.execPath, [tsc, '--project', join(consumer.path, config)], {
@@ -140,7 +141,7 @@ console.log(
   `Packed declarations type-checked with ${currentTypescript} and ${minimumTypescript} (ES-only, host-typed and capability declaration consumers).`,
 )
 
-function checkHostResult(host, result, temporal) {
+function checkHostResult({ host, result, temporal }) {
   assert.deepEqual(
     result,
     {
@@ -170,73 +171,60 @@ function checkHostResult(host, result, temporal) {
       random: 'number',
       seeded: 'number',
       sharedDuration: true,
-      runaway: { instant: 7, executed: 5, pending: 1, remaining: 0 },
-      order: { capFirst: 110, capLast: 100, resetFirst: [10, 'stop'], resetLast: [10, 10] },
-      // Seed 0 draws 0.88331… and 0.43152… against 1000 and 2000 ns.
-      execution: {
-        success: [
-          [0, 883],
-          [883, 863],
-          [1746, 'stop'],
-        ],
-        cancelled: [
-          [0, 883],
-          [500, 'parent'],
-        ],
-        expired: [
-          [0, 883],
-          [883, 863],
-          [1200, 'ERR_DEADLINE_EXCEEDED'],
-        ],
-        independent: [
-          [0, 566],
-          [566, 1491],
-          [2057, 'stop'],
-        ],
-      },
-      schedule: {
-        interleaved: [
-          ['PT0.883S', 'PT0.35S'],
-          ['PT0.431S', 'PT0.173S'],
-          ['stop', 'stop'],
-        ],
-        fresh: 'PT0.883S',
-      },
     },
     host + ' packed smoke test',
   )
 }
 
-function reportHost(host, version, result, expectsTemporal) {
-  assertMinimumVersion(host, version, minimumVersions[host])
-  checkHostResult(host, result, expectsTemporal)
+function reportHost({ host, version, result, expectsTemporal = true }) {
+  assertMinimumVersion(host, version)
+  checkHostResult({ host, result, temporal: expectsTemporal })
   const temporal = result.capabilities.temporal ? 'available' : 'unavailable'
   console.log(`${host} ${version} passed packed smoke test (Temporal ${temporal}).`)
 }
 
-function runCommandHost(host, command, args, version, expectsTemporal) {
+function runCommandHost({ command, args, ...hostDetails }) {
   const output = execFileSync(command, args, {
     cwd: consumer.path,
     encoding: 'utf8',
   })
   const result = JSON.parse(output)
-  reportHost(host, version, result, expectsTemporal)
+  reportHost({ ...hostDetails, result })
 }
 
 const nodeVersion = process.versions.node
 const nodeMajor = Number.parseInt(nodeVersion.split('.')[0] ?? '0', 10)
-runCommandHost('Node.js', process.execPath, ['portable-runner.mjs'], nodeVersion, nodeMajor >= 26)
+runCommandHost({
+  host: 'Node.js',
+  command: process.execPath,
+  args: ['portable-runner.mjs'],
+  version: nodeVersion,
+  expectsTemporal: nodeMajor >= 26,
+})
 
-const bunVersion = commandVersion('Bun', 'bun', ['--version'])
-runCommandHost('Bun', 'bun', ['portable-runner.mjs'], bunVersion, true)
+runCommandHost({
+  host: 'Bun',
+  command: 'bun',
+  args: ['portable-runner.mjs'],
+  version: commandVersion('Bun', 'bun'),
+})
 
-const denoVersionOutput = commandVersion('Deno', 'deno', ['--version'])
+const denoVersionOutput = commandVersion('Deno', 'deno')
 const denoVersion = denoVersionOutput.match(/^deno (\S+)/)?.[1] ?? denoVersionOutput
-runCommandHost('Deno', 'deno', ['run', 'portable-runner.mjs'], denoVersion, true)
+runCommandHost({
+  host: 'Deno',
+  command: 'deno',
+  args: ['run', 'portable-runner.mjs'],
+  version: denoVersion,
+})
 
 const browser = await runInBrowser(consumer.path)
-reportHost('Chromium', browser.version, browser.result, true)
+reportHost({ host: 'Chromium', version: browser.version, result: browser.result })
 const edge = await runInEdge(consumer.path)
-reportHost('workerd', edge.version.match(/workerd (\S+)/)?.[1] ?? edge.version, edge.result, true)
+reportHost({
+  host: 'workerd',
+  version: edge.version.match(/workerd (\S+)/)?.[1] ?? edge.version,
+  result: edge.result,
+})
 
 console.log('\nAll packed-consumer compatibility checks passed.')

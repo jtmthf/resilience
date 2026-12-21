@@ -2,10 +2,17 @@
 import { joinTokens } from '@fixture/alpha'
 import { summarizeTokens } from '@fixture/beta'
 import { createCancellationScope, withCancellationScope } from '@resilience/cancellation'
-import { fixed, systemRandom, type RandomSource, type Schedule } from '@resilience/schedule'
+import {
+  fixed,
+  fullJitter,
+  linear,
+  systemRandom,
+  type RandomSource,
+  type Schedule,
+} from '@resilience/schedule'
 import { createScriptedRandom, createSeededRandom } from '@resilience/schedule/testing'
 import { Deadline, Duration, WallClockInstant, type Clock } from '@resilience/time'
-import { createVirtualClock } from '@resilience/time/testing'
+import { createVirtualClock, ExecutionLimitError } from '@resilience/time/testing'
 
 export const tokens: string = summarizeTokens([joinTokens(['hello'])])
 export const sources: RandomSource[] = [
@@ -16,6 +23,10 @@ export const sources: RandomSource[] = [
 const budget = Duration.hours(1).add(Duration.minutes(30))
 const time = createVirtualClock()
 export const clock: Clock = time
+const initial = Duration.seconds(1)
+linear({ initial, increment: initial, maximum: budget }).driver({ time }).next('retry')
+fullJitter().vary({ delay: initial, random: createSeededRandom(1) })
+new ExecutionLimitError({ instant: time.monotonicNow(), executed: 1, pending: 1 })
 const deadline = Deadline.after(budget, clock)
 const parent = createCancellationScope({ deadline, time })
 export const result: Promise<number> = withCancellationScope(() => 1, { parent })

@@ -35,6 +35,30 @@ function recording(log: string[]) {
 }
 
 describe('resetWhen', () => {
+  it('resets the time origin without initializing a skipped intersection branch', () => {
+    const time = createVirtualClock()
+    const log: string[] = []
+    const driver = fixed(ms(1))
+      .while<string>((context) => {
+        log.push(describeContext(context))
+        return context.input !== 'reset'
+      })
+      .intersect(recording(log))
+      .resetWhen(({ input }) => input === 'reset')
+      .driver({ time, random: createScriptedRandom([0.25]) })
+
+    time.advanceBy(ms(5))
+    expect(outcome(driver, 'first')).toBe('PT0.001S')
+    time.advanceBy(ms(7))
+    expect(outcome(driver, 'reset')).toBe('stop')
+    expect(log).toEqual([
+      'first #0 at PT0.005S after undefined',
+      'start 0.25',
+      'first #0 at PT0.005S after undefined',
+      'reset #0 at PT0S after undefined',
+    ])
+  })
+
   it('restarts the wrapped schedule before evaluating a matching input', () => {
     const driver = exponential(ms(100))
       .limit(2)

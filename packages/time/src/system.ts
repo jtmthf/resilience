@@ -41,18 +41,18 @@ function systemMonotonicNanoseconds(performance: HostPerformance | undefined): b
     throw new RangeError('performance.now() must return a finite, non-negative number')
   }
   const reading = decimalValue(milliseconds)
-  return divideRounding(
-    reading.numerator * 1_000_000n,
-    reading.denominator,
-    { roundingMode: 'floor' },
-    'System clock reading',
-  )
+  return divideRounding({
+    numerator: reading.numerator * 1_000_000n,
+    denominator: reading.denominator,
+    options: { roundingMode: 'floor' },
+    operation: 'System clock reading',
+  })
 }
 
 /** One-shot timers measured against systemClock. */
 export const systemTimer: Timer = Object.freeze({
   schedule(delay: Duration, callback: () => void): TimerHandle {
-    return schedule(delay, callback)
+    return schedule(delay, { callback })
   },
 })
 
@@ -60,8 +60,7 @@ const MAX_HOST_MS = 2_147_483_647n
 
 function schedule(
   delay: Duration,
-  callback: () => void,
-  onError?: (error: unknown) => void,
+  { callback, onError }: { callback: () => void; onError?: (error: unknown) => void },
 ): TimerHandle {
   if (typeof callback !== 'function') throw new TypeError('Expected a timer callback')
   const target = systemClock.monotonicNow().add(delay)

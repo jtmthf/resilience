@@ -101,7 +101,7 @@ import { Duration } from '@resilience/time'
 const initial = Duration.milliseconds(100)
 const maximum = Duration.seconds(30)
 
-linear(initial, Duration.milliseconds(100)) // 100, 200, 300, 400, 500 ms
+linear({ initial, increment: Duration.milliseconds(100) }) // 100, 200, 300, 400, 500 ms
 exponential(initial) // 100, 200, 400, 800, 1600 ms
 exponential(initial, { factor: 1.5, maximum }) // 100, 150, 225, 337.5, 506.25 ms, up to 30 s
 fibonacci(initial, { maximum }) // 100, 100, 200, 300, 500 ms, up to 30 s

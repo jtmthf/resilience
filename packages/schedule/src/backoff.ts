@@ -17,14 +17,15 @@ export interface ExponentialOptions extends BackoffOptions {
   readonly factor?: number | undefined
 }
 
+export interface LinearOptions extends BackoffOptions {
+  readonly initial: Duration
+  readonly increment: Duration
+}
+
 /** Lengthens each successive delay by the same positive increment. */
-export function linear(
-  initial: Duration,
-  increment: Duration,
-  options: BackoffOptions = {},
-): Schedule {
+export function linear({ initial, increment, maximum }: LinearOptions): Schedule {
   requirePositive(increment, 'Increment')
-  return growing(initial, options, () => linearTerms(initial, increment))
+  return growing({ initial, maximum }, () => linearTerms({ initial, increment }))
 }
 
 /**
@@ -34,18 +35,24 @@ export function linear(
  */
 export function exponential(initial: Duration, options: ExponentialOptions = {}): Schedule {
   const ratio = growthRatio(options.factor ?? 2)
-  return growing(initial, options, () => exponentialTerms(initial, ratio))
+  return growing({ initial, maximum: options.maximum }, () => exponentialTerms(initial, ratio))
 }
 
 /** Emits the initial delay twice, then the sum of the two preceding delays. */
 export function fibonacci(initial: Duration, options: BackoffOptions = {}): Schedule {
-  return growing(initial, options, () => fibonacciTerms(initial))
+  return growing({ initial, maximum: options.maximum }, () => fibonacciTerms(initial))
 }
 
 /** An endless progression that computes each term only when it is needed. */
 type Terms = Generator<Duration, never>
 
-export function requireBackoffBounds(initial: Duration, maximum: Duration): void {
+export function requireBackoffBounds({
+  initial,
+  maximum,
+}: {
+  initial: Duration
+  maximum: Duration
+}): void {
   requirePositive(initial, 'Initial delay')
   if (Duration.compare(requireDuration(maximum), initial) < 0) {
     throw new RangeError(
@@ -55,12 +62,11 @@ export function requireBackoffBounds(initial: Duration, maximum: Duration): void
 }
 
 function growing(
-  initial: Duration,
-  { maximum }: BackoffOptions,
+  { initial, maximum }: BackoffOptions & { initial: Duration },
   progression: () => Terms,
 ): Schedule {
   if (maximum === undefined) requirePositive(initial, 'Initial delay')
-  else requireBackoffBounds(initial, maximum)
+  else requireBackoffBounds({ initial, maximum })
   return createSchedule(
     () => (maximum === undefined ? progression() : saturating(progression(), maximum)),
     (terms) => ({ type: 'continue', delay: terms.next().value }),
@@ -76,7 +82,7 @@ function* saturating(terms: Terms, maximum: Duration): Terms {
   for (;;) yield maximum
 }
 
-function* linearTerms(initial: Duration, increment: Duration): Terms {
+function* linearTerms({ initial, increment }: LinearOptions): Terms {
   for (let delay = initial; ; delay = delay.add(increment)) yield delay
 }
 

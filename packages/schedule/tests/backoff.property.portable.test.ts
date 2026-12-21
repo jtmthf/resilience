@@ -40,7 +40,7 @@ const strategies = record({
   initial,
   define: (options?: BackoffOptions) =>
     strategy === 0
-      ? linear(ns(initial), ns(increment), options)
+      ? linear({ ...options, initial: ns(initial), increment: ns(increment) })
       : strategy === 1
         ? exponential(ns(initial), { ...options, factor })
         : fibonacci(ns(initial), options),
@@ -50,7 +50,7 @@ describe('Backoff properties', () => {
   it('spaces linear delays by exactly the increment', async () => {
     await assert(
       property(positive, positive, (initial, increment) => {
-        const values = delays(linear(ns(initial), ns(increment)))
+        const values = delays(linear({ initial: ns(initial), increment: ns(increment) }))
         values.forEach((value, index) => {
           expect(value).toBe(initial + BigInt(index) * increment)
         })
@@ -103,6 +103,7 @@ describe('Backoff properties', () => {
         strategies,
         option(positive),
         array(boolean(), { maxLength: 2 * COUNT }),
+        // oxlint-disable-next-line max-params -- fast-check passes one argument per generator.
         ({ initial, define }, headroom, turns) => {
           const maximum = headroom === null ? undefined : ns(initial + headroom)
           const schedule = define({ maximum })

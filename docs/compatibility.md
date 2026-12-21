@@ -38,7 +38,7 @@ Start with a portable test. Examples include the [deadline properties](../packag
 
 Node verifies resolution stays inside the consumer and rejects private subpaths. All five hosts load installed code and check native capabilities, including signal composition, untransformed `using` syntax and Temporal availability. Chromium loads native modules through a Playwright route and an import map. The Workers harness bundles for ESNext and runs inside Miniflare. These checks catch packaging and syntax issues that a source test transformed by a test runner can miss.
 
-All five hosts also run the [deterministic execution scenario](../scripts/packed-consumer/execution.mjs) against the same expected nanosecond traces. It replays seeded backoff under concurrent load, checks cancellation and deadline cleanup during virtual sleeps, and exercises combinator order and runaway diagnostics. A separate Node.js process blocks host clocks, timers and randomness before importing the scenario. Run `pnpm check` for the package properties and seeded reference vectors alongside these packed checks.
+All five hosts also run the [deterministic execution scenario](../scripts/packed-consumer/execution.mjs) against the same expected nanosecond traces. It replays seeded backoff under concurrent load, checks cancellation and deadline cleanup during virtual sleeps, and exercises combinator order and runaway diagnostics. A separate Node.js process blocks host clocks, timers and randomness before importing the scenario. It checks the same expected outcomes, including interleaved Schedule drivers and a fresh seeded replay. Run `pnpm check` for the package properties and seeded reference vectors alongside these packed checks.
 
 ## Temporal and explicit resource management
 

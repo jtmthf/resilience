@@ -15,13 +15,19 @@ const ROUNDING_MODES = ['floor', 'ceil', 'trunc', 'halfEven'] as const
  * Divides a non-negative numerator by a positive denominator. Exact results
  * need no rounding mode; inexact results throw unless one is given.
  */
-export function divideRounding(
-  numerator: bigint,
-  denominator: bigint,
-  options: RoundingOptions | undefined,
-  operation: string,
+export function divideRounding({
+  numerator,
+  denominator,
+  options,
+  operation,
   unit = 'nanosecond',
-): bigint {
+}: {
+  numerator: bigint
+  denominator: bigint
+  options: RoundingOptions | undefined
+  operation: string
+  unit?: string
+}): bigint {
   const mode = roundingMode(options)
   const quotient = numerator / denominator
   const remainder = numerator % denominator

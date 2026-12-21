@@ -13,7 +13,17 @@ import {
 } from '../src/index.js'
 import { createScriptedRandom, createSeededRandom } from '../src/testing.js'
 
-function delays(jitter: Jitter, delay: bigint, random: RandomSource, count: number): bigint[] {
+function delays({
+  jitter,
+  delay,
+  random,
+  count,
+}: {
+  jitter: Jitter
+  delay: bigint
+  random: RandomSource
+  count: number
+}): bigint[] {
   const driver = jittered(fixed(Duration.nanoseconds(delay)), jitter).driver({
     time: createVirtualClock(),
     random,
@@ -45,13 +55,14 @@ const anyJitter = oneof(
 describe('Jitter properties', () => {
   it('never leaves its exact bounds, and starts from the least whole nanosecond in them', async () => {
     await assert(
+      // oxlint-disable-next-line max-params -- fast-check passes one argument per generator.
       property(anyJitter, anyDelay, anySample, ({ jitter, least, most }, delay, sample) => {
-        const [lowest = -1n, value = -1n] = delays(
+        const [lowest = -1n, value = -1n] = delays({
           jitter,
           delay,
-          createScriptedRandom([0, sample]),
-          2,
-        )
+          random: createScriptedRandom([0, sample]),
+          count: 2,
+        })
         expect(lowest * 1000n >= delay * least && (lowest - 1n) * 1000n < delay * least).toBe(true)
         expect(value >= lowest && value * 1000n <= delay * most).toBe(true)
       }),
@@ -60,14 +71,15 @@ describe('Jitter properties', () => {
 
   it('never shortens a delay when the sample grows', async () => {
     await assert(
+      // oxlint-disable-next-line max-params -- fast-check passes one argument per generator.
       property(anyJitter, anyDelay, anySample, anySample, ({ jitter }, delay, left, right) => {
         const samples = [Math.min(left, right), Math.max(left, right)]
-        const [shorter = -1n, longer = -1n] = delays(
+        const [shorter = -1n, longer = -1n] = delays({
           jitter,
           delay,
-          createScriptedRandom(samples),
-          2,
-        )
+          random: createScriptedRandom(samples),
+          count: 2,
+        })
         expect(shorter <= longer).toBe(true)
       }),
     )
@@ -79,9 +91,12 @@ describe('Jitter properties', () => {
         anyJitter,
         anyDelay,
         bigInt({ min: 0n, max: 2n ** 64n - 1n }),
+        // oxlint-disable-next-line max-params -- fast-check passes one argument per generator.
         ({ jitter }, delay, seed) => {
-          const values = delays(jitter, delay, createSeededRandom(seed), 10)
-          expect(delays(jitter, delay, createSeededRandom(seed), 10)).toEqual(values)
+          const values = delays({ jitter, delay, random: createSeededRandom(seed), count: 10 })
+          expect(delays({ jitter, delay, random: createSeededRandom(seed), count: 10 })).toEqual(
+            values,
+          )
         },
       ),
     )
@@ -95,7 +110,12 @@ describe('Jitter properties', () => {
       [proportionalJitter(0.2), 800_000n, 400_000n],
     ] as const) {
       const quarters = [0, 0, 0, 0]
-      for (const value of delays(jitter, 1_000_000n, createSeededRandom(1), 4000)) {
+      for (const value of delays({
+        jitter,
+        delay: 1_000_000n,
+        random: createSeededRandom(1),
+        count: 4000,
+      })) {
         const quarter = Number(((value - least) * 4n) / width)
         quarters[quarter] = (quarters[quarter] ?? 0) + 1
       }

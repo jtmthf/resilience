@@ -19,10 +19,12 @@ const inMilliseconds = (values: number[]) => values.map((value) => ms(value).nan
 
 describe('linear backoff', () => {
   it('adds the increment to each successive delay', () => {
-    expect(delays(linear(ms(100), ms(100)), 6)).toEqual(
+    expect(delays(linear({ initial: ms(100), increment: ms(100) }), 6)).toEqual(
       inMilliseconds([100, 200, 300, 400, 500, 600]),
     )
-    expect(delays(linear(ms(100), ms(25)), 3)).toEqual(inMilliseconds([100, 125, 150]))
+    expect(delays(linear({ initial: ms(100), increment: ms(25) }), 3)).toEqual(
+      inMilliseconds([100, 125, 150]),
+    )
   })
 })
 
@@ -72,7 +74,7 @@ describe('fibonacci backoff', () => {
 
 describe('backoff validation', () => {
   const strategies: [string, (initial: Duration) => Schedule][] = [
-    ['linear', (initial) => linear(initial, ms(1))],
+    ['linear', (initial) => linear({ initial, increment: ms(1) })],
     ['exponential', (initial) => exponential(initial)],
     ['fibonacci', (initial) => fibonacci(initial)],
   ]
@@ -88,11 +90,11 @@ describe('backoff validation', () => {
   })
 
   it('rejects a linear increment that is not a positive Duration', () => {
-    expect(() => linear(ms(100), Duration.zero)).toThrow(
+    expect(() => linear({ initial: ms(100), increment: Duration.zero })).toThrow(
       new RangeError('Increment must be positive, received PT0S'),
     )
     // @ts-expect-error increments are explicit Durations
-    expect(() => linear(ms(100), 100)).toThrow(
+    expect(() => linear({ initial: ms(100), increment: 100 })).toThrow(
       new TypeError('Expected a Duration, received number'),
     )
   })
@@ -117,7 +119,7 @@ describe('backoff validation', () => {
 describe('backoff maximum', () => {
   it('saturates at the maximum, whether or not a term lands on it', () => {
     const maximum = ms(400)
-    expect(delays(linear(ms(100), ms(200), { maximum }), 5)).toEqual(
+    expect(delays(linear({ initial: ms(100), increment: ms(200), maximum }), 5)).toEqual(
       inMilliseconds([100, 300, 400, 400, 400]),
     )
     expect(delays(exponential(ms(100), { maximum }), 5)).toEqual(
@@ -144,7 +146,7 @@ describe('backoff maximum', () => {
   it('accepts a maximum equal to the initial delay', () => {
     const maximum = ms(100)
     for (const schedule of [
-      linear(ms(100), ms(1), { maximum }),
+      linear({ initial: ms(100), increment: ms(1), maximum }),
       exponential(ms(100), { maximum }),
       fibonacci(ms(100), { maximum }),
     ]) {
@@ -154,7 +156,7 @@ describe('backoff maximum', () => {
 
   it('rejects a maximum that is below the initial delay or not a Duration', () => {
     const strategies = [
-      (maximum: Duration) => linear(ms(100), ms(1), { maximum }),
+      (maximum: Duration) => linear({ initial: ms(100), increment: ms(1), maximum }),
       (maximum: Duration) => exponential(ms(100), { maximum }),
       (maximum: Duration) => fibonacci(ms(100), { maximum }),
     ]

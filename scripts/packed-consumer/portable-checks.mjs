@@ -3,25 +3,9 @@ import { runtimeCapabilities, probeSignalComposition, createResource } from '@fi
 import { summarizeTokens } from '@fixture/beta'
 import { Duration } from '@resilience/time'
 import { systemTimeSource } from '@resilience/time/system'
-import { createSchedule, fixed, systemRandom } from '@resilience/schedule'
+import { fixed, systemRandom } from '@resilience/schedule'
 import { createSeededRandom } from '@resilience/schedule/testing'
 import { runUsingScenario } from './using.mjs'
-
-// Interleave two traversals of one definition, then replay the first seed afresh.
-function runScheduleScenario() {
-  const schedule = createSchedule(
-    ({ random }) => random,
-    (random, { recurrences }) =>
-      recurrences === 2
-        ? { type: 'stop' }
-        : { type: 'continue', delay: Duration.milliseconds(Math.floor(random.next() * 1000)) },
-  )
-  const drivers = [0, 1234567].map((seed) => schedule.driver({ random: createSeededRandom(seed) }))
-  const next = (driver) => driver.next().delay?.toString() ?? 'stop'
-  const interleaved = [1, 2, 3].map(() => drivers.map(next))
-  const fresh = next(schedule.driver({ random: createSeededRandom(0) }))
-  return { interleaved, fresh }
-}
 
 // Keep this small. Only exercise installed entry points and native host capabilities.
 export async function runPortableChecks() {
@@ -45,6 +29,7 @@ export async function runPortableChecks() {
     if (!rejected) throw new Error('Expected Temporal conversion to be unavailable')
   }
   await systemTimeSource.sleep(Duration.zero)
+  await runDeterministicChecks()
   const decision = fixed(duration).driver().next('input')
   return {
     capabilities,
@@ -56,7 +41,5 @@ export async function runPortableChecks() {
     seeded: typeof createSeededRandom(0).next(),
     // Installed packages must share one Duration class.
     sharedDuration: decision.type === 'continue' && decision.delay === duration,
-    schedule: runScheduleScenario(),
-    ...(await runDeterministicChecks()),
   }
 }

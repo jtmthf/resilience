@@ -18,7 +18,15 @@ function outcome<Input>(driver: ScheduleDriver<Input>, input: Input) {
 }
 
 /** Emits scripted delays, then stops, recording each initialization and step. */
-function scripted(name: string, delays: readonly number[], log: string[]) {
+function scripted({
+  name,
+  delays,
+  log,
+}: {
+  name: string
+  delays: readonly number[]
+  log: string[]
+}) {
   return createSchedule(
     ({ random }) => {
       log.push(`${name} starts with ${random.next()}`)
@@ -41,8 +49,8 @@ it('emits the longer delay, evaluating left to right at one observed instant', (
     },
   }
   const log: string[] = []
-  const driver = scripted('left', [10, 30, 20], log)
-    .intersect(scripted('right', [20, 10, 20], log))
+  const driver = scripted({ name: 'left', delays: [10, 30, 20], log })
+    .intersect(scripted({ name: 'right', delays: [20, 10, 20], log }))
     .driver({ time, random: createScriptedRandom([0.25, 0.5]) })
   expect(outcome(driver, 'a')).toBe('PT0.02S')
   expect(outcome(driver, 'b')).toBe('PT0.03S')
@@ -63,14 +71,18 @@ it('stops when either side stops, without evaluating the right after the left', 
   const log: string[] = []
   const random = createScriptedRandom([0, 0, 0])
   const options = { time: createVirtualClock(), random }
-  const leftStops = scripted('left', [], log).intersect(scripted('right', [10], log))
+  const leftStops = scripted({ name: 'left', delays: [], log }).intersect(
+    scripted({ name: 'right', delays: [10], log }),
+  )
   const first = leftStops.driver(options)
   expect(outcome(first, 'a')).toBe('stop')
   expect(outcome(first, 'b')).toBe('stop')
   expect(log).toEqual(['left starts with 0', 'left a at PT0S'])
 
   log.length = 0
-  const rightStops = scripted('left', [10], log).intersect(scripted('right', [], log))
+  const rightStops = scripted({ name: 'left', delays: [10], log }).intersect(
+    scripted({ name: 'right', delays: [], log }),
+  )
   const second = rightStops.driver(options)
   expect(outcome(second, 'a')).toBe('stop')
   expect(outcome(second, 'b')).toBe('stop')

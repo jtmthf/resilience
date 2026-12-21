@@ -312,6 +312,9 @@ importers:
       '@fixture/test-runner':
         specifier: workspace:*
         version: link:../../fixtures/test-runner
+      '@resilience/subscription':
+        specifier: workspace:*
+        version: link:../subscription
       '@resilience/time':
         specifier: workspace:^
         version: link:../time
@@ -358,6 +361,15 @@ importers:
         specifier: 'catalog:'
         version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2))
 
+  packages/subscription:
+    devDependencies:
+      tsdown:
+        specifier: 'catalog:'
+        version: 0.23.11(typescript@7.1.2)
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.2
+
   packages/time:
     devDependencies:
       '@fixture/test-runner':
@@ -366,6 +378,9 @@ importers:
       '@resilience/decimal':
         specifier: workspace:*
         version: link:../decimal
+      '@resilience/subscription':
+        specifier: workspace:*
+        version: link:../subscription
       fast-check:
         specifier: 'catalog:'
         version: 5.0.1
