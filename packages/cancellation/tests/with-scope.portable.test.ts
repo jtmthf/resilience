@@ -110,7 +110,7 @@ it('isolates concurrent scopes that share a parent and an external signal', asyn
   external.abort(reason)
   const results = await settled
   results.forEach((result, index) => {
-    const outcome = result.status === 'fulfilled' ? result.value : result.reason
+    const outcome: unknown = result.status === 'fulfilled' ? result.value : result.reason
     expect(result.status).toBe(index % 4 === 0 ? 'fulfilled' : 'rejected')
     expect(outcome).toBe(index % 4 === 3 ? reason : index)
   })

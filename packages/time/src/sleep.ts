@@ -14,7 +14,7 @@ export function createSleep(
   ) => TimerHandle,
 ): Sleeper['sleep'] {
   return function sleep(delay: Duration, input?: AbortSignal): Promise<void> {
-    if (input?.aborted) return Promise.reject(input.reason)
+    if (input?.aborted === true) return Promise.reject(input.reason)
     return new Promise<void>((resolve, reject) => {
       let detach: (() => void) | undefined
       const timer = schedule(
@@ -22,12 +22,12 @@ export function createSleep(
         () => {
           detach?.()
           // The input's own listeners run before its subscribers and may deliver this timer.
-          if (input?.aborted) reject(input.reason)
+          if (input?.aborted === true) reject(input.reason)
           else resolve()
         },
         fail,
       )
-      function fail(error: unknown) {
+      function fail(error: unknown): void {
         detach?.()
         reject(error)
       }

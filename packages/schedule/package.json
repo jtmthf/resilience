@@ -19,8 +19,9 @@
   },
   "scripts": {
     "build": "tsdown",
-    "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "typecheck": "tsc --build tsconfig.json tsconfig.es-only.json",
+    "test": "vitest run",
+    "lint": "oxlint ."
   },
   "devDependencies": {
     "@fixture/test-runner": "workspace:*",

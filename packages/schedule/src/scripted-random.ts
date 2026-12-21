@@ -19,7 +19,7 @@ export function createScriptedRandom(
   options: ScriptedRandomOptions = {},
 ): RandomSource {
   const script = scriptSamples(samples)
-  const onExhausted = options.onExhausted ?? 'throw'
+  const onExhausted: unknown = options.onExhausted ?? 'throw'
   if (onExhausted !== 'throw' && onExhausted !== 'repeat') {
     throw new RangeError(`Unknown onExhausted behavior: ${String(onExhausted)}`)
   }

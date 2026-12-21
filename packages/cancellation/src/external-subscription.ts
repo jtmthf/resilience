@@ -24,7 +24,7 @@ export function onExternalAbort(signal: AbortSignal, handler: AbortHandler): () 
     subscription = {
       source: AbortSignal.any([signal]),
       handlers,
-      notify() {
+      notify(): void {
         const steps: (() => void)[] = []
         for (const handle of handlers) steps.push(handle())
         for (const step of steps) step()

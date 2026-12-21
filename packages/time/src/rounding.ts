@@ -48,7 +48,7 @@ export function divideRounding(
   }
 }
 
-function roundingMode(options: RoundingOptions | undefined): RoundingMode | undefined {
+function roundingMode(options: RoundingOptions | null | undefined): RoundingMode | undefined {
   if (options === undefined) {
     return undefined
   }
@@ -68,5 +68,5 @@ function roundingMode(options: RoundingOptions | undefined): RoundingMode | unde
 }
 
 function isRoundingMode(value: unknown): value is RoundingMode {
-  return (ROUNDING_MODES as readonly unknown[]).includes(value)
+  return ROUNDING_MODES.some((mode) => mode === value)
 }

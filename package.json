@@ -7,11 +7,17 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "benchmark": "turbo run benchmark",
-    "lint": "oxlint --type-aware .",
+    "lint": "turbo run lint lint:root",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
-    "verify:consumer": "pnpm build && node scripts/verify-packed-consumer.mjs",
-    "test:portable": "pnpm build && vitest run --config scripts/vitest.portable.mjs && node scripts/test-native.mjs"
+    "verify:consumer": "turbo run consumer",
+    "test:portable": "turbo run portable:vitest portable:native",
+    "lint:root": "oxlint scripts",
+    "check:compat": "turbo run portable:vitest portable:native consumer",
+    "check": "turbo run build format:check lint lint:root typecheck test",
+    "consumer": "node scripts/verify-packed-consumer.mjs",
+    "portable:vitest": "vitest run --config scripts/vitest.portable.mjs",
+    "portable:native": "node scripts/test-native.mjs"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "catalog:",

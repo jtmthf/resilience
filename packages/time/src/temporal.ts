@@ -8,7 +8,7 @@ export type TemporalValue<K extends 'Duration' | 'Instant'> = typeof globalThis 
 // Without Temporal declarations, an instance cannot satisfy the method's receiver.
 export type TemporalReceiver<T, Native> = [Native] extends [never] ? never : T
 
-export function requireTemporal() {
+export function requireTemporal(): typeof Temporal {
   if (typeof globalThis.Temporal === 'undefined') {
     throw new Error('Temporal is not available in this runtime')
   }

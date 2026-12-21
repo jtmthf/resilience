@@ -28,12 +28,11 @@ export const systemClock: Clock = Object.freeze({
   },
 
   monotonicNow(): MonotonicInstant {
-    return timeline.instant(systemMonotonicNanoseconds())
+    return timeline.instant(systemMonotonicNanoseconds(globalThis.performance))
   },
 })
 
-function systemMonotonicNanoseconds(): bigint {
-  const performance = (globalThis as { readonly performance?: HostPerformance }).performance
+function systemMonotonicNanoseconds(performance: HostPerformance | undefined): bigint {
   if (performance === undefined || typeof performance.now !== 'function') {
     throw new Error('The system clock requires performance.now()')
   }
@@ -52,7 +51,7 @@ function systemMonotonicNanoseconds(): bigint {
 
 /** One-shot timers measured against systemClock. */
 export const systemTimer: Timer = Object.freeze({
-  schedule(delay: Duration, callback: () => void) {
+  schedule(delay: Duration, callback: () => void): TimerHandle {
     return schedule(delay, callback)
   },
 })
@@ -61,20 +60,21 @@ const MAX_HOST_MS = 2_147_483_647n
 
 function schedule(
   delay: Duration,
-  callback: (() => void) | undefined,
+  callback: () => void,
   onError?: (error: unknown) => void,
 ): TimerHandle {
   if (typeof callback !== 'function') throw new TypeError('Expected a timer callback')
   const target = systemClock.monotonicNow().add(delay)
+  let pending: (() => void) | undefined = callback
   let timeout = arm(delay)
 
-  function arm(remaining: Duration) {
+  function arm(remaining: Duration): ReturnType<typeof setTimeout> {
     const milliseconds = remaining.toUnit('millisecond', { roundingMode: 'ceil' })
     return setTimeout(deliver, Number(milliseconds > MAX_HOST_MS ? MAX_HOST_MS : milliseconds))
   }
 
-  function deliver() {
-    if (!callback) return
+  function deliver(): void {
+    if (!pending) return
     try {
       const now = systemClock.monotonicNow()
       if (now.nanoseconds < target.nanoseconds) {
@@ -82,20 +82,20 @@ function schedule(
         return
       }
     } catch (error) {
-      callback = undefined
+      pending = undefined
       if (!onError) throw error
       onError(error)
       return
     }
-    const run = callback
-    callback = undefined
+    const run = pending
+    pending = undefined
     run()
   }
 
   return {
-    cancel() {
-      if (!callback) return
-      callback = undefined
+    cancel(): void {
+      if (!pending) return
+      pending = undefined
       clearTimeout(timeout)
     },
   }

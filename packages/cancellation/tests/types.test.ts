@@ -2,10 +2,10 @@ import { expect, expectTypeOf, it } from 'vitest'
 import { Deadline, Duration } from '@resilience/time'
 import { createVirtualClock } from '@resilience/time/testing'
 import {
-  CancellationError,
+  type CancellationError,
   createCancellationScope,
-  DeadlineExceededError,
-  ScopeDisposedError,
+  type DeadlineExceededError,
+  type ScopeDisposedError,
   withCancellationScope,
   type CancellationScope,
   type CancellationScopeOptions,

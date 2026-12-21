@@ -222,8 +222,11 @@ describe('failed advancement', () => {
     clock.schedule(seconds(2), () => record('later'))
     clock.advanceBy(seconds(1))
     expect(errors).toHaveLength(4)
-    for (const error of errors)
-      expect(error).toMatchObject({ message: expect.stringContaining('already advancing') })
+    for (const error of errors) {
+      if (!(error instanceof Error))
+        throw new Error('Expected an advancement error', { cause: error })
+      expect(error.message).toContain('already advancing')
+    }
     expect(events).toEqual([])
     clock.advanceBy(seconds(1))
     expect(events).toEqual([['later', 2]])

@@ -16,7 +16,8 @@
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "lint": "oxlint ."
   },
   "devDependencies": {
     "@fixture/test-runner": "workspace:*",

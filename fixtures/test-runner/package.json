@@ -9,6 +9,9 @@
     "deno": "./deno.mjs",
     "default": "./vitest.ts"
   },
+  "scripts": {
+    "lint": "oxlint ."
+  },
   "dependencies": {
     "expect": "catalog:",
     "vitest": "catalog:"

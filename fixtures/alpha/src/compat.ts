@@ -47,16 +47,15 @@ export function monotonicNow(): number {
 export type SleepOutcome = 'cancelled' | 'completed'
 
 export function sleep(delayMs: number, signal?: AbortSignal): Promise<SleepOutcome> {
-  if (signal?.aborted) {
+  if (signal?.aborted === true) {
     return Promise.resolve('cancelled')
   }
 
   return new Promise((resolve) => {
     let settled = false
     let handle: ReturnType<typeof setTimeout> | undefined
-    let onAbort: (() => void) | undefined
 
-    const settle = (outcome: SleepOutcome) => {
+    const settle = (outcome: SleepOutcome): void => {
       if (settled) {
         return
       }
@@ -65,13 +64,11 @@ export function sleep(delayMs: number, signal?: AbortSignal): Promise<SleepOutco
         clearTimeout(handle)
         handle = undefined
       }
-      if (onAbort !== undefined) {
-        signal?.removeEventListener('abort', onAbort)
-      }
+      signal?.removeEventListener('abort', onAbort)
       resolve(outcome)
     }
 
-    onAbort = () => settle('cancelled')
+    const onAbort = (): void => settle('cancelled')
     handle = setTimeout(() => settle('completed'), delayMs)
     signal?.addEventListener('abort', onAbort, { once: true })
   })
@@ -103,7 +100,7 @@ export interface DisposableScope extends Disposable {
 
 export function createResource(events: string[], name: string): DisposableScope {
   let disposed = false
-  const dispose = () => {
+  const dispose = (): void => {
     if (disposed) {
       return
     }
@@ -112,11 +109,11 @@ export function createResource(events: string[], name: string): DisposableScope 
   }
 
   return {
-    get disposed() {
+    get disposed(): boolean {
       return disposed
     },
     dispose,
-    [Symbol.dispose]() {
+    [Symbol.dispose](): void {
       dispose()
     },
   }
@@ -154,19 +151,18 @@ function requireTemporal(): typeof Temporal {
 }
 
 function durationFromNanoseconds(nanoseconds: bigint): CompatDuration {
-  const duration = {
+  return {
     nanoseconds,
     add(other: CompatDuration): CompatDuration {
       return durationFromNanoseconds(nanoseconds + other.nanoseconds)
     },
-    toTemporal() {
+    toTemporal(): TemporalDurationDeclaration {
       const temporal = requireTemporal()
       return temporal.Duration.from({
         nanoseconds: Number(nanoseconds),
-      }) as TemporalDurationDeclaration
+      })
     },
   }
-  return duration as CompatDuration
 }
 
 export function createCompatDuration(nanoseconds: bigint): CompatDuration {
@@ -175,19 +171,18 @@ export function createCompatDuration(nanoseconds: bigint): CompatDuration {
 
 export function fromTemporalDuration(value: TemporalDurationDeclaration): CompatDuration {
   const temporal = requireTemporal()
-  const duration = temporal.Duration.from(value as Temporal.Duration)
+  const duration = temporal.Duration.from(value)
   return durationFromNanoseconds(BigInt(duration.total({ unit: 'nanoseconds' })))
 }
 
 function instantFromEpochNanoseconds(epochNanoseconds: bigint): CompatInstant {
-  const instant = {
+  return {
     epochNanoseconds,
-    toTemporal() {
+    toTemporal(): TemporalInstantDeclaration {
       const temporal = requireTemporal()
-      return temporal.Instant.fromEpochNanoseconds(epochNanoseconds) as TemporalInstantDeclaration
+      return temporal.Instant.fromEpochNanoseconds(epochNanoseconds)
     },
   }
-  return instant as CompatInstant
 }
 
 export function createCompatInstant(epochNanoseconds: bigint): CompatInstant {
@@ -196,8 +191,7 @@ export function createCompatInstant(epochNanoseconds: bigint): CompatInstant {
 
 export function fromTemporalInstant(value: TemporalInstantDeclaration): CompatInstant {
   requireTemporal()
-  const instant = value as Temporal.Instant
-  return instantFromEpochNanoseconds(instant.epochNanoseconds)
+  return instantFromEpochNanoseconds(value.epochNanoseconds)
 }
 
 export interface TemporalProbe {

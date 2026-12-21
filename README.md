@@ -41,19 +41,27 @@ commit the updated lockfile.
 
 ## Everyday checks
 
-```sh
-pnpm lint
-pnpm format:check
-pnpm typecheck
-pnpm test
-pnpm build
-pnpm test:portable
-pnpm verify:consumer
-```
+Run `pnpm check` for the same build, formatting, lint, type and test checks as CI.
+Turbo runs independent tasks in parallel and caches each result. Use `pnpm format`
+to apply formatting. Run `pnpm check:compat` for the second CI job after installing
+the [additional runtimes](#packaging-compatibility-and-benchmarks).
 
-CI runs these checks in two jobs. Use `pnpm format` to apply formatting.
-TypeScript checks both source and tests, including rejected usage examples.
-tsdown emits ESM and declarations. Turbo builds prerequisites before dependent tasks.
+You can run `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` and
+`pnpm format:check` separately. Turbo builds upstream declarations before lint,
+type checking and tests. For example, linting cancellation builds time first.
+The portable suites use the time package directly, and the consumer check packs
+all five buildable workspaces. Update those root dependencies in
+[`turbo.json`](turbo.json) when changing the suites' imports or package list.
+
+TypeScript checks source, tests and dependency declarations. Schedule and beta
+also check their source with ES-only declarations because their test tools need
+DOM types. Oxlint checks unsafe uses of `any` in source and tests. In source,
+declare function return types and narrow untrusted values with runtime checks.
+Type assertions other than `as const` belong in tests that exercise invalid inputs.
+
+Portable package source can import local modules via `./`, other packages via
+`@resilience/<name>` and the time system adapter via `@resilience/time/system`.
+Keep fixtures and testing entry points in tests.
 
 To work on a single package or fixture, filter the task from the workspace root.
 

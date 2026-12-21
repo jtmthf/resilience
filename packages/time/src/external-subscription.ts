@@ -22,7 +22,7 @@ export function onExternalAbort(signal: AbortSignal, handler: () => void): () =>
     subscription = {
       source: AbortSignal.any([signal]),
       handlers,
-      notify() {
+      notify(): void {
         for (const handle of handlers) handle()
       },
     }

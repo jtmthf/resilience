@@ -15,9 +15,10 @@
   },
   "scripts": {
     "build": "tsdown",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --build tsconfig.json tsconfig.es-only.json",
     "test": "vitest run",
-    "benchmark": "vitest bench --run"
+    "benchmark": "vitest bench --run",
+    "lint": "oxlint ."
   },
   "dependencies": {
     "@fixture/alpha": "workspace:^"

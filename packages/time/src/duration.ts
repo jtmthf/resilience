@@ -38,7 +38,7 @@ export class Duration {
   }
 
   /** Reads another Duration's nanoseconds, rejecting anything else. */
-  static #nanosecondsOf(value: Duration): bigint {
+  static #nanosecondsOf(value: unknown): bigint {
     if (typeof value !== 'object' || value === null || !(#nanoseconds in value)) {
       throw new TypeError(`Expected a Duration, received ${typeName(value)}`)
     }

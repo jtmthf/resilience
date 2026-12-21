@@ -107,16 +107,13 @@ class Scope implements CancellationScope {
       ? undefined
       : ownsDeadline
         ? this
-        : parent === undefined
-          ? undefined
-          : parent.#deadlineEnforcer
+        : parent.#deadlineEnforcer
     if (this.#outcome !== undefined) {
       this.#controller.abort(this.#outcome.reason)
       return
     }
     if (parent !== undefined) {
-      parent.#catchUp()
-      if (this.#outcome === undefined) this.#outcome = parent.#outcome
+      this.#outcome = parent.#catchUp()
       if (this.#outcome !== undefined) {
         this.#controller.abort(this.#outcome.reason)
         return
@@ -141,7 +138,7 @@ class Scope implements CancellationScope {
         this.#detach = onExternalAbort(external, () => {
           const top = this.#recordExternal(external) ?? this
           if (this.#outcome === undefined) this.#record(external, external)
-          return () => top.#abort()
+          return (): void => top.#abort()
         })
       } catch (error) {
         this.#releaseDeadlineTimer()
@@ -171,8 +168,7 @@ class Scope implements CancellationScope {
   }
 
   cancel(reason: unknown = new CancellationError()): void {
-    this.#catchUp()
-    if (this.#outcome !== undefined) return
+    if (this.#catchUp() !== undefined) return
     this.#record({ reason })
     this.#abort()
   }
@@ -188,11 +184,11 @@ class Scope implements CancellationScope {
   }
 
   /** Applies any cancellation whose notification has yet to reach this scope. */
-  #catchUp(): void {
+  #catchUp(): Outcome | undefined {
     this.#catchUpExternal()
-    if (this.#outcome !== undefined) return
     const enforcer = this.#deadlineEnforcer
-    if (enforcer !== undefined) enforcer.#expireIfDue()
+    if (this.#outcome === undefined && enforcer !== undefined) enforcer.#expireIfDue()
+    return this.#outcome
   }
 
   /** Applies external cancellations without reading any clock. */
@@ -213,8 +209,7 @@ class Scope implements CancellationScope {
   #deadlineFired(): void {
     this.#deadlineTimer = undefined
     if (this.#outcome !== undefined) return
-    this.#catchUp()
-    if (this.#outcome !== undefined) return
+    if (this.#catchUp() !== undefined) return
     const remaining = this.#deadline.remaining()
     if (remaining === undefined) return
     if (remaining.nanoseconds === 0n) {
@@ -252,7 +247,7 @@ class Scope implements CancellationScope {
     let scope = this.#follower
     while (scope !== undefined) {
       const external = scope.#external
-      if (external?.aborted && external !== notifying) {
+      if (external?.aborted === true && external !== notifying) {
         top = scope
         earlier = external
       }
@@ -273,7 +268,8 @@ class Scope implements CancellationScope {
       for (const child of scope.#children) {
         if (child.#outcome !== undefined) continue
         const external = child.#external
-        child.#outcome = external?.aborted && external !== notifying ? external : scope.#outcome
+        child.#outcome =
+          external?.aborted === true && external !== notifying ? external : scope.#outcome
         recorded.push(child)
       }
     }

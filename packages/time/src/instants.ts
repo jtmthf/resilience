@@ -75,7 +75,7 @@ export class WallClockInstant {
     )
   }
 
-  static #nanosecondsOf(value: WallClockInstant): bigint {
+  static #nanosecondsOf(value: unknown): bigint {
     if (typeof value !== 'object' || value === null || !(#epochNanoseconds in value)) {
       throw new TypeError(`Expected a WallClockInstant, received ${describe(value)}`)
     }
@@ -153,7 +153,7 @@ export class MonotonicInstant {
   }
 
   static {
-    constructMonotonicInstant = (timeline, nanoseconds) =>
+    constructMonotonicInstant = (timeline: object, nanoseconds: bigint): MonotonicInstant =>
       new MonotonicInstant(MONOTONIC_CONSTRUCT, timeline, nanoseconds)
   }
 
@@ -170,7 +170,7 @@ export class MonotonicInstant {
     return compareNanoseconds(leftParts.nanoseconds, rightParts.nanoseconds)
   }
 
-  static #partsOf(value: MonotonicInstant): {
+  static #partsOf(value: unknown): {
     readonly timeline: object
     readonly nanoseconds: bigint
   } {

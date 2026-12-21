@@ -16,11 +16,7 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm lint
-      - run: pnpm format:check
-      - run: pnpm typecheck
-      - run: pnpm test
-      - run: pnpm build
+      - run: pnpm check
 
   consumer:
     runs-on: ubuntu-latest
@@ -39,5 +35,4 @@ jobs:
           deno-version: v2.9.9
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm test:portable
-      - run: pnpm verify:consumer
+      - run: pnpm check:compat

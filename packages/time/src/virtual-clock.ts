@@ -106,7 +106,7 @@ export function createVirtualClock(options: VirtualClockOptions = {}): VirtualCl
   const queue: PendingTimer[] = []
   let advancing = false
 
-  function setWallClock(instant: WallClockInstant) {
+  function setWallClock(instant: unknown): void {
     if (!(instant instanceof WallClockInstant)) {
       const received = instant === null ? 'null' : typeof instant
       throw new TypeError(`Expected a WallClockInstant, received ${received}`)
@@ -120,7 +120,7 @@ export function createVirtualClock(options: VirtualClockOptions = {}): VirtualCl
     const later = queue.findIndex(({ target }) => target.nanoseconds > timer.target.nanoseconds)
     queue.splice(later === -1 ? queue.length : later, 0, timer)
     return {
-      cancel() {
+      cancel(): void {
         if (!timer.callback) return
         timer.callback = undefined
         queue.splice(queue.indexOf(timer), 1)
@@ -135,9 +135,9 @@ export function createVirtualClock(options: VirtualClockOptions = {}): VirtualCl
     return target
   }
 
-  const nextInstant = () => queue[0]?.target ?? now
+  const nextInstant = (): MonotonicInstant => queue[0]?.target ?? now
 
-  function begin() {
+  function begin(): void {
     if (advancing) throw new Error('The virtual clock is already advancing')
     advancing = true
   }
@@ -156,7 +156,7 @@ export function createVirtualClock(options: VirtualClockOptions = {}): VirtualCl
   }
 
   /** Runs all work due by the resolved end, or until the queue is empty without one. */
-  function advance(resolveEnd: () => MonotonicInstant | undefined) {
+  function advance(resolveEnd: () => MonotonicInstant | undefined): void {
     begin()
     try {
       const end = resolveEnd()
@@ -168,7 +168,7 @@ export function createVirtualClock(options: VirtualClockOptions = {}): VirtualCl
     }
   }
 
-  async function advanceAsync(resolveEnd: () => MonotonicInstant | undefined) {
+  async function advanceAsync(resolveEnd: () => MonotonicInstant | undefined): Promise<void> {
     begin()
     try {
       await runContinuations()
@@ -210,6 +210,6 @@ export function createVirtualClock(options: VirtualClockOptions = {}): VirtualCl
 }
 
 /** Yields a fixed number of microtask turns, which needs no host timer to drain the queue. */
-async function runContinuations() {
+async function runContinuations(): Promise<void> {
   for (let turn = 0; turn < CONTINUATION_TURNS; turn += 1) await Promise.resolve()
 }

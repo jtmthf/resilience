@@ -33,7 +33,7 @@ export function parseDuration(text: string): bigint {
   do {
     const match = token.exec(input)
     const unit = compactUnits.get(match?.[2] ?? '')
-    if (!match?.[1] || unit === undefined) {
+    if (match?.[1] === undefined || unit === undefined) {
       throw new RangeError('Invalid compact Duration')
     }
     total += termNanoseconds(match[1], unit)
@@ -46,9 +46,9 @@ const ISO_TIME = /^PT(?:(\d+(?:[.,]\d+)?)H)?(?:(\d+(?:[.,]\d+)?)M)?(?:(\d+(?:[.,
 function parseIso(input: string): bigint {
   const [, hours, minutes, seconds] = ISO_TIME.exec(input) ?? []
   if (
-    (!hours && !minutes && !seconds) ||
-    (hours && /[.,]/.test(hours) && (minutes || seconds)) ||
-    (minutes && /[.,]/.test(minutes) && seconds)
+    (hours === undefined && minutes === undefined && seconds === undefined) ||
+    (/[.,]/.test(hours ?? '') && (minutes !== undefined || seconds !== undefined)) ||
+    (/[.,]/.test(minutes ?? '') && seconds !== undefined)
   ) {
     throw new RangeError('Expected ISO elapsed time such as PT1H30M')
   }

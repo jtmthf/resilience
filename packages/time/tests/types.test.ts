@@ -102,10 +102,8 @@ export function temporalUsage(
   const instant: WallClockInstant = WallClockInstant.fromTemporal(temporalInstant)
   const durationRoundTrip: Temporal.Duration = duration.toTemporal()
   const instantRoundTrip: Temporal.Instant = instant.toTemporal()
-  // @ts-expect-error monotonic instants have no Temporal conversion
-  MonotonicInstant.fromTemporal(temporalInstant)
-  // @ts-expect-error monotonic instants have no Temporal conversion
-  createMonotonicTimeline().instant(0n).toTemporal()
+  expectTypeOf<typeof MonotonicInstant>().not.toHaveProperty('fromTemporal')
+  expectTypeOf<MonotonicInstant>().not.toHaveProperty('toTemporal')
   // @ts-expect-error a Temporal.Instant is not a Temporal.Duration
   Duration.fromTemporal(temporalInstant)
   // @ts-expect-error a Temporal.Duration is not a Temporal.Instant

@@ -47,7 +47,7 @@ describe('scope deadlines', () => {
     expect(scope.signal.aborted).toBe(false)
     clock.advanceBy(seconds(1))
     expect(scope.signal.aborted).toBe(true)
-    const reason = scope.signal.reason
+    const reason: unknown = scope.signal.reason
     expect(reason).toBeInstanceOf(DeadlineExceededError)
     expect(reason).toMatchObject({ name: 'DeadlineExceededError', code: 'ERR_DEADLINE_EXCEEDED' })
     expect(clock.pendingTimerCount).toBe(0)
@@ -338,7 +338,7 @@ describe('observed expiry and child deadlines', () => {
     const sleeping = clock.sleep(seconds(10), scope.signal)
     expect(clock.pendingTimerCount).toBe(2)
     await clock.advanceByAsync(seconds(3))
-    const reason = scope.signal.reason
+    const reason: unknown = scope.signal.reason
     expect(reason).toBeInstanceOf(DeadlineExceededError)
     await expect(sleeping).rejects.toBe(reason)
     expect(clock.pendingTimerCount).toBe(0)
@@ -372,7 +372,7 @@ describe('observed expiry and child deadlines', () => {
       deadline: Deadline.after(seconds(2), clock),
     })
     clock.advanceBy(seconds(2))
-    const reason = child.signal.reason
+    const reason: unknown = child.signal.reason
     expect(reason).toBeInstanceOf(DeadlineExceededError)
     parent.dispose()
     expect(child.signal.reason).toBe(reason)
@@ -435,7 +435,7 @@ describe('observed expiry and child deadlines', () => {
       time: clock,
     })
     clock.advanceBy(seconds(5))
-    const reason = expired.signal.reason
+    const reason: unknown = expired.signal.reason
     expired.cancel('later')
     expect(expired.signal.reason).toBe(reason)
   })

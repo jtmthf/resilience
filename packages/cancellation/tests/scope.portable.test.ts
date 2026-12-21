@@ -23,7 +23,7 @@ describe('explicit cancellation', () => {
   it('gives reasonless cancellation a stable code', () => {
     const scope = createCancellationScope()
     scope.cancel()
-    const { reason } = scope.signal
+    const reason: unknown = scope.signal.reason
     expect(reason).toBeInstanceOf(CancellationError)
     expect(reason).toMatchObject({ name: 'CancellationError', code: 'ERR_CANCELLED' })
     scope.cancel()
@@ -121,7 +121,7 @@ describe('disposal', () => {
       events++
     })
     scope.dispose()
-    const { reason } = scope.signal
+    const reason: unknown = scope.signal.reason
     expect(reason).toBeInstanceOf(ScopeDisposedError)
     expect(reason).toMatchObject({ name: 'ScopeDisposedError', code: 'ERR_SCOPE_DISPOSED' })
     scope.dispose()

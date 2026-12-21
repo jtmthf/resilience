@@ -75,6 +75,6 @@ it.each(['outer', 'inner'])('keeps the first of two nested external aborts, %s f
   const [earlier, later] = first === 'outer' ? [outer, inner] : [inner, outer]
   earlier.signal.addEventListener('abort', () => later.abort('later'))
   earlier.abort('earlier')
-  expect(scopes.map(({ signal }) => signal.reason)).toEqual(['earlier', 'earlier'])
+  expect(scopes.map(({ signal }): unknown => signal.reason)).toEqual(['earlier', 'earlier'])
   expect(root.signal.reason).toBe(first === 'outer' ? 'earlier' : 'later')
 })
