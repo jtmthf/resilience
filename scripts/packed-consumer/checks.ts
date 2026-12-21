@@ -16,6 +16,12 @@ import {
   type RoundingMode,
   type RoundingOptions,
 } from '@resilience/time'
+import {
+  createVirtualClock,
+  ExecutionLimitError,
+  type VirtualClock,
+  type VirtualClockOptions,
+} from '@resilience/time/testing'
 
 const joined: string = joinTokens([' hello ', 'WORLD'])
 const summarized: string = summarizeTokens([' hello ', 'WORLD'])
@@ -75,6 +81,27 @@ wall.toTemporal()
 MonotonicInstant.fromTemporal({})
 // @ts-expect-error monotonic instants have no Temporal conversion
 monotonic.toTemporal()
+
+const virtualOptions: VirtualClockOptions = {
+  wall,
+  monotonic: Duration.seconds(1),
+  executionLimit: 100,
+}
+const virtual: VirtualClock = createVirtualClock(virtualOptions)
+const virtualClock: Clock = virtual
+const pendingTimers: number = virtual.pendingTimerCount
+const advanced: Promise<void> = virtual.advanceByAsync(Duration.seconds(1))
+const limitInstant: (error: ExecutionLimitError) => MonotonicInstant = (error) => error.instant
+virtual.schedule(Duration.zero, () => {}).cancel()
+
+// @ts-expect-error advancing requires an explicit duration
+virtual.advanceBy(1000)
+// @ts-expect-error targets are monotonic instants
+virtual.advanceTo(wall)
+// @ts-expect-error corrections are wall-clock instants
+virtual.setWallClock(monotonic)
+// @ts-expect-error the pending count is read-only
+virtual.pendingTimerCount = 0
 
 const scriptedOptions: ScriptedRandomOptions = { onExhausted: 'repeat' }
 const randomSources: readonly RandomSource[] = [
@@ -137,6 +164,10 @@ export type ConsumerChecks = [
   typeof exact,
   typeof instantElapsed,
   typeof clock,
+  typeof virtualClock,
+  typeof pendingTimers,
+  typeof advanced,
+  typeof limitInstant,
   typeof randomSources,
   ScheduleInternal,
   ScheduleSource,

@@ -7,6 +7,9 @@ contracts. It stays private until publishing is enabled. Import `systemClock`, `
 and `systemSleeper` separately from `@resilience/time/system` or use `systemTimeSource` for all
 three. Call `schedule(duration, callback)` for a one-shot handle with `cancel()`, or await
 `sleep(duration, signal?)` for a delay that rejects with the original abort reason.
+In tests, `createVirtualClock()` from `@resilience/time/testing` supplies a `TimeSource` that
+moves only when advanced. The [VirtualClock contract](packages/time/src/virtual-clock.ts)
+documents its synchronous and asynchronous controls, failure behavior and execution limit.
 `@resilience/schedule` provides the [random sources](packages/schedule/README.md) that later
 scheduling primitives draw from. Its `@resilience/schedule/testing` entry point supplies seeded
 and scripted sources, and it also stays private until publishing is enabled.

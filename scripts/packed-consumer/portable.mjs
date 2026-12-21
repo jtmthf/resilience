@@ -18,6 +18,7 @@ import {
   createMonotonicTimeline,
 } from '@resilience/time'
 import { systemClock, systemTimeSource } from '@resilience/time/system'
+import { createVirtualClock } from '@resilience/time/testing'
 
 const portableInputs = [
   [' hello ', 'WORLD'],
@@ -128,6 +129,73 @@ function probeRandomness() {
       }
     }),
   }
+}
+
+async function withoutHostTime(callback) {
+  const originals = ['setTimeout', 'performance'].map((name) => [
+    name,
+    Object.getOwnPropertyDescriptor(globalThis, name),
+  ])
+  const originalDateNow = Date.now
+  const forbidden = () => {
+    throw new Error('Virtual time used the host clock or timers')
+  }
+  const replace = (name, value) =>
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  replace('setTimeout', forbidden)
+  replace('performance', { now: forbidden })
+  Date.now = forbidden
+  // The virtual clock yields only microtasks, so no host task runs before this is undone.
+  try {
+    return await callback()
+  } finally {
+    Date.now = originalDateNow
+    for (const [name, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else delete globalThis[name]
+    }
+  }
+}
+
+async function probeVirtualTime() {
+  const nanoseconds = (quantity) => Duration.nanoseconds(quantity)
+  const clock = createVirtualClock({ executionLimit: 10 })
+  const events = []
+  const record = (label) => events.push(`${label}@${clock.monotonicNow().nanoseconds}`)
+
+  clock.schedule(nanoseconds(5), () => {
+    record('A')
+    clock.schedule(nanoseconds(0), () => record('C'))
+    clock.schedule(nanoseconds(3), () => record('later'))
+  })
+  clock.schedule(nanoseconds(5), () => record('B'))
+  clock.schedule(nanoseconds(5), () => record('cancelled')).cancel()
+  clock.advanceBy(nanoseconds(10))
+
+  const controller = new AbortController()
+  const work = (async () => {
+    await clock.sleep(nanoseconds(2))
+    record('slept')
+    await clock.sleep(nanoseconds(2))
+    record('slept again')
+    await clock.sleep(nanoseconds(100), controller.signal)
+  })()
+  await clock.advanceByAsync(nanoseconds(10))
+  const pending = [clock.pendingTimerCount]
+  controller.abort(false)
+  pending.push(clock.pendingTimerCount)
+  const abortReason = await work.catch((reason) => reason)
+
+  clock.setWallClock(WallClockInstant.fromEpochNanoseconds(-7n))
+  const repeat = () => clock.schedule(nanoseconds(1), repeat)
+  repeat()
+  let runaway
+  try {
+    clock.runAll()
+  } catch (error) {
+    runaway = [error.name, String(error.instant.nanoseconds), error.executed, error.pending]
+  }
+  return { events, pending, abortReason, runaway, wall: String(clock.wallNow().epochNanoseconds) }
 }
 
 const TEMPORAL_DURATION_LIMIT_NANOSECONDS = 2n ** 53n * 1_000_000_000n
@@ -303,6 +371,7 @@ export async function runPortableScenario() {
       sleepPreAborted: preAbortedOutcome === 'cancelled',
       zeroSleepAsync: !zeroResolvedSynchronously && zeroResolved,
     },
+    virtualTime: await withoutHostTime(probeVirtualTime),
     disposalHook: {
       disposed: resource.disposed,
       events: disposalEvents,

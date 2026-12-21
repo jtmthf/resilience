@@ -15,6 +15,10 @@
     "./system": {
       "types": "./dist/system.d.ts",
       "import": "./dist/system.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js"
     }
   },
   "scripts": {

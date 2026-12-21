@@ -9,6 +9,7 @@ for (const name of [
   '@resilience/schedule',
   '@resilience/schedule/testing',
   '@resilience/time',
+  '@resilience/time/testing',
 ]) {
   const entry = realpathSync(fileURLToPath(import.meta.resolve(name)))
   assert.ok(
@@ -120,6 +121,8 @@ const undeclaredEntryPoints = [
   '@resilience/time/dist/index.js',
   '@resilience/time/dist/instants.js',
   '@resilience/time/dist/system.js',
+  '@resilience/time/virtual-clock',
+  '@resilience/time/dist/testing.js',
 ]
 
 for (const specifier of undeclaredEntryPoints) {

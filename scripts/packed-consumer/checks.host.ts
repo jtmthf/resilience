@@ -29,6 +29,7 @@ import {
   type TimeSource,
 } from '@resilience/time'
 import { systemClock, systemTimer, systemSleeper, systemTimeSource } from '@resilience/time/system'
+import { createVirtualClock } from '@resilience/time/testing'
 
 const source: TimeSource = systemTimeSource
 const timer: Timer = systemTimer
@@ -42,6 +43,9 @@ source.schedule(1, () => {})
 source.sleep(0)
 // @ts-expect-error cancellation takes a native AbortSignal
 source.sleep(Duration.seconds(1), 'signal')
+
+const virtualSource: TimeSource = createVirtualClock()
+void virtualSource.sleep(Duration.seconds(1), new AbortController().signal)
 
 const system: Clock = systemClock
 const systemWall: WallClockInstant = system.wallNow()
