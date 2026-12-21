@@ -3,6 +3,8 @@ import { Duration } from '@resilience/time'
 import { createVirtualClock } from '@resilience/time/testing'
 import {
   createSchedule,
+  decorrelated,
+  decorrelatedJitter,
   equalJitter,
   exponential,
   fixed,
@@ -32,6 +34,78 @@ function sampled(jitter: Jitter, delay: bigint, samples: number[]) {
   })
   return samples.map(() => outcome(driver, 'input'))
 }
+
+describe('decorrelated jitter and backoff', () => {
+  function schedules(base: Duration, maximum: Duration) {
+    return [
+      jittered(fixed(Duration.zero), decorrelatedJitter(base, { maximum })),
+      decorrelated(base, { maximum }),
+    ]
+  }
+
+  it('samples from the base towards three times the previous emitted delay', () => {
+    for (const schedule of schedules(Duration.milliseconds(100), Duration.milliseconds(400))) {
+      const driver = schedule.driver({
+        time: createVirtualClock(),
+        random: createScriptedRandom([0.5, 0.5, 0.5, 0.5]),
+      })
+      expect(Array.from({ length: 4 }, () => outcome(driver, 0))).toEqual([
+        200_000_000n,
+        350_000_000n,
+        400_000_000n,
+        400_000_000n,
+      ])
+    }
+  })
+
+  it('requires a positive base and an explicit maximum at least as long', () => {
+    const base = Duration.nanoseconds(2)
+    for (const define of [decorrelatedJitter, decorrelated]) {
+      expect(() => define(Duration.zero, { maximum: base })).toThrow(RangeError)
+      expect(() => define(base, { maximum: Duration.nanoseconds(1) })).toThrow(RangeError)
+      // @ts-expect-error a maximum is required
+      expect(() => define(base, {})).toThrow(TypeError)
+      // @ts-expect-error the base must be a Duration
+      expect(() => define(1, { maximum: base })).toThrow(TypeError)
+    }
+  })
+
+  it('caps after sampling and remembers only the capped, floored nanoseconds', () => {
+    for (const schedule of schedules(Duration.nanoseconds(3), Duration.nanoseconds(7))) {
+      const samples = [LARGEST_SAMPLE, 0.2, 0.19, 0, 0.5]
+      const driver = schedule.driver({
+        time: createVirtualClock(),
+        random: createScriptedRandom(samples),
+      })
+      // The first draw floors to 8 and caps at 7. The next floors 3 + 0.2 × 18 to 6.
+      expect(samples.map(() => outcome(driver, 0))).toEqual([7n, 6n, 5n, 3n, 6n])
+    }
+  })
+
+  it('keeps interleaved histories independent and replays a seed from the base', () => {
+    for (const schedule of schedules(Duration.nanoseconds(100), Duration.nanoseconds(500))) {
+      const time = createVirtualClock()
+      const begin = (seed: number) => schedule.driver({ time, random: createSeededRandom(seed) })
+      const left = begin(0)
+      const right = begin(1234567)
+      expect([outcome(left, 0), outcome(right, 0), outcome(left, 0)]).toEqual([276n, 170n, 414n])
+      expect(outcome(right, 0)).toBe(171n)
+      const replay = begin(0)
+      expect([outcome(replay, 0), outcome(replay, 0)]).toEqual([276n, 414n])
+    }
+  })
+
+  it('rejects invalid explicit history before sampling', () => {
+    const base = Duration.nanoseconds(3)
+    const jitter = decorrelatedJitter(base, { maximum: Duration.nanoseconds(7) })
+    const random = createScriptedRandom([0.5])
+    // @ts-expect-error a plain object is not an emitted Duration
+    expect(() => jitter.vary(base, random, { nanoseconds: 0n })).toThrow(TypeError)
+    expect(() => jitter.vary(base, random, Duration.zero)).toThrow(RangeError)
+    expect(() => jitter.vary(base, random, Duration.nanoseconds(8))).toThrow(RangeError)
+    expect(random.next()).toBe(0.5)
+  })
+})
 
 describe('full jitter', () => {
   it('scales the delay by the sample and floors the result', () => {
@@ -92,7 +166,7 @@ describe('proportional jitter', () => {
   })
 })
 
-describe('every jitter', () => {
+describe('delay-scaling jitter', () => {
   const jitters = [fullJitter(), equalJitter(), proportionalJitter(0.5)]
 
   it('keeps a zero delay at zero and still draws one sample for it', () => {

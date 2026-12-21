@@ -89,6 +89,17 @@ least 2 ns.
 Each permitted recurrence draws one sample from the driver's random source, even if its delay is zero.
 Stop draws nothing. A sample outside `[0, 1)` throws a `RangeError` and fails the driver.
 
+### Decorrelated jitter
+
+`decorrelated(base, { maximum })` is a standalone backoff. To keep another schedule's stop decisions
+and replace its delays, use `jittered(schedule, decorrelatedJitter(base, { maximum }))`. Both require
+a positive base and a maximum at least as long as the base.
+
+Each driver starts with `previous = base`. It samples `base + u × (3 × previous − base)`, floors to
+whole nanoseconds, then caps at the maximum. The emitted delay becomes the next `previous`, so even
+after reaching the cap the delay can decrease. With a 100 ms base, a 400 ms maximum and repeated
+samples of 0.5, both forms emit 200, 350, 400 and 400 ms.
+
 ### Custom schedules
 
 `initialize` creates each traversal's state from its `{ time, random }`. `step` receives that state

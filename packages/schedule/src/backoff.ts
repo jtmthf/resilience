@@ -45,17 +45,22 @@ export function fibonacci(initial: Duration, options: BackoffOptions = {}): Sche
 /** An endless progression that computes each term only when it is needed. */
 type Terms = Generator<Duration, never>
 
+export function requireBackoffBounds(initial: Duration, maximum: Duration): void {
+  requirePositive(initial, 'Initial delay')
+  if (Duration.compare(requireDuration(maximum), initial) < 0) {
+    throw new RangeError(
+      `Maximum delay must be at least the initial delay ${initial.toString()}, received ${maximum.toString()}`,
+    )
+  }
+}
+
 function growing(
   initial: Duration,
   { maximum }: BackoffOptions,
   progression: () => Terms,
 ): Schedule {
-  requirePositive(initial, 'Initial delay')
-  if (maximum !== undefined && Duration.compare(requireDuration(maximum), initial) < 0) {
-    throw new RangeError(
-      `Maximum delay must be at least the initial delay ${initial.toString()}, received ${maximum.toString()}`,
-    )
-  }
+  if (maximum === undefined) requirePositive(initial, 'Initial delay')
+  else requireBackoffBounds(initial, maximum)
   return createSchedule(
     () => (maximum === undefined ? progression() : saturating(progression(), maximum)),
     (terms) => ({ type: 'continue', delay: terms.next().value }),

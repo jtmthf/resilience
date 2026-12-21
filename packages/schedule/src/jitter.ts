@@ -1,14 +1,17 @@
 import { decimalValue } from '@resilience/decimal'
 import { Duration } from '@resilience/time'
+import { requireBackoffBounds } from './backoff.js'
 import { describeType } from './describe-type.js'
+import { immediate } from './fixed.js'
 import type { RandomSource } from './random.js'
+import { requireDuration } from './require-duration.js'
 import { requireSample } from './require-sample.js'
 import { createSchedule, type Schedule } from './schedule.js'
 
-/** A reusable, stateless rule for randomly varying a delay. */
+/** A reusable rule for randomly varying a delay. */
 export interface Jitter {
-  /** Returns a varied delay, drawing any samples it needs from `random`. */
-  readonly vary: (delay: Duration, random: RandomSource) => Duration
+  /** Returns a varied delay, given the last delay this driver emitted, if any. */
+  readonly vary: (delay: Duration, random: RandomSource, previousDelay?: Duration) => Duration
 }
 
 /**
@@ -20,12 +23,39 @@ export function jittered<Input>(schedule: Schedule<Input>, jitter: Jitter): Sche
   requireJitter(jitter)
   return createSchedule(
     (environment) => ({ driver: schedule.driver(environment), random: environment.random }),
-    ({ driver, random }, { input }) => {
+    ({ driver, random }, { input, previousDelay }) => {
       const decision = driver.next(input)
       if (decision.type === 'stop') return decision
-      return { type: 'continue', delay: jitter.vary(decision.delay, random) }
+      return { type: 'continue', delay: jitter.vary(decision.delay, random, previousDelay) }
     },
   )
+}
+
+export interface DecorrelatedOptions {
+  /** Cap applied after sampling, at least as long as the base. */
+  readonly maximum: Duration
+}
+
+/** Replaces each permitted delay with a sample based on this driver's previous output. */
+export function decorrelatedJitter(base: Duration, { maximum }: DecorrelatedOptions): Jitter {
+  requireBackoffBounds(base, maximum)
+  return Object.freeze({
+    vary(_delay: Duration, random: RandomSource, previousDelay = base): Duration {
+      const previous = requireDuration(previousDelay).nanoseconds
+      if (previous < base.nanoseconds || previous > maximum.nanoseconds) {
+        throw new RangeError('Previous delay must be between the base and maximum')
+      }
+      const sample = decimalValue(requireSample(random.next(), 'random sample'))
+      const width = 3n * previous - base.nanoseconds
+      const delay = base.nanoseconds + (width * sample.numerator) / sample.denominator
+      return delay >= maximum.nanoseconds ? maximum : Duration.nanoseconds(delay)
+    },
+  })
+}
+
+/** Permits unlimited recurrences with decorrelated jitter. */
+export function decorrelated(base: Duration, options: DecorrelatedOptions): Schedule {
+  return jittered(immediate(), decorrelatedJitter(base, options))
 }
 
 /** Samples uniformly from zero up to the whole delay. */
