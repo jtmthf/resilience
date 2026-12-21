@@ -13,12 +13,12 @@ export {
   type DecorrelatedOptions,
   equalJitter,
   fullJitter,
-  jittered,
   proportionalJitter,
   type Jitter,
 } from './jitter.js'
 export {
   createSchedule,
+  jittered,
   type Schedule,
   type ScheduleContext,
   type ScheduleDecision,

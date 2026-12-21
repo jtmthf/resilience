@@ -6,29 +6,12 @@ import { immediate } from './fixed.js'
 import type { RandomSource } from './random.js'
 import { requireDuration } from './require-duration.js'
 import { requireSample } from './require-sample.js'
-import { createSchedule, type Schedule } from './schedule.js'
+import { jittered, type Schedule } from './schedule.js'
 
 /** A reusable rule for randomly varying a delay. */
 export interface Jitter {
   /** Returns a varied delay, given the last delay this driver emitted, if any. */
   readonly vary: (delay: Duration, random: RandomSource, previousDelay?: Duration) => Duration
-}
-
-/**
- * Varies every delay that a schedule emits. Samples come from the random source
- * injected into each driver. The wrapped schedule never observes the varied
- * delays, and once it stops nothing more is drawn.
- */
-export function jittered<Input>(schedule: Schedule<Input>, jitter: Jitter): Schedule<Input> {
-  requireJitter(jitter)
-  return createSchedule(
-    (environment) => ({ driver: schedule.driver(environment), random: environment.random }),
-    ({ driver, random }, { input, previousDelay }) => {
-      const decision = driver.next(input)
-      if (decision.type === 'stop') return decision
-      return { type: 'continue', delay: jitter.vary(decision.delay, random, previousDelay) }
-    },
-  )
 }
 
 export interface DecorrelatedOptions {
@@ -101,11 +84,4 @@ function scaling(least: bigint, most: bigint, denominator: bigint): Jitter {
       return Duration.nanoseconds(floored > lowest ? floored : lowest)
     },
   })
-}
-
-/** Rejects other values at definition, notably a factory that was never called. */
-function requireJitter(value: unknown): void {
-  if (typeof value !== 'object' || value === null || !('vary' in value)) {
-    throw new TypeError(`Expected a Jitter, received ${describeType(value)}`)
-  }
 }

@@ -1,5 +1,8 @@
 import { Duration, type Clock } from '@resilience/time'
 import { systemClock } from '@resilience/time/system'
+import { describeType } from './describe-type.js'
+import type { Jitter } from './jitter.js'
+import { requireDuration } from './require-duration.js'
 import { systemRandom, type RandomSource } from './random.js'
 
 type MonotonicClock = Pick<Clock, 'monotonicNow'>
@@ -61,6 +64,26 @@ export interface ScheduleDriver<Input> {
 
 /** A reusable, immutable rule for permitting and spacing recurrences. */
 export interface Schedule<Input = unknown> {
+  /** Permit at most this many recurrences, excluding the initial operation. */
+  readonly limit: (count: number) => Schedule<Input>
+  /** Stop when elapsed time plus the proposed delay reaches or exceeds the budget. */
+  readonly limitElapsed: (budget: Duration) => Schedule<Input>
+  /** Add a fixed duration to each permitted delay. */
+  readonly delay: (extra: Duration) => Schedule<Input>
+  /** Transform each permitted delay synchronously. */
+  readonly mapDelay: (transform: (delay: Duration) => Duration) => Schedule<Input>
+  /** Bound each delay at this point in the chain. */
+  readonly cap: (maximum: Duration) => Schedule<Input>
+  /** Check the context before advancing, stopping when the predicate is false. */
+  readonly while: <T extends Input = Input>(
+    predicate: (context: ScheduleContext<T>) => boolean,
+  ) => Schedule<T>
+  /** Check the context before advancing, stopping when the predicate is true. */
+  readonly until: <T extends Input = Input>(
+    predicate: (context: ScheduleContext<T>) => boolean,
+  ) => Schedule<T>
+  /** Vary each permitted delay with the driver's random source. */
+  readonly jittered: (jitter: Jitter) => Schedule<Input>
   /** Begins an independent traversal, from which elapsed time is measured. */
   readonly driver: (options?: ScheduleDriverOptions) => ScheduleDriver<Input>
 }
@@ -79,7 +102,59 @@ export function createSchedule<State, Input = unknown>(
   initialize: (environment: ScheduleEnvironment) => State,
   step: (state: State, context: ScheduleContext<Input>) => ScheduleDecision,
 ): Schedule<Input> {
-  return Object.freeze({
+  const schedule: Schedule<Input> = Object.freeze({
+    limit(count: number) {
+      if (!Number.isSafeInteger(count) || count < 0) {
+        throw new RangeError('Recurrence limit must be a non-negative safe integer')
+      }
+      if (count === 0)
+        return createSchedule(
+          () => undefined,
+          () => STOP,
+        )
+      return createSchedule(
+        schedule.driver,
+        (driver, { input, recurrences }: ScheduleContext<Input>) =>
+          recurrences < count ? driver.next(input) : STOP,
+      )
+    },
+    limitElapsed(budget: Duration) {
+      requireDuration(budget)
+      return createSchedule(
+        schedule.driver,
+        (driver, { input, elapsed }: ScheduleContext<Input>) => {
+          const decision = driver.next(input)
+          if (decision.type === 'stop') return decision
+          return Duration.compare(elapsed.add(decision.delay), budget) < 0 ? decision : STOP
+        },
+      )
+    },
+    delay(extra: Duration) {
+      requireDuration(extra)
+      return schedule.mapDelay((delay) => delay.add(extra))
+    },
+    mapDelay(transform: (delay: Duration) => Duration) {
+      return createSchedule(schedule.driver, (driver, { input }: ScheduleContext<Input>) => {
+        const decision = driver.next(input)
+        if (decision.type === 'stop') return decision
+        return { type: 'continue', delay: transform(decision.delay) }
+      })
+    },
+    cap(maximum: Duration) {
+      requireDuration(maximum)
+      return schedule.mapDelay((delay) => (Duration.compare(delay, maximum) > 0 ? maximum : delay))
+    },
+    while<T extends Input>(predicate: (context: ScheduleContext<T>) => boolean) {
+      return createSchedule(schedule.driver, (driver, context: ScheduleContext<T>) =>
+        predicate(context) ? driver.next(context.input) : STOP,
+      )
+    },
+    until<T extends Input>(predicate: (context: ScheduleContext<T>) => boolean) {
+      return schedule.while<T>((context) => !predicate(context))
+    },
+    jittered(jitter: Jitter) {
+      return jittered(schedule, jitter)
+    },
     driver({
       time = systemClock,
       random = systemRandom,
@@ -130,6 +205,7 @@ export function createSchedule<State, Input = unknown>(
       })
     },
   })
+  return schedule
 }
 
 function validDecision(value: unknown): ScheduleDecision {
@@ -140,4 +216,28 @@ function validDecision(value: unknown): ScheduleDecision {
     }
   }
   throw new TypeError('A schedule step must return stop, or continue with a Duration')
+}
+
+/**
+ * Varies every delay that a schedule emits. Samples come from the random source
+ * injected into each driver. The wrapped schedule never observes the varied
+ * delays, and once it stops nothing more is drawn.
+ */
+export function jittered<Input>(schedule: Schedule<Input>, jitter: Jitter): Schedule<Input> {
+  requireJitter(jitter)
+  return createSchedule(
+    (environment) => ({ driver: schedule.driver(environment), random: environment.random }),
+    ({ driver, random }, { input, previousDelay }) => {
+      const decision = driver.next(input)
+      if (decision.type === 'stop') return decision
+      return { type: 'continue', delay: jitter.vary(decision.delay, random, previousDelay) }
+    },
+  )
+}
+
+/** Rejects other values at definition, notably a factory that was never called. */
+function requireJitter(value: unknown): void {
+  if (typeof value !== 'object' || value === null || !('vary' in value)) {
+    throw new TypeError(`Expected a Jitter, received ${describeType(value)}`)
+  }
 }

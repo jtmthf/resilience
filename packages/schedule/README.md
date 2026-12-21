@@ -29,6 +29,35 @@ if (decision.type === 'continue') console.log(`Wait ${decision.delay.toString()}
 Drivers read the system clock and `systemRandom` unless given `driver({ time, random })`. In tests,
 pass a virtual clock from `@resilience/time/testing` and a source from `@resilience/schedule/testing`.
 
+### Composing schedules
+
+Each method returns a new schedule. This example permits up to three recurrences after the initial
+operation. It stops sooner if the input changes or the next wait would reach the ten-second budget.
+
+```ts
+import { fixed, proportionalJitter } from '@resilience/schedule'
+import { Duration } from '@resilience/time'
+
+const schedule = fixed(Duration.seconds(1))
+  .delay(Duration.milliseconds(100))
+  .jittered(proportionalJitter(0.2))
+  .cap(Duration.seconds(1))
+  .limit(3)
+  .limitElapsed(Duration.seconds(10))
+  .while<string>(({ input }) => input === 'retry')
+```
+
+- `delay(extra)` adds to each permitted delay. `mapDelay(transform)` takes a synchronous function
+  from Duration to Duration. A later transformation can increase a capped delay, so place `cap`
+  after jitter and other transformations to enforce a final maximum.
+- `limit(n)` accepts a non-negative safe integer. Zero skips the wrapped schedule entirely.
+- `limitElapsed(budget)` measures from driver creation and stops if elapsed time plus the proposed
+  delay reaches or exceeds the budget. It never shortens the wait. The caller enforces the deadline
+  when starting work.
+- `while` stops on false and `until` stops on true. Both inspect the step context
+  (`input`, `recurrences`, `elapsed`, `previousDelay`) before advancing the wrapped driver.
+  A thrown predicate or delay transformation fails only that driver.
+
 ### Backoff
 
 ```ts

@@ -19,8 +19,15 @@ export const clock: Clock = time
 const deadline = Deadline.after(budget, clock)
 const parent = createCancellationScope({ deadline, time })
 export const result: Promise<number> = withCancellationScope(() => 1, { parent })
-export const schedule: Schedule<string> = fixed(budget)
-schedule.driver({ time })
+export const schedule: Schedule<string> = fixed(Duration.seconds(1))
+  .while<string>(({ input }) => input.length > 0)
+  .limit(3)
+  .limitElapsed(budget)
+schedule.driver({ time }).next('retry')
+// @ts-expect-error the composed driver still requires string input
+schedule.driver({ time }).next(42)
+// @ts-expect-error a delay transformation must return a Duration
+schedule.mapDelay((delay) => delay.nanoseconds)
 time.advanceBy(budget)
 parent.dispose()
 
