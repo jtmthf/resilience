@@ -10,6 +10,113 @@ A standalone resilience capability with its own public contract. A developer can
 **Policy**:
 A rule that governs the execution of an operation. A **Policy** can combine **Primitives** to enforce that rule.
 
+## Execution
+
+**Logical operation**:
+One caller intent with one identity and one caller-visible **Outcome**. It can involve zero or more **Physical attempts**.
+
+**Operation name**:
+A stable name shared by **Logical operations** that perform the same kind of work.
+
+**Dependency identity**:
+An identifier for the service or resource an operation relies on. Different kinds of work can share a dependency.
+
+**Child operation**:
+A distinct **Logical operation** attached to a parent **Logical operation** and subject to its **Cancellation** and **Deadline**.
+
+**Physical attempt**:
+One invocation of the underlying work for a **Logical operation**, with its own identity, timing and **Outcome**. Attempts can overlap.
+
+**Attempt number**:
+The position of a **Physical attempt** in invocation order within its **Logical operation**, starting at one.
+
+**Attempt type**:
+The reason for invoking a **Physical attempt**, such as an initial invocation, a retry after an unsuccessful outcome or a speculative hedge alongside outstanding work.
+
+**Outcome**:
+The terminal result observed for a **Logical operation** or a **Physical attempt**. A successful execution can carry a business refusal, such as a declined payment.
+
+**Completion certainty**:
+What is known about whether the intended effect of an operation occurred. A caller can know its **Outcome** while the effect remains uncertain.
+
+**Outcome classifier**:
+A rule that interprets an **Outcome** in its **Execution context** without changing the original result.
+
+**Retryability**:
+Whether another invocation might help. Permission to repeat the work also depends on **Operation semantics** and **Completion certainty**.
+
+**Health impact**:
+How an **Outcome** contributes to assessing a dependency's health. A neutral observation is deliberately excluded, while an unknown one has unclear significance.
+
+**Failure category**:
+A description of the problem identified by an **Outcome classifier**, including problems conveyed by a successful response.
+
+**Execution context**:
+The information and capabilities supplied to work as it runs.
+
+**Attempt context**:
+The **Execution context** of a particular **Physical attempt**.
+
+**Execution scope**:
+The lifetime that groups **Child operations**, in-flight work and owned resources under a **Cancellation scope**.
+
+**Execution handle**:
+The caller's means of identifying and cancelling one **Logical operation** and observing its **Settlement** and **Quiescence** separately.
+
+**Settlement**:
+The point when a **Logical operation** has a final caller-visible **Outcome**.
+
+**Outstanding work**:
+Work that an **Execution scope** still tracks because it has yet to finish, even if **Cancellation** has been requested.
+
+**Quiescence**:
+The point when all tracked work has finished and all owned resources have been released. It can occur after **Settlement**.
+
+**Pipeline**:
+An ordered nesting of **Policies** around work. An empty pipeline executes the work directly.
+
+**Continuation**:
+The remaining work downstream of a **Policy**. The policy can invoke it zero or more times during its own invocation.
+
+**Policy invocation**:
+One entry into a **Policy** during a **Logical operation**. It has its own identity even if it produces no **Physical attempt**.
+
+**Synthetic outcome**:
+An **Outcome** supplied by a **Policy** in place of a downstream result, such as a cached value or a fallback.
+
+**Lifecycle event**:
+An immutable record of an occurrence during execution, ordered within its **Logical operation**.
+
+**Lifecycle observer**:
+A recipient of execution events with no authority to control execution.
+
+**Late settlement**:
+The settlement of a **Physical attempt** after its **Logical operation** has already reached **Settlement**.
+
+**Operation semantics**:
+The guarantees a developer declares about the effects of repeating a **Logical operation**.
+
+**Read-only operation**:
+An operation that makes no externally observable change.
+
+**Idempotent operation**:
+An operation whose repetition has the same intended effect as a single execution.
+
+**Keyed-idempotent operation**:
+An operation whose repetition has the same intended effect as a single execution when the same idempotency key is used.
+
+**Non-idempotent operation**:
+An operation whose repetition may produce additional effects.
+
+**Idempotency key**:
+An application-owned identifier shared by invocations that should have the same intended effect, potentially across separate **Logical operations**.
+
+**Concurrency safety**:
+The guarantee that overlapping **Physical attempts** are safe for the same intent. Sequential idempotence alone does not establish this guarantee.
+
+**Repetition eligibility**:
+Whether another **Physical attempt** is safe given the **Operation semantics**, evidence about prior effects and any **Outstanding work**.
+
 ## Time and cancellation
 
 **Duration**:
@@ -26,6 +133,9 @@ The limit on an operation's time budget, either a **Monotonic instant** or no li
 
 **Cancellation**:
 An irreversible request for work to stop. The first reason stands even if work continues or another request follows.
+
+**Cancellation source**:
+The origin of the winning **Cancellation** request. Descendants inherit that origin along with the reason.
 
 **Cancellation scope**:
 The lifetime within which work shares a **Cancellation** request and an effective **Deadline**. Cancellation flows from a parent to its descendants, and attached children cannot outlive their parent.

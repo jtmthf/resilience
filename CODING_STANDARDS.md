@@ -12,7 +12,9 @@ Export the implementing class under its public name. Treat an internal rename, a
 
 ## Name ambiguous arguments
 
-Oxlint caps positional parameters at two. Two parameters of the same type also take a named object, unless the function name gives each its role: `compare(left, right)` is clear, `linear(initial, increment)` was not.
+Oxlint caps declared parameters at two. Variadic arguments are allowed when each argument plays the same role, as in `compose(...policies)`. A rest parameter counts as one declaration regardless of how many arguments the caller supplies.
+
+For two fixed parameters of the same type, use a named object unless the function name makes each role clear. For example, `compare(left, right)` is clear, while `linear(initial, increment)` was ambiguous.
 
 ## Behavior tests go in portable tests
 
