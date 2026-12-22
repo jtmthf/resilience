@@ -11,3 +11,7 @@ Five canonical triage labels, default names (`needs-triage`, `needs-info`, `read
 ### Domain docs
 
 Single-context layout: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+### Roadmap
+
+Before planning a phase or drafting or revising a spec, read [the roadmap](docs/roadmap.md) for milestones, dependencies and scope boundaries.
