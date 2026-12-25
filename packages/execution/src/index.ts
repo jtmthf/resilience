@@ -34,6 +34,7 @@ import {
 import { failure, rejected, success, type AttemptOutcome, type Outcome } from './outcome.js'
 import type { ContinuationOverrides, Policy } from './policy.js'
 import { createQuiescence } from './quiescence.js'
+import { resolveSemantics, type OperationSemantics } from './repetition.js'
 import { OperationStorage } from './storage.js'
 
 export { Attributes, AttributeKey } from './attributes.js'
@@ -80,6 +81,14 @@ export { failure, rejected, success } from './outcome.js'
 export type { AttemptOutcome, Outcome, OutcomeKind } from './outcome.js'
 export { definePolicy } from './policy.js'
 export type { Continuation, ContinuationOverrides, Policy } from './policy.js'
+export { checkRepetition } from './repetition.js'
+export type {
+  AttemptEvidence,
+  CheckRepetitionOptions,
+  OperationSemantics,
+  RepetitionDenialReason,
+  RepetitionEligibility,
+} from './repetition.js'
 export { StorageKey } from './storage.js'
 export type { OperationStorage } from './storage.js'
 
@@ -103,6 +112,11 @@ export interface ExecutionOptions<T = unknown>
   readonly runtime?: Partial<ExecutionRuntime> | undefined
   readonly name?: string | undefined
   readonly dependency?: string | undefined
+  /**
+   * The guarantee about repeating this operation, which defaults to
+   * non-idempotent. Children never inherit it or its key.
+   */
+  readonly semantics?: OperationSemantics | undefined
   /** Synchronous partial classifications, in descending priority order. */
   readonly classifiers?: readonly OutcomeClassifier<T>[] | undefined
   /** Receives instrumentation failures without changing the execution outcome. */
@@ -193,6 +207,7 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
   const onDiagnostic = readDiagnosticHandler(options)
   const parentScope = parent && scopeOf(parent)
   if (parent && !parentScope) throw new TypeError('Expected a parent execution context')
+  const semantics = resolveSemantics(options.semantics)
   const services = options.runtime
   const runtime: ExecutionRuntime = Object.freeze({
     time: services?.time ?? parent?.runtime.time ?? systemTimeSource,
@@ -204,6 +219,7 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
     ...(parent && { parentId: parent.operation.id }),
     name: options.name,
     dependency: options.dependency,
+    semantics,
     startedAt: runtime.time.monotonicNow(),
   })
   const scope = createCancellationScope({
@@ -279,7 +295,7 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
     })
   }
   async function invokeWork({ attributes, owner }: LayerInput): Promise<Outcome<Awaited<T>>> {
-    // Without declared semantics, no repetition can be shown to be safe.
+    // The kernel keeps no evidence about earlier attempts yet, so it refuses every repetition.
     if (invoked) return rejected(new UnsafeRepetitionError())
     invoked = true
     const attempt = Object.freeze({

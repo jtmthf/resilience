@@ -24,6 +24,11 @@ interpret returned values and exceptions without changing them, and `onDiagnosti
 classifier failures without the outcome being replaced. When you already hold an execution context
 and invocation evidence, `classifyOutcome({ outcome, context, invoked })` from
 `@resilience/execution` classifies an existing `Outcome` directly.
+Declare what repeating an operation does with the `semantics` option. An operation is
+non-idempotent unless declared otherwise, and children never inherit a declaration or its key.
+`checkRepetition({ semantics, attempts })` immediately reports whether another attempt is
+[safe](packages/execution/src/repetition.ts), with the reason if not. The kernel still
+refuses to invoke the work more than once per operation.
 Pass `{ observers }` as the second argument to receive ordered operation and attempt
 [lifecycle events](packages/execution/src/observation.ts), which carry timing and outcome kinds but
 no application values or errors. `createRecordingObserver()` from `@resilience/execution/testing`
