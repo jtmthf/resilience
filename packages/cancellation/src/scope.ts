@@ -84,6 +84,10 @@ function cancellationFrom(source: CancellationSource, reason: unknown): Cancella
   return Object.freeze({ source, reason })
 }
 
+function externalCancellation(signal: AbortSignal): Cancellation {
+  return cancellationFrom('external', signal.reason)
+}
+
 /**
  * Cancelling first records the cancellation throughout the subtree, then aborts
  * the native signals from the leaves up. Listeners run only in the second
@@ -121,7 +125,7 @@ class Scope implements CancellationScope {
     }
     if (external !== undefined) {
       this.#follower = this
-      if (external.aborted) this.#cancellation ??= cancellationFrom('external', external.reason)
+      if (external.aborted) this.#cancellation ??= externalCancellation(external)
     }
     let effective = deadline
     if (parent !== undefined) {
@@ -170,7 +174,7 @@ class Scope implements CancellationScope {
         this.#detach = onExternalAbort(external, () => {
           const top = this.#recordExternal(external) ?? this
           if (this.#cancellation === undefined) {
-            this.#record(cancellationFrom('external', external.reason), external)
+            this.#record(externalCancellation(external), external)
           }
           return (): void => top.#abort()
         })
@@ -297,7 +301,7 @@ class Scope implements CancellationScope {
       scope = scope.#parent === undefined ? undefined : scope.#parent.#follower
     }
     if (top !== undefined && earlier !== undefined) {
-      top.#record(cancellationFrom('external', earlier.reason), notifying)
+      top.#record(externalCancellation(earlier), notifying)
     }
     return top
   }
@@ -315,7 +319,7 @@ class Scope implements CancellationScope {
         const external = child.#external
         child.#cancellation =
           external?.aborted === true && external !== notifying
-            ? cancellationFrom('external', external.reason)
+            ? externalCancellation(external)
             : scope.#cancellation
         recorded.push(child)
       }

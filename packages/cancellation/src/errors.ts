@@ -15,8 +15,8 @@ function hasIdentifier(value: unknown, identifier: symbol): boolean {
 }
 
 /**
- * The common base of errors the resilience packages create, each with a stable
- * `code`.
+ * The common base of the errors that cancellation and the packages built on it
+ * create, each with a stable `code`.
  *
  * Every error class has a static `is` guard that also recognizes its subclasses
  * and compatible errors from other installed copies, which `instanceof` misses.

@@ -124,21 +124,42 @@ describe('source propagation', () => {
     expect(root.cancellation?.source).toBe('disposal')
   })
 
-  it('keeps the first source when listeners compete to cancel', () => {
-    const external = new AbortController()
-    const root = createCancellationScope({ signal: external.signal })
-    const child = createCancellationScope({ parent: root })
-    const observed: unknown[] = []
-    for (const scope of [child, root]) {
-      scope.signal.addEventListener('abort', () => {
-        child.cancel('competing')
-        root.dispose()
-        observed.push(child.cancellation, root.cancellation)
+  it.each(['explicit', 'external', 'deadline', 'disposal'])(
+    'keeps the %s source when listeners compete to cancel',
+    (source) => {
+      const clock = createVirtualClock()
+      const external = new AbortController()
+      const root = createCancellationScope({
+        signal: external.signal,
+        deadline: Deadline.after(second, clock),
+        time: clock,
       })
-    }
-    external.abort(false)
-    const expected = { source: 'external', reason: false }
-    expect(observed).toEqual([expected, expected, expected, expected])
+      const child = createCancellationScope({ parent: root })
+      const observed: unknown[] = []
+      for (const scope of [child, root]) {
+        scope.signal.addEventListener('abort', () => {
+          external.abort('competing')
+          child.cancel('competing')
+          root.dispose()
+          observed.push(child.cancellation?.source, root.cancellation?.source)
+        })
+      }
+      if (source === 'explicit') root.cancel(false)
+      else if (source === 'external') external.abort(false)
+      else if (source === 'deadline') clock.advanceBy(second)
+      else root.dispose()
+      expect(observed).toEqual([source, source, source, source])
+      expect(child.cancellation).toBe(root.cancellation)
+    },
+  )
+
+  it.each(['cancel', 'dispose'] as const)('reports an unobserved expiry over a later %s', (end) => {
+    let now = createVirtualClock().monotonicNow()
+    const late = { monotonicNow: () => now, schedule: () => ({ cancel() {} }) }
+    const scope = createCancellationScope({ deadline: Deadline.after(second, late), time: late })
+    now = now.add(second)
+    scope[end]()
+    expect(scope.cancellation?.source).toBe('deadline')
   })
 
   it('attributes a descendant to its own signal when that signal aborted first', () => {

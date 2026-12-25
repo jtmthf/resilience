@@ -18,7 +18,7 @@ also stays private until publishing is enabled.
 returns a scope with a native `signal`, `cancel(reason?)` and `dispose()`, and also works with
 `using`. `scope.cancellation` pairs the original reason with the source that won, so a caller's
 abort carrying a `DeadlineExceededError` stays distinct from an enforced deadline.
-`withCancellationScope(callback, options?)` disposes its scope when the callback settles. Library
+`withCancellationScope(callback, options?)` disposes its scope when the callback settles. Its
 errors extend `ResilienceError`, and guards such as `DeadlineExceededError.is(value)` recognize them
 across installed copies. The [CancellationScope contract](packages/cancellation/src/scope.ts)
 documents reasons, propagation and ownership. It stays private until publishing is enabled too.
