@@ -1,6 +1,6 @@
 import type { Clock, Duration, MonotonicInstant, WallClockInstant } from '@resilience/time'
 import type { AttemptInfo, OperationInfo } from './context.js'
-import type { OutcomeKind } from './outcome.js'
+import type { AttemptOutcome, OutcomeKind } from './outcome.js'
 
 interface EventMetadata {
   readonly operationId: symbol
@@ -40,6 +40,7 @@ export interface AttemptStartedEvent extends EventMetadata, AttemptIdentity {
 
 export interface AttemptSettledEvent extends EventMetadata, AttemptIdentity, SettlementSummary {
   readonly type: 'attempt.settled'
+  readonly outcome: AttemptOutcome<unknown>['kind']
   readonly late: boolean
 }
 
@@ -79,7 +80,7 @@ export interface ObservationOptions {
 export interface LifecyclePublisher {
   operationStarted(): void
   attemptStarted(attempt: AttemptInfo): void
-  attemptSettled(attempt: AttemptInfo, result: { outcome: OutcomeKind; late: boolean }): void
+  attemptSettled(attempt: AttemptInfo, result: Pick<AttemptSettledEvent, 'outcome' | 'late'>): void
   operationQuiescent(): void
   operationSettled(outcome: OutcomeKind): void
 }

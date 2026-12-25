@@ -37,11 +37,11 @@
       "cache": false
     },
     "//#portable:vitest": {
-      "dependsOn": ["@resilience/time#build"],
+      "dependsOn": ["@resilience/cancellation#build", "@resilience/time#build"],
       "cache": false
     },
     "//#portable:native": {
-      "dependsOn": ["@resilience/time#build"],
+      "dependsOn": ["@resilience/cancellation#build", "@resilience/time#build"],
       "cache": false
     }
   }

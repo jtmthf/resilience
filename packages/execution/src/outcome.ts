@@ -1,7 +1,56 @@
-export type Outcome<T> =
-  | { readonly kind: 'success'; readonly value: T }
-  | { readonly kind: 'failure'; readonly error: unknown }
-  | { readonly kind: 'cancelled'; readonly error: unknown }
-  | { readonly kind: 'timeout'; readonly error: unknown }
+import type { PolicyInfo } from './context.js'
+import type { RejectionError } from './errors.js'
+
+interface OutcomeSource {
+  /**
+   * The policy invocation that supplied this outcome or failed unexpectedly.
+   * Absent when a success or failure came from the work, or when the kernel
+   * itself refused, cancelled or timed out a call. The kernel records it,
+   * replacing any earlier value.
+   */
+  readonly policy?: PolicyInfo
+}
+
+interface Success<T> extends OutcomeSource {
+  readonly kind: 'success'
+  readonly value: T
+}
+
+interface Failure extends OutcomeSource {
+  readonly kind: 'failure'
+  readonly error: unknown
+}
+
+interface Rejected extends OutcomeSource {
+  readonly kind: 'rejected'
+  readonly error: RejectionError
+}
+
+/** Cancellation or an enforced deadline ended the wait, for the original reason. */
+interface Interrupted extends OutcomeSource {
+  readonly kind: 'cancelled' | 'timeout'
+  readonly error: unknown
+}
+
+/** How a layer of the pipeline ended. */
+export type Outcome<T> = Success<T> | Failure | Rejected | Interrupted
 
 export type OutcomeKind = Outcome<unknown>['kind']
+
+/** How a physical attempt can end. A rejected call never becomes an attempt. */
+export type AttemptOutcome<T> = Success<T> | Failure | Interrupted
+
+/** Supplies a value in place of a downstream result, such as a cache hit. */
+export function success<T>(value: T): Success<T> {
+  return { kind: 'success', value }
+}
+
+/** Supplies a failure, preserving the original error. */
+export function failure(error: unknown): Failure {
+  return { kind: 'failure', error }
+}
+
+/** Refuses the operation for the reason the error gives. */
+export function rejected(error: RejectionError): Rejected {
+  return { kind: 'rejected', error }
+}
