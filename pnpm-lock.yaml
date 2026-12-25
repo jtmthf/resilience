@@ -337,6 +337,24 @@ importers:
         specifier: 'catalog:'
         version: 7.1.2
 
+  packages/execution:
+    devDependencies:
+      '@fixture/test-runner':
+        specifier: workspace:*
+        version: link:../../fixtures/test-runner
+      '@resilience/time':
+        specifier: workspace:^
+        version: link:../time
+      tsdown:
+        specifier: 'catalog:'
+        version: 0.23.11(typescript@7.1.2)
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.2
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2))
+
   packages/schedule:
     devDependencies:
       '@fixture/test-runner':

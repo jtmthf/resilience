@@ -1,6 +1,7 @@
 import { runDeterministicChecks } from './execution.mjs'
 import { runtimeCapabilities, probeSignalComposition, createResource } from '@fixture/alpha/compat'
 import { summarizeTokens } from '@fixture/beta'
+import { compose, execute, executeOutcome } from '@resilience/execution'
 import { Duration } from '@resilience/time'
 import { systemTimeSource } from '@resilience/time/system'
 import { fixed, systemRandom } from '@resilience/schedule'
@@ -29,6 +30,17 @@ export async function runPortableChecks() {
     if (!rejected) throw new Error('Expected Temporal conversion to be unavailable')
   }
   await systemTimeSource.sleep(Duration.zero)
+  const startedAt = await execute(({ attempt }) => attempt.startedAt)
+  const elapsed = await compose().execute(({ operation }) => operation.startedAt.since(startedAt))
+  if (!(elapsed instanceof Duration))
+    throw new Error('Execution must share the installed time peer')
+  const reason = Symbol('failure')
+  for (const run of [executeOutcome, compose().executeOutcome]) {
+    const outcome = await run(() => Promise.reject(reason))
+    if (outcome.kind !== 'failure' || outcome.error !== reason) {
+      throw new Error('Installed executeOutcome must preserve the rejection reason')
+    }
+  }
   await runDeterministicChecks()
   const decision = fixed(duration).driver().next('input')
   return {

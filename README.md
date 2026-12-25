@@ -10,6 +10,11 @@ three. Call `schedule(duration, callback)` for a one-shot handle with `cancel()`
 In tests, `createVirtualClock()` from `@resilience/time/testing` supplies a `TimeSource` that
 moves only when advanced. The [VirtualClock contract](packages/time/src/virtual-clock.ts)
 documents its synchronous and asynchronous controls, failure behavior and execution limit.
+Use `execute(work)` from `@resilience/execution` to await a value or catch the original thrown
+value. Use `executeOutcome(work)` to inspect a success or failure. Both accept synchronous or
+asynchronous work and pass it an attempt context with operation and attempt IDs and monotonic
+start times. An empty pipeline from `compose()` exposes the same two methods.
+
 `@resilience/schedule` provides reusable [schedules](packages/schedule/README.md) that decide
 whether and when work may recur, leaving waiting and execution to the caller. Its
 `@resilience/schedule/testing` entry point supplies seeded and scripted random sources, and it

@@ -63,6 +63,7 @@ const entryPoints = {
   '@fixture/alpha': ['.', './compat'],
   '@fixture/beta': ['.'],
   '@resilience/cancellation': ['.'],
+  '@resilience/execution': ['.'],
   '@resilience/schedule': ['.', './testing'],
   '@resilience/time': ['.', './system', './testing'],
 }
