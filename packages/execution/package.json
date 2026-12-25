@@ -21,12 +21,14 @@
   },
   "devDependencies": {
     "@fixture/test-runner": "workspace:*",
+    "@resilience/cancellation": "workspace:^",
     "@resilience/time": "workspace:^",
     "tsdown": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   },
   "peerDependencies": {
+    "@resilience/cancellation": "^0.1.0",
     "@resilience/time": "^0.1.0"
   }
 }

@@ -342,6 +342,9 @@ importers:
       '@fixture/test-runner':
         specifier: workspace:*
         version: link:../../fixtures/test-runner
+      '@resilience/cancellation':
+        specifier: workspace:^
+        version: link:../cancellation
       '@resilience/time':
         specifier: workspace:^
         version: link:../time
