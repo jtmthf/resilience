@@ -55,6 +55,29 @@ const scopes = new WeakMap<ExecutionContext, AttemptScope>()
 
 type Work<T> = (context: AttemptContext) => T
 
+type WorkResult<T> =
+  | { kind: 'success'; value: Awaited<T> }
+  | { kind: 'pending'; promise: Promise<Awaited<T>> }
+
+// A plain value must close admission before start() returns. Read a foreign
+// thenable's method once and invoke it in a promise job, as await would.
+function inspectResult<T>(value: T): WorkResult<T>
+function inspectResult(value: unknown): WorkResult<unknown> {
+  if (value instanceof Promise) return { kind: 'pending', promise: value }
+  const then: unknown =
+    value !== null && (typeof value === 'object' || typeof value === 'function')
+      ? Reflect.get(value, 'then')
+      : undefined
+  if (typeof then !== 'function') return { kind: 'success', value }
+  const promise = Promise.resolve().then(
+    () =>
+      new Promise((resolve, reject) => {
+        Reflect.apply(then, value, [resolve, reject])
+      }),
+  )
+  return { kind: 'pending', promise }
+}
+
 function interruption(scope: CancellationScope): Outcome<never> | undefined {
   const cancellation = scope.cancellation
   if (!cancellation) return undefined
@@ -101,7 +124,11 @@ export function start<T>(
     dependency: options.dependency,
     startedAt: runtime.time.monotonicNow(),
   })
-  const publisher = createLifecyclePublisher(operation, { ...options, clock: runtime.time })
+  const publisher = createLifecyclePublisher(operation, {
+    observers: options.observers,
+    wallTimeOnEveryEvent: options.wallTimeOnEveryEvent,
+    clock: runtime.time,
+  })
   const scope = createCancellationScope({
     parent: parentScope?.cancellation,
     signal: options.signal,
@@ -136,8 +163,7 @@ export function start<T>(
     })
     const attemptScope = new AttemptScope(scope, (error) => {
       publisher?.cleanupFailed(attempt)
-      if (options.onDiagnostic)
-        reportCleanupFailure(attempt, { onDiagnostic: options.onDiagnostic, error })
+      reportCleanupFailure(attempt, { options, error })
     })
     owner = attemptScope
     function derive(attributes: Attributes): AttemptContext {
@@ -173,16 +199,9 @@ export function start<T>(
     })
     async function captureOutcome(): Promise<Outcome<Awaited<T>>> {
       try {
-        const result = work(context)
-        // A synchronous return closes admission before start() hands back the handle.
-        if (
-          result === null ||
-          (typeof result !== 'object' && typeof result !== 'function') ||
-          !('then' in result)
-        ) {
-          attemptScope.close()
-        }
-        return { kind: 'success', value: await result }
+        const result = inspectResult(work(context))
+        if (result.kind === 'success') return result
+        return { kind: 'success', value: await result.promise }
       } catch (error) {
         return { kind: 'failure', error }
       } finally {

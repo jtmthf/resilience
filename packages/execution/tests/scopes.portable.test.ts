@@ -5,10 +5,7 @@ import { AttributeKey, start, type AttemptContext, type ExecutionHandle } from '
 
 it('settles on return or throw but tracks unfinished children until they drain', async () => {
   for (const fail of [false, true]) {
-    let release!: () => void
-    const pending = new Promise<void>((resolve) => {
-      release = resolve
-    })
+    const { pending, release } = gate()
     let saved!: AttemptContext
     let child!: ExecutionHandle<void>
     const handle = start((parent) => {
@@ -29,10 +26,7 @@ it('settles on return or throw but tracks unfinished children until they drain',
 
 it('interrupts unfinished work immediately and releases resources inside out after use', async () => {
   const log: string[] = []
-  let release!: () => void
-  const pending = new Promise<void>((resolve) => {
-    release = resolve
-  })
+  const { pending, release } = gate()
   const handle = start((parent) => {
     parent.onCancel(() => {
       log.push('unexpected')
@@ -113,10 +107,7 @@ it('reports failed cleanup privately and continues without changing the result',
 
 it('isolates concurrent branches and an independent root', async () => {
   const key = new AttributeKey<string>('branch')
-  let release!: () => void
-  const pending = new Promise<void>((resolve) => {
-    release = resolve
-  })
+  const { pending, release } = gate()
   const root = start(() => pending)
   const handle = start(async (parent) => {
     const children = ['left', 'right'].map((name) =>
@@ -145,11 +136,77 @@ it('isolates concurrent branches and an independent root', async () => {
   await handle.quiescence
 })
 
+/* oxlint-disable unicorn/no-thenable -- Exercise promise assimilation at the work and disposal boundaries. */
 it('closes the attempt before a saved context can start work after synchronous return', async () => {
   let saved!: AttemptContext
   const handle = start((context) => {
     saved = context
+    return { then: 0 }
   })
   expect(() => start(() => 0, { parent: saved })).toThrow(ScopeDisposedError)
   await handle.quiescence
+})
+
+function gate() {
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  return { pending, release }
+}
+
+it('ignores the return value of a synchronous disposer', async () => {
+  let reads = 0
+  const handle = start((context) => {
+    context.use({
+      [Symbol.dispose]() {
+        return {
+          get then() {
+            reads++
+            return undefined
+          },
+        }
+      },
+    })
+  })
+  await handle.quiescence
+  expect(reads).toBe(0)
+})
+
+it('reads a thenable once and keeps its scope open through fulfillment', async () => {
+  let reads = 0
+  const handle = start((context) => ({
+    get then() {
+      reads++
+      return (resolve: (value: number) => void) => {
+        context.defer(() => {})
+        resolve(42)
+      }
+    },
+  }))
+  expect(await handle.outcome).toEqual({ kind: 'success', value: 42 })
+  expect(reads).toBe(1)
+})
+
+/* oxlint-enable unicorn/no-thenable */
+
+it('continues cleanup if accessing the diagnostic handler throws', async () => {
+  let released = false
+  const handle = start(
+    (context) => {
+      context.defer(() => {
+        released = true
+      })
+      context.defer(() => {
+        throw new Error('cleanup failed')
+      })
+    },
+    {
+      get onDiagnostic(): never {
+        throw new Error('unavailable')
+      },
+    },
+  )
+  await handle.quiescence
+  expect(released).toBe(true)
 })

@@ -189,14 +189,14 @@ function deliver(observer: LifecycleObserver, event: LifecycleEvent): void {
 
 export function reportCleanupFailure(
   attempt: AttemptInfo,
-  options: ObservationOptions & { error: unknown },
+  { options, error }: { options: ObservationOptions; error: unknown },
 ): void {
   safely(() =>
     options.onDiagnostic?.({
       type: 'cleanup.failed',
       operationId: attempt.operationId,
       ...identify(attempt),
-      error: options.error,
+      error,
     }),
   )
 }

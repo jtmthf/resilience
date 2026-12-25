@@ -21,11 +21,12 @@ export class AttemptScope {
       const dispose: { iterator: symbol; asyncDispose?: symbol; dispose?: symbol } = Symbol
       if (dispose.asyncDispose === undefined || dispose.dispose === undefined)
         throw new TypeError('Missing disposal symbols')
-      const method: unknown =
-        Reflect.get(resource, dispose.asyncDispose) ?? Reflect.get(resource, dispose.dispose)
+      const asyncMethod: unknown = Reflect.get(resource, dispose.asyncDispose)
+      const method: unknown = asyncMethod ?? Reflect.get(resource, dispose.dispose)
       if (typeof method !== 'function') throw new TypeError('Expected a disposable resource')
       this.resources.defer(async () => {
-        await Reflect.apply(method, resource, [])
+        const result: unknown = Reflect.apply(method, resource, [])
+        if (typeof asyncMethod === 'function') await result
       })
       return resource
     },
@@ -79,7 +80,6 @@ export class AttemptScope {
   }
 
   close(): void {
-    if (this.#closed) return
     this.#closed = true
     this.#interrupts.length = 0
     this.cancellation.dispose()
