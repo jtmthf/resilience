@@ -1,10 +1,17 @@
-import type { Clock } from '@resilience/time'
-import { systemClock } from '@resilience/time/system'
-import type { AttemptContext } from './context.js'
+import { systemTimeSource } from '@resilience/time/system'
+import { Attributes, type AttributeKey } from './attributes.js'
+import type { AttemptContext, ExecutionRuntime } from './context.js'
 import { createLifecyclePublisher, type ObservationOptions } from './observation.js'
 import type { Outcome } from './outcome.js'
 
-export type { AttemptContext } from './context.js'
+export { Attributes, AttributeKey } from './attributes.js'
+export type {
+  AttemptContext,
+  AttemptInfo,
+  ExecutionContext,
+  ExecutionRuntime,
+  OperationInfo,
+} from './context.js'
 export type {
   AttemptSettledEvent,
   AttemptStartedEvent,
@@ -14,41 +21,66 @@ export type {
   OperationSettledEvent,
   OperationStartedEvent,
 } from './observation.js'
-export type { Outcome } from './outcome.js'
+export type { Outcome, OutcomeKind } from './outcome.js'
 
-type Work<T> = (context: AttemptContext) => T
+const systemRandom = Object.freeze({ next: () => Math.random() })
 
 export interface ExecutionOptions extends ObservationOptions {
-  /** Supplies start times and event timestamps. Defaults to the system clock. */
-  readonly clock?: Clock
+  readonly attributes?: Attributes | undefined
+  readonly runtime?: Partial<ExecutionRuntime> | undefined
+  readonly name?: string | undefined
+  readonly dependency?: string | undefined
 }
+
+type Work<T> = (context: AttemptContext) => T
 
 export async function executeOutcome<T>(
   work: Work<T>,
   options: ExecutionOptions = {},
 ): Promise<Outcome<Awaited<T>>> {
-  const { clock = systemClock } = options
-  const operation = Object.freeze({
-    id: Symbol('operation'),
-    startedAt: clock.monotonicNow(),
+  const services = options.runtime
+  const runtime: ExecutionRuntime = Object.freeze({
+    time: services?.time ?? systemTimeSource,
+    random: services?.random ?? systemRandom,
+    generateId: services?.generateId?.bind(services) ?? Symbol,
   })
-  const publisher = createLifecyclePublisher(operation, { ...options, clock })
+  const operation = Object.freeze({
+    id: runtime.generateId(),
+    name: options.name,
+    dependency: options.dependency,
+    startedAt: runtime.time.monotonicNow(),
+  })
+  const publisher = createLifecyclePublisher(operation, { ...options, clock: runtime.time })
   publisher?.operationStarted()
   const attempt = Object.freeze({
-    id: Symbol('attempt'),
+    id: runtime.generateId(),
     operationId: operation.id,
     number: 1,
     type: 'initial',
-    startedAt: clock.monotonicNow(),
+    startedAt: runtime.time.monotonicNow(),
   })
   publisher?.attemptStarted(attempt)
-  const outcome = await settle(work, Object.freeze({ operation, attempt }))
+  function derive(attributes: Attributes): AttemptContext {
+    return Object.freeze({
+      operation,
+      attempt,
+      runtime,
+      attributes,
+      withAttribute<V>(key: AttributeKey<V>, value: V) {
+        return derive(attributes.with(key, value))
+      },
+    })
+  }
+  const outcome = await captureOutcome(work, derive(options.attributes ?? new Attributes()))
   publisher?.attemptSettled(attempt, outcome.kind)
   publisher?.operationSettled(outcome.kind)
   return outcome
 }
 
-async function settle<T>(work: Work<T>, context: AttemptContext): Promise<Outcome<Awaited<T>>> {
+async function captureOutcome<T>(
+  work: Work<T>,
+  context: AttemptContext,
+): Promise<Outcome<Awaited<T>>> {
   try {
     return { kind: 'success', value: await work(context) }
   } catch (error) {
@@ -56,7 +88,10 @@ async function settle<T>(work: Work<T>, context: AttemptContext): Promise<Outcom
   }
 }
 
-export async function execute<T>(work: Work<T>, options?: ExecutionOptions): Promise<Awaited<T>> {
+export async function execute<T>(
+  work: Work<T>,
+  options: ExecutionOptions = {},
+): Promise<Awaited<T>> {
   const outcome = await executeOutcome(work, options)
   if (outcome.kind === 'failure') throw outcome.error
   return outcome.value

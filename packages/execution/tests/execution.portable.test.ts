@@ -1,7 +1,8 @@
+import { createVirtualClock } from '@resilience/time/testing'
 import { MonotonicInstant } from '@resilience/time'
 import { systemClock } from '@resilience/time/system'
 import { describe, expect, it } from '@fixture/test-runner'
-import { compose, execute, executeOutcome } from '../src/index.js'
+import { AttributeKey, Attributes, compose, execute, executeOutcome } from '../src/index.js'
 
 for (const [name, runner] of [
   ['standalone', { execute, executeOutcome }],
@@ -61,3 +62,90 @@ for (const [name, runner] of [
     })
   })
 }
+
+it('keeps operation names independent of explicit dependencies', async () => {
+  const named = await execute((ctx) => ctx.operation, { name: 'checkout' })
+  expect(named.name).toBe('checkout')
+  expect(named.dependency).toBe(undefined)
+  const result = await compose().executeOutcome((ctx) => ctx.operation, { dependency: 'payments' })
+  expect(result.kind).toBe('success')
+  if (result.kind === 'success') {
+    expect(result.value.name).toBe(undefined)
+    expect(result.value.dependency).toBe('payments')
+  }
+})
+
+it('replays concurrent operations with a shared virtual timeline, random stream and IDs', async () => {
+  const ids = [Symbol(), Symbol(), Symbol(), Symbol()]
+  const key = new AttributeKey<number>('index')
+  function replay() {
+    const random = {
+      sample: 0,
+      next() {
+        return (this.sample += 0.25)
+      },
+    }
+    const time = createVirtualClock()
+    const runtime = new (class {
+      readonly #remaining = [...ids]
+      readonly time = time
+      readonly random = random
+      generateId() {
+        const id = this.#remaining.shift()
+        if (!id) throw new Error('Unexpected ID request')
+        return id
+      }
+    })()
+    return Promise.all(
+      [0, 1].map((index) =>
+        compose().execute(
+          async (ctx) => {
+            const local = ctx.withAttribute(key, index)
+            await Promise.resolve()
+            return [
+              local.attributes.get(key),
+              ctx.operation.id,
+              ctx.attempt.id,
+              ctx.operation.startedAt.nanoseconds,
+              ctx.attempt.startedAt.nanoseconds,
+              ctx.runtime.random.next(),
+            ]
+          },
+          { runtime },
+        ),
+      ),
+    )
+  }
+  const expected = [
+    [0, ids[0], ids[1], 0n, 0n, 0.25],
+    [1, ids[2], ids[3], 0n, 0n, 0.5],
+  ]
+  expect(await replay()).toEqual(expected)
+  expect(await replay()).toEqual(expected)
+})
+
+it('isolates sibling attributes while preserving identities and shared references', async () => {
+  const label = new AttributeKey<string>('label')
+  const counter = new AttributeKey<{ count: number }>('label')
+  const value = { count: 0 }
+  const attributes = new Attributes().with(counter, value)
+  const root = await execute((ctx) => ctx, { attributes })
+  const branches = await Promise.all(
+    ['left', 'right'].map(async (name) => {
+      const branch = root.withAttribute(label, name)
+      await Promise.resolve()
+      expect(branch.operation).toBe(root.operation)
+      expect(branch.attempt).toBe(root.attempt)
+      expect(branch.runtime).toBe(root.runtime)
+      expect(branch.attributes.get(counter)).toBe(value)
+      expect(Reflect.set(branch, 'operation', {})).toBe(false)
+      expect(Reflect.set(branch.attempt, 'id', Symbol())).toBe(false)
+      expect(Reflect.set(branch.operation, 'id', Symbol())).toBe(false)
+      return branch.attributes.get(label)
+    }),
+  )
+  value.count++
+  expect(root.attributes.get(counter)?.count).toBe(1)
+  expect(root.attributes.get(label)).toBe(undefined)
+  expect(branches).toEqual(['left', 'right'])
+})

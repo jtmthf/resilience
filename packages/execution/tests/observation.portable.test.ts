@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@fixture/test-runner'
-import { Duration, WallClockInstant, type Clock } from '@resilience/time'
+import { Duration, WallClockInstant, type TimeSource } from '@resilience/time'
 import { createVirtualClock } from '@resilience/time/testing'
 import {
   compose,
@@ -12,25 +12,30 @@ import { createRecordingObserver } from '../src/testing.js'
 
 const wall = WallClockInstant.fromEpochNanoseconds(1_000n)
 
-/** Replaces opaque values with literals so traces from separate runs compare by value. */
-function trace(events: readonly LifecycleEvent[]): unknown[] {
-  const operations: symbol[] = []
-  const attempts: symbol[] = []
-  const position = (ids: symbol[], id: symbol): number => {
-    if (!ids.includes(id)) ids.push(id)
-    return ids.indexOf(id) + 1
+const [operationId, attemptId] = [Symbol('operation'), Symbol('attempt')]
+const attemptFields = { operationId, attemptId, attemptNumber: 1, attemptType: 'initial' }
+
+/** Supplies one operation with the same identities and timings on every run. */
+function createRuntime() {
+  const ids = [operationId, attemptId]
+  return {
+    time: createVirtualClock({ wall }),
+    generateId() {
+      const id = ids.shift()
+      if (!id) throw new Error('Unexpected ID request')
+      return id
+    },
   }
-  return events.map((event) => {
-    const fields: Record<string, unknown> = {
-      ...event,
-      operationId: position(operations, event.operationId),
-      at: event.at.nanoseconds,
-    }
-    if ('attemptId' in event) fields['attemptId'] = position(attempts, event.attemptId)
-    if ('duration' in event) fields['duration'] = event.duration.nanoseconds
-    if (event.wallTime) fields['wallTime'] = event.wallTime.epochNanoseconds
-    return fields
-  })
+}
+
+/** Reads instants and Durations as nanoseconds, because matchers cannot see their private state. */
+function trace(events: readonly LifecycleEvent[]): unknown[] {
+  return events.map((event) => ({
+    ...event,
+    at: event.at.nanoseconds,
+    ...('duration' in event ? { duration: event.duration.nanoseconds } : {}),
+    ...(event.wallTime ? { wallTime: event.wallTime.epochNanoseconds } : {}),
+  }))
 }
 
 for (const [name, runner] of [
@@ -40,26 +45,25 @@ for (const [name, runner] of [
   describe(`${name} observation`, () => {
     it('replays the lifecycle of a successful operation', async () => {
       const run = async () => {
-        const clock = createVirtualClock({ wall })
+        const runtime = createRuntime()
         const recorder = createRecordingObserver()
         const value = await runner.execute(
           async () => {
             await Promise.resolve()
-            clock.advanceBy(Duration.nanoseconds(5n))
+            runtime.time.advanceBy(Duration.nanoseconds(5n))
             return 'private value'
           },
-          { clock, observers: [recorder] },
+          { runtime, observers: [recorder] },
         )
         expect(value).toBe('private value')
         return trace(recorder.events)
       }
-      const attempt = { operationId: 1, attemptId: 1, attemptNumber: 1, attemptType: 'initial' }
       const expected = [
-        { type: 'operation.started', operationId: 1, sequence: 1, at: 0n, wallTime: 1_000n },
-        { type: 'attempt.started', ...attempt, sequence: 2, at: 0n },
+        { type: 'operation.started', operationId, sequence: 1, at: 0n, wallTime: 1_000n },
+        { type: 'attempt.started', ...attemptFields, sequence: 2, at: 0n },
         {
           type: 'attempt.settled',
-          ...attempt,
+          ...attemptFields,
           sequence: 3,
           at: 5n,
           outcome: 'success',
@@ -67,7 +71,7 @@ for (const [name, runner] of [
         },
         {
           type: 'operation.settled',
-          operationId: 1,
+          operationId,
           sequence: 4,
           at: 5n,
           outcome: 'success',
@@ -87,15 +91,14 @@ for (const [name, runner] of [
         () => Promise.reject(error),
       ]) {
         const recorder = createRecordingObserver()
-        const options = { clock: createVirtualClock({ wall }), observers: [recorder] }
+        const options = { runtime: createRuntime(), observers: [recorder] }
         await expect(runner.execute(work, options)).rejects.toBe(error)
-        const attempt = { operationId: 1, attemptId: 1, attemptNumber: 1, attemptType: 'initial' }
         const settled = { at: 0n, outcome: 'failure', duration: 0n }
         expect(trace(recorder.events)).toEqual([
-          { type: 'operation.started', operationId: 1, sequence: 1, at: 0n, wallTime: 1_000n },
-          { type: 'attempt.started', ...attempt, sequence: 2, at: 0n },
-          { type: 'attempt.settled', ...attempt, sequence: 3, ...settled },
-          { type: 'operation.settled', operationId: 1, sequence: 4, ...settled },
+          { type: 'operation.started', operationId, sequence: 1, at: 0n, wallTime: 1_000n },
+          { type: 'attempt.started', ...attemptFields, sequence: 2, at: 0n },
+          { type: 'attempt.settled', ...attemptFields, sequence: 3, ...settled },
+          { type: 'operation.settled', operationId, sequence: 4, ...settled },
         ])
       }
     })
@@ -146,44 +149,45 @@ for (const [name, runner] of [
 }
 
 /** Counts readings, so tests can prove which ones an execution takes. */
-function createCountingClock() {
-  const time = createVirtualClock({ wall })
+function createCountingRuntime() {
+  const source = createVirtualClock({ wall })
   const readings = { monotonic: 0, wall: 0 }
-  const clock: Clock = {
+  const time: TimeSource = {
+    ...source,
     monotonicNow() {
       readings.monotonic++
-      return time.monotonicNow()
+      return source.monotonicNow()
     },
     wallNow() {
       readings.wall++
-      return time.wallNow()
+      return source.wallNow()
     },
   }
-  return { clock, readings }
+  return { runtime: { time }, readings }
 }
 
 describe('event-only clock readings', () => {
   it('are skipped without an observer', async () => {
     for (const options of [{}, { observers: [] }]) {
-      const { clock, readings } = createCountingClock()
-      await execute(() => 'value', { clock, ...options, wallTimeOnEveryEvent: true })
+      const { runtime, readings } = createCountingRuntime()
+      await execute(() => 'value', { runtime, ...options, wallTimeOnEveryEvent: true })
       // The attempt context alone needs the two start times.
       expect(readings).toEqual({ monotonic: 2, wall: 0 })
     }
   })
 
   it('anchor an observed operation to the wall clock once', async () => {
-    const { clock, readings } = createCountingClock()
+    const { runtime, readings } = createCountingRuntime()
     const recorder = createRecordingObserver()
-    await execute(() => 'value', { clock, observers: [recorder, createRecordingObserver()] })
+    await execute(() => 'value', { runtime, observers: [recorder, createRecordingObserver()] })
     expect(readings).toEqual({ monotonic: 4, wall: 1 })
     expect(recorder.events.filter((event) => 'wallTime' in event).length).toBe(1)
   })
 
   it('add one wall-clock reading per event on request', async () => {
-    const { clock, readings } = createCountingClock()
+    const { runtime, readings } = createCountingRuntime()
     const recorder = createRecordingObserver()
-    await execute(() => 'value', { clock, observers: [recorder], wallTimeOnEveryEvent: true })
+    await execute(() => 'value', { runtime, observers: [recorder], wallTimeOnEveryEvent: true })
     expect(readings).toEqual({ monotonic: 4, wall: 4 })
     expect(recorder.events.map((event) => event.wallTime?.epochNanoseconds)).toEqual([
       1_000n,
@@ -194,12 +198,13 @@ describe('event-only clock readings', () => {
   })
 
   it('cannot replace the outcome when they fail', async () => {
-    const time = createVirtualClock({ wall })
+    const source = createVirtualClock({ wall })
     let working = true
-    const clock: Clock = {
+    const time: TimeSource = {
+      ...source,
       monotonicNow() {
         if (!working) throw new Error('broken clock')
-        return time.monotonicNow()
+        return source.monotonicNow()
       },
       wallNow() {
         throw new Error('broken wall clock')
@@ -209,7 +214,28 @@ describe('event-only clock readings', () => {
       working = false
       return 'paid'
     }
-    expect(await execute(work, { clock, observers: [createRecordingObserver()] })).toBe('paid')
+    expect(await execute(work, { runtime: { time }, observers: [createRecordingObserver()] })).toBe(
+      'paid',
+    )
+  })
+})
+
+describe('event correlation', () => {
+  it('includes the operation name and dependency on every event', async () => {
+    const recorder = createRecordingObserver()
+    const options = { name: 'checkout', dependency: 'payments', observers: [recorder] }
+    await execute(() => 'value', options)
+    expect(recorder.events.map((event) => [event.operationName, event.dependency])).toEqual(
+      Array(4).fill(['checkout', 'payments']),
+    )
+  })
+
+  it('omits a name or dependency the caller did not supply', async () => {
+    const recorder = createRecordingObserver()
+    await execute(() => 'value', { observers: [recorder] })
+    for (const event of recorder.events) {
+      expect('operationName' in event || 'dependency' in event).toBe(false)
+    }
   })
 })
 
@@ -224,7 +250,7 @@ describe('event delivery', () => {
       },
     })
     const running = execute(() => log.push('work'), {
-      clock,
+      runtime: { time: clock },
       observers: [observer('first'), observer('second')],
     })
     expect(log).toEqual([

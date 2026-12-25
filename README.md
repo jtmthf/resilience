@@ -17,7 +17,7 @@ start times. An empty pipeline from `compose()` exposes the same two methods.
 Pass `{ observers }` as the second argument to receive ordered operation and attempt
 [lifecycle events](packages/execution/src/observation.ts), which carry timing and outcome kinds but
 no application values or errors. `createRecordingObserver()` from `@resilience/execution/testing`
-records them, and passing a virtual `clock` makes their timings reproducible.
+records them. Pass a `runtime` with a virtual `time` and scripted `generateId` to replay them exactly.
 
 `@resilience/schedule` provides reusable [schedules](packages/schedule/README.md) that decide
 whether and when work may recur, leaving waiting and execution to the caller. Its

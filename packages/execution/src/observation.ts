@@ -1,9 +1,13 @@
 import type { Clock, Duration, MonotonicInstant, WallClockInstant } from '@resilience/time'
-import type { AttemptContext } from './context.js'
-import type { Outcome } from './outcome.js'
+import type { AttemptInfo, OperationInfo } from './context.js'
+import type { OutcomeKind } from './outcome.js'
 
 interface EventMetadata {
   readonly operationId: symbol
+  /** Present when the caller named the operation. */
+  readonly operationName?: string
+  /** Present when the caller declared the operation's dependency. */
+  readonly dependency?: string
   /** Strictly increases within one operation, including when timestamps tie. */
   readonly sequence: number
   /** When the recorded transition occurred. */
@@ -15,12 +19,12 @@ interface EventMetadata {
 interface AttemptIdentity {
   readonly attemptId: symbol
   readonly attemptNumber: number
-  readonly attemptType: AttemptContext['attempt']['type']
+  readonly attemptType: AttemptInfo['type']
 }
 
 /** How work ended, without the value it returned or the error it threw. */
 interface SettlementSummary {
-  readonly outcome: Outcome<unknown>['kind']
+  readonly outcome: OutcomeKind
   readonly duration: Duration
 }
 
@@ -60,43 +64,48 @@ export interface LifecycleObserver {
 
 export interface ObservationOptions {
   /** Receive every event synchronously, in the order given. */
-  readonly observers?: readonly LifecycleObserver[]
+  readonly observers?: readonly LifecycleObserver[] | undefined
   /** Reads the wall clock for every event rather than only when an operation starts. */
-  readonly wallTimeOnEveryEvent?: boolean
+  readonly wallTimeOnEveryEvent?: boolean | undefined
 }
 
 /** Publishes the transitions of one operation. Call each method after committing its transition. */
 export interface LifecyclePublisher {
   operationStarted(): void
-  attemptStarted(attempt: AttemptContext['attempt']): void
-  attemptSettled(attempt: AttemptContext['attempt'], outcome: Outcome<unknown>['kind']): void
-  operationSettled(outcome: Outcome<unknown>['kind']): void
+  attemptStarted(attempt: AttemptInfo): void
+  attemptSettled(attempt: AttemptInfo, outcome: OutcomeKind): void
+  operationSettled(outcome: OutcomeKind): void
 }
 
 /** Returns undefined without observers so that callers skip all event-only work. */
 export function createLifecyclePublisher(
-  operation: AttemptContext['operation'],
+  operation: OperationInfo,
   options: ObservationOptions & { readonly clock: Clock },
 ): LifecyclePublisher | undefined {
   if (options.observers === undefined || options.observers.length === 0) return undefined
   const { clock, wallTimeOnEveryEvent = false } = options
   const observers = [...options.observers]
+  const identity = {
+    operationId: operation.id,
+    ...(operation.name === undefined ? {} : { operationName: operation.name }),
+    ...(operation.dependency === undefined ? {} : { dependency: operation.dependency }),
+  }
   let sequence = 0
 
-  function correlate(at: MonotonicInstant): EventMetadata {
+  function nextMetadata(at: MonotonicInstant): EventMetadata {
     sequence += 1
-    return { operationId: operation.id, sequence, at }
+    return { ...identity, sequence, at }
   }
 
-  function metadata(at: MonotonicInstant): EventMetadata {
-    return { ...correlate(at), ...(wallTimeOnEveryEvent ? { wallTime: clock.wallNow() } : {}) }
+  function nextMetadataWithOptionalWallTime(at: MonotonicInstant): EventMetadata {
+    return { ...nextMetadata(at), ...(wallTimeOnEveryEvent ? { wallTime: clock.wallNow() } : {}) }
   }
 
   function settlement(
     startedAt: MonotonicInstant,
   ): EventMetadata & { readonly duration: Duration } {
     const at = clock.monotonicNow()
-    return { ...metadata(at), duration: at.since(startedAt) }
+    return { ...nextMetadataWithOptionalWallTime(at), duration: at.since(startedAt) }
   }
 
   function publish(createEvent: () => LifecycleEvent): void {
@@ -114,13 +123,13 @@ export function createLifecyclePublisher(
     operationStarted: () =>
       publish(() => ({
         type: 'operation.started',
-        ...correlate(operation.startedAt),
+        ...nextMetadata(operation.startedAt),
         wallTime: clock.wallNow(),
       })),
     attemptStarted: (attempt) =>
       publish(() => ({
         type: 'attempt.started',
-        ...metadata(attempt.startedAt),
+        ...nextMetadataWithOptionalWallTime(attempt.startedAt),
         ...identify(attempt),
       })),
     attemptSettled: (attempt, outcome) =>
@@ -157,6 +166,6 @@ async function absorbRejection(returned: unknown): Promise<void> {
   }
 }
 
-function identify(attempt: AttemptContext['attempt']): AttemptIdentity {
+function identify(attempt: AttemptInfo): AttemptIdentity {
   return { attemptId: attempt.id, attemptNumber: attempt.number, attemptType: attempt.type }
 }
