@@ -14,6 +14,17 @@ const wall = WallClockInstant.fromEpochNanoseconds(1_000n)
 
 const [operationId, attemptId] = [Symbol('operation'), Symbol('attempt')]
 const attemptFields = { operationId, attemptId, attemptNumber: 1, attemptType: 'initial' }
+const successClassification = {
+  retryability: 'non-retryable',
+  healthImpact: 'healthy',
+  completionCertainty: 'completed',
+} as const
+const failureClassification = {
+  retryability: 'unknown',
+  healthImpact: 'unknown',
+  failureCategory: 'unknown',
+  completionCertainty: 'unknown',
+} as const
 
 /** Supplies one operation with the same identities and timings on every run. */
 function createRuntime() {
@@ -69,6 +80,7 @@ for (const [name, runner] of [
           at: 5n,
           outcome: 'success',
           duration: 5n,
+          classification: successClassification,
         },
         {
           type: 'operation.settled',
@@ -77,6 +89,7 @@ for (const [name, runner] of [
           at: 5n,
           outcome: 'success',
           duration: 5n,
+          classification: successClassification,
         },
         { type: 'operation.quiescent', operationId, sequence: 5, at: 5n },
       ]
@@ -95,7 +108,12 @@ for (const [name, runner] of [
         const recorder = createRecordingObserver()
         const options = { runtime: createRuntime(), observers: [recorder] }
         await expect(runner.execute(work, options)).rejects.toBe(error)
-        const settled = { at: 0n, outcome: 'failure', duration: 0n }
+        const settled = {
+          at: 0n,
+          outcome: 'failure',
+          duration: 0n,
+          classification: failureClassification,
+        }
         expect(trace(recorder.events)).toEqual([
           { type: 'operation.started', operationId, sequence: 1, at: 0n, wallTime: 1_000n },
           { type: 'attempt.started', ...attemptFields, sequence: 2, at: 0n },
@@ -134,7 +152,7 @@ for (const [name, runner] of [
       expect(await runner.execute(() => 'paid', { observers })).toBe('paid')
       const error = new Error('offline')
       const outcome = await runner.executeOutcome(() => Promise.reject(error), { observers })
-      expect(outcome).toEqual({ kind: 'failure', error })
+      expect(outcome).toEqual({ kind: 'failure', error, classification: failureClassification })
       expect(failures).toBe(30)
       expect(before.events.length).toBe(10)
       expect(after.events).toEqual(before.events)

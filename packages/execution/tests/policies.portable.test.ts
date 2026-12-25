@@ -13,7 +13,6 @@ import {
   rejected,
   RejectionError,
   StorageKey,
-  success,
   UnsafeRepetitionError,
   type Continuation,
   type Outcome,
@@ -21,6 +20,26 @@ import {
   type PolicyContext,
 } from '../src/index.js'
 import { createRecordingObserver } from '../src/testing.js'
+
+const successClassification = {
+  retryability: 'non-retryable',
+  healthImpact: 'healthy',
+  completionCertainty: 'completed',
+} as const
+
+const workFailureClassification = {
+  retryability: 'unknown',
+  healthImpact: 'unknown',
+  failureCategory: 'unknown',
+  completionCertainty: 'unknown',
+} as const
+
+const preInvocationCancelledClassification = {
+  retryability: 'non-retryable',
+  healthImpact: 'neutral',
+  failureCategory: 'cancelled',
+  completionCertainty: 'not-completed',
+} as const
 
 /** Logs entry and exit around the rest of the pipeline. */
 function tracing(name: string, log: string[]): Policy {
@@ -172,7 +191,7 @@ describe('outcomes', () => {
     const miss = await pipeline.executeOutcome(load)
     const hit = await pipeline.executeOutcome(load)
     expect(calls).toBe(1)
-    expect(miss).toEqual({ kind: 'success', value: 1 })
+    expect(miss).toEqual({ kind: 'success', value: 1, classification: successClassification })
     expect(hit.kind === 'success' && hit.value).toBe(1)
     expect(hit.policy?.name).toBe('cache')
     expect(miss.policy).toBe(undefined)
@@ -189,8 +208,16 @@ describe('outcomes', () => {
   it('leaves the outcome of the work unattributed', async () => {
     const pipeline = compose(tracing('outer', []), tracing('inner', []))
     const error = new Error('offline')
-    expect(await pipeline.executeOutcome(() => 'paid')).toEqual(success('paid'))
-    expect(await pipeline.executeOutcome(() => Promise.reject(error))).toEqual(failure(error))
+    expect(await pipeline.executeOutcome(() => 'paid')).toEqual({
+      kind: 'success',
+      value: 'paid',
+      classification: successClassification,
+    })
+    expect(await pipeline.executeOutcome(() => Promise.reject(error))).toEqual({
+      kind: 'failure',
+      error,
+      classification: workFailureClassification,
+    })
     await expect(pipeline.execute(() => Promise.reject(error))).rejects.toBe(error)
   })
 
@@ -463,7 +490,11 @@ describe('cancellation', () => {
     const outcome = await compose(tracing('outer', log)).executeOutcome(unexpectedWork, {
       signal: AbortSignal.abort(reason),
     })
-    expect(outcome).toEqual({ kind: 'cancelled', error: reason })
+    expect(outcome).toEqual({
+      kind: 'cancelled',
+      error: reason,
+      classification: preInvocationCancelledClassification,
+    })
     expect(log).toEqual([])
   })
 
@@ -482,7 +513,11 @@ describe('cancellation', () => {
     })
     const pipeline = compose(cancelling, tracing('inner', log))
     const outcome = await pipeline.executeOutcome(unexpectedWork, { signal: controller.signal })
-    const expected = { kind: 'cancelled', error: 'stop' }
+    const expected = {
+      kind: 'cancelled',
+      error: 'stop',
+      classification: preInvocationCancelledClassification,
+    }
     expect(outcome).toEqual(expected)
     expect(await downstream).toEqual(expected)
     expect(log).toEqual([])

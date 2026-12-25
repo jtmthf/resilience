@@ -1,4 +1,5 @@
 import type { Attributes } from './attributes.js'
+import type { ClassifiedOutcome } from './classification.js'
 import type { PolicyContext } from './context.js'
 import type { Outcome } from './outcome.js'
 
@@ -17,7 +18,7 @@ export interface ContinuationOverrides {
  * kernel can check repetition safety, only one call per operation can reach the
  * work.
  */
-export type Continuation<T> = (overrides?: ContinuationOverrides) => Promise<Outcome<T>>
+export type Continuation<T> = (overrides?: ContinuationOverrides) => Promise<ClassifiedOutcome<T>>
 
 /** A named rule that wraps the execution of any operation. */
 export interface Policy {

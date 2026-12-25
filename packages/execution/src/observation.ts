@@ -1,4 +1,5 @@
 import type { Clock, Duration, MonotonicInstant, WallClockInstant } from '@resilience/time'
+import type { Classification, ClassifierFailedDiagnostic } from './classification.js'
 import type { AttemptInfo, OperationInfo, PolicyInfo } from './context.js'
 import type { AttemptOutcome, OutcomeKind } from './outcome.js'
 
@@ -23,9 +24,13 @@ interface AttemptIdentity {
   readonly attemptType: AttemptInfo['type']
 }
 
-/** How work ended, without the value it returned or the error it threw. */
-interface SettlementSummary {
+interface Settlement {
   readonly outcome: OutcomeKind
+  readonly classification: Classification
+}
+
+/** How work ended, without the value it returned or the error it threw. */
+interface SettlementSummary extends Settlement {
   readonly duration: Duration
 }
 
@@ -57,6 +62,9 @@ export type CleanupDiagnostic = CleanupIdentity & {
   readonly error: unknown
 }
 
+export type ExecutionDiagnostic = CleanupDiagnostic | ClassifierFailedDiagnostic
+export type ExecutionDiagnosticHandler = (diagnostic: ExecutionDiagnostic) => void
+
 export interface OperationQuiescentEvent extends EventMetadata {
   readonly type: 'operation.quiescent'
 }
@@ -85,7 +93,7 @@ export interface LifecycleObserver {
 
 export interface ObservationOptions {
   /** Receives the original cleanup error, which lifecycle events omit. */
-  readonly onDiagnostic?: (diagnostic: CleanupDiagnostic) => void
+  readonly onDiagnostic?: ((diagnostic: CleanupDiagnostic) => void) | undefined
   /** Receive every event synchronously, in the order given. */
   readonly observers?: readonly LifecycleObserver[] | undefined
   /** Reads the wall clock for every event rather than only when an operation starts. */
@@ -97,9 +105,12 @@ export interface LifecyclePublisher {
   cleanupFailed(attempt: AttemptInfo | PolicyInfo): void
   operationStarted(): void
   attemptStarted(attempt: AttemptInfo): void
-  attemptSettled(attempt: AttemptInfo, result: Pick<AttemptSettledEvent, 'outcome' | 'late'>): void
+  attemptSettled(
+    attempt: AttemptInfo,
+    result: Pick<AttemptSettledEvent, 'outcome' | 'late' | 'classification'>,
+  ): void
   operationQuiescent(): void
-  operationSettled(outcome: OutcomeKind): void
+  operationSettled(summary: Settlement): void
 }
 
 /** Returns undefined without observers so that callers skip all event-only work. */
@@ -164,24 +175,25 @@ export function createLifecyclePublisher(
         ...nextMetadataWithOptionalWallTime(attempt.startedAt),
         ...identify(attempt),
       })),
-    attemptSettled: (attempt, { outcome, late }) =>
+    attemptSettled: (attempt, { outcome, late, classification }) =>
       publish(() => ({
         type: 'attempt.settled',
         late,
         ...settlement(attempt.startedAt),
         ...identify(attempt),
         outcome,
+        classification,
       })),
     operationQuiescent: () =>
       publish(() => ({
         type: 'operation.quiescent',
         ...nextMetadataWithOptionalWallTime(clock.monotonicNow()),
       })),
-    operationSettled: (outcome) =>
+    operationSettled: (summary) =>
       publish(() => ({
         type: 'operation.settled',
         ...settlement(operation.startedAt),
-        outcome,
+        ...summary,
       })),
   }
 }

@@ -14,9 +14,12 @@ import {
   type ExecutionHandle,
   type AttemptContext,
   type AttemptSettledEvent,
+  type Classification,
+  type ClassifiedOutcome,
   type Continuation,
+  type ExecutionContext,
   type LifecycleEvent,
-  type Outcome,
+  type OutcomeClassifier,
   type Policy,
   type PolicyContext,
 } from '../src/index.js'
@@ -35,7 +38,7 @@ it('infers the fulfilled result and narrows each outcome', async () => {
     expectTypeOf(runner.start(work)).toEqualTypeOf<ExecutionHandle<Result>>()
     expectTypeOf(runner.execute(work)).toEqualTypeOf<Promise<Result>>()
     const outcome = await runner.executeOutcome(work)
-    expectTypeOf(outcome).toEqualTypeOf<Outcome<Result>>()
+    expectTypeOf(outcome).toEqualTypeOf<ClassifiedOutcome<Result>>()
     if (outcome.kind === 'success') {
       expectTypeOf(outcome.value).toEqualTypeOf<Result>()
     } else if (outcome.kind === 'rejected') {
@@ -52,6 +55,31 @@ it('narrows lifecycle events by type', () => {
   expectTypeOf<Settled['outcome']>().toEqualTypeOf<
     'success' | 'failure' | 'timeout' | 'cancelled'
   >()
+  expectTypeOf<Settled['classification']>().toEqualTypeOf<Classification>()
+})
+
+it('infers outcome values and execution contexts for classifiers', async () => {
+  const work = () => Promise.resolve({ status: 503 } as const)
+  await executeOutcome(work, {
+    classifiers: [
+      (outcome, context) => {
+        expectTypeOf(context).toEqualTypeOf<ExecutionContext>()
+        if (outcome.kind === 'success') {
+          expectTypeOf(outcome.value).toEqualTypeOf<{ readonly status: 503 }>()
+        } else {
+          expectTypeOf(outcome.error).toEqualTypeOf<unknown>()
+        }
+        return { failureCategory: 'dependency-limited' }
+      },
+    ],
+  })
+  const incompatible: OutcomeClassifier<{ readonly status: 200 }> = () => ({})
+  await executeOutcome(work, {
+    classifiers: [
+      // @ts-expect-error A classifier for a different successful value is incompatible.
+      incompatible,
+    ],
+  })
 })
 
 it('infers attributes from the key and preserves attempt information', async () => {
@@ -73,7 +101,7 @@ it('keeps policies generic over the result of the work', () => {
     name: 'generic',
     wrap<T>(context: PolicyContext, next: Continuation<T>) {
       expectTypeOf(context.storage.get(new StorageKey('n', () => 1))).toEqualTypeOf<number>()
-      expectTypeOf(next()).toEqualTypeOf<Promise<Outcome<T>>>()
+      expectTypeOf(next()).toEqualTypeOf<Promise<ClassifiedOutcome<T>>>()
       return next({ attributes: new Attributes() })
     },
   })

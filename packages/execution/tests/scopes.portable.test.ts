@@ -12,6 +12,19 @@ import {
   type ExecutionHandle,
 } from '../src/index.js'
 
+const successClassification = {
+  retryability: 'non-retryable',
+  healthImpact: 'healthy',
+  completionCertainty: 'completed',
+} as const
+
+const cancelledAfterInvocationClassification = {
+  retryability: 'non-retryable',
+  healthImpact: 'neutral',
+  failureCategory: 'cancelled',
+  completionCertainty: 'unknown',
+} as const
+
 it('settles on return or throw but tracks unfinished children until they drain', async () => {
   for (const fail of [false, true]) {
     const { pending, release } = gate()
@@ -67,7 +80,11 @@ it('interrupts unfinished work immediately and releases resources inside out aft
     )
     return 1
   })
-  expect(await handle.outcome).toEqual({ kind: 'success', value: 1 })
+  expect(await handle.outcome).toEqual({
+    kind: 'success',
+    value: 1,
+    classification: successClassification,
+  })
   expect(log).toEqual(['interrupt'])
   release()
   await handle.quiescence
@@ -103,7 +120,11 @@ it('reports failed cleanup privately and continues without changing the result',
     },
   )
   await handle.quiescence
-  expect(await handle.outcome).toEqual({ kind: 'success', value: 'paid' })
+  expect(await handle.outcome).toEqual({
+    kind: 'success',
+    value: 'paid',
+    classification: successClassification,
+  })
   expect(released).toBe(true)
   expect(errors).toEqual([42, failure])
   expect(recorder.events.slice(-3).map((event) => event.type)).toEqual([
@@ -136,9 +157,18 @@ it('isolates concurrent branches and an independent root', async () => {
   })
   expect(await handle.outcome).toEqual({
     kind: 'success',
+    classification: successClassification,
     value: [
-      { kind: 'cancelled', error: 'left only' },
-      { kind: 'success', value: [handle.operationId, 'right'] },
+      {
+        kind: 'cancelled',
+        error: 'left only',
+        classification: cancelledAfterInvocationClassification,
+      },
+      {
+        kind: 'success',
+        value: [handle.operationId, 'right'],
+        classification: successClassification,
+      },
     ],
   })
   expect((await root.outcome).kind).toBe('success')
@@ -193,7 +223,11 @@ it('reads a thenable once and keeps its scope open through fulfillment', async (
       }
     },
   }))
-  expect(await handle.outcome).toEqual({ kind: 'success', value: 42 })
+  expect(await handle.outcome).toEqual({
+    kind: 'success',
+    value: 42,
+    classification: successClassification,
+  })
   expect(reads).toBe(1)
 })
 

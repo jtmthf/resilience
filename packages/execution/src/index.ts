@@ -9,6 +9,13 @@ import type { Duration } from '@resilience/time'
 import { systemTimeSource } from '@resilience/time/system'
 import { Attributes } from './attributes.js'
 import {
+  classifyExecutionOutcome,
+  classifyOutcome,
+  type Classification,
+  type ClassifiedOutcome,
+  type OutcomeClassifier,
+} from './classification.js'
+import {
   createContext,
   scopeOf,
   type AttemptContext,
@@ -21,6 +28,7 @@ import { ContinuationClosedError, UnsafeRepetitionError } from './errors.js'
 import {
   reportCleanupFailure,
   createLifecyclePublisher,
+  type ExecutionDiagnosticHandler,
   type ObservationOptions,
 } from './observation.js'
 import { failure, rejected, success, type AttemptOutcome, type Outcome } from './outcome.js'
@@ -29,6 +37,20 @@ import { createQuiescence } from './quiescence.js'
 import { OperationStorage } from './storage.js'
 
 export { Attributes, AttributeKey } from './attributes.js'
+export { classifyOutcome } from './classification.js'
+export type {
+  Classification,
+  ClassifiedOutcome,
+  ClassifyOutcomeOptions,
+  ClassifierDiagnosticHandler,
+  ClassifierFailedDiagnostic,
+  CompletionCertainty,
+  FailureCategory,
+  HealthImpact,
+  OutcomeClassifier,
+  PartialClassification,
+  Retryability,
+} from './classification.js'
 export type {
   AttemptContext,
   AttemptInfo,
@@ -42,6 +64,8 @@ export type {
 export type {
   CleanupDiagnostic,
   CleanupFailedEvent,
+  ExecutionDiagnostic,
+  ExecutionDiagnosticHandler,
   OperationQuiescentEvent,
   AttemptSettledEvent,
   AttemptStartedEvent,
@@ -61,7 +85,17 @@ export type { OperationStorage } from './storage.js'
 
 const systemRandom = Object.freeze({ next: () => Math.random() })
 
-export interface ExecutionOptions
+function readDiagnosticHandler(options: {
+  readonly onDiagnostic?: ExecutionDiagnosticHandler | undefined
+}): ExecutionDiagnosticHandler | undefined {
+  try {
+    return options.onDiagnostic
+  } catch {
+    return undefined
+  }
+}
+
+export interface ExecutionOptions<T = unknown>
   extends ObservationOptions, Pick<CancellationScopeOptions, 'signal' | 'deadline'> {
   /** Attach to a live context, inheriting its cancellation and deadline. */
   readonly parent?: ExecutionContext | undefined
@@ -69,6 +103,10 @@ export interface ExecutionOptions
   readonly runtime?: Partial<ExecutionRuntime> | undefined
   readonly name?: string | undefined
   readonly dependency?: string | undefined
+  /** Synchronous partial classifications, in descending priority order. */
+  readonly classifiers?: readonly OutcomeClassifier<T>[] | undefined
+  /** Receives instrumentation failures without changing the execution outcome. */
+  readonly onDiagnostic?: ExecutionDiagnosticHandler | undefined
 }
 
 type Work<T> = (context: AttemptContext) => T
@@ -99,7 +137,7 @@ function inspectResult(value: unknown): WorkResult<unknown> {
 interface Execution<T> {
   readonly policies: readonly Policy[]
   readonly work: Work<T>
-  readonly options: ExecutionOptions
+  readonly options: ExecutionOptions<Awaited<T>>
 }
 
 interface LayerInput {
@@ -140,7 +178,7 @@ function untilInterrupted(scope: CancellationScope): Promise<Outcome<never>> {
 export interface ExecutionHandle<T> {
   readonly operationId: symbol
   cancel(reason?: unknown): void
-  readonly outcome: Promise<Outcome<T>>
+  readonly outcome: Promise<ClassifiedOutcome<T>>
   /** Number of physical attempts that have yet to finish. */
   readonly outstandingWork: number
   /** Resolves after settlement, outstanding work and scope cleanup. */
@@ -151,6 +189,8 @@ export interface ExecutionHandle<T> {
 
 function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<Awaited<T>> {
   const { parent } = options
+  const classifiers = options.classifiers ?? []
+  const onDiagnostic = readDiagnosticHandler(options)
   const parentScope = parent && scopeOf(parent)
   if (parent && !parentScope) throw new TypeError('Expected a parent execution context')
   const services = options.runtime
@@ -178,6 +218,8 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
     clock: runtime.time,
   })
 
+  const rootAttributes = options.attributes ?? parent?.attributes ?? new Attributes()
+  let operationContext: ExecutionContext | undefined
   let root: ExecutionScope | undefined
   function openScope(
     enclosing: ExecutionScope | undefined,
@@ -187,6 +229,10 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
       publisher?.cleanupFailed(source)
       reportCleanupFailure(source, { options, error, operationId: operation.id })
     })
+    operationContext ??= createContext(
+      { fields: { operation, runtime }, scope: owner },
+      rootAttributes,
+    )
     if (enclosing) enclosing.attach(owner)
     else root = owner
     return owner
@@ -221,6 +267,17 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
 
   const storage = new OperationStorage()
   let invoked = false
+  let workInvoked = false
+  function classifyOperation(outcome: Outcome<Awaited<T>>): Classification {
+    return classifyExecutionOutcome({
+      outcome,
+      context: operationContext,
+      classifiers,
+      invoked: workInvoked,
+      subject: 'operation',
+      onDiagnostic,
+    })
+  }
   async function invokeWork({ attributes, owner }: LayerInput): Promise<Outcome<Awaited<T>>> {
     // Without declared semantics, no repetition can be shown to be safe.
     if (invoked) return rejected(new UnsafeRepetitionError())
@@ -242,10 +299,20 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
       { fields: { operation, attempt, runtime }, scope: attemptScope },
       attributes,
     )
+    workInvoked = true
     outstanding++
     const outcome = await captureOutcome(work, { context, scope: attemptScope })
     outstanding--
-    publisher?.attemptSettled(attempt, { outcome: outcome.kind, late: settled })
+    const classification = classifyExecutionOutcome({
+      outcome,
+      context,
+      classifiers,
+      invoked: workInvoked,
+      subject: 'attempt',
+      attempt,
+      onDiagnostic,
+    })
+    publisher?.attemptSettled(attempt, { outcome: outcome.kind, late: settled, classification })
     layerReturned(attemptScope)
     // Reading cancellation enforces overdue deadlines even before timer delivery.
     return interruption(scope) ?? outcome
@@ -262,7 +329,9 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
       let returned = false
       const isStillOpen = (): boolean => !returned && isOpen()
       const received = new Set<Outcome<Awaited<T>>>()
-      async function next(overrides?: ContinuationOverrides): Promise<Outcome<Awaited<T>>> {
+      async function next(
+        overrides?: ContinuationOverrides,
+      ): Promise<ClassifiedOutcome<Awaited<T>>> {
         const outcome = isStillOpen()
           ? (interruption(scope) ??
             (await downstream({
@@ -271,8 +340,16 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
               owner: policyScope,
             })))
           : rejected(new ContinuationClosedError())
-        received.add(outcome)
-        return outcome
+        const classification = classifyOutcome({
+          outcome,
+          context,
+          classifiers,
+          invoked: workInvoked,
+          onDiagnostic,
+        })
+        const classified = { ...outcome, classification }
+        received.add(classified)
+        return classified
       }
       const fields = { operation, policy: info, runtime, storage }
       const context = createContext({ fields, scope: policyScope }, attributes)
@@ -293,14 +370,14 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
   async function runPipeline(): Promise<Outcome<Awaited<T>>> {
     const pipeline = policies.reduceRight(wrapLayer, invokeWork)
     const outcome = await pipeline({
-      attributes: options.attributes ?? parent?.attributes ?? new Attributes(),
+      attributes: rootAttributes,
       isOpen: () => true,
     })
     // A policy's own answer cannot beat an expired deadline either.
     return interruption(scope) ?? outcome
   }
 
-  async function settle(): Promise<Outcome<Awaited<T>>> {
+  async function settle(): Promise<ClassifiedOutcome<Awaited<T>>> {
     try {
       publisher?.operationStarted()
       const outcome =
@@ -310,8 +387,9 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
       if (outstanding !== 0) {
         scope.cancel(new CancellationError('The operation settled before this work finished'))
       }
-      publisher?.operationSettled(outcome.kind)
-      return outcome
+      const classification = classifyOperation(outcome)
+      publisher?.operationSettled({ outcome: outcome.kind, classification })
+      return { ...outcome, classification }
     } finally {
       if (!settled) scope.dispose()
       checkQuiescence()
@@ -360,19 +438,22 @@ function unwrap<T>(outcome: Outcome<T>): T {
 
 export function start<T>(
   work: Work<T>,
-  options: ExecutionOptions = {},
+  options: ExecutionOptions<Awaited<T>> = {},
 ): ExecutionHandle<Awaited<T>> {
   return compose().start(work, options)
 }
 
 export function executeOutcome<T>(
   work: Work<T>,
-  options: ExecutionOptions = {},
-): Promise<Outcome<Awaited<T>>> {
+  options: ExecutionOptions<Awaited<T>> = {},
+): Promise<ClassifiedOutcome<Awaited<T>>> {
   return compose().executeOutcome(work, options)
 }
 
-export function execute<T>(work: Work<T>, options: ExecutionOptions = {}): Promise<Awaited<T>> {
+export function execute<T>(
+  work: Work<T>,
+  options: ExecutionOptions<Awaited<T>> = {},
+): Promise<Awaited<T>> {
   return compose().execute(work, options)
 }
 
@@ -394,16 +475,19 @@ export function compose(...layers: readonly (Policy | Pipeline)[]): Pipeline {
   )
   return Object.freeze({
     policies,
-    start<T>(work: Work<T>, options: ExecutionOptions = {}) {
+    start<T>(work: Work<T>, options: ExecutionOptions<Awaited<T>> = {}) {
       return launch({ policies, work, options })
     },
     async executeOutcome<T>(
       work: Work<T>,
-      options: ExecutionOptions = {},
-    ): Promise<Outcome<Awaited<T>>> {
+      options: ExecutionOptions<Awaited<T>> = {},
+    ): Promise<ClassifiedOutcome<Awaited<T>>> {
       return launch({ policies, work, options }).outcome
     },
-    async execute<T>(work: Work<T>, options: ExecutionOptions = {}): Promise<Awaited<T>> {
+    async execute<T>(
+      work: Work<T>,
+      options: ExecutionOptions<Awaited<T>> = {},
+    ): Promise<Awaited<T>> {
       return unwrap(await launch({ policies, work, options }).outcome)
     },
   })
