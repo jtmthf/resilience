@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync, realpathSync } from 'node:fs'
+import { cpSync, readFileSync, realpathSync } from 'node:fs'
 import { join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import consumer from './package.json' with { type: 'json' }
@@ -23,4 +23,42 @@ for (const name of Object.keys(consumer.dependencies)) {
       name + path,
     )
   }
+}
+
+// Package tests load a second copy of one source module. Copy the installed packages with their
+// own peers, as a conflicting dependency tree would, and pass errors through the other kernel.
+const copy = join(import.meta.dirname, 'copy')
+for (const name of ['@resilience/time', '@resilience/cancellation', '@resilience/execution']) {
+  cpSync(
+    realpathSync(join(import.meta.dirname, 'node_modules', name)),
+    join(copy, 'node_modules', name),
+    { recursive: true },
+  )
+}
+const local = await import('./error-copy.mjs')
+cpSync(join(import.meta.dirname, 'error-copy.mjs'), join(copy, 'error-copy.mjs'))
+const other = await import('./copy/error-copy.mjs')
+for (const [from, to] of [
+  [local, other],
+  [other, local],
+]) {
+  assert.notEqual(from.ResilienceError, to.ResilienceError)
+  const refusal = new from.UnsafeRepetitionError('unsafe-overlap')
+  const outcome = await to
+    .compose(
+      to.definePolicy({ name: 'refusing', wrap: () => Promise.resolve(from.rejected(refusal)) }),
+    )
+    .executeOutcome(() => 'unreachable')
+  assert.equal(outcome.kind, 'rejected')
+  assert.equal(outcome.error, refusal)
+  assert.ok(to.UnsafeRepetitionError.is(refusal))
+  assert.ok(to.ResilienceError.is(refusal))
+
+  const deadlineError = new from.DeadlineExceededError()
+  const aborted = await to.executeOutcome(() => 'unreachable', {
+    signal: AbortSignal.abort(deadlineError),
+  })
+  assert.equal(aborted.kind, 'cancelled')
+  assert.equal(aborted.error, deadlineError)
+  assert.ok(to.DeadlineExceededError.is(deadlineError))
 }

@@ -9,6 +9,7 @@ import {
 import { createScriptedRandom, createSeededRandom } from '@resilience/schedule/testing'
 import { Deadline, Duration } from '@resilience/time'
 import { createVirtualClock, ExecutionLimitError } from '@resilience/time/testing'
+import { expectedReplay, replayKernel } from './kernel.mjs'
 
 const ns = Duration.nanoseconds
 const schedule = exponential(ns(1000)).jittered(fullJitter()).limit(2)
@@ -200,4 +201,14 @@ export async function runDeterministicChecks() {
       fresh: 'PT0.883S',
     },
   })
+  for (const count of [1, 64]) {
+    for (const [index, replay] of (await replayKernel(count)).entries()) {
+      for (const [name, outcomes] of Object.entries(expectedReplay)) {
+        checkOutcomes(`kernel[${index}/${count}].${name}`, {
+          actual: replay[name],
+          expected: outcomes,
+        })
+      }
+    }
+  }
 }

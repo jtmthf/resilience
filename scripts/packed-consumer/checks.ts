@@ -2,12 +2,19 @@
 import {
   classifyOutcome,
   compose,
+  definePolicy,
+  defineTransform,
   execute,
   rejected,
   RejectionError,
+  start,
+  success,
   type Classification,
   type ClassifiedOutcome,
+  type ExecutionContext,
+  type ExecutionHandle,
 } from '@resilience/execution'
+import { createRecordingObserver } from '@resilience/execution/testing'
 import { joinTokens } from '@fixture/alpha'
 import { summarizeTokens } from '@fixture/beta'
 import { createCancellationScope, withCancellationScope } from '@resilience/cancellation'
@@ -37,6 +44,30 @@ export const rejectedClassification: Promise<Classification> = execute((context)
 )
 // @ts-expect-error execution unwraps the promise and preserves the result type
 export const wrongResult: Promise<number> = compose().execute(() => Promise.resolve('ok'))
+
+type Equal<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
+const user = () => Promise.resolve({ name: 'Ada' })
+type User = { name: string }
+const passThrough = definePolicy({ name: 'pass through', wrap: (_context, next) => next() })
+const nullable = defineTransform<User, User | null>({
+  name: 'nullable',
+  async wrap(_context, next) {
+    const outcome = await next()
+    return outcome.kind === 'failure' ? success(null) : outcome
+  },
+})
+const recovering = compose(passThrough, compose(nullable, passThrough))
+const handle = start(user, { observers: [createRecordingObserver()] })
+const recovered = recovering.executeOutcome(user)
+const preserved = compose(passThrough, compose()).execute(user)
+export const inferred: true[] = [true, true, true, true] satisfies [
+  Equal<typeof handle, ExecutionHandle<User>>,
+  Equal<typeof recovered, Promise<ClassifiedOutcome<User | null>>>,
+  Equal<typeof preserved, Promise<User>>,
+  // Without the optional disposable declarations, no resource type is accepted.
+  Equal<Parameters<ExecutionContext['use']>[0], never>,
+]
 
 export const tokens: string = summarizeTokens([joinTokens(['hello'])])
 export const sources: RandomSource[] = [

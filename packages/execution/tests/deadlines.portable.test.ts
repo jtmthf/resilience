@@ -29,6 +29,22 @@ it('preserves pre-abort reasons and allocates only logical operation IDs', async
   }
 })
 
+it('starts and settles a cancelled submission once without an attempt', async () => {
+  const recorder = createRecordingObserver()
+  const handle = start(() => 'unreachable', {
+    signal: AbortSignal.abort('stop'),
+    observers: [recorder],
+  })
+  await handle.quiescence
+  expect(
+    recorder.events.map((event) => [event.type, 'outcome' in event ? event.outcome : undefined]),
+  ).toEqual([
+    ['operation.started', undefined],
+    ['operation.settled', 'cancelled'],
+    ['operation.quiescent', undefined],
+  ])
+})
+
 const budget = Duration.seconds(1)
 
 it('times out uncooperative work and observes its late rejection', async () => {
