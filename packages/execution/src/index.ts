@@ -5,11 +5,30 @@ import {
 } from '@resilience/cancellation'
 import { systemTimeSource } from '@resilience/time/system'
 import { Attributes, type AttributeKey } from './attributes.js'
-import type { AttemptContext, ExecutionContext, ExecutionRuntime } from './context.js'
+import {
+  classifyOutcome,
+  type ClassifiedOutcome,
+  type ExecutionDiagnosticHandler,
+  type OutcomeClassifier,
+} from './classification.js'
+import type { AttemptContext, AttemptInfo, ExecutionContext, ExecutionRuntime } from './context.js'
 import { createLifecyclePublisher, type ObservationOptions } from './observation.js'
 import type { Outcome } from './outcome.js'
 
 export { Attributes, AttributeKey } from './attributes.js'
+export type {
+  Classification,
+  ClassifiedOutcome,
+  ClassifierFailedDiagnostic,
+  CompletionCertainty,
+  ExecutionDiagnostic,
+  ExecutionDiagnosticHandler,
+  FailureCategory,
+  HealthImpact,
+  OutcomeClassifier,
+  PartialClassification,
+  Retryability,
+} from './classification.js'
 export type {
   AttemptContext,
   AttemptInfo,
@@ -30,7 +49,7 @@ export type { Outcome, OutcomeKind } from './outcome.js'
 
 const systemRandom = Object.freeze({ next: () => Math.random() })
 
-export interface ExecutionOptions
+export interface ExecutionOptions<T = unknown>
   extends ObservationOptions, Pick<CancellationScopeOptions, 'signal' | 'deadline'> {
   /** Attach to a live context, inheriting its cancellation and deadline. */
   readonly parent?: ExecutionContext | undefined
@@ -38,6 +57,10 @@ export interface ExecutionOptions
   readonly runtime?: Partial<ExecutionRuntime> | undefined
   readonly name?: string | undefined
   readonly dependency?: string | undefined
+  /** Synchronous partial classifications, in descending priority order. */
+  readonly classifiers?: readonly OutcomeClassifier<T>[] | undefined
+  /** Receives instrumentation failures without changing the execution outcome. */
+  readonly onDiagnostic?: ExecutionDiagnosticHandler | undefined
 }
 
 const scopes = new WeakMap<ExecutionContext, CancellationScope>()
@@ -53,8 +76,8 @@ function interruption(scope: CancellationScope): Outcome<never> | undefined {
 
 export async function executeOutcome<T>(
   work: Work<T>,
-  options: ExecutionOptions = {},
-): Promise<Outcome<Awaited<T>>> {
+  options: ExecutionOptions<Awaited<T>> = {},
+): Promise<ClassifiedOutcome<Awaited<T>>> {
   const { parent } = options
   const parentScope = parent && scopes.get(parent)
   if (parent && !parentScope) throw new TypeError('Expected a parent execution context')
@@ -79,10 +102,36 @@ export async function executeOutcome<T>(
   try {
     const publisher = createLifecyclePublisher(operation, { ...options, clock: runtime.time })
     publisher?.operationStarted()
+    function derive(attributes: Attributes, attempt: AttemptInfo): AttemptContext
+    function derive(attributes: Attributes, attempt?: AttemptInfo): ExecutionContext
+    function derive(attributes: Attributes, attempt?: AttemptInfo): ExecutionContext {
+      const branch = Object.freeze({
+        signal: scope.signal,
+        deadline: scope.deadline,
+        operation,
+        ...(attempt === undefined ? {} : { attempt }),
+        runtime,
+        attributes,
+        withAttribute<V>(key: AttributeKey<V>, value: V) {
+          return derive(attributes.with(key, value), attempt)
+        },
+      })
+      scopes.set(branch, scope)
+      return branch
+    }
+    const operationContext = derive(options.attributes ?? parent?.attributes ?? new Attributes())
     const cancelled = interruption(scope)
     if (cancelled) {
-      publisher?.operationSettled(cancelled.kind)
-      return cancelled
+      const classification = classifyOutcome({
+        outcome: cancelled,
+        context: operationContext,
+        classifiers: options.classifiers ?? [],
+        invoked: false,
+        subject: 'operation',
+        onDiagnostic: options.onDiagnostic,
+      })
+      publisher?.operationSettled({ outcome: cancelled.kind, classification })
+      return { ...cancelled, classification }
     }
     const attempt = Object.freeze({
       id: runtime.generateId(),
@@ -91,22 +140,8 @@ export async function executeOutcome<T>(
       type: 'initial',
       startedAt: runtime.time.monotonicNow(),
     })
-    function derive(attributes: Attributes): AttemptContext {
-      const branch = Object.freeze({
-        signal: scope.signal,
-        deadline: scope.deadline,
-        operation,
-        attempt,
-        runtime,
-        attributes,
-        withAttribute<V>(key: AttributeKey<V>, value: V) {
-          return derive(attributes.with(key, value))
-        },
-      })
-      scopes.set(branch, scope)
-      return branch
-    }
-    const context = derive(options.attributes ?? parent?.attributes ?? new Attributes())
+    const context = derive(operationContext.attributes, attempt)
+    let invoked = false
     // Only the listener contract is needed with ECMAScript-only declarations.
     const signal: {
       addEventListener(type: 'abort', listener: () => void, options: { once: true }): void
@@ -125,14 +160,33 @@ export async function executeOutcome<T>(
       const before = interruption(scope)
       if (before) return before
       publisher?.attemptStarted(attempt)
-      const outcome = interruption(scope) ?? (await captureOutcome(work, context))
-      publisher?.attemptSettled(attempt, outcome.kind)
+      const interrupted = interruption(scope)
+      if (!interrupted) invoked = true
+      const outcome = interrupted ?? (await captureOutcome(work, context))
+      const classification = classifyOutcome({
+        outcome,
+        context,
+        classifiers: options.classifiers ?? [],
+        invoked,
+        subject: 'attempt',
+        attempt,
+        onDiagnostic: options.onDiagnostic,
+      })
+      publisher?.attemptSettled(attempt, { outcome: outcome.kind, classification })
       // Reading cancellation enforces overdue deadlines even before timer delivery.
       return interruption(scope) ?? outcome
     }
     const result = await Promise.race([abort, invoke()])
-    publisher?.operationSettled(result.kind)
-    return result
+    const classification = classifyOutcome({
+      outcome: result,
+      context: operationContext,
+      classifiers: options.classifiers ?? [],
+      invoked,
+      subject: 'operation',
+      onDiagnostic: options.onDiagnostic,
+    })
+    publisher?.operationSettled({ outcome: result.kind, classification })
+    return { ...result, classification }
   } finally {
     scope.dispose()
   }
@@ -151,7 +205,7 @@ async function captureOutcome<T>(
 
 export async function execute<T>(
   work: Work<T>,
-  options: ExecutionOptions = {},
+  options: ExecutionOptions<Awaited<T>> = {},
 ): Promise<Awaited<T>> {
   const outcome = await executeOutcome(work, options)
   if (outcome.kind !== 'success') throw outcome.error

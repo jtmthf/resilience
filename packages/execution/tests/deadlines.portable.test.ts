@@ -104,7 +104,15 @@ it('skips work at expiry and ignores wall-clock corrections before expiry', asyn
   controller.abort()
   expect(time.pendingTimerCount).toBe(0)
   time.advanceBy(budget)
-  expect(result).toEqual({ kind: 'success', value: 42 })
+  expect(result).toEqual({
+    kind: 'success',
+    value: 42,
+    classification: {
+      retryability: 'non-retryable',
+      healthImpact: 'healthy',
+      completionCertainty: 'completed',
+    },
+  })
   let calls = 0
   const expired = await executeOutcome(() => ++calls, options)
   expect(expired.kind).toBe('timeout')
@@ -179,7 +187,15 @@ it('preserves the chosen outcome when releasing a deadline timer throws', async 
     runtime: { time },
     deadline: Deadline.after(budget, time),
   })
-  expect(outcome).toEqual({ kind: 'success', value: 42 })
+  expect(outcome).toEqual({
+    kind: 'success',
+    value: 42,
+    classification: {
+      retryability: 'non-retryable',
+      healthImpact: 'healthy',
+      completionCertainty: 'completed',
+    },
+  })
 })
 
 it('records only the logical operation when an observer cancels at submission', async () => {

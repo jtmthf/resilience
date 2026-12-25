@@ -11,12 +11,18 @@ In tests, `createVirtualClock()` from `@resilience/time/testing` supplies a `Tim
 moves only when advanced. The [VirtualClock contract](packages/time/src/virtual-clock.ts)
 documents its synchronous and asynchronous controls, failure behavior and execution limit.
 Use `execute(work)` from `@resilience/execution` to await a value or catch the original thrown
-value. Use `executeOutcome(work)` to inspect a success or failure. Both accept synchronous or
-asynchronous work and pass it an attempt context with operation and attempt IDs and monotonic
-start times. An empty pipeline from `compose()` exposes the same two methods.
+value. Use `executeOutcome(work)` to inspect a success or failure; it returns the preserved
+outcome plus a classification covering retryability, health impact, an optional failure category
+and completion certainty. Both accept synchronous or asynchronous work and pass it an attempt
+context with operation and attempt IDs and monotonic start times. An empty pipeline from
+`compose()` exposes the same two methods. Pass ordered synchronous partial
+[classifiers](packages/execution/src/classification.ts) as `classifiers` to interpret returned
+values and exceptions without changing them, and `onDiagnostic` to receive classifier failures
+without the outcome being replaced.
 Pass `{ observers }` as the second argument to receive ordered operation and attempt
 [lifecycle events](packages/execution/src/observation.ts), which carry timing and outcome kinds but
-no application values or errors. `createRecordingObserver()` from `@resilience/execution/testing`
+no application values or errors, with settlement events also carrying the classification.
+`createRecordingObserver()` from `@resilience/execution/testing`
 records them. Pass a `runtime` with a virtual `time` and scripted `generateId` to replay them exactly.
 
 `@resilience/schedule` provides reusable [schedules](packages/schedule/README.md) that decide

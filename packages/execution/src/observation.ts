@@ -1,4 +1,5 @@
 import type { Clock, Duration, MonotonicInstant, WallClockInstant } from '@resilience/time'
+import type { Classification } from './classification.js'
 import type { AttemptInfo, OperationInfo } from './context.js'
 import type { OutcomeKind } from './outcome.js'
 
@@ -22,9 +23,13 @@ interface AttemptIdentity {
   readonly attemptType: AttemptInfo['type']
 }
 
-/** How work ended, without the value it returned or the error it threw. */
-interface SettlementSummary {
+interface Settlement {
   readonly outcome: OutcomeKind
+  readonly classification: Classification
+}
+
+/** How work ended, without the value it returned or the error it threw. */
+interface SettlementSummary extends Settlement {
   readonly duration: Duration
 }
 
@@ -73,8 +78,8 @@ export interface ObservationOptions {
 export interface LifecyclePublisher {
   operationStarted(): void
   attemptStarted(attempt: AttemptInfo): void
-  attemptSettled(attempt: AttemptInfo, outcome: OutcomeKind): void
-  operationSettled(outcome: OutcomeKind): void
+  attemptSettled(attempt: AttemptInfo, summary: Settlement): void
+  operationSettled(summary: Settlement): void
 }
 
 /** Returns undefined without observers so that callers skip all event-only work. */
@@ -132,18 +137,18 @@ export function createLifecyclePublisher(
         ...nextMetadataWithOptionalWallTime(attempt.startedAt),
         ...identify(attempt),
       })),
-    attemptSettled: (attempt, outcome) =>
+    attemptSettled: (attempt, summary) =>
       publish(() => ({
         type: 'attempt.settled',
         ...settlement(attempt.startedAt),
         ...identify(attempt),
-        outcome,
+        ...summary,
       })),
-    operationSettled: (outcome) =>
+    operationSettled: (summary) =>
       publish(() => ({
         type: 'operation.settled',
         ...settlement(operation.startedAt),
-        outcome,
+        ...summary,
       })),
   }
 }
