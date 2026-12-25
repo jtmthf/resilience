@@ -79,7 +79,6 @@ it('replays concurrent operations with a shared virtual timeline, random stream 
   const ids = [Symbol(), Symbol(), Symbol(), Symbol()]
   const key = new AttributeKey<number>('index')
   function replay() {
-    const remaining = [...ids]
     const random = {
       sample: 0,
       next() {
@@ -87,15 +86,16 @@ it('replays concurrent operations with a shared virtual timeline, random stream 
       },
     }
     const time = createVirtualClock()
-    const runtime = {
-      time,
-      random,
+    const runtime = new (class {
+      readonly #remaining = [...ids]
+      readonly time = time
+      readonly random = random
       generateId() {
-        const id = remaining.shift()
+        const id = this.#remaining.shift()
         if (!id) throw new Error('Unexpected ID request')
         return id
-      },
-    }
+      }
+    })()
     return Promise.all(
       [0, 1].map((index) =>
         compose().execute(

@@ -55,10 +55,11 @@ export async function executeOutcome<T>(
   work: Work<T>,
   options: ExecutionOptions = {},
 ): Promise<Outcome<Awaited<T>>> {
+  const services = options.runtime
   const runtime: ExecutionRuntime = Object.freeze({
-    time: options.runtime?.time ?? systemTimeSource,
-    random: options.runtime?.random ?? systemRandom,
-    generateId: options.runtime?.generateId ?? Symbol,
+    time: services?.time ?? systemTimeSource,
+    random: services?.random ?? systemRandom,
+    generateId: services?.generateId?.bind(services) ?? Symbol,
   })
   const operation = Object.freeze({
     id: runtime.generateId(),
