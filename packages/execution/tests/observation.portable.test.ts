@@ -1032,3 +1032,150 @@ describe('parent/child policy correlation', () => {
     }
   })
 })
+
+describe('correlation of nested and concurrent calls', () => {
+  it('links every policy, attempt and denial to the invocation that called it', async () => {
+    const recorder = createRecordingObserver()
+    const inner = definePolicy({
+      name: 'inner',
+      wrap(context, next) {
+        context.emitEvent('policy.custom.checked', () => 'ok')
+        return next()
+      },
+    })
+    const outer = definePolicy({
+      name: 'outer',
+      async wrap(_context, next) {
+        const initial = next()
+        await next({ attemptType: 'hedge' })
+        return initial
+      },
+    })
+    for (const semantics of [{ kind: 'read-only' }, { kind: 'non-idempotent' }] as const) {
+      const start = recorder.events.length
+      await compose(outer, inner).execute(() => Promise.resolve('value'), {
+        semantics,
+        observers: [recorder],
+      })
+      const events = recorder.events.slice(start)
+      const [outermost, ...nested] = events.flatMap((event) =>
+        event.type === 'policy.entered' ? [event] : [],
+      )
+      expect(outermost !== undefined && 'parentPolicyId' in outermost).toBe(false)
+      expect(nested.map((event) => [event.parentPolicyId, event.attemptType])).toEqual([
+        [outermost?.policyId, undefined],
+        [outermost?.policyId, 'hedge'],
+      ])
+      const hedged = events.filter(
+        (event) => 'parentPolicyId' in event && event.parentPolicyId === nested[1]?.policyId,
+      )
+      expect(hedged.map((event) => event.type)).toEqual(
+        semantics.kind === 'read-only'
+          ? ['attempt.started', 'attempt.settled']
+          : ['repetition.denied'],
+      )
+      const custom = events.filter((event) => event.type === 'policy.custom.checked')
+      expect(custom.map((event) => 'attemptType' in event && event.attemptType)).toEqual([
+        false,
+        'hedge',
+      ])
+    }
+  })
+})
+
+describe('policy emissions and defects', () => {
+  it('refuses an event emitted after the policy returned', async () => {
+    const recorder = createRecordingObserver()
+    const diagnostics: ExecutionDiagnostic[] = []
+    let saved: PolicyContext | undefined
+    let projected = false
+    const leaking = definePolicy({
+      name: 'leaking',
+      wrap(context, next) {
+        saved = context
+        return next()
+      },
+    })
+    const handle = compose(leaking).start(() => 'value', {
+      observers: [recorder],
+      onDiagnostic: (diagnostic) => void diagnostics.push(diagnostic),
+    })
+    await handle.quiescence
+    saved?.emitEvent('policy.custom.late', () => {
+      projected = true
+    })
+    expect(recorder.events.at(-1)?.type).toBe('operation.quiescent')
+    expect(projected).toBe(false)
+    expect(diagnostics.map((diagnostic) => diagnostic.type)).toEqual(['policy.event.failed'])
+  })
+
+  it('reports only errors other than the reason for its own cancellation', async () => {
+    for (const isDefect of [false, true]) {
+      const reason = new Error('stop')
+      const diagnostics: ExecutionDiagnostic[] = []
+      const controller = new AbortController()
+      const waiting = definePolicy({
+        name: 'waiting',
+        async wrap({ runtime, signal }, next) {
+          try {
+            await runtime.time.sleep(Duration.seconds(1), signal)
+          } catch (error) {
+            throw isDefect ? new Error('defect') : error
+          }
+          return next()
+        },
+      })
+      const handle = compose(waiting).start(() => 'value', {
+        signal: controller.signal,
+        onDiagnostic: (diagnostic) => void diagnostics.push(diagnostic),
+      })
+      controller.abort(reason)
+      const outcome = await handle.outcome
+      await handle.quiescence
+      expect(outcome.kind).toBe('cancelled')
+      expect(diagnostics.map((diagnostic) => diagnostic.type)).toEqual(
+        isDefect ? ['policy.failed'] : [],
+      )
+    }
+  })
+})
+
+describe('starts queued by a running observer', () => {
+  it('delivers the start first and lets an observer cancel the work', async () => {
+    for (const cancels of [false, true]) {
+      const log: string[] = []
+      const controller = new AbortController()
+      let resume = () => {}
+      const eager = definePolicy({
+        name: 'eager',
+        wrap(context, next) {
+          return new Promise((resolve) => {
+            // Observers call this while the event below is still being delivered.
+            resume = () => {
+              resolve(next())
+            }
+            context.emitEvent('policy.custom.go', () => undefined)
+          })
+        },
+      })
+      const observer: LifecycleObserver = {
+        onEvent({ type }) {
+          if (type === 'policy.custom.go') resume()
+          log.push(type)
+          if (cancels && type === 'attempt.started') controller.abort('stop')
+        },
+      }
+      const outcome = await compose(eager).executeOutcome(() => void log.push('work'), {
+        signal: controller.signal,
+        observers: [observer],
+      })
+      expect(outcome.kind).toBe(cancels ? 'cancelled' : 'success')
+      expect(log.slice(2, 5)).toEqual([
+        'policy.custom.go',
+        'attempt.started',
+        cancels ? 'attempt.settled' : 'work',
+      ])
+      expect(log.includes('work')).toBe(!cancels)
+    }
+  })
+})

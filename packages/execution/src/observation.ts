@@ -5,23 +5,7 @@ import type { AttemptInfo, AttemptType, OperationInfo, PolicyInfo } from './cont
 import type { AttemptOutcome, Outcome, OutcomeKind } from './outcome.js'
 import type { RepetitionDenialReason } from './repetition.js'
 
-export type ReservedEventType =
-  | 'operation.started'
-  | 'operation.settled'
-  | 'operation.quiescent'
-  | 'attempt.started'
-  | 'attempt.settled'
-  | 'policy.entered'
-  | 'policy.exited'
-  | 'scope.cancelled'
-  | 'repetition.denied'
-  | 'cleanup.failed'
-  | 'classifier.failed'
-  | 'policy.failed'
-  | 'policy.event.failed'
-  | 'observer.failed'
-
-/** Policy-defined events cannot collide with kernel or diagnostic event names. */
+/** The reserved prefix keeps policy events from impersonating kernel or diagnostic events. */
 export type PolicyEventType = `policy.custom.${string}`
 
 interface EventMetadata {
@@ -86,7 +70,9 @@ interface SettlementSource<Result extends Outcome<unknown> = Outcome<unknown>> {
 }
 
 interface PolicyEventEmission {
-  readonly policy: PolicyInfo
+  readonly invocation: PolicyInvocation
+  /** Whether the invocation has returned, after which it can no longer emit. */
+  readonly isClosed: boolean
   readonly type: string
   readonly payload: () => unknown
 }
@@ -97,22 +83,39 @@ export interface OperationStartedEvent extends EventMetadata {
   readonly wallTime: WallClockInstant
 }
 
+/** Relates concurrent attempts and nested policies to the invocation that called them. */
+interface Caller {
+  /** The policy invocation whose continuation led here. Absent at the outermost layer. */
+  readonly parentPolicyId?: symbol
+}
+
+/** What the kernel knows about a policy invocation beyond its public identity. */
+export interface PolicyInvocation extends Caller {
+  readonly policy: PolicyInfo
+  readonly attemptType?: AttemptType | undefined
+}
+
+interface PolicyCorrelation extends PolicyIdentity, Caller {
+  /** The reason an enclosing policy gave for this call, such as a hedge. */
+  readonly attemptType?: AttemptType
+}
+
 export interface PolicyIdentity {
   readonly policyId: symbol
   readonly policyName: string
   readonly policyInstance?: string
 }
 
-export interface PolicyEnteredEvent extends EventMetadata, PolicyIdentity {
+export interface PolicyEnteredEvent extends EventMetadata, PolicyCorrelation {
   readonly type: 'policy.entered'
 }
 
-export interface PolicyExitedEvent extends EventMetadata, PolicyIdentity, SettlementSummary {
+export interface PolicyExitedEvent extends EventMetadata, PolicyCorrelation, SettlementSummary {
   readonly type: 'policy.exited'
 }
 
 export interface PolicyEvent<Type extends PolicyEventType = PolicyEventType, Payload = unknown>
-  extends EventMetadata, PolicyIdentity {
+  extends EventMetadata, PolicyCorrelation {
   readonly type: Type
   /** Explicitly disclosed by the policy. The event is only shallowly immutable. */
   readonly payload: Payload
@@ -122,19 +125,20 @@ export interface PolicyEvent<Type extends PolicyEventType = PolicyEventType, Pay
  * Published immediately before the work is invoked. If the attempt is cancelled
  * or expires during delivery, it settles without running the work.
  */
-export interface AttemptStartedEvent extends EventMetadata, AttemptIdentity {
+export interface AttemptStartedEvent extends EventMetadata, AttemptIdentity, Caller {
   readonly type: 'attempt.started'
 }
 
 /** Published exactly once for every attempt that started. */
-export interface AttemptSettledEvent extends EventMetadata, AttemptIdentity, SettlementSummary {
+export interface AttemptSettledEvent
+  extends EventMetadata, AttemptIdentity, Caller, SettlementSummary {
   readonly type: 'attempt.settled'
   readonly outcome: AttemptOutcome<unknown>['kind']
   readonly late: boolean
 }
 
 /** The kernel refused to invoke the work again. No attempt identity exists. */
-export interface RepetitionDeniedEvent extends EventMetadata {
+export interface RepetitionDeniedEvent extends EventMetadata, Caller {
   readonly type: 'repetition.denied'
   readonly reason: RepetitionDenialReason
   /** The type the refused attempt would have had. */
@@ -229,15 +233,19 @@ export interface ObservationOptions {
 export interface LifecyclePublisher {
   cleanupFailed(attempt: AttemptInfo | PolicyInfo): void
   operationStarted(): void
-  policyEntered(policy: PolicyInfo): void
-  policyExited(policy: PolicyInfo, summary: () => SettlementSource): void
+  /** Whether an observer is running, so a new event waits until the current stack unwinds. */
+  readonly isDelivering: boolean
+  policyEntered(invocation: PolicyInvocation): void
+  policyExited(invocation: PolicyInvocation, summary: () => SettlementSource): void
   policyEvent(emission: PolicyEventEmission): void
-  attemptStarted(attempt: AttemptInfo): void
+  attemptStarted(attempt: AttemptInfo, caller: Caller): void
   attemptSettled(
     attempt: AttemptInfo,
-    result: SettlementSource<AttemptOutcome<unknown>> & { readonly late: boolean },
+    result: SettlementSource<AttemptOutcome<unknown>> & Caller & { readonly late: boolean },
   ): void
-  repetitionDenied(denial: Pick<RepetitionDeniedEvent, 'reason' | 'attemptType'>): void
+  repetitionDenied(
+    denial: Pick<RepetitionDeniedEvent, 'reason' | 'attemptType' | 'parentPolicyId'>,
+  ): void
   operationQuiescent(): void
   operationSettled(summary: SettlementSource): void
 }
@@ -260,7 +268,7 @@ export function createLifecyclePublisher(
   let delivering = false
   let deliveryIndex = 0
   const deliveries: { event: LifecycleEvent; observers: LifecycleObserver[] }[] = []
-  const policyStarts = new WeakMap<PolicyInfo, MonotonicInstant>()
+  const policyStarts = new WeakMap<PolicyInvocation, MonotonicInstant>()
 
   function nextMetadata(at: MonotonicInstant): EventMetadata {
     sequence += 1
@@ -350,6 +358,9 @@ export function createLifecyclePublisher(
   }
 
   return {
+    get isDelivering(): boolean {
+      return delivering
+    },
     cleanupFailed: (attempt) =>
       publish('cleanup.failed', () => ({
         type: 'cleanup.failed',
@@ -362,7 +373,7 @@ export function createLifecyclePublisher(
         ...nextMetadata(operation.startedAt),
         wallTime: clock.wallNow(),
       })),
-    policyEntered: (policy): void => {
+    policyEntered: (invocation): void => {
       const exits = interestedObservers('policy.exited')
       const entries = interestedObservers('policy.entered')
       if (exits.length === 0 && entries.length === 0) return
@@ -372,38 +383,42 @@ export function createLifecyclePublisher(
       } catch {
         return
       }
-      if (exits.length !== 0) policyStarts.set(policy, at)
+      if (exits.length !== 0) policyStarts.set(invocation, at)
       publish('policy.entered', () => ({
         type: 'policy.entered',
         ...nextMetadataWithOptionalWallTime(at),
-        ...identifyPolicy(policy),
+        ...correlatePolicy(invocation),
       }))
     },
-    policyExited: (policy, summary): void => {
-      const startedAt = policyStarts.get(policy)
+    policyExited: (invocation, summary): void => {
+      const startedAt = policyStarts.get(invocation)
       if (startedAt === undefined) return
-      policyStarts.delete(policy)
+      policyStarts.delete(invocation)
       publish('policy.exited', () => {
         const { outcome, classification, attributes } = summary()
         return {
           type: 'policy.exited',
           ...settlement({ startedAt, outcome, attributes }),
-          ...identifyPolicy(policy),
+          ...correlatePolicy(invocation),
           classification,
         }
       })
     },
-    policyEvent: ({ policy, type, payload }): void => {
+    policyEvent: ({ invocation, isClosed, type, payload }): void => {
       const onFailure = (error: unknown): void => {
         safely(() =>
           options.onDiagnostic?.({
             type: 'policy.event.failed',
             operationId: operation.id,
-            ...identifyPolicy(policy),
+            ...identifyPolicy(invocation.policy),
             eventType: type,
             error,
           }),
         )
+      }
+      if (isClosed) {
+        onFailure(new Error('A policy cannot emit events after it returns'))
+        return
       }
       if (!isPolicyEventType(type)) {
         onFailure(new TypeError('Policy events must use a nonempty policy.custom.* type'))
@@ -420,31 +435,34 @@ export function createLifecyclePublisher(
         return {
           type,
           ...nextMetadataWithOptionalWallTime(clock.monotonicNow()),
-          ...identifyPolicy(policy),
+          ...correlatePolicy(invocation),
           payload: disclosed,
         }
       })
     },
-    attemptStarted: (attempt) =>
+    attemptStarted: (attempt, { parentPolicyId }) =>
       publish('attempt.started', () => ({
         type: 'attempt.started',
         ...nextMetadataWithOptionalWallTime(attempt.startedAt),
         ...identify(attempt),
+        ...identifyCaller(parentPolicyId),
       })),
-    attemptSettled: (attempt, { outcome, late, classification, attributes }) =>
+    attemptSettled: (attempt, { outcome, late, classification, attributes, parentPolicyId }) =>
       publish('attempt.settled', () => ({
         type: 'attempt.settled',
         late,
         ...settlement({ startedAt: attempt.startedAt, outcome, attributes }),
         ...identify(attempt),
+        ...identifyCaller(parentPolicyId),
         classification,
       })),
-    repetitionDenied: ({ reason, attemptType }) =>
+    repetitionDenied: ({ reason, attemptType, parentPolicyId }) =>
       publish('repetition.denied', () => ({
         type: 'repetition.denied',
         ...nextMetadataWithOptionalWallTime(clock.monotonicNow()),
         reason,
         attemptType,
+        ...identifyCaller(parentPolicyId),
       })),
     operationQuiescent: () =>
       publish('operation.quiescent', () => ({
@@ -581,30 +599,28 @@ async function absorbRejection(
   }
 }
 
-const reservedEventTypes: ReadonlySet<string> = new Set([
-  'operation.started',
-  'operation.settled',
-  'operation.quiescent',
-  'attempt.started',
-  'attempt.settled',
-  'policy.entered',
-  'policy.exited',
-  'scope.cancelled',
-  'repetition.denied',
-  'cleanup.failed',
-  'classifier.failed',
-  'policy.failed',
-  'policy.event.failed',
-  'observer.failed',
-] satisfies readonly ReservedEventType[])
-
 function isPolicyEventType(type: string): type is PolicyEventType {
   return (
     typeof type === 'string' &&
-    !reservedEventTypes.has(type) &&
     type.startsWith('policy.custom.') &&
     type.length > 'policy.custom.'.length
   )
+}
+
+function identifyCaller(parentPolicyId: symbol | undefined): Caller {
+  return parentPolicyId === undefined ? {} : { parentPolicyId }
+}
+
+function correlatePolicy({
+  policy,
+  parentPolicyId,
+  attemptType,
+}: PolicyInvocation): PolicyCorrelation {
+  return {
+    ...identifyPolicy(policy),
+    ...identifyCaller(parentPolicyId),
+    ...(attemptType === undefined ? {} : { attemptType }),
+  }
 }
 
 function identifyPolicy(policy: PolicyInfo): PolicyIdentity {

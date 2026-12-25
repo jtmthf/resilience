@@ -33,6 +33,7 @@ import {
   type ExecutionDiagnosticHandler,
   type LifecycleObserver,
   type ObservationOptions,
+  type PolicyInvocation,
 } from './observation.js'
 import { failure, rejected, success, type AttemptOutcome, type Outcome } from './outcome.js'
 import type {
@@ -89,7 +90,6 @@ export type {
   PolicyEventType,
   PolicyEventFailedDiagnostic,
   PolicyIdentity,
-  ReservedEventType,
   LifecycleEvent,
   LifecycleObserver,
   ObservedAttribute,
@@ -197,6 +197,8 @@ interface Execution {
 }
 
 interface LayerInput {
+  /** The policy invocation that made this call, if any. */
+  readonly parentPolicyId?: symbol
   readonly owner?: ExecutionScope
   /** Bounds this call. It can end before the owner's scope does. */
   readonly cancellation: CancellationScope
@@ -399,12 +401,17 @@ function launch({
     return result
   }
   async function invokeWork(input: LayerInput): Promise<Outcome<unknown>> {
-    const { attributes, cancellation } = input
+    const { attributes, cancellation, parentPolicyId } = input
+    const caller = parentPolicyId === undefined ? {} : { parentPolicyId }
     const typeOf = (number: number): AttemptType =>
       input.attemptType ?? (number === 1 ? 'initial' : 'retry')
     const record = history.reserve(() => !interruption(cancellation))
     if (UnsafeRepetitionError.is(record)) {
-      publisher?.repetitionDenied({ reason: record.reason, attemptType: typeOf(started + 1) })
+      publisher?.repetitionDenied({
+        reason: record.reason,
+        attemptType: typeOf(started + 1),
+        ...caller,
+      })
       return rejected(record)
     }
     let invoked = false
@@ -421,7 +428,9 @@ function launch({
         type: typeOf(number),
         startedAt,
       })
-      publisher?.attemptStarted(attempt)
+      publisher?.attemptStarted(attempt, caller)
+      // Observers must receive a queued start before its work can run.
+      if (publisher?.isDelivering === true) await Promise.resolve()
       const cancelled = interruption(cancellation)
       if (cancelled) {
         // An announced attempt keeps its number and settles even though its work never ran.
@@ -443,6 +452,7 @@ function launch({
           late: settled,
           classification,
           attributes,
+          ...caller,
         })
         return cancelled
       }
@@ -466,7 +476,13 @@ function launch({
         onDiagnostic,
       })
       history.settle(record, { outcome, classification })
-      publisher?.attemptSettled(attempt, { outcome, late: settled, classification, attributes })
+      publisher?.attemptSettled(attempt, {
+        outcome,
+        late: settled,
+        classification,
+        attributes,
+        ...caller,
+      })
       layerReturned(attemptScope)
       // Reading cancellation enforces overdue deadlines even before timer delivery.
       const ended = interruption(cancellation)
@@ -504,6 +520,7 @@ function launch({
             attemptType: overrides.attemptType ?? input.attemptType,
             isOpen: isStillOpen,
             owner: policyScope,
+            parentPolicyId: info.id,
             cancellation,
             onReceived,
           })
@@ -582,12 +599,18 @@ function launch({
           },
         ),
       )
+      const invocation: PolicyInvocation = {
+        policy: info,
+        attemptType: input.attemptType,
+        ...(input.parentPolicyId === undefined ? {} : { parentPolicyId: input.parentPolicyId }),
+      }
       const emitEvent: PolicyContext['emitEvent'] = (type, payload) => {
-        publisher?.policyEvent({ policy: info, type, payload })
+        publisher?.policyEvent({ invocation, isClosed: returned, type, payload })
       }
       const fields = { operation, policy: info, runtime, storage, emitEvent }
       const context = createContext({ fields, scope: policyScope }, attributes)
-      publisher?.policyEntered(info)
+      publisher?.policyEntered(invocation)
+      if (publisher?.isDelivering === true) await Promise.resolve()
       let outcome: Outcome<unknown> | undefined
       try {
         const cancelled = interruption(policyScope.cancellation)
@@ -601,14 +624,19 @@ function launch({
         return outcome
       } catch (error) {
         outcome = { ...failure(error), policy: info }
-        reportPolicyFailure(info, { options, error, operationId: operation.id })
+        // Passing on the reason for its own cancellation is not a defect.
+        const { cancellation } = policyScope.cancellation
+        if (!cancellation || cancellation.reason !== error) {
+          reportPolicyFailure(info, { options, error, operationId: operation.id })
+        }
         return outcome
       } finally {
         returned = true
         policyScope.close(new CancellationError('The policy returned before this work finished'))
-        publisher?.policyExited(info, () => {
+        publisher?.policyExited(invocation, () => {
           if (outcome === undefined) throw new TypeError('The policy exited without an outcome')
-          // The next outer layer reuses this answer, so observing adds no classifier calls.
+          // The next outer layer reuses this answer, so observing only adds classifier
+          // calls for an outcome that an interruption discards.
           const { classification } = classifyOperation(outcome, attributes)
           return { outcome, classification, attributes }
         })

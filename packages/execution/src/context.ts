@@ -4,7 +4,7 @@ import type { MonotonicInstant, TimeSource } from '@resilience/time'
 import type { AttributeKey, Attributes } from './attributes.js'
 import type { OperationSemantics } from './repetition.js'
 import type { OperationStorage } from './storage.js'
-import type { LifecycleObserver, PolicyEventType, ReservedEventType } from './observation.js'
+import type { LifecycleObserver, PolicyEventType } from './observation.js'
 
 export interface ExecutionRuntime {
   readonly time: TimeSource
@@ -84,7 +84,7 @@ export interface PolicyContext extends ExecutionContext {
   readonly policy: PolicyInfo
   /** Emits an explicitly disclosed policy event. Its payload factory runs only if interested. */
   emitEvent<const Type extends string, Payload>(
-    type: Type extends ReservedEventType ? never : Type extends PolicyEventType ? Type : never,
+    type: Type extends PolicyEventType ? Type : never,
     payload: () => Payload,
   ): void
   /** Mutable state shared by every policy invocation in this operation. */
