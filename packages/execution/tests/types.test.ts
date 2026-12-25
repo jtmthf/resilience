@@ -5,6 +5,8 @@ import {
   compose,
   execute,
   executeOutcome,
+  start,
+  type ExecutionHandle,
   type AttemptContext,
   type AttemptSettledEvent,
   type LifecycleEvent,
@@ -15,7 +17,8 @@ it('infers the fulfilled result and narrows each outcome', async () => {
   const work = (context: AttemptContext) =>
     Promise.resolve({ ok: false, id: context.operation.id } as const)
   type Result = { readonly ok: false; readonly id: symbol }
-  for (const runner of [{ execute, executeOutcome }, compose()]) {
+  for (const runner of [{ start, execute, executeOutcome }, compose()]) {
+    expectTypeOf(runner.start(work)).toEqualTypeOf<ExecutionHandle<Result>>()
     expectTypeOf(runner.execute(work)).toEqualTypeOf<Promise<Result>>()
     const outcome = await runner.executeOutcome(work)
     expectTypeOf(outcome).toEqualTypeOf<Outcome<Result>>()

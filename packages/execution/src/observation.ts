@@ -40,6 +40,11 @@ export interface AttemptStartedEvent extends EventMetadata, AttemptIdentity {
 
 export interface AttemptSettledEvent extends EventMetadata, AttemptIdentity, SettlementSummary {
   readonly type: 'attempt.settled'
+  readonly late: boolean
+}
+
+export interface OperationQuiescentEvent extends EventMetadata {
+  readonly type: 'operation.quiescent'
 }
 
 export interface OperationSettledEvent extends EventMetadata, SettlementSummary {
@@ -52,6 +57,7 @@ export type LifecycleEvent =
   | AttemptStartedEvent
   | AttemptSettledEvent
   | OperationSettledEvent
+  | OperationQuiescentEvent
 
 /**
  * A recipient of lifecycle events with no authority to control execution.
@@ -73,7 +79,8 @@ export interface ObservationOptions {
 export interface LifecyclePublisher {
   operationStarted(): void
   attemptStarted(attempt: AttemptInfo): void
-  attemptSettled(attempt: AttemptInfo, outcome: OutcomeKind): void
+  attemptSettled(attempt: AttemptInfo, result: { outcome: OutcomeKind; late: boolean }): void
+  operationQuiescent(): void
   operationSettled(outcome: OutcomeKind): void
 }
 
@@ -132,12 +139,18 @@ export function createLifecyclePublisher(
         ...nextMetadataWithOptionalWallTime(attempt.startedAt),
         ...identify(attempt),
       })),
-    attemptSettled: (attempt, outcome) =>
+    attemptSettled: (attempt, { outcome, late }) =>
       publish(() => ({
         type: 'attempt.settled',
+        late,
         ...settlement(attempt.startedAt),
         ...identify(attempt),
         outcome,
+      })),
+    operationQuiescent: () =>
+      publish(() => ({
+        type: 'operation.quiescent',
+        ...nextMetadataWithOptionalWallTime(clock.monotonicNow()),
       })),
     operationSettled: (outcome) =>
       publish(() => ({
