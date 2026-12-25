@@ -2,10 +2,12 @@ import { expect, expectTypeOf, it } from 'vitest'
 import { Deadline, Duration } from '@resilience/time'
 import { createVirtualClock } from '@resilience/time/testing'
 import {
-  type CancellationError,
+  type Cancellation,
+  CancellationError,
   createCancellationScope,
-  type DeadlineExceededError,
-  type ScopeDisposedError,
+  DeadlineExceededError,
+  ResilienceError,
+  ScopeDisposedError,
   withCancellationScope,
   type CancellationScope,
   type CancellationScopeOptions,
@@ -18,6 +20,10 @@ export function rejectedUsage(scope: CancellationScope): void {
   createCancellationScope({ signal: scope })
   // @ts-expect-error the signal is read-only
   scope.signal = new AbortController().signal
+  // @ts-expect-error the cancellation is read-only
+  scope.cancellation = undefined
+  // @ts-expect-error the common base only exists through its subclasses
+  new ResilienceError()
   // @ts-expect-error the callback is required
   void withCancellationScope({ parent: scope })
 }
@@ -31,6 +37,30 @@ it('exposes native signals, disposal and stable codes', () => {
   expectTypeOf<CancellationError['code']>().toEqualTypeOf<'ERR_CANCELLED'>()
   expectTypeOf<DeadlineExceededError['code']>().toEqualTypeOf<'ERR_DEADLINE_EXCEEDED'>()
   expectTypeOf<ScopeDisposedError['code']>().toEqualTypeOf<'ERR_SCOPE_DISPOSED'>()
+})
+
+it('exposes the cancellation source and an untyped reason', () => {
+  using scope = createCancellationScope()
+  expectTypeOf(scope.cancellation).toEqualTypeOf<Cancellation | undefined>()
+  expectTypeOf<Cancellation['reason']>().toEqualTypeOf<unknown>()
+  expectTypeOf<Cancellation['source']>().toEqualTypeOf<
+    'explicit' | 'external' | 'deadline' | 'disposal'
+  >()
+})
+
+it('narrows values to the guarded error', () => {
+  const narrow = (value: unknown, reason: CancellationError | ScopeDisposedError | string) => {
+    if (ResilienceError.is(value)) expectTypeOf(value).toEqualTypeOf<ResilienceError>()
+    if (CancellationError.is(value)) expectTypeOf(value).toEqualTypeOf<CancellationError>()
+    if (DeadlineExceededError.is(value)) expectTypeOf(value).toEqualTypeOf<DeadlineExceededError>()
+    if (ScopeDisposedError.is(value)) expectTypeOf(value).toEqualTypeOf<ScopeDisposedError>()
+    if (CancellationError.is(reason)) expectTypeOf(reason).toEqualTypeOf<CancellationError>()
+    else expectTypeOf(reason).toEqualTypeOf<ScopeDisposedError | string>()
+  }
+  expectTypeOf(narrow).returns.toBeVoid()
+  expectTypeOf([1, new CancellationError()].filter(CancellationError.is)).toEqualTypeOf<
+    CancellationError[]
+  >()
 })
 
 it('awaits synchronous and asynchronous callback results', async () => {
@@ -56,6 +86,7 @@ it('rejects a parent that is not a scope', () => {
   const scope = createCancellationScope()
   const lookalike: CancellationScope = {
     signal: scope.signal,
+    cancellation: undefined,
     deadline: Deadline.never,
     cancel() {},
     dispose() {},

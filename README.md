@@ -21,9 +21,12 @@ whether and when work may recur, leaving waiting and execution to the caller. It
 also stays private until publishing is enabled.
 `@resilience/cancellation` groups work into scopes. `createCancellationScope({ parent, signal })`
 returns a scope with a native `signal`, `cancel(reason?)` and `dispose()`, and also works with
-`using`. `withCancellationScope(callback, options?)` disposes its scope when the callback
-settles. The [CancellationScope contract](packages/cancellation/src/scope.ts) documents reasons,
-propagation and ownership. It stays private until publishing is enabled too.
+`using`. `scope.cancellation` pairs the original reason with the source that won, so a caller's
+abort carrying a `DeadlineExceededError` stays distinct from an enforced deadline.
+`withCancellationScope(callback, options?)` disposes its scope when the callback settles. Its
+errors extend `ResilienceError`, and guards such as `DeadlineExceededError.is(value)` recognize them
+across installed copies. The [CancellationScope contract](packages/cancellation/src/scope.ts)
+documents reasons, propagation and ownership. It stays private until publishing is enabled too.
 `@resilience/decimal` is internal. It reads numbers by their shortest decimal representation for
 the time and schedule packages, which bundle it, so it is never published or installed by consumers.
 Time and cancellation each bundle `@resilience/subscription` to manage external abort signals.
