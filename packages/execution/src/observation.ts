@@ -1,7 +1,27 @@
 import type { Clock, Duration, MonotonicInstant, WallClockInstant } from '@resilience/time'
 import type { Classification, ClassifierFailedDiagnostic } from './classification.js'
+import type { AttributeKey, Attributes } from './attributes.js'
 import type { AttemptInfo, OperationInfo, PolicyInfo } from './context.js'
-import type { AttemptOutcome, OutcomeKind } from './outcome.js'
+import type { AttemptOutcome, Outcome, OutcomeKind } from './outcome.js'
+
+export type ReservedEventType =
+  | 'operation.started'
+  | 'operation.settled'
+  | 'operation.quiescent'
+  | 'attempt.started'
+  | 'attempt.settled'
+  | 'policy.entered'
+  | 'policy.exited'
+  | 'scope.cancelled'
+  | 'repetition.denied'
+  | 'cleanup.failed'
+  | 'classifier.failed'
+  | 'policy.failed'
+  | 'policy.event.failed'
+  | 'observer.failed'
+
+/** Policy-defined events cannot collide with kernel or diagnostic event names. */
+export type PolicyEventType = `policy.custom.${string}`
 
 interface EventMetadata {
   readonly operationId: symbol
@@ -24,20 +44,77 @@ interface AttemptIdentity {
   readonly attemptType: AttemptInfo['type']
 }
 
-interface Settlement {
+export interface Settlement {
   readonly outcome: OutcomeKind
   readonly classification: Classification
 }
 
-/** How work ended, without the value it returned or the error it threw. */
-interface SettlementSummary extends Settlement {
+export interface SettlementError {
+  readonly message?: string
+  readonly stack?: string
+}
+
+export type ObservedAttributeKey = Pick<AttributeKey<unknown>, 'name'>
+
+export interface ObservedAttribute {
+  readonly key: ObservedAttributeKey
+  readonly value: unknown
+}
+
+export interface SettlementProjectionOptions {
+  /** Include successful application values, including an explicit undefined value. */
+  readonly value?: boolean | undefined
+  /** Include best-effort copies of error messages and stacks, never the original error. */
+  readonly error?: boolean | undefined
+  /** Include exactly these attribute bindings, in this order. */
+  readonly attributes?: readonly ObservedAttributeKey[] | undefined
+}
+
+/** A classified duration summary. Sensitive fields are absent unless selected. */
+export interface SettlementSummary extends Settlement {
   readonly duration: Duration
+  readonly value?: unknown
+  readonly error?: SettlementError
+  readonly attributes?: readonly ObservedAttribute[]
+}
+
+interface SettlementSource<Result extends Outcome<unknown> = Outcome<unknown>> {
+  readonly outcome: Result
+  readonly classification: Classification
+  readonly attributes: Attributes
+}
+
+interface PolicyEventEmission {
+  readonly policy: PolicyInfo
+  readonly type: string
+  readonly payload: () => unknown
 }
 
 export interface OperationStartedEvent extends EventMetadata {
   readonly type: 'operation.started'
   /** Relates the operation's monotonic timestamps to the external timeline. */
   readonly wallTime: WallClockInstant
+}
+
+export interface PolicyIdentity {
+  readonly policyId: symbol
+  readonly policyName: string
+  readonly policyInstance?: string
+}
+
+export interface PolicyEnteredEvent extends EventMetadata, PolicyIdentity {
+  readonly type: 'policy.entered'
+}
+
+export interface PolicyExitedEvent extends EventMetadata, PolicyIdentity, SettlementSummary {
+  readonly type: 'policy.exited'
+}
+
+export interface PolicyEvent<Type extends PolicyEventType = PolicyEventType, Payload = unknown>
+  extends EventMetadata, PolicyIdentity {
+  readonly type: Type
+  /** Explicitly disclosed by the policy. The event is only shallowly immutable. */
+  readonly payload: Payload
 }
 
 export interface AttemptStartedEvent extends EventMetadata, AttemptIdentity {
@@ -62,7 +139,32 @@ export type CleanupDiagnostic = CleanupIdentity & {
   readonly error: unknown
 }
 
-export type ExecutionDiagnostic = CleanupDiagnostic | ClassifierFailedDiagnostic
+export type PolicyFailedDiagnostic = PolicyIdentity & {
+  readonly type: 'policy.failed'
+  readonly operationId: symbol
+  readonly error: unknown
+}
+
+export interface ObserverFailedDiagnostic {
+  readonly type: 'observer.failed'
+  readonly operationId: symbol
+  readonly eventType: LifecycleEvent['type']
+  readonly error: unknown
+}
+
+export type PolicyEventFailedDiagnostic = PolicyIdentity & {
+  readonly type: 'policy.event.failed'
+  readonly operationId: symbol
+  readonly eventType: string
+  readonly error: unknown
+}
+
+export type ExecutionDiagnostic =
+  | CleanupDiagnostic
+  | ClassifierFailedDiagnostic
+  | ObserverFailedDiagnostic
+  | PolicyEventFailedDiagnostic
+  | PolicyFailedDiagnostic
 export type ExecutionDiagnosticHandler = (diagnostic: ExecutionDiagnostic) => void
 
 export interface OperationQuiescentEvent extends EventMetadata {
@@ -73,10 +175,13 @@ export interface OperationSettledEvent extends EventMetadata, SettlementSummary 
   readonly type: 'operation.settled'
 }
 
-/** An immutable record of one transition, free of application values and errors. */
+/** An immutable transition record. Application data appears only when explicitly disclosed. */
 export type LifecycleEvent =
   | CleanupFailedEvent
   | OperationStartedEvent
+  | PolicyEnteredEvent
+  | PolicyExitedEvent
+  | PolicyEvent
   | AttemptStartedEvent
   | AttemptSettledEvent
   | OperationSettledEvent
@@ -87,40 +192,47 @@ export type LifecycleEvent =
  * Exceptions and rejected promises are contained, and returned promises are
  * never awaited by the operation.
  */
-export interface LifecycleObserver {
-  onEvent(event: LifecycleEvent): void
-}
+export type LifecycleObserver<Event extends LifecycleEvent = LifecycleEvent> = {
+  onEvent(event: Event): void
+} & ([LifecycleEvent] extends [Event]
+  ? { readonly types?: readonly Event['type'][] | undefined }
+  : { readonly types: readonly Event['type'][] })
 
 export interface ObservationOptions {
-  /** Receives the original cleanup error, which lifecycle events omit. */
-  readonly onDiagnostic?: ((diagnostic: CleanupDiagnostic) => void) | undefined
-  /** Receive every event synchronously, in the order given. */
+  /** Receives instrumentation failures without changing the execution outcome. */
+  readonly onDiagnostic?: ExecutionDiagnosticHandler | undefined
+  /** Receive selected events synchronously, in subscription order. */
   readonly observers?: readonly LifecycleObserver[] | undefined
-  /** Reads the wall clock for every event rather than only when an operation starts. */
+  /** Reads the wall clock for every interested event rather than only when an operation starts. */
   readonly wallTimeOnEveryEvent?: boolean | undefined
+  /** Selects sensitive fields to add to settlement summaries. Everything is omitted by default. */
+  readonly settlement?: SettlementProjectionOptions | undefined
 }
 
 /** Publishes the transitions of one operation. Call each method after committing its transition. */
 export interface LifecyclePublisher {
   cleanupFailed(attempt: AttemptInfo | PolicyInfo): void
   operationStarted(): void
+  policyEntered(policy: PolicyInfo): void
+  policyExited(policy: PolicyInfo, summary: () => SettlementSource): void
+  policyEvent(emission: PolicyEventEmission): void
   attemptStarted(attempt: AttemptInfo): void
   attemptSettled(
     attempt: AttemptInfo,
-    result: Pick<AttemptSettledEvent, 'outcome' | 'late' | 'classification'>,
+    result: SettlementSource<AttemptOutcome<unknown>> & { readonly late: boolean },
   ): void
   operationQuiescent(): void
-  operationSettled(summary: Settlement): void
+  operationSettled(summary: SettlementSource): void
 }
 
-/** Returns undefined without observers so that callers skip all event-only work. */
+/** Returns undefined without observers or diagnostics so callers skip all event-only work. */
 export function createLifecyclePublisher(
   operation: OperationInfo,
   options: ObservationOptions & { readonly clock: Clock },
 ): LifecyclePublisher | undefined {
-  if (options.observers === undefined || options.observers.length === 0) return undefined
   const { clock, wallTimeOnEveryEvent = false } = options
-  const observers = [...options.observers]
+  const observers = [...(options.observers ?? [])]
+  if (observers.length === 0 && options.onDiagnostic === undefined) return undefined
   const identity = {
     operationId: operation.id,
     ...(operation.parentId === undefined ? {} : { parentOperationId: operation.parentId }),
@@ -128,6 +240,10 @@ export function createLifecyclePublisher(
     ...(operation.dependency === undefined ? {} : { dependency: operation.dependency }),
   }
   let sequence = 0
+  let delivering = false
+  let deliveryIndex = 0
+  const deliveries: { event: LifecycleEvent; observers: LifecycleObserver[] }[] = []
+  const policyStarts = new WeakMap<PolicyInfo, MonotonicInstant>()
 
   function nextMetadata(at: MonotonicInstant): EventMetadata {
     sequence += 1
@@ -138,68 +254,266 @@ export function createLifecyclePublisher(
     return { ...nextMetadata(at), ...(wallTimeOnEveryEvent ? { wallTime: clock.wallNow() } : {}) }
   }
 
-  function settlement(
-    startedAt: MonotonicInstant,
-  ): EventMetadata & { readonly duration: Duration } {
+  function settlement<Result extends Outcome<unknown>>({
+    startedAt,
+    outcome,
+    attributes,
+  }: {
+    startedAt: MonotonicInstant
+    outcome: Result
+    attributes: Attributes
+  }): EventMetadata &
+    Omit<SettlementSummary, 'classification' | 'outcome'> & { readonly outcome: Result['kind'] } {
     const at = clock.monotonicNow()
-    return { ...nextMetadataWithOptionalWallTime(at), duration: at.since(startedAt) }
+    return {
+      ...nextMetadataWithOptionalWallTime(at),
+      duration: at.since(startedAt),
+      outcome: outcome.kind,
+      ...projectSettlement({ outcome, attributes, projection: options.settlement }),
+    }
   }
 
-  function publish(createEvent: () => LifecycleEvent): void {
+  function reportObserverFailure(eventType: LifecycleEvent['type'], error: unknown): void {
+    safely(() =>
+      options.onDiagnostic?.({
+        type: 'observer.failed',
+        operationId: operation.id,
+        eventType,
+        error,
+      }),
+    )
+  }
+
+  function interestedObservers(type: LifecycleEvent['type']): LifecycleObserver[] {
+    return observers.filter((observer) => {
+      try {
+        return observer.types === undefined || observer.types.includes(type)
+      } catch (error) {
+        reportObserverFailure(type, error)
+        return false
+      }
+    })
+  }
+
+  function publish(
+    type: LifecycleEvent['type'],
+    createEvent: () => LifecycleEvent | undefined,
+  ): void {
+    const interested = interestedObservers(type)
+    if (interested.length === 0) return
     let event: LifecycleEvent
     try {
-      event = Object.freeze(createEvent())
+      const created = createEvent()
+      if (created === undefined) return
+      event = Object.freeze(created)
     } catch {
-      // A failed event-only clock reading loses this event, never the outcome.
+      // A failed event-only projection loses this event, never the outcome.
       return
     }
-    for (const observer of observers) deliver(observer, event)
+    deliveries.push({ event, observers: interested })
+    if (delivering) return
+    delivering = true
+    try {
+      while (deliveryIndex < deliveries.length) {
+        const delivery = deliveries[deliveryIndex++]
+        if (delivery === undefined) break
+        for (const observer of delivery.observers) {
+          deliver({
+            observer,
+            event: delivery.event,
+            onFailure: (error) => reportObserverFailure(delivery.event.type, error),
+          })
+        }
+      }
+    } finally {
+      deliveries.length = 0
+      deliveryIndex = 0
+      delivering = false
+    }
   }
 
   return {
     cleanupFailed: (attempt) =>
-      publish(() => ({
+      publish('cleanup.failed', () => ({
         type: 'cleanup.failed',
         ...nextMetadataWithOptionalWallTime(clock.monotonicNow()),
         ...identify(attempt),
       })),
     operationStarted: () =>
-      publish(() => ({
+      publish('operation.started', () => ({
         type: 'operation.started',
         ...nextMetadata(operation.startedAt),
         wallTime: clock.wallNow(),
       })),
+    policyEntered: (policy): void => {
+      const exits = interestedObservers('policy.exited')
+      const entries = interestedObservers('policy.entered')
+      if (exits.length === 0 && entries.length === 0) return
+      let at: MonotonicInstant
+      try {
+        at = clock.monotonicNow()
+      } catch {
+        return
+      }
+      if (exits.length !== 0) policyStarts.set(policy, at)
+      publish('policy.entered', () => ({
+        type: 'policy.entered',
+        ...nextMetadataWithOptionalWallTime(at),
+        ...identifyPolicy(policy),
+      }))
+    },
+    policyExited: (policy, summary): void => {
+      const startedAt = policyStarts.get(policy)
+      if (startedAt === undefined) return
+      policyStarts.delete(policy)
+      publish('policy.exited', () => {
+        const { outcome, classification, attributes } = summary()
+        return {
+          type: 'policy.exited',
+          ...settlement({ startedAt, outcome, attributes }),
+          ...identifyPolicy(policy),
+          classification,
+        }
+      })
+    },
+    policyEvent: ({ policy, type, payload }): void => {
+      const onFailure = (error: unknown): void => {
+        safely(() =>
+          options.onDiagnostic?.({
+            type: 'policy.event.failed',
+            operationId: operation.id,
+            ...identifyPolicy(policy),
+            eventType: type,
+            error,
+          }),
+        )
+      }
+      if (!isPolicyEventType(type)) {
+        onFailure(new TypeError('Policy events must use a nonempty policy.custom.* type'))
+        return
+      }
+      publish(type, () => {
+        let disclosed: unknown
+        try {
+          disclosed = payload()
+        } catch (error) {
+          onFailure(error)
+          return undefined
+        }
+        return {
+          type,
+          ...nextMetadataWithOptionalWallTime(clock.monotonicNow()),
+          ...identifyPolicy(policy),
+          payload: disclosed,
+        }
+      })
+    },
     attemptStarted: (attempt) =>
-      publish(() => ({
+      publish('attempt.started', () => ({
         type: 'attempt.started',
         ...nextMetadataWithOptionalWallTime(attempt.startedAt),
         ...identify(attempt),
       })),
-    attemptSettled: (attempt, { outcome, late, classification }) =>
-      publish(() => ({
+    attemptSettled: (attempt, { outcome, late, classification, attributes }) =>
+      publish('attempt.settled', () => ({
         type: 'attempt.settled',
         late,
-        ...settlement(attempt.startedAt),
+        ...settlement({ startedAt: attempt.startedAt, outcome, attributes }),
         ...identify(attempt),
-        outcome,
         classification,
       })),
     operationQuiescent: () =>
-      publish(() => ({
+      publish('operation.quiescent', () => ({
         type: 'operation.quiescent',
         ...nextMetadataWithOptionalWallTime(clock.monotonicNow()),
       })),
-    operationSettled: (summary) =>
-      publish(() => ({
+    operationSettled: ({ outcome, classification, attributes }) =>
+      publish('operation.settled', () => ({
         type: 'operation.settled',
-        ...settlement(operation.startedAt),
-        ...summary,
+        ...settlement({ startedAt: operation.startedAt, outcome, attributes }),
+        classification,
       })),
   }
 }
 
-function deliver(observer: LifecycleObserver, event: LifecycleEvent): void {
-  safely(() => observer.onEvent(event))
+function projectSettlement({
+  outcome,
+  attributes,
+  projection,
+}: {
+  outcome: Outcome<unknown>
+  attributes: Attributes
+  projection: SettlementProjectionOptions | undefined
+}): Partial<SettlementSummary> {
+  if (projection === undefined) return {}
+  return {
+    ...(projection.value === true && outcome.kind === 'success' ? { value: outcome.value } : {}),
+    ...(projection.error === true && outcome.kind !== 'success'
+      ? { error: copySettlementError(outcome.error) }
+      : {}),
+    ...(projection.attributes === undefined
+      ? {}
+      : {
+          attributes: Object.freeze(
+            projection.attributes.map((key) => Object.freeze({ key, value: attributes.get(key) })),
+          ),
+        }),
+  }
+}
+
+function copySettlementError(error: unknown): SettlementError {
+  const message = readErrorString(error, 'message')
+  const stack = readErrorString(error, 'stack')
+  return Object.freeze({
+    ...(message === undefined ? {} : { message }),
+    ...(stack === undefined ? {} : { stack }),
+  })
+}
+
+function readErrorString(error: unknown, field: 'message' | 'stack'): string | undefined {
+  if (field === 'message' && typeof error === 'string') return error
+  if ((typeof error !== 'object' || error === null) && typeof error !== 'function') return undefined
+  try {
+    const value: unknown = Reflect.get(error, field)
+    return typeof value === 'string' ? value : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function deliver({
+  observer,
+  event,
+  onFailure,
+}: {
+  observer: LifecycleObserver
+  event: LifecycleEvent
+  onFailure: (error: unknown) => void
+}): void {
+  try {
+    const returned: unknown = observer.onEvent(event)
+    if (returned !== undefined) void absorbRejection(returned, onFailure)
+  } catch (error) {
+    onFailure(error)
+  }
+}
+
+export function reportPolicyFailure(
+  policy: PolicyInfo,
+  {
+    options,
+    error,
+    operationId,
+  }: { options: ObservationOptions; error: unknown; operationId: symbol },
+): void {
+  safely(() =>
+    options.onDiagnostic?.({
+      type: 'policy.failed',
+      operationId,
+      ...identifyPolicy(policy),
+      error,
+    }),
+  )
 }
 
 export function reportCleanupFailure(
@@ -230,11 +544,49 @@ function safely(callback: () => void): void {
 }
 
 /** Prevents an asynchronous observer's rejection from reaching the host as unhandled. */
-async function absorbRejection(returned: unknown): Promise<void> {
+async function absorbRejection(
+  returned: unknown,
+  onFailure: (error: unknown) => void = () => {},
+): Promise<void> {
   try {
     await returned
-  } catch {
+  } catch (error) {
     // Delivery is synchronous, so nothing waits for this result.
+    onFailure(error)
+  }
+}
+
+const reservedEventTypes: ReadonlySet<string> = new Set([
+  'operation.started',
+  'operation.settled',
+  'operation.quiescent',
+  'attempt.started',
+  'attempt.settled',
+  'policy.entered',
+  'policy.exited',
+  'scope.cancelled',
+  'repetition.denied',
+  'cleanup.failed',
+  'classifier.failed',
+  'policy.failed',
+  'policy.event.failed',
+  'observer.failed',
+] satisfies readonly ReservedEventType[])
+
+function isPolicyEventType(type: string): type is PolicyEventType {
+  return (
+    typeof type === 'string' &&
+    !reservedEventTypes.has(type) &&
+    type.startsWith('policy.custom.') &&
+    type.length > 'policy.custom.'.length
+  )
+}
+
+function identifyPolicy(policy: PolicyInfo): PolicyIdentity {
+  return {
+    policyId: policy.id,
+    policyName: policy.name,
+    ...(policy.instance === undefined ? {} : { policyInstance: policy.instance }),
   }
 }
 

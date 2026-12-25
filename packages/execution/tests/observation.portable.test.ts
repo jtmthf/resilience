@@ -2,11 +2,19 @@ import { describe, expect, it } from '@fixture/test-runner'
 import { Duration, WallClockInstant, type TimeSource } from '@resilience/time'
 import { createVirtualClock } from '@resilience/time/testing'
 import {
+  AttributeKey,
+  Attributes,
   compose,
+  definePolicy,
   execute,
   executeOutcome,
+  type AttemptStartedEvent,
+  type ExecutionDiagnostic,
   type LifecycleEvent,
   type LifecycleObserver,
+  type PolicyContext,
+  type PolicyEvent,
+  type PolicyExitedEvent,
 } from '../src/index.js'
 import { createRecordingObserver } from '../src/testing.js'
 
@@ -27,12 +35,12 @@ const failureClassification = {
 } as const
 
 /** Supplies one operation with the same identities and timings on every run. */
-function createRuntime() {
-  const ids = [operationId, attemptId]
+function createRuntime(ids: readonly symbol[] = [operationId, attemptId]) {
+  const remaining = [...ids]
   return {
     time: createVirtualClock({ wall }),
     generateId() {
-      const id = ids.shift()
+      const id = remaining.shift()
       if (!id) throw new Error('Unexpected ID request')
       return id
     },
@@ -242,6 +250,107 @@ describe('event-only clock readings', () => {
   })
 })
 
+describe('policy invocation correlation', () => {
+  it('correlates policy entry and exit with a dedicated policy identity', async () => {
+    const policyId = Symbol('policy')
+    const recorder = createRecordingObserver()
+    const audit = definePolicy({
+      name: 'audit',
+      wrap: (_context, next) => next(),
+    })
+    await compose(audit).execute(() => 'paid', {
+      runtime: createRuntime([operationId, policyId, attemptId]),
+      observers: [recorder],
+      name: 'checkout',
+      dependency: 'payments',
+    })
+    expect(recorder.events.map((event) => event.type)).toEqual([
+      'operation.started',
+      'policy.entered',
+      'attempt.started',
+      'attempt.settled',
+      'policy.exited',
+      'operation.settled',
+      'operation.quiescent',
+    ])
+    const policyEvents = recorder.events.filter(
+      (event) => event.type === 'policy.entered' || event.type === 'policy.exited',
+    )
+    expect(policyEvents).toHaveLength(2)
+    expect(
+      policyEvents.map((event) => ({
+        type: event.type,
+        policyId: event.policyId,
+        policyName: event.policyName,
+        operationId: event.operationId,
+        operationName: event.operationName,
+        dependency: event.dependency,
+      })),
+    ).toEqual(
+      ['policy.entered', 'policy.exited'].map((type) => ({
+        type,
+        policyId,
+        policyName: 'audit',
+        operationId,
+        operationName: 'checkout',
+        dependency: 'payments',
+      })),
+    )
+    for (const event of policyEvents) {
+      expect(event.policyId).not.toBe(operationId)
+      expect(event.policyId).not.toBe(attemptId)
+    }
+  })
+})
+
+describe('policy exit summaries', () => {
+  it('summarizes a policy invocation even when policy.entered is filtered out', async () => {
+    const testOperationId = Symbol('operation')
+    const policyId = Symbol('policy')
+    const testAttemptId = Symbol('attempt')
+    const runtime = createRuntime([testOperationId, policyId, testAttemptId])
+    const received: PolicyExitedEvent[] = []
+    const observer: LifecycleObserver<PolicyExitedEvent> = {
+      types: ['policy.exited'],
+      onEvent(event) {
+        received.push(event)
+      },
+    }
+    const audit = definePolicy({
+      name: 'audit',
+      async wrap(_context, next) {
+        runtime.time.advanceBy(Duration.nanoseconds(2n))
+        const result = await next()
+        runtime.time.advanceBy(Duration.nanoseconds(3n))
+        return result
+      },
+    })
+
+    const result = await compose(audit).execute(() => 'paid', {
+      runtime,
+      observers: [observer],
+    })
+
+    expect(result).toBe('paid')
+    expect(received).toHaveLength(1)
+    const [event] = received
+    expect(event !== undefined && 'attemptId' in event).toBe(false)
+    expect(trace(received)).toEqual([
+      {
+        type: 'policy.exited',
+        operationId: testOperationId,
+        policyId,
+        policyName: 'audit',
+        sequence: 1,
+        at: 5n,
+        duration: 5n,
+        outcome: 'success',
+        classification: successClassification,
+      },
+    ])
+  })
+})
+
 describe('event correlation', () => {
   it('includes the operation name and dependency on every event', async () => {
     const recorder = createRecordingObserver()
@@ -319,5 +428,607 @@ describe('event delivery', () => {
       expect(events[1]?.at).toBe(attempt.startedAt)
     }
     expect(recorder.events.length).toBe(10)
+  })
+})
+
+describe('observer failure diagnostics', () => {
+  it('routes thrown and rejected observer failures independently to onDiagnostic', async () => {
+    const syncError = new Error('sync observer failure')
+    const asyncError = new Error('async observer failure')
+    const handlerError = new Error('diagnostic handler failure')
+    const recorder = createRecordingObserver()
+    const diagnostics: ExecutionDiagnostic[] = []
+    const throwing: LifecycleObserver = {
+      onEvent(event) {
+        if (event.type === 'operation.started') throw syncError
+      },
+    }
+    const rejecting = {
+      onEvent(event: LifecycleEvent) {
+        if (event.type === 'attempt.started') return Promise.reject(asyncError)
+        return undefined
+      },
+    }
+    const value = await execute(() => 'paid', {
+      runtime: createRuntime(),
+      observers: [throwing, rejecting, recorder],
+      onDiagnostic(diagnostic) {
+        diagnostics.push(diagnostic)
+        throw handlerError
+      },
+    })
+    for (let turn = 0; turn < 4; turn++) await Promise.resolve()
+    expect(value).toBe('paid')
+    expect(recorder.events.map((event) => event.type)).toEqual([
+      'operation.started',
+      'attempt.started',
+      'attempt.settled',
+      'operation.settled',
+      'operation.quiescent',
+    ])
+    expect(diagnostics).toEqual([
+      {
+        type: 'observer.failed',
+        operationId,
+        eventType: 'operation.started',
+        error: syncError,
+      },
+      {
+        type: 'observer.failed',
+        operationId,
+        eventType: 'attempt.started',
+        error: asyncError,
+      },
+    ])
+  })
+})
+
+describe('policy defect diagnostics', () => {
+  it('reports an unexpected policy defect privately and keeps policy failure defaults', async () => {
+    const testOperationId = Symbol('operation')
+    const policyId = Symbol('policy')
+    const sentinel = new Error('policy defect')
+    const diagnosticsError = new Error('broken diagnostics')
+    const diagnostics: ExecutionDiagnostic[] = []
+    let invocations = 0
+    const broken = definePolicy({
+      name: 'broken',
+      wrap() {
+        throw sentinel
+      },
+    })
+    const outcome = await compose(broken).executeOutcome(
+      () => {
+        invocations++
+        return 'paid'
+      },
+      {
+        runtime: createRuntime([testOperationId, policyId]),
+        onDiagnostic(diagnostic) {
+          diagnostics.push(diagnostic)
+          throw diagnosticsError
+        },
+      },
+    )
+    expect(outcome.kind).toBe('failure')
+    if (outcome.kind === 'failure') expect(outcome.error).toBe(sentinel)
+    expect(outcome.classification).toEqual({
+      retryability: 'non-retryable',
+      healthImpact: 'neutral',
+      failureCategory: 'unknown',
+      completionCertainty: 'not-completed',
+    })
+    expect(invocations).toBe(0)
+    expect(diagnostics).toEqual([
+      {
+        type: 'policy.failed',
+        operationId: testOperationId,
+        policyId,
+        policyName: 'broken',
+        error: sentinel,
+      },
+    ])
+  })
+})
+
+describe('subscription composition', () => {
+  it('delivers runtime, pipeline and execution observers in that order for every event', async () => {
+    const policyId = Symbol('policy')
+    const log: string[] = []
+    const observe = (label: string): LifecycleObserver => ({
+      onEvent(event) {
+        log.push(`${label} ${event.type}`)
+      },
+    })
+    const runtimeObserver = observe('runtime')
+    const pipelineObserver = observe('pipeline')
+    const executionObserver = observe('execution')
+    const policy = definePolicy({
+      name: 'pass-through',
+      wrap: (_context, next) => next(),
+    })
+    const original = compose(policy)
+    const observed = original.observe(pipelineObserver)
+    expect(observed).not.toBe(original)
+
+    await observed.execute(() => 'paid', {
+      runtime: {
+        ...createRuntime([operationId, policyId, attemptId]),
+        observers: [runtimeObserver],
+      },
+      observers: [executionObserver],
+    })
+
+    const eventTypes = [
+      'operation.started',
+      'policy.entered',
+      'attempt.started',
+      'attempt.settled',
+      'policy.exited',
+      'operation.settled',
+      'operation.quiescent',
+    ] as const
+    expect(log).toEqual(
+      eventTypes.flatMap((type) =>
+        ['runtime', 'pipeline', 'execution'].map((label) => `${label} ${type}`),
+      ),
+    )
+
+    log.length = 0
+    await original.execute(() => 'paid', {
+      runtime: createRuntime([operationId, policyId, attemptId]),
+    })
+    expect(log).toEqual([])
+  })
+})
+
+describe('typed observation filters', () => {
+  it('reads event-only clocks only for interested events', async () => {
+    const { runtime, readings } = createCountingRuntime()
+    const received: AttemptStartedEvent[] = []
+    const observer: LifecycleObserver<AttemptStartedEvent> = {
+      types: ['attempt.started'],
+      onEvent(event) {
+        received.push(event)
+        expect(typeof event.attemptId).toBe('symbol')
+      },
+    }
+
+    expect(
+      await execute(() => 'value', {
+        runtime,
+        observers: [observer],
+        wallTimeOnEveryEvent: true,
+      }),
+    ).toBe('value')
+    expect(received.map((event) => event.type)).toEqual(['attempt.started'])
+    expect(readings).toEqual({ monotonic: 2, wall: 1 })
+  })
+})
+
+describe('typed custom policy events', () => {
+  it('delivers only observed custom events and rejects reserved names without impersonation', async () => {
+    const testOperationId = Symbol('operation')
+    const policyId = Symbol('policy')
+    const testAttemptId = Symbol('attempt')
+    const observedType = 'policy.custom.audit.decision' as const
+    const unobservedType = 'policy.custom.audit.unobserved' as const
+    const received: PolicyEvent<typeof observedType, { decision: string }>[] = []
+    const diagnostics: ExecutionDiagnostic[] = []
+    let observedFactoryCalls = 0
+    let unobservedFactoryCalls = 0
+    let reservedFactoryCalls = 0
+
+    const observer: LifecycleObserver<PolicyEvent<typeof observedType, { decision: string }>> = {
+      types: [observedType],
+      onEvent(event) {
+        received.push(event)
+      },
+    }
+
+    const audit = definePolicy({
+      name: 'audit',
+      wrap(context, next) {
+        context.emitEvent(observedType, () => {
+          observedFactoryCalls++
+          return { decision: 'allow' }
+        })
+        context.emitEvent(unobservedType, () => {
+          unobservedFactoryCalls++
+          return { decision: 'deny' }
+        })
+        const untypedContext = context as unknown as {
+          emitEvent(type: string, payloadFactory: () => unknown): void
+        }
+        untypedContext.emitEvent('operation.started', () => {
+          reservedFactoryCalls++
+          return { forged: true }
+        })
+        return next()
+      },
+    })
+
+    const result = await compose(audit).execute(() => 'paid', {
+      runtime: createRuntime([testOperationId, policyId, testAttemptId]),
+      name: 'checkout',
+      dependency: 'payments',
+      observers: [observer],
+      onDiagnostic(diagnostic) {
+        diagnostics.push(diagnostic)
+      },
+    })
+
+    expect(result).toBe('paid')
+    expect(received).toHaveLength(1)
+    const [event] = received
+    expect({
+      type: event?.type,
+      sequence: event?.sequence,
+      policyId: event?.policyId,
+      policyName: event?.policyName,
+      operationId: event?.operationId,
+      operationName: event?.operationName,
+      dependency: event?.dependency,
+      payload: event?.payload,
+      hasAttemptId: event !== undefined && 'attemptId' in event,
+    }).toEqual({
+      type: observedType,
+      sequence: 1,
+      policyId,
+      policyName: 'audit',
+      operationId: testOperationId,
+      operationName: 'checkout',
+      dependency: 'payments',
+      payload: { decision: 'allow' },
+      hasAttemptId: false,
+    })
+    expect(observedFactoryCalls).toBe(1)
+    expect(unobservedFactoryCalls).toBe(0)
+    expect(reservedFactoryCalls).toBe(0)
+
+    expect(diagnostics).toHaveLength(1)
+    const [diagnostic] = diagnostics
+    expect(diagnostic).toMatchObject({
+      type: 'policy.event.failed',
+      eventType: 'operation.started',
+      operationId: testOperationId,
+      policyId,
+      policyName: 'audit',
+    })
+    expect(diagnostic?.error).toBeInstanceOf(TypeError)
+  })
+})
+
+describe('reentrant policy event delivery', () => {
+  it('delivers a nested policy event to every observer in FIFO order', async () => {
+    const testOperationId = Symbol('operation')
+    const policyId = Symbol('policy')
+    const testAttemptId = Symbol('attempt')
+    const outerType = 'policy.custom.outer' as const
+    const nestedType = 'policy.custom.nested' as const
+    const observedTypes = [outerType, nestedType] as const
+    const log: string[] = []
+    const sequencesReceivedByB: number[] = []
+    let emit: PolicyContext['emitEvent'] | undefined
+
+    const observerA: LifecycleObserver<PolicyEvent> = {
+      types: observedTypes,
+      onEvent(event) {
+        log.push(`A ${event.type}`)
+        if (event.type === outerType) {
+          emit?.(nestedType, () => ({ phase: 'nested' }))
+        }
+      },
+    }
+    const observerB: LifecycleObserver<PolicyEvent> = {
+      types: observedTypes,
+      onEvent(event) {
+        log.push(`B ${event.type}`)
+        sequencesReceivedByB.push(event.sequence)
+      },
+    }
+
+    const audit = definePolicy({
+      name: 'audit',
+      wrap(context, next) {
+        emit = (type, payload) => context.emitEvent(type, payload)
+        emit(outerType, () => ({ phase: 'outer' }))
+        return next()
+      },
+    })
+
+    const result = await compose(audit).execute(() => 'paid', {
+      runtime: createRuntime([testOperationId, policyId, testAttemptId]),
+      observers: [observerA, observerB],
+    })
+
+    expect(result).toBe('paid')
+    expect(log).toEqual([`A ${outerType}`, `B ${outerType}`, `A ${nestedType}`, `B ${nestedType}`])
+    expect(sequencesReceivedByB).toEqual([1, 2])
+  })
+})
+
+describe('reentrant cancellation', () => {
+  it('cancels on reentrant abort, rechecks cancellation, and keeps tied timestamps sequenced', async () => {
+    for (const { target, expectedWrapCalls } of [
+      { target: 'operation.started', expectedWrapCalls: 0 },
+      { target: 'policy.entered', expectedWrapCalls: 0 },
+      { target: 'attempt.started', expectedWrapCalls: 1 },
+    ] as const) {
+      const [testOperationId, policyId, testAttemptId] = [
+        Symbol('operation'),
+        Symbol('policy'),
+        Symbol('attempt'),
+      ]
+      const controller = new AbortController()
+      const reason = new Error(`sentinel reason for ${target}`)
+      const events: LifecycleEvent[] = []
+      const observer: LifecycleObserver = {
+        onEvent(event) {
+          events.push(event)
+          if (event.type === target) controller.abort(reason)
+        },
+      }
+      let wrapCalls = 0
+      let workCalls = 0
+      const passThrough = definePolicy({
+        name: 'pass-through',
+        wrap(_context, next) {
+          wrapCalls++
+          return next()
+        },
+      })
+
+      const outcome = await compose(passThrough).executeOutcome(
+        () => {
+          workCalls++
+          return 'paid'
+        },
+        {
+          runtime: createRuntime([testOperationId, policyId, testAttemptId]),
+          signal: controller.signal,
+          observers: [observer],
+        },
+      )
+
+      expect(outcome.kind).toBe('cancelled')
+      if (outcome.kind === 'cancelled') expect(outcome.error).toBe(reason)
+      expect(workCalls).toBe(0)
+      expect(wrapCalls).toBe(expectedWrapCalls)
+      expect(events.every((event) => event.at.nanoseconds === 0n)).toBe(true)
+      expect(events.map((event) => event.sequence)).toEqual(events.map((_, index) => index + 1))
+    }
+  })
+})
+
+describe('selected settlement fields', () => {
+  it('includes only explicitly selected values, errors and attributes in settlement summaries', async () => {
+    const policyId = Symbol('policy')
+    const selectedKey = new AttributeKey<string>('selected')
+    const unselectedKey = new AttributeKey<string>('unselected')
+    const attributes = new Attributes()
+      .with(selectedKey, 'selected value')
+      .with(unselectedKey, 'unselected value')
+    const settlement = {
+      value: true,
+      error: true,
+      attributes: [selectedKey],
+    } as const
+
+    const passThrough = definePolicy({
+      name: 'pass-through',
+      wrap: (_context, next) => next(),
+    })
+    const valueObserver = createRecordingObserver()
+    const value = { receipt: 'paid' }
+    expect(
+      await compose(passThrough).execute(() => value, {
+        runtime: createRuntime([operationId, policyId, attemptId]),
+        attributes,
+        observers: [valueObserver],
+        settlement,
+      }),
+    ).toBe(value)
+
+    const valueEvents = valueObserver.events.filter(
+      (event) =>
+        event.type === 'attempt.settled' ||
+        event.type === 'policy.exited' ||
+        event.type === 'operation.settled',
+    )
+    expect(valueEvents.map((event) => event.type)).toEqual([
+      'attempt.settled',
+      'policy.exited',
+      'operation.settled',
+    ])
+    for (const event of valueEvents) {
+      expect(event.value).toBe(value)
+      expect(event.attributes).toEqual([{ key: selectedKey, value: 'selected value' }])
+      expect('error' in event).toBe(false)
+    }
+
+    const thrown = { message: 'private message', stack: 'private stack' }
+    const errorObserver = createRecordingObserver()
+    await expect(
+      compose().execute(
+        () => {
+          throw thrown
+        },
+        {
+          runtime: createRuntime(),
+          attributes,
+          observers: [errorObserver],
+          settlement,
+        },
+      ),
+    ).rejects.toBe(thrown)
+
+    const errorEvents = errorObserver.events.filter(
+      (event) => event.type === 'attempt.settled' || event.type === 'operation.settled',
+    )
+    expect(errorEvents.map((event) => event.type)).toEqual(['attempt.settled', 'operation.settled'])
+    for (const event of errorEvents) {
+      expect(event.error).toEqual({ message: 'private message', stack: 'private stack' })
+      expect(event.error).not.toBe(thrown)
+      expect(event.attributes).toEqual([{ key: selectedKey, value: 'selected value' }])
+      expect('value' in event).toBe(false)
+    }
+  })
+})
+
+describe('parent/child policy correlation', () => {
+  it('delivers child policy and attempt events through the inherited runtime observer', async () => {
+    const [
+      parentOperation,
+      parentPolicy,
+      parentAttempt,
+      childOperation,
+      childPolicy,
+      childAttempt,
+    ] = [
+      Symbol('parent operation'),
+      Symbol('parent policy'),
+      Symbol('parent attempt'),
+      Symbol('child operation'),
+      Symbol('child policy'),
+      Symbol('child attempt'),
+    ] as const
+    expect(
+      new Set([
+        parentOperation,
+        parentPolicy,
+        parentAttempt,
+        childOperation,
+        childPolicy,
+        childAttempt,
+      ]).size,
+    ).toBe(6)
+
+    const recorder = createRecordingObserver()
+    const passThrough = definePolicy({
+      name: 'pass-through',
+      wrap: (_context, next) => next(),
+    })
+    const pipeline = compose(passThrough)
+
+    let child!: Promise<string>
+    const parent = pipeline.execute(
+      async (parentContext) => {
+        child = pipeline.execute(() => 'child paid', {
+          parent: parentContext,
+          name: 'child',
+          dependency: 'payments',
+        })
+        await child
+        return 'parent paid'
+      },
+      {
+        runtime: {
+          ...createRuntime([
+            parentOperation,
+            parentPolicy,
+            parentAttempt,
+            childOperation,
+            childPolicy,
+            childAttempt,
+          ]),
+          observers: [recorder],
+        },
+      },
+    )
+
+    expect(await parent).toBe('parent paid')
+    expect(await child).toBe('child paid')
+
+    const events = recorder.events
+    const parentEvents = events.filter((event) => event.operationId === parentOperation)
+    const childEvents = events.filter((event) => event.operationId === childOperation)
+    expect(childEvents.map((event) => event.type)).toEqual([
+      'operation.started',
+      'policy.entered',
+      'attempt.started',
+      'attempt.settled',
+      'policy.exited',
+      'operation.settled',
+      'operation.quiescent',
+    ])
+
+    const childPolicyEvents = childEvents.filter(
+      (event) => event.type === 'policy.entered' || event.type === 'policy.exited',
+    )
+    const childAttemptEvents = childEvents.filter(
+      (event) => event.type === 'attempt.started' || event.type === 'attempt.settled',
+    )
+    for (const event of [...childPolicyEvents, ...childAttemptEvents]) {
+      expect(event.operationId).toBe(childOperation)
+      expect(event.parentOperationId).toBe(parentOperation)
+    }
+    for (const event of childEvents) {
+      expect(event.operationName).toBe('child')
+      expect(event.dependency).toBe('payments')
+    }
+
+    expect(
+      childPolicyEvents.map((event) => ({
+        type: event.type,
+        policyId: event.policyId,
+        policyName: event.policyName,
+        hasAttemptId: 'attemptId' in event,
+      })),
+    ).toEqual([
+      {
+        type: 'policy.entered',
+        policyId: childPolicy,
+        policyName: 'pass-through',
+        hasAttemptId: false,
+      },
+      {
+        type: 'policy.exited',
+        policyId: childPolicy,
+        policyName: 'pass-through',
+        hasAttemptId: false,
+      },
+    ])
+    expect(
+      childAttemptEvents.map((event) => ({
+        type: event.type,
+        attemptId: event.attemptId,
+        attemptNumber: event.attemptNumber,
+      })),
+    ).toEqual([
+      { type: 'attempt.started', attemptId: childAttempt, attemptNumber: 1 },
+      { type: 'attempt.settled', attemptId: childAttempt, attemptNumber: 1 },
+    ])
+
+    const parentPolicyEvents = parentEvents.filter(
+      (event) => event.type === 'policy.entered' || event.type === 'policy.exited',
+    )
+    expect(
+      parentPolicyEvents.map((event) => ({
+        type: event.type,
+        policyId: event.policyId,
+        policyName: event.policyName,
+        hasParentOperationId: 'parentOperationId' in event,
+      })),
+    ).toEqual([
+      {
+        type: 'policy.entered',
+        policyId: parentPolicy,
+        policyName: 'pass-through',
+        hasParentOperationId: false,
+      },
+      {
+        type: 'policy.exited',
+        policyId: parentPolicy,
+        policyName: 'pass-through',
+        hasParentOperationId: false,
+      },
+    ])
+
+    for (const operationEvents of [parentEvents, childEvents]) {
+      expect(operationEvents.length).toBeGreaterThan(0)
+      const sequences = operationEvents.map((event) => event.sequence)
+      expect(sequences).toEqual(sequences.map((_, index) => index + 1))
+    }
   })
 })

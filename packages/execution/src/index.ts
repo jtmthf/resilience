@@ -22,13 +22,16 @@ import {
   type AttemptInfo,
   type ExecutionContext,
   type ExecutionRuntime,
+  type PolicyContext,
   type PolicyInfo,
 } from './context.js'
 import { ContinuationClosedError, UnsafeRepetitionError } from './errors.js'
 import {
   reportCleanupFailure,
+  reportPolicyFailure,
   createLifecyclePublisher,
   type ExecutionDiagnosticHandler,
+  type LifecycleObserver,
   type ObservationOptions,
 } from './observation.js'
 import { failure, rejected, success, type AttemptOutcome, type Outcome } from './outcome.js'
@@ -66,12 +69,27 @@ export type {
   CleanupFailedEvent,
   ExecutionDiagnostic,
   ExecutionDiagnosticHandler,
+  PolicyFailedDiagnostic,
+  ObserverFailedDiagnostic,
   OperationQuiescentEvent,
   AttemptSettledEvent,
   AttemptStartedEvent,
+  PolicyEnteredEvent,
+  PolicyExitedEvent,
+  PolicyEvent,
+  PolicyEventType,
+  PolicyEventFailedDiagnostic,
+  PolicyIdentity,
+  ReservedEventType,
   LifecycleEvent,
   LifecycleObserver,
+  ObservedAttribute,
+  ObservedAttributeKey,
   ObservationOptions,
+  Settlement,
+  SettlementError,
+  SettlementProjectionOptions,
+  SettlementSummary,
   OperationSettledEvent,
   OperationStartedEvent,
 } from './observation.js'
@@ -136,6 +154,7 @@ function inspectResult(value: unknown): WorkResult<unknown> {
 
 interface Execution<T> {
   readonly policies: readonly Policy[]
+  readonly observers: readonly LifecycleObserver[]
   readonly work: Work<T>
   readonly options: ExecutionOptions<Awaited<T>>
 }
@@ -187,7 +206,12 @@ export interface ExecutionHandle<T> {
   waitForQuiescence(timeout: Duration): Promise<boolean>
 }
 
-function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<Awaited<T>> {
+function launch<T>({
+  policies,
+  observers: pipelineObservers,
+  work,
+  options,
+}: Execution<T>): ExecutionHandle<Awaited<T>> {
   const { parent } = options
   const classifiers = options.classifiers ?? []
   const onDiagnostic = readDiagnosticHandler(options)
@@ -198,6 +222,7 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
     time: services?.time ?? parent?.runtime.time ?? systemTimeSource,
     random: services?.random ?? parent?.runtime.random ?? systemRandom,
     generateId: services?.generateId?.bind(services) ?? parent?.runtime.generateId ?? Symbol,
+    observers: services?.observers ?? parent?.runtime.observers,
   })
   const operation = Object.freeze({
     id: runtime.generateId(),
@@ -213,8 +238,10 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
     time: runtime.time,
   })
   const publisher = createLifecyclePublisher(operation, {
-    observers: options.observers,
+    observers: [...(runtime.observers ?? []), ...pipelineObservers, ...(options.observers ?? [])],
+    onDiagnostic,
     wallTimeOnEveryEvent: options.wallTimeOnEveryEvent,
+    settlement: options.settlement,
     clock: runtime.time,
   })
 
@@ -312,7 +339,12 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
       attempt,
       onDiagnostic,
     })
-    publisher?.attemptSettled(attempt, { outcome: outcome.kind, late: settled, classification })
+    publisher?.attemptSettled(attempt, {
+      outcome,
+      late: settled,
+      classification,
+      attributes: context.attributes,
+    })
     layerReturned(attemptScope)
     // Reading cancellation enforces overdue deadlines even before timer delivery.
     return interruption(scope) ?? outcome
@@ -328,7 +360,7 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
       const policyScope = openScope(owner, info)
       let returned = false
       const isStillOpen = (): boolean => !returned && isOpen()
-      const received = new Set<Outcome<Awaited<T>>>()
+      const received = new Map<Outcome<Awaited<T>>, Classification>()
       async function next(
         overrides?: ContinuationOverrides,
       ): Promise<ClassifiedOutcome<Awaited<T>>> {
@@ -348,20 +380,48 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
           onDiagnostic,
         })
         const classified = { ...outcome, classification }
-        received.add(classified)
+        received.set(classified, classification)
         return classified
       }
-      const fields = { operation, policy: info, runtime, storage }
+      const emitEvent: PolicyContext['emitEvent'] = (type, payload) => {
+        publisher?.policyEvent({ policy: info, type, payload })
+      }
+      const fields = { operation, policy: info, runtime, storage, emitEvent }
       const context = createContext({ fields, scope: policyScope }, attributes)
+      publisher?.policyEntered(info)
+      let outcome: Outcome<Awaited<T>> | undefined
       try {
-        const outcome = await policy.wrap(context, next)
+        const cancelled = interruption(scope)
+        if (cancelled !== undefined) {
+          outcome = cancelled
+          return cancelled
+        }
+        const returnedOutcome = await policy.wrap(context, next)
         // An outcome retained from another invocation did not come from downstream.
-        return received.has(outcome) ? outcome : attribute(outcome, info)
+        outcome = received.has(returnedOutcome) ? returnedOutcome : attribute(returnedOutcome, info)
+        return outcome
       } catch (error) {
-        return { ...failure(error), policy: info }
+        outcome = { ...failure(error), policy: info }
+        reportPolicyFailure(info, { options, error, operationId: operation.id })
+        return outcome
       } finally {
         returned = true
         policyScope.close(new CancellationError('The policy returned before this work finished'))
+        publisher?.policyExited(info, () => {
+          if (outcome === undefined) throw new TypeError('The policy exited without an outcome')
+          const classification =
+            received.get(outcome) ??
+            classifyExecutionOutcome({
+              outcome,
+              context,
+              classifiers,
+              invoked: workInvoked,
+              subject: 'policy',
+              policy: info,
+              onDiagnostic,
+            })
+          return { outcome, classification, attributes: context.attributes }
+        })
         layerReturned(policyScope)
       }
     }
@@ -388,7 +448,11 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
         scope.cancel(new CancellationError('The operation settled before this work finished'))
       }
       const classification = classifyOperation(outcome)
-      publisher?.operationSettled({ outcome: outcome.kind, classification })
+      publisher?.operationSettled({
+        outcome,
+        classification,
+        attributes: operationContext?.attributes ?? rootAttributes,
+      })
       return { ...outcome, classification }
     } finally {
       if (!settled) scope.dispose()
@@ -460,6 +524,10 @@ export function execute<T>(
 export interface Pipeline {
   /** Every policy, including those from nested pipelines, outermost first. */
   readonly policies: readonly Policy[]
+  /** Pipeline observers, after runtime observers and before execution observers. */
+  readonly observers: readonly LifecycleObserver[]
+  /** Returns a pipeline with additional observers, leaving this pipeline unchanged. */
+  observe(...observers: readonly LifecycleObserver[]): Pipeline
   readonly start: typeof start
   readonly execute: typeof execute
   readonly executeOutcome: typeof executeOutcome
@@ -467,28 +535,39 @@ export interface Pipeline {
 
 /**
  * Nests policies around work in the order given, outermost first. A pipeline
- * among the layers contributes its policies in place.
+ * among the layers contributes its policies and observers in place.
  */
 export function compose(...layers: readonly (Policy | Pipeline)[]): Pipeline {
-  const policies = Object.freeze(
-    layers.flatMap((layer) => ('wrap' in layer ? [layer] : layer.policies)),
+  return createPipeline(
+    Object.freeze(layers.flatMap((layer) => ('wrap' in layer ? [layer] : layer.policies))),
+    Object.freeze(layers.flatMap((layer) => ('wrap' in layer ? [] : layer.observers))),
   )
+}
+
+function createPipeline(
+  policies: readonly Policy[],
+  observers: readonly LifecycleObserver[],
+): Pipeline {
   return Object.freeze({
     policies,
+    observers,
+    observe(...additional: readonly LifecycleObserver[]): Pipeline {
+      return createPipeline(policies, Object.freeze([...observers, ...additional]))
+    },
     start<T>(work: Work<T>, options: ExecutionOptions<Awaited<T>> = {}) {
-      return launch({ policies, work, options })
+      return launch({ policies, observers, work, options })
     },
     async executeOutcome<T>(
       work: Work<T>,
       options: ExecutionOptions<Awaited<T>> = {},
     ): Promise<ClassifiedOutcome<Awaited<T>>> {
-      return launch({ policies, work, options }).outcome
+      return launch({ policies, observers, work, options }).outcome
     },
     async execute<T>(
       work: Work<T>,
       options: ExecutionOptions<Awaited<T>> = {},
     ): Promise<Awaited<T>> {
-      return unwrap(await launch({ policies, work, options }).outcome)
+      return unwrap(await launch({ policies, observers, work, options }).outcome)
     },
   })
 }

@@ -1,4 +1,4 @@
-import type { AttemptInfo, ExecutionContext } from './context.js'
+import type { AttemptInfo, ExecutionContext, PolicyInfo } from './context.js'
 import type { Outcome } from './outcome.js'
 
 export type Retryability = 'retryable' | 'non-retryable' | 'unknown'
@@ -35,10 +35,11 @@ export type ClassifiedOutcome<T> = Outcome<T> & {
 
 export interface ClassifierFailedDiagnostic {
   readonly type: 'classifier.failed'
-  readonly subject: 'attempt' | 'operation'
+  readonly subject: 'attempt' | 'operation' | 'policy'
   readonly error: unknown
   readonly operationId: symbol
   readonly attemptId?: symbol
+  readonly policyId?: symbol
 }
 
 export type ClassifierDiagnosticHandler = (diagnostic: ClassifierFailedDiagnostic) => void
@@ -54,8 +55,9 @@ export interface ClassifyOutcomeOptions<T> {
 
 interface DiagnosticOptions {
   readonly context: ExecutionContext | undefined
-  readonly subject: 'attempt' | 'operation'
+  readonly subject: 'attempt' | 'operation' | 'policy'
   readonly attempt?: AttemptInfo
+  readonly policy?: PolicyInfo
   readonly onDiagnostic: ClassifierDiagnosticHandler | undefined
 }
 
@@ -135,6 +137,7 @@ function reportClassifierFailure(options: DiagnosticOptions, error: unknown): vo
     error,
     operationId: context.operation.id,
     ...(options.attempt ? { attemptId: options.attempt.id } : {}),
+    ...(options.policy ? { policyId: options.policy.id } : {}),
   })
   try {
     const returned: unknown = onDiagnostic(diagnostic)

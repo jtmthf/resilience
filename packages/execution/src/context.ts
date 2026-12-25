@@ -3,6 +3,7 @@ import type { CancellationScope } from '@resilience/cancellation'
 import type { MonotonicInstant, TimeSource } from '@resilience/time'
 import type { AttributeKey, Attributes } from './attributes.js'
 import type { OperationStorage } from './storage.js'
+import type { LifecycleObserver, PolicyEventType, ReservedEventType } from './observation.js'
 
 export interface ExecutionRuntime {
   readonly time: TimeSource
@@ -10,6 +11,8 @@ export interface ExecutionRuntime {
   readonly random: { next(): number }
   /** Supply a distinct opaque identity for each operation, policy invocation and attempt. */
   readonly generateId: () => symbol
+  /** Observes every execution that uses this runtime before pipeline and execution observers. */
+  readonly observers?: readonly LifecycleObserver[] | undefined
 }
 
 export interface OperationInfo {
@@ -69,6 +72,11 @@ export interface ExecutionResources {
 export interface PolicyContext extends ExecutionContext {
   withAttribute<T>(key: AttributeKey<T>, value: T): PolicyContext
   readonly policy: PolicyInfo
+  /** Emits an explicitly disclosed policy event. Its payload factory runs only if interested. */
+  emitEvent<const Type extends string, Payload>(
+    type: Type extends ReservedEventType ? never : Type extends PolicyEventType ? Type : never,
+    payload: () => Payload,
+  ): void
   /** Mutable state shared by every policy invocation in this operation. */
   readonly storage: OperationStorage
 }
