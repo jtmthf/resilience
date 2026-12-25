@@ -1,5 +1,7 @@
 import { expectTypeOf, it } from 'vitest'
 import {
+  AttributeKey,
+  Attributes,
   compose,
   execute,
   executeOutcome,
@@ -21,4 +23,17 @@ it('infers the fulfilled result and narrows each outcome', async () => {
       expectTypeOf(outcome.error).toEqualTypeOf<unknown>()
     }
   }
+})
+
+it('infers attributes from the key and preserves attempt information', async () => {
+  const key = new AttributeKey<number>('count')
+  const attrs = new Attributes().with(key, 1)
+  expectTypeOf(attrs.get(key)).toEqualTypeOf<number | undefined>()
+  const branch = await execute((ctx) => ctx.withAttribute(key, 2))
+  expectTypeOf(branch).toEqualTypeOf<AttemptContext>()
+  expectTypeOf(branch.attributes.get(key)).toEqualTypeOf<number | undefined>()
+  // @ts-expect-error A number key cannot bind a string.
+  attrs.with(key, 'two')
+  // @ts-expect-error A caller cannot widen a key to store arbitrary values.
+  branch.withAttribute<unknown>(key, 'two')
 })

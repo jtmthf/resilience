@@ -1,12 +1,41 @@
-import type { MonotonicInstant } from '@resilience/time'
-import { systemClock } from '@resilience/time/system'
+import type { MonotonicInstant, TimeSource } from '@resilience/time'
+import { systemTimeSource } from '@resilience/time/system'
 
-/** Immutable identities and start times for a single invocation of the work. */
-export interface AttemptContext {
+import { Attributes, type AttributeKey } from './attributes.js'
+export { Attributes, AttributeKey } from './attributes.js'
+
+export interface ExecutionRuntime {
+  readonly time: TimeSource
+  /** Uniform samples in [0, 1), compatible with schedule random sources. */
+  readonly random: { next(): number }
+  /** Supply a distinct opaque identity for each operation and attempt. */
+  readonly generateId: () => symbol
+}
+
+const systemRandom = Object.freeze({ next: () => Math.random() })
+
+export interface ExecutionOptions {
+  readonly attributes?: Attributes | undefined
+  readonly runtime?: Partial<ExecutionRuntime> | undefined
+  readonly name?: string | undefined
+  readonly dependency?: string | undefined
+}
+
+/** Shared operation metadata and branch-local attribute bindings. */
+export interface ExecutionContext {
+  readonly attributes: Attributes
+  withAttribute<T>(key: AttributeKey<T>, value: T): ExecutionContext
+  readonly runtime: ExecutionRuntime
   readonly operation: {
+    readonly name: string | undefined
+    readonly dependency: string | undefined
     readonly id: symbol
     readonly startedAt: MonotonicInstant
   }
+}
+
+export interface AttemptContext extends ExecutionContext {
+  withAttribute<T>(key: AttributeKey<T>, value: T): AttemptContext
   readonly attempt: {
     readonly id: symbol
     readonly operationId: symbol
@@ -22,19 +51,40 @@ export type Outcome<T> =
   | { readonly kind: 'success'; readonly value: T }
   | { readonly kind: 'failure'; readonly error: unknown }
 
-export async function executeOutcome<T>(work: Work<T>): Promise<Outcome<Awaited<T>>> {
+export async function executeOutcome<T>(
+  work: Work<T>,
+  options: ExecutionOptions = {},
+): Promise<Outcome<Awaited<T>>> {
+  const runtime: ExecutionRuntime = Object.freeze({
+    time: options.runtime?.time ?? systemTimeSource,
+    random: options.runtime?.random ?? systemRandom,
+    generateId: options.runtime?.generateId ?? Symbol,
+  })
   const operation = Object.freeze({
-    id: Symbol('operation'),
-    startedAt: systemClock.monotonicNow(),
+    id: runtime.generateId(),
+    name: options.name,
+    dependency: options.dependency,
+    startedAt: runtime.time.monotonicNow(),
   })
   const attempt = Object.freeze({
-    id: Symbol('attempt'),
+    id: runtime.generateId(),
     operationId: operation.id,
     number: 1,
     type: 'initial',
-    startedAt: systemClock.monotonicNow(),
+    startedAt: runtime.time.monotonicNow(),
   })
-  const context = Object.freeze({ operation, attempt })
+  function derive(attributes: Attributes): AttemptContext {
+    return Object.freeze({
+      operation,
+      attempt,
+      runtime,
+      attributes,
+      withAttribute<V>(key: AttributeKey<V>, value: V) {
+        return derive(attributes.with(key, value))
+      },
+    })
+  }
+  const context = derive(options.attributes ?? new Attributes())
   try {
     return { kind: 'success', value: await work(context) }
   } catch (error) {
@@ -42,8 +92,11 @@ export async function executeOutcome<T>(work: Work<T>): Promise<Outcome<Awaited<
   }
 }
 
-export async function execute<T>(work: Work<T>): Promise<Awaited<T>> {
-  const outcome = await executeOutcome(work)
+export async function execute<T>(
+  work: Work<T>,
+  options: ExecutionOptions = {},
+): Promise<Awaited<T>> {
+  const outcome = await executeOutcome(work, options)
   if (outcome.kind === 'failure') throw outcome.error
   return outcome.value
 }
