@@ -10,6 +10,8 @@ import {
   type OperationSemantics,
   type RepetitionEligibility,
 } from '../src/index.js'
+import { Deadline, Duration } from '@resilience/time'
+import { createVirtualClock } from '@resilience/time/testing'
 import { createRecordingObserver } from '../src/testing.js'
 
 const outstanding: AttemptEvidence = { status: 'outstanding' }
@@ -43,7 +45,7 @@ describe('repetition eligibility', () => {
     expect(check(notCompleted, unknown)).toEqual(unknownCompletion)
     expect(check(outstanding, completed)).toEqual(priorCompletion)
     expect(check(unknown, completed)).toEqual(priorCompletion)
-    expect(check(unknown, outstanding)).toEqual(unsafeOverlap)
+    expect(check(unknown, outstanding)).toEqual(unknownCompletion)
   })
 
   it('allows repeating and overlapping read-only work unless overlap is declared unsafe', () => {
@@ -128,6 +130,45 @@ describe('repetition eligibility', () => {
   })
 })
 
+describe('repetition after a timeout', () => {
+  it('denies overlap until the timed-out work finishes, then judges its actual result', async () => {
+    const time = createVirtualClock()
+    let finish!: (value: string) => void
+    const work = new Promise<string>((resolve) => {
+      finish = resolve
+    })
+    const recorder = createRecordingObserver()
+    const handle = start(() => work, {
+      deadline: Deadline.after(Duration.milliseconds(10), time),
+      runtime: { time },
+      observers: [recorder],
+    })
+    await time.advanceByAsync(Duration.milliseconds(10))
+    expect((await handle.outcome).kind).toBe('timeout')
+
+    const gather = (): AttemptEvidence[] => {
+      const settled = recorder.events.find((event) => event.type === 'attempt.settled')
+      return settled
+        ? [
+            {
+              status: 'settled',
+              completionCertainty: settled.classification.completionCertainty,
+            },
+          ]
+        : [outstanding]
+    }
+    expect(handle.outstandingWork).toBe(1)
+    expect(checkRepetition({ attempts: gather() })).toEqual(unsafeOverlap)
+    const semantics: OperationSemantics = { kind: 'idempotent' }
+    expect(checkRepetition({ semantics, attempts: gather() })).toEqual(unsafeOverlap)
+
+    finish('paid')
+    await handle.quiescence
+    expect(checkRepetition({ attempts: gather() })).toEqual(priorCompletion)
+    expect(checkRepetition({ semantics, attempts: gather() })).toEqual(eligible)
+  })
+})
+
 describe('declared operation semantics', () => {
   it('exposes one immutable declaration to every policy invocation and the attempt', async () => {
     const declared = { kind: 'keyed-idempotent', key: 'payment-1', concurrencySafe: true } as const
@@ -152,12 +193,12 @@ describe('declared operation semantics', () => {
   })
 
   it('treats undeclared operations as non-idempotent, including children of declared ones', async () => {
-    const child = await execute(
+    const undeclaredChild = await execute(
       (parent) => execute((context) => context.operation.semantics, { parent }),
       { semantics: { kind: 'keyed-idempotent', key: 'payment-1' } },
     )
-    expect(child).toEqual({ kind: 'non-idempotent' })
-    const sibling = await execute(
+    expect(undeclaredChild).toEqual({ kind: 'non-idempotent' })
+    const declaredChild = await execute(
       (parent) =>
         execute((context) => context.operation.semantics, {
           parent,
@@ -165,7 +206,7 @@ describe('declared operation semantics', () => {
         }),
       { semantics: { kind: 'keyed-idempotent', key: 'payment-1' } },
     )
-    expect(sibling).toEqual({ kind: 'keyed-idempotent', key: 'receipt-1' })
+    expect(declaredChild).toEqual({ kind: 'keyed-idempotent', key: 'receipt-1' })
   })
 
   it('refuses an invalid key before invoking the work', async () => {

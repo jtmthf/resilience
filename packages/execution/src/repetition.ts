@@ -19,8 +19,11 @@ export type OperationSemantics =
     }
   | { readonly kind: 'non-idempotent' }
 
-interface AttemptKey {
-  /** The idempotency key the attempt used, if it differs from the declared one. */
+interface KeyedEvidence {
+  /**
+   * The idempotency key the attempt used. Omitting it asserts that the attempt
+   * used the declared key, so supply it for attempts recorded elsewhere.
+   */
   readonly key?: string | undefined
 }
 
@@ -29,8 +32,8 @@ interface AttemptKey {
  * until its work finishes, even if its caller timed out.
  */
 export type AttemptEvidence =
-  | (AttemptKey & { readonly status: 'outstanding' })
-  | (AttemptKey & {
+  | (KeyedEvidence & { readonly status: 'outstanding' })
+  | (KeyedEvidence & {
       readonly status: 'settled'
       readonly completionCertainty: CompletionCertainty
     })
@@ -39,14 +42,14 @@ export type AttemptEvidence =
  * Why another attempt would be unsafe:
  * - `key-mismatch`: an attempt with a different key may have had an effect.
  * - `prior-completion`: the intended effect already occurred.
+ * - `unknown-completion`: a settled attempt may have had an effect.
  * - `unsafe-overlap`: an attempt is still outstanding and cannot be overlapped.
- * - `unknown-completion`: an attempt may have had an effect.
  */
 export type RepetitionDenialReason =
   | 'key-mismatch'
   | 'prior-completion'
-  | 'unsafe-overlap'
   | 'unknown-completion'
+  | 'unsafe-overlap'
 
 export type RepetitionEligibility =
   | { readonly eligible: true }
@@ -64,8 +67,8 @@ export interface CheckRepetitionOptions {
 
 /**
  * Decides immediately whether another attempt is safe, not whether it would
- * help. When several reasons apply, a key mismatch or prior completion is
- * reported ahead of overlap, because waiting cannot resolve it.
+ * help. When several reasons apply, overlap comes last, because only
+ * it can be resolved by waiting for outstanding attempts.
  */
 export function checkRepetition(options: CheckRepetitionOptions): RepetitionEligibility {
   const semantics = resolveSemantics(options.semantics)
@@ -80,20 +83,16 @@ export function checkRepetition(options: CheckRepetitionOptions): RepetitionElig
   ) {
     return denied('key-mismatch')
   }
-  if (
-    semantics.kind === 'non-idempotent' &&
-    attempts.some(
-      (attempt) => attempt.status === 'settled' && attempt.completionCertainty === 'completed',
-    )
-  ) {
-    return denied('prior-completion')
+  if (semantics.kind === 'non-idempotent') {
+    const settled = attempts.filter((attempt) => attempt.status === 'settled')
+    if (settled.some((attempt) => attempt.completionCertainty === 'completed')) {
+      return denied('prior-completion')
+    }
+    if (!settled.every(hadNoEffect)) return denied('unknown-completion')
   }
   // Anything not known to have settled counts as outstanding.
   if (!allowsOverlap(semantics) && attempts.some(({ status }) => status !== 'settled')) {
     return denied('unsafe-overlap')
-  }
-  if (semantics.kind === 'non-idempotent' && !attempts.every(hadNoEffect)) {
-    return denied('unknown-completion')
   }
   return Object.freeze({ eligible: true })
 }
