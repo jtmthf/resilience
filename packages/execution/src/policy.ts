@@ -1,12 +1,26 @@
+import type { CancellationScopeOptions } from '@resilience/cancellation'
+import type { Deadline } from '@resilience/time'
 import type { Attributes } from './attributes.js'
 import type { ClassifiedOutcome } from './classification.js'
-import type { PolicyContext } from './context.js'
+import type { AttemptType, PolicyContext } from './context.js'
 import type { Outcome } from './outcome.js'
+import type { RepetitionEligibility } from './repetition.js'
 
 /** Local changes to the context that the rest of the pipeline receives. */
 export interface ContinuationOverrides {
   /** Replaces the inherited attributes downstream, leaving this policy's context unchanged. */
   readonly attributes?: Attributes | undefined
+  /**
+   * Why this call may invoke the work. Policies downstream inherit it. Without
+   * one, the first attempt is `initial` and later ones are `retry`.
+   */
+  readonly attemptType?: AttemptType | undefined
+  /**
+   * Limits this call alone. At expiry the call resolves to a timeout and its
+   * work is asked to stop, but the operation continues. A deadline no earlier
+   * than the policy's own changes nothing.
+   */
+  readonly deadline?: Deadline | undefined
 }
 
 /**
@@ -14,14 +28,54 @@ export interface ContinuationOverrides {
  * passed directly as the overrides, because every other field is ignored.
  *
  * It closes when the promise returned by `wrap`, or by any enclosing policy,
- * settles. Later calls resolve to a rejection and start nothing. Until the
- * kernel can check repetition safety, only one call per operation can reach the
- * work.
+ * settles. Later calls resolve to a rejection and start nothing.
+ *
+ * It can be called repeatedly. The kernel checks repetition safety each time a
+ * call is about to invoke the work, and refuses an unsafe one with an
+ * `UnsafeRepetitionError` that no policy can bypass.
  */
-export type Continuation<T> = (overrides?: ContinuationOverrides) => Promise<ClassifiedOutcome<T>>
+export interface Continuation<T> {
+  (overrides?: ContinuationOverrides): Promise<ClassifiedOutcome<T>>
+  /**
+   * Whether another attempt would be safe right now, without waiting. Check it
+   * to return the original outcome instead of a denial. The kernel checks again
+   * on every call.
+   */
+  checkRepetition(): RepetitionEligibility
+  /**
+   * Whether to repeat the work automatically after this outcome. It must be
+   * retryable and another attempt must be safe while this policy is still
+   * running, neither cancelled nor out of time.
+   */
+  shouldRepeat(outcome: ClassifiedOutcome<unknown>, options?: RepeatOptions): boolean
+  /**
+   * Waits for attempts of this operation whose results no call received, such
+   * as one that outlived its call's deadline. Resolves to the actual result of
+   * the first to succeed or, once none is outstanding, the last to finish.
+   * Success excludes a returned value classified as a failure. Each result is
+   * reported to one wait, except that simultaneous waits can share it.
+   *
+   * Resolves to undefined when there is nothing to wait for, and to a timeout or
+   * cancellation when the wait ends first. The attempts continue regardless.
+   *
+   * Outside a {@link TransformPolicy}, the wait resolves to undefined for a
+   * success, because its value never passed through the transformation. The
+   * attempt still counts in `checkRepetition()`.
+   */
+  waitForOutstanding(limits?: WaitLimits): Promise<ClassifiedOutcome<T> | undefined>
+}
+
+export interface RepeatOptions {
+  /** Also repeats when retryability is unknown. Never relaxes a safety check. */
+  readonly retryUnknown?: boolean | undefined
+}
+
+/** Ends a wait sooner than the policy's own cancellation and deadline would. */
+export type WaitLimits = Pick<CancellationScopeOptions, 'signal' | 'deadline'>
 
 /** A named rule that wraps the execution of any operation. */
 export interface Policy {
+  readonly transform?: never
   /** Describes the rule. Several policies can share a name. */
   readonly name: string
   /** Distinguishes this policy from others with the same name. */
@@ -33,6 +87,24 @@ export interface Policy {
 /** Creates an immutable policy, inferring the parameters of `wrap`. */
 export function definePolicy(definition: Policy): Policy {
   return Object.freeze({
+    name: definition.name,
+    instance: definition.instance,
+    wrap: definition.wrap.bind(definition),
+  })
+}
+
+/** A policy that accepts a specific downstream value and can change its type. */
+export interface TransformPolicy<Input, Output> extends Pick<Policy, 'name' | 'instance'> {
+  readonly transform: true
+  readonly wrap: (context: PolicyContext, next: Continuation<Input>) => Promise<Outcome<Output>>
+}
+
+/** Declares both sides of a transformation, including any pass-through values in Output. */
+export function defineTransform<Input, Output>(
+  definition: Omit<TransformPolicy<Input, Output>, 'transform'>,
+): TransformPolicy<Input, Output> {
+  return Object.freeze({
+    transform: true as const,
     name: definition.name,
     instance: definition.instance,
     wrap: definition.wrap.bind(definition),

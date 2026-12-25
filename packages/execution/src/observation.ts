@@ -1,8 +1,9 @@
 import type { Clock, Duration, MonotonicInstant, WallClockInstant } from '@resilience/time'
 import type { Classification, ClassifierFailedDiagnostic } from './classification.js'
 import type { AttributeKey, Attributes } from './attributes.js'
-import type { AttemptInfo, OperationInfo, PolicyInfo } from './context.js'
+import type { AttemptInfo, AttemptType, OperationInfo, PolicyInfo } from './context.js'
 import type { AttemptOutcome, Outcome, OutcomeKind } from './outcome.js'
+import type { RepetitionDenialReason } from './repetition.js'
 
 export type ReservedEventType =
   | 'operation.started'
@@ -41,7 +42,7 @@ interface EventMetadata {
 interface AttemptIdentity {
   readonly attemptId: symbol
   readonly attemptNumber: number
-  readonly attemptType: AttemptInfo['type']
+  readonly attemptType: AttemptType
 }
 
 export interface Settlement {
@@ -127,6 +128,14 @@ export interface AttemptSettledEvent extends EventMetadata, AttemptIdentity, Set
   readonly late: boolean
 }
 
+/** The kernel refused to invoke the work again. No attempt identity exists. */
+export interface RepetitionDeniedEvent extends EventMetadata {
+  readonly type: 'repetition.denied'
+  readonly reason: RepetitionDenialReason
+  /** The type the refused attempt would have had. */
+  readonly attemptType: AttemptType
+}
+
 type CleanupIdentity = AttemptIdentity | { readonly policyId: symbol }
 export type CleanupFailedEvent = EventMetadata &
   CleanupIdentity & {
@@ -172,6 +181,7 @@ export interface OperationQuiescentEvent extends EventMetadata {
 }
 
 export interface OperationSettledEvent extends EventMetadata, SettlementSummary {
+  readonly policy?: PolicyInfo
   readonly type: 'operation.settled'
 }
 
@@ -184,6 +194,7 @@ export type LifecycleEvent =
   | PolicyEvent
   | AttemptStartedEvent
   | AttemptSettledEvent
+  | RepetitionDeniedEvent
   | OperationSettledEvent
   | OperationQuiescentEvent
 
@@ -221,6 +232,7 @@ export interface LifecyclePublisher {
     attempt: AttemptInfo,
     result: SettlementSource<AttemptOutcome<unknown>> & { readonly late: boolean },
   ): void
+  repetitionDenied(denial: Pick<RepetitionDeniedEvent, 'reason' | 'attemptType'>): void
   operationQuiescent(): void
   operationSettled(summary: SettlementSource): void
 }
@@ -422,6 +434,13 @@ export function createLifecyclePublisher(
         ...identify(attempt),
         classification,
       })),
+    repetitionDenied: ({ reason, attemptType }) =>
+      publish('repetition.denied', () => ({
+        type: 'repetition.denied',
+        ...nextMetadataWithOptionalWallTime(clock.monotonicNow()),
+        reason,
+        attemptType,
+      })),
     operationQuiescent: () =>
       publish('operation.quiescent', () => ({
         type: 'operation.quiescent',
@@ -432,6 +451,7 @@ export function createLifecyclePublisher(
         type: 'operation.settled',
         ...settlement({ startedAt: operation.startedAt, outcome, attributes }),
         classification,
+        ...(outcome.policy ? { policy: outcome.policy } : {}),
       })),
   }
 }

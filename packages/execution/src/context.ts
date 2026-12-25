@@ -2,6 +2,7 @@ import type { ExecutionScope } from './scope.js'
 import type { CancellationScope } from '@resilience/cancellation'
 import type { MonotonicInstant, TimeSource } from '@resilience/time'
 import type { AttributeKey, Attributes } from './attributes.js'
+import type { OperationSemantics } from './repetition.js'
 import type { OperationStorage } from './storage.js'
 import type { LifecycleObserver, PolicyEventType, ReservedEventType } from './observation.js'
 
@@ -19,15 +20,24 @@ export interface OperationInfo {
   readonly parentId?: symbol
   readonly name: string | undefined
   readonly dependency: string | undefined
+  /** Shared by every attempt. Undeclared operations are non-idempotent. */
+  readonly semantics: OperationSemantics
   readonly id: symbol
   readonly startedAt: MonotonicInstant
 }
 
+/**
+ * The reason for invoking an attempt. A policy can declare its own. The type is
+ * descriptive and never affects whether an attempt is safe.
+ */
+export type AttemptType = 'initial' | 'retry' | 'hedge' | (string & Record<never, never>)
+
 export interface AttemptInfo {
   readonly id: symbol
   readonly operationId: symbol
+  /** One-based position in invocation order. */
   readonly number: number
-  readonly type: 'initial'
+  readonly type: AttemptType
   readonly startedAt: MonotonicInstant
 }
 

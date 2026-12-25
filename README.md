@@ -24,9 +24,23 @@ interpret returned values and exceptions without changing them, and `onDiagnosti
 classifier failures without the outcome being replaced. When you already hold an execution context
 and invocation evidence, `classifyOutcome({ outcome, context, invoked })` from
 `@resilience/execution` classifies an existing `Outcome` directly.
-Pass `{ observers }` as the second argument to receive ordered operation and attempt
-[lifecycle events](packages/execution/src/observation.ts), which carry timing and outcome kinds but
-no application values or errors. `createRecordingObserver()` from `@resilience/execution/testing`
+Declare what repeating an operation does with the `semantics` option. An operation is
+non-idempotent unless declared otherwise, and children never inherit a declaration or its key.
+`checkRepetition({ semantics, attempts })` immediately reports whether another attempt is
+[safe](packages/execution/src/repetition.ts), with the reason if not. A policy can repeat the work by
+calling `next({ attemptType: 'retry' })` and can give each call its own shorter `deadline`. The
+kernel checks safety whenever a call is about to invoke the work and rejects an unsafe one with an
+`UnsafeRepetitionError` carrying the reason and any prior outcome. To decide first,
+`next.checkRepetition()` reports safety and `next.shouldRepeat(outcome)` also requires a retryable
+outcome, or an unknown one if you pass `{ retryUnknown: true }`. After a call times out,
+`next.waitForOutstanding({ deadline })` can still return that attempt's actual result instead of
+submitting the work again.
+Pass `{ observers }` as the second argument to receive ordered operation, policy and attempt
+[lifecycle events](packages/execution/src/observation.ts), which omit application values, errors and
+attributes unless the `settlement` option selects them. Observers can also be shared through a
+`runtime` or `pipeline.observe(...)`, and their failures only reach `onDiagnostic`. A policy can
+publish its own `policy.custom.*` events with `context.emitEvent(type, payload)`.
+`createRecordingObserver()` from `@resilience/execution/testing`
 records them. Pass a `runtime` with a virtual `time` and scripted `generateId` to replay them exactly.
 
 `@resilience/schedule` provides reusable [schedules](packages/schedule/README.md) that decide

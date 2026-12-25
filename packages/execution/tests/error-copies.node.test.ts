@@ -9,7 +9,7 @@ it('recognizes rejections in both directions between two loaded copies', async (
     [local, other],
     [other, local],
   ] as const) {
-    const error = new from.UnsafeRepetitionError()
+    const error = new from.UnsafeRepetitionError('unsafe-overlap')
     expect(error).not.toBeInstanceOf(to.RejectionError)
     expect(to.UnsafeRepetitionError.is(error)).toBe(true)
     expect(to.RejectionError.is(error)).toBe(true)

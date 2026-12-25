@@ -2,8 +2,10 @@ import { expectTypeOf, it } from 'vitest'
 import {
   AttributeKey,
   Attributes,
+  checkRepetition,
   compose,
   definePolicy,
+  defineTransform,
   execute,
   executeOutcome,
   rejected,
@@ -20,7 +22,9 @@ import {
   type ExecutionContext,
   type LifecycleEvent,
   type LifecycleObserver,
+  type OperationSemantics,
   type OutcomeClassifier,
+  type RepetitionDenialReason,
   type Policy,
   type PolicyContext,
   type PolicyEvent,
@@ -104,6 +108,9 @@ it('keeps policies generic over the result of the work', () => {
     wrap<T>(context: PolicyContext, next: Continuation<T>) {
       expectTypeOf(context.storage.get(new StorageKey('n', () => 1))).toEqualTypeOf<number>()
       expectTypeOf(next()).toEqualTypeOf<Promise<ClassifiedOutcome<T>>>()
+      expectTypeOf(next.waitForOutstanding()).toEqualTypeOf<
+        Promise<ClassifiedOutcome<T> | undefined>
+      >()
       return next({ attributes: new Attributes() })
     },
   })
@@ -171,4 +178,78 @@ it('requires specialized observer filters and restricts custom policy event type
       return next()
     },
   })
+})
+
+it('checks transforms from the work out through nested pipelines', () => {
+  const fallback = defineTransform<number, number | null>({
+    name: 'fallback',
+    async wrap(_context, next) {
+      const result = await next()
+      return result.kind === 'failure' ? success(null) : result
+    },
+  })
+  const length = defineTransform<string, number>({
+    name: 'length',
+    async wrap(_context, next) {
+      const result = await next()
+      return result.kind === 'success' ? success(result.value.length) : result
+    },
+  })
+  const pipeline = compose(
+    passThrough,
+    compose(fallback),
+    passThrough,
+    compose(length, passThrough),
+  )
+  const work = () => Promise.resolve('value')
+  expectTypeOf(pipeline.execute(work)).toEqualTypeOf<Promise<number | null>>()
+  expectTypeOf(pipeline.start(work)).toEqualTypeOf<ExecutionHandle<number | null>>()
+  expectTypeOf(pipeline.observe()).toEqualTypeOf(pipeline)
+  expectTypeOf(pipeline.executeOutcome(work)).toEqualTypeOf<
+    Promise<ClassifiedOutcome<number | null>>
+  >()
+  // @ts-expect-error The innermost transform expects a string.
+  void pipeline.execute(() => 42)
+  // @ts-expect-error A nullable number cannot feed a string transform.
+  compose(length, compose(fallback))
+  const unordered = [length, fallback]
+  // @ts-expect-error Only a tuple establishes the order of transformations.
+  compose(...unordered)
+  const maybeFallback = (enabled: boolean) => (enabled ? fallback : passThrough)
+  // @ts-expect-error One possible inner policy returns a nullable number.
+  compose(length, maybeFallback(true))
+})
+
+it('unwraps work before transformation and awaits the final execute value', () => {
+  const promised = defineTransform<number, Promise<string>>({
+    name: 'promised',
+    wrap: () => Promise.resolve(success(Promise.resolve('answer'))),
+  })
+  const consume = defineTransform<Promise<string>, string>({
+    name: 'consume',
+    async wrap(_context, next) {
+      const result = await next()
+      return result.kind === 'success' ? success(await result.value) : result
+    },
+  })
+  const work = () => Promise.resolve(1)
+  expectTypeOf(compose(promised).execute(work)).toEqualTypeOf<Promise<string>>()
+  expectTypeOf(compose(compose(consume), promised).execute(work)).toEqualTypeOf<Promise<string>>()
+  // @ts-expect-error Work yields a fulfilled string to the innermost policy.
+  void compose(passThrough, compose(consume)).execute(() => Promise.resolve('answer'))
+})
+
+it('ties idempotency keys to keyed semantics and reasons to denials', () => {
+  const result = checkRepetition({ attempts: [] })
+  if (!result.eligible) expectTypeOf(result.reason).toEqualTypeOf<RepetitionDenialReason>()
+  const declarations: OperationSemantics[] = [
+    { kind: 'keyed-idempotent', key: 'payment-1' },
+    // @ts-expect-error Keyed idempotency requires a key.
+    { kind: 'keyed-idempotent' },
+    // @ts-expect-error Only keyed idempotency accepts a key.
+    { kind: 'idempotent', key: 'payment-1' },
+    // @ts-expect-error Non-idempotent work can never overlap.
+    { kind: 'non-idempotent', concurrencySafe: true },
+  ]
+  expectTypeOf(declarations).toEqualTypeOf<OperationSemantics[]>()
 })

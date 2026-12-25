@@ -1,4 +1,4 @@
-import type { AttemptInfo, ExecutionContext, PolicyInfo } from './context.js'
+import type { AttemptInfo, ExecutionContext } from './context.js'
 import type { Outcome } from './outcome.js'
 
 export type Retryability = 'retryable' | 'non-retryable' | 'unknown'
@@ -35,11 +35,10 @@ export type ClassifiedOutcome<T> = Outcome<T> & {
 
 export interface ClassifierFailedDiagnostic {
   readonly type: 'classifier.failed'
-  readonly subject: 'attempt' | 'operation' | 'policy'
+  readonly subject: 'attempt' | 'operation'
   readonly error: unknown
   readonly operationId: symbol
   readonly attemptId?: symbol
-  readonly policyId?: symbol
 }
 
 export type ClassifierDiagnosticHandler = (diagnostic: ClassifierFailedDiagnostic) => void
@@ -55,9 +54,8 @@ export interface ClassifyOutcomeOptions<T> {
 
 interface DiagnosticOptions {
   readonly context: ExecutionContext | undefined
-  readonly subject: 'attempt' | 'operation' | 'policy'
+  readonly subject: 'attempt' | 'operation'
   readonly attempt?: AttemptInfo
-  readonly policy?: PolicyInfo
   readonly onDiagnostic: ClassifierDiagnosticHandler | undefined
 }
 
@@ -108,13 +106,18 @@ export function classifyExecutionOutcome<T>(
     invoked,
     classifiedAsFailure: resolved.failureCategory !== undefined,
   })
+  const syntheticSuccess = outcome.kind === 'success' && outcome.policy !== undefined
   return Object.freeze({
     retryability: resolved.retryability ?? defaults.retryability,
-    healthImpact: resolved.healthImpact ?? defaults.healthImpact,
+    healthImpact: syntheticSuccess ? 'neutral' : (resolved.healthImpact ?? defaults.healthImpact),
     ...((resolved.failureCategory ?? defaults.failureCategory) === undefined
       ? {}
       : { failureCategory: resolved.failureCategory ?? defaults.failureCategory }),
-    completionCertainty: resolved.completionCertainty ?? defaults.completionCertainty,
+    completionCertainty: syntheticSuccess
+      ? invoked
+        ? 'unknown'
+        : 'not-completed'
+      : (resolved.completionCertainty ?? defaults.completionCertainty),
   })
 }
 
@@ -137,7 +140,6 @@ function reportClassifierFailure(options: DiagnosticOptions, error: unknown): vo
     error,
     operationId: context.operation.id,
     ...(options.attempt ? { attemptId: options.attempt.id } : {}),
-    ...(options.policy ? { policyId: options.policy.id } : {}),
   })
   try {
     const returned: unknown = onDiagnostic(diagnostic)
