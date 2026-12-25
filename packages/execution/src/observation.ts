@@ -1,7 +1,8 @@
 import type { Clock, Duration, MonotonicInstant, WallClockInstant } from '@resilience/time'
 import type { Classification, ClassifierFailedDiagnostic } from './classification.js'
-import type { AttemptInfo, OperationInfo, PolicyInfo } from './context.js'
+import type { AttemptInfo, AttemptType, OperationInfo, PolicyInfo } from './context.js'
 import type { AttemptOutcome, OutcomeKind } from './outcome.js'
+import type { RepetitionDenialReason } from './repetition.js'
 
 interface EventMetadata {
   readonly operationId: symbol
@@ -21,7 +22,7 @@ interface EventMetadata {
 interface AttemptIdentity {
   readonly attemptId: symbol
   readonly attemptNumber: number
-  readonly attemptType: AttemptInfo['type']
+  readonly attemptType: AttemptType
 }
 
 interface Settlement {
@@ -48,6 +49,14 @@ export interface AttemptSettledEvent extends EventMetadata, AttemptIdentity, Set
   readonly type: 'attempt.settled'
   readonly outcome: AttemptOutcome<unknown>['kind']
   readonly late: boolean
+}
+
+/** The kernel refused to invoke the work again. No attempt identity exists. */
+export interface RepetitionDeniedEvent extends EventMetadata {
+  readonly type: 'repetition.denied'
+  readonly reason: RepetitionDenialReason
+  /** The type the refused attempt would have had. */
+  readonly attemptType: AttemptType
 }
 
 type CleanupIdentity = AttemptIdentity | { readonly policyId: symbol }
@@ -80,6 +89,7 @@ export type LifecycleEvent =
   | OperationStartedEvent
   | AttemptStartedEvent
   | AttemptSettledEvent
+  | RepetitionDeniedEvent
   | OperationSettledEvent
   | OperationQuiescentEvent
 
@@ -110,6 +120,7 @@ export interface LifecyclePublisher {
     attempt: AttemptInfo,
     result: Pick<AttemptSettledEvent, 'outcome' | 'late' | 'classification'>,
   ): void
+  repetitionDenied(denial: Pick<RepetitionDeniedEvent, 'reason' | 'attemptType'>): void
   operationQuiescent(): void
   operationSettled(summary: Settlement & Pick<OperationSettledEvent, 'policy'>): void
 }
@@ -184,6 +195,13 @@ export function createLifecyclePublisher(
         ...identify(attempt),
         outcome,
         classification,
+      })),
+    repetitionDenied: ({ reason, attemptType }) =>
+      publish(() => ({
+        type: 'repetition.denied',
+        ...nextMetadataWithOptionalWallTime(clock.monotonicNow()),
+        reason,
+        attemptType,
       })),
     operationQuiescent: () =>
       publish(() => ({

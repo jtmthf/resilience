@@ -371,7 +371,10 @@ describe('continuations', () => {
         expect(recorder.events.map((event) => event.type)).toEqual([
           'operation.started',
           'attempt.started',
-          'attempt.settled',
+          // An overlapping call is refused before the attempt settles.
+          ...(policy === sequential
+            ? ['attempt.settled', 'repetition.denied']
+            : ['repetition.denied', 'attempt.settled']),
           'operation.settled',
           'operation.quiescent',
         ])
