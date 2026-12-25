@@ -30,7 +30,9 @@ it('infers the fulfilled result and narrows each outcome', async () => {
 it('narrows lifecycle events by type', () => {
   type Settled = Extract<LifecycleEvent, { type: 'attempt.settled' }>
   expectTypeOf<Settled>().toEqualTypeOf<AttemptSettledEvent>()
-  expectTypeOf<Settled['outcome']>().toEqualTypeOf<'success' | 'failure'>()
+  expectTypeOf<Settled['outcome']>().toEqualTypeOf<
+    'success' | 'failure' | 'timeout' | 'cancelled'
+  >()
 })
 
 it('infers attributes from the key and preserves attempt information', async () => {

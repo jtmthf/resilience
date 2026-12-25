@@ -1,6 +1,11 @@
+import {
+  createCancellationScope,
+  type CancellationScope,
+  type CancellationScopeOptions,
+} from '@resilience/cancellation'
 import { systemTimeSource } from '@resilience/time/system'
 import { Attributes, type AttributeKey } from './attributes.js'
-import type { AttemptContext, ExecutionRuntime } from './context.js'
+import type { AttemptContext, ExecutionContext, ExecutionRuntime } from './context.js'
 import { createLifecyclePublisher, type ObservationOptions } from './observation.js'
 import type { Outcome } from './outcome.js'
 
@@ -25,24 +30,39 @@ export type { Outcome, OutcomeKind } from './outcome.js'
 
 const systemRandom = Object.freeze({ next: () => Math.random() })
 
-export interface ExecutionOptions extends ObservationOptions {
+export interface ExecutionOptions
+  extends ObservationOptions, Pick<CancellationScopeOptions, 'signal' | 'deadline'> {
+  /** Attach to a live context, inheriting its cancellation and deadline. */
+  readonly parent?: ExecutionContext | undefined
   readonly attributes?: Attributes | undefined
   readonly runtime?: Partial<ExecutionRuntime> | undefined
   readonly name?: string | undefined
   readonly dependency?: string | undefined
 }
 
+const scopes = new WeakMap<ExecutionContext, CancellationScope>()
+
 type Work<T> = (context: AttemptContext) => T
+
+function interruption(scope: CancellationScope): Outcome<never> | undefined {
+  const cancellation = scope.cancellation
+  if (!cancellation) return undefined
+  const { source, reason } = cancellation
+  return { kind: source === 'deadline' ? 'timeout' : 'cancelled', error: reason }
+}
 
 export async function executeOutcome<T>(
   work: Work<T>,
   options: ExecutionOptions = {},
 ): Promise<Outcome<Awaited<T>>> {
+  const { parent } = options
+  const parentScope = parent && scopes.get(parent)
+  if (parent && !parentScope) throw new TypeError('Expected a parent execution context')
   const services = options.runtime
   const runtime: ExecutionRuntime = Object.freeze({
-    time: services?.time ?? systemTimeSource,
-    random: services?.random ?? systemRandom,
-    generateId: services?.generateId?.bind(services) ?? Symbol,
+    time: services?.time ?? parent?.runtime.time ?? systemTimeSource,
+    random: services?.random ?? parent?.runtime.random ?? systemRandom,
+    generateId: services?.generateId?.bind(services) ?? parent?.runtime.generateId ?? Symbol,
   })
   const operation = Object.freeze({
     id: runtime.generateId(),
@@ -50,31 +70,72 @@ export async function executeOutcome<T>(
     dependency: options.dependency,
     startedAt: runtime.time.monotonicNow(),
   })
-  const publisher = createLifecyclePublisher(operation, { ...options, clock: runtime.time })
-  publisher?.operationStarted()
-  const attempt = Object.freeze({
-    id: runtime.generateId(),
-    operationId: operation.id,
-    number: 1,
-    type: 'initial',
-    startedAt: runtime.time.monotonicNow(),
+  const scope = createCancellationScope({
+    parent: parentScope,
+    signal: options.signal,
+    deadline: options.deadline,
+    time: runtime.time,
   })
-  publisher?.attemptStarted(attempt)
-  function derive(attributes: Attributes): AttemptContext {
-    return Object.freeze({
-      operation,
-      attempt,
-      runtime,
-      attributes,
-      withAttribute<V>(key: AttributeKey<V>, value: V) {
-        return derive(attributes.with(key, value))
-      },
+  try {
+    const publisher = createLifecyclePublisher(operation, { ...options, clock: runtime.time })
+    publisher?.operationStarted()
+    const cancelled = interruption(scope)
+    if (cancelled) {
+      publisher?.operationSettled(cancelled.kind)
+      return cancelled
+    }
+    const attempt = Object.freeze({
+      id: runtime.generateId(),
+      operationId: operation.id,
+      number: 1,
+      type: 'initial',
+      startedAt: runtime.time.monotonicNow(),
     })
+    function derive(attributes: Attributes): AttemptContext {
+      const branch = Object.freeze({
+        signal: scope.signal,
+        deadline: scope.deadline,
+        operation,
+        attempt,
+        runtime,
+        attributes,
+        withAttribute<V>(key: AttributeKey<V>, value: V) {
+          return derive(attributes.with(key, value))
+        },
+      })
+      scopes.set(branch, scope)
+      return branch
+    }
+    const context = derive(options.attributes ?? parent?.attributes ?? new Attributes())
+    // Only the listener contract is needed with ECMAScript-only declarations.
+    const signal: {
+      addEventListener(type: 'abort', listener: () => void, options: { once: true }): void
+    } = context.signal
+    const abort = new Promise<Outcome<never>>((resolve) => {
+      signal.addEventListener(
+        'abort',
+        () => {
+          const outcome = interruption(scope)
+          if (outcome) resolve(outcome)
+        },
+        { once: true },
+      )
+    })
+    async function invoke(): Promise<Outcome<Awaited<T>>> {
+      const before = interruption(scope)
+      if (before) return before
+      publisher?.attemptStarted(attempt)
+      const outcome = interruption(scope) ?? (await captureOutcome(work, context))
+      publisher?.attemptSettled(attempt, outcome.kind)
+      // Reading cancellation enforces overdue deadlines even before timer delivery.
+      return interruption(scope) ?? outcome
+    }
+    const result = await Promise.race([abort, invoke()])
+    publisher?.operationSettled(result.kind)
+    return result
+  } finally {
+    scope.dispose()
   }
-  const outcome = await captureOutcome(work, derive(options.attributes ?? new Attributes()))
-  publisher?.attemptSettled(attempt, outcome.kind)
-  publisher?.operationSettled(outcome.kind)
-  return outcome
 }
 
 async function captureOutcome<T>(
@@ -93,7 +154,7 @@ export async function execute<T>(
   options: ExecutionOptions = {},
 ): Promise<Awaited<T>> {
   const outcome = await executeOutcome(work, options)
-  if (outcome.kind === 'failure') throw outcome.error
+  if (outcome.kind !== 'success') throw outcome.error
   return outcome.value
 }
 

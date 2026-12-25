@@ -1,3 +1,4 @@
+import type { CancellationScope } from '@resilience/cancellation'
 import type { MonotonicInstant, TimeSource } from '@resilience/time'
 import type { AttributeKey, Attributes } from './attributes.js'
 
@@ -25,7 +26,7 @@ export interface AttemptInfo {
 }
 
 /** Shared operation metadata and branch-local attribute bindings. */
-export interface ExecutionContext {
+export interface ExecutionContext extends Pick<CancellationScope, 'signal' | 'deadline'> {
   readonly attributes: Attributes
   withAttribute<T>(key: AttributeKey<T>, value: T): ExecutionContext
   readonly runtime: ExecutionRuntime
