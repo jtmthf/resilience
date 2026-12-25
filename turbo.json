@@ -30,6 +30,7 @@
         "@fixture/alpha#build",
         "@fixture/beta#build",
         "@resilience/time#build",
+        "@resilience/execution#build",
         "@resilience/schedule#build",
         "@resilience/cancellation#build"
       ],
