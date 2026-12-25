@@ -6,9 +6,15 @@ import {
 import type { ExecutionResources } from './context.js'
 import type { ExecutionHandle } from './index.js'
 
-export class AttemptScope {
+type Tracked = Pick<ExecutionHandle<unknown>, 'outstandingWork' | 'quiescence'>
+
+export class ExecutionScope {
+  #finish!: () => void
+  readonly quiescence: Promise<void> = new Promise<void>((resolve) => {
+    this.#finish = resolve
+  })
   readonly cancellation: CancellationScope
-  readonly #children = new Set<ExecutionHandle<unknown>>()
+  readonly #children = new Set<Tracked>()
 
   readonly #cleanup: Array<() => void | PromiseLike<void>> = []
   readonly #interrupts: Array<(reason: unknown) => void> = []
@@ -68,7 +74,7 @@ export class AttemptScope {
     )
   }
 
-  attach(child: ExecutionHandle<unknown>): void {
+  attach(child: Tracked): void {
     this.#children.add(child)
     void child.quiescence.then(() => this.#children.delete(child))
   }
@@ -79,15 +85,17 @@ export class AttemptScope {
     return count
   }
 
-  close(): void {
+  close(reason?: unknown): void {
     this.#closed = true
     this.#interrupts.length = 0
+    if (reason !== undefined) this.cancellation.cancel(reason)
     this.cancellation.dispose()
   }
 
-  drain(): Promise<void> | undefined {
-    if (this.#pending.length || this.#children.size || this.#cleanup.length) return this.#release()
-    return undefined
+  drain(): void {
+    if (this.#pending.length || this.#children.size || this.#cleanup.length)
+      void this.#release().then(this.#finish)
+    else this.#finish()
   }
 
   async #release(): Promise<void> {

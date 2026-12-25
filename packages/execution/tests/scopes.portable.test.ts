@@ -1,7 +1,16 @@
 import { createRecordingObserver } from '../src/testing.js'
 import { expect, it } from '@fixture/test-runner'
 import { ScopeDisposedError } from '@resilience/cancellation'
-import { AttributeKey, start, type AttemptContext, type ExecutionHandle } from '../src/index.js'
+import {
+  AttributeKey,
+  compose,
+  definePolicy,
+  rejected,
+  RejectionError,
+  start,
+  type AttemptContext,
+  type ExecutionHandle,
+} from '../src/index.js'
 
 it('settles on return or throw but tracks unfinished children until they drain', async () => {
   for (const fail of [false, true]) {
@@ -209,4 +218,33 @@ it('continues cleanup if accessing the diagnostic handler throws', async () => {
   )
   await handle.quiescence
   expect(released).toBe(true)
+})
+
+it('keeps policy resources alive while an abandoned attempt drains', async () => {
+  const { pending, release } = gate()
+  const log: string[] = []
+  const early = definePolicy({
+    name: 'early',
+    async wrap(context, next) {
+      context.defer(() => {
+        log.push('policy')
+      })
+      void next()
+      return rejected(new RejectionError())
+    },
+  })
+  const handle = compose(early).start(async (context) => {
+    context.onCancel(() => {
+      log.push('interrupt')
+    })
+    context.defer(() => {
+      log.push('attempt')
+    })
+    await pending
+  })
+  expect((await handle.outcome).kind).toBe('rejected')
+  expect(log).toEqual(['interrupt'])
+  release()
+  await handle.quiescence
+  expect(log).toEqual(['interrupt', 'attempt', 'policy'])
 })

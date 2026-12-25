@@ -1,6 +1,6 @@
 import type { Clock, Duration, MonotonicInstant, WallClockInstant } from '@resilience/time'
-import type { AttemptInfo, OperationInfo } from './context.js'
-import type { OutcomeKind } from './outcome.js'
+import type { AttemptInfo, OperationInfo, PolicyInfo } from './context.js'
+import type { AttemptOutcome, OutcomeKind } from './outcome.js'
 
 interface EventMetadata {
   readonly operationId: symbol
@@ -41,14 +41,17 @@ export interface AttemptStartedEvent extends EventMetadata, AttemptIdentity {
 
 export interface AttemptSettledEvent extends EventMetadata, AttemptIdentity, SettlementSummary {
   readonly type: 'attempt.settled'
+  readonly outcome: AttemptOutcome<unknown>['kind']
   readonly late: boolean
 }
 
-export interface CleanupFailedEvent extends EventMetadata, AttemptIdentity {
-  readonly type: 'cleanup.failed'
-}
+type CleanupIdentity = AttemptIdentity | { readonly policyId: symbol }
+export type CleanupFailedEvent = EventMetadata &
+  CleanupIdentity & {
+    readonly type: 'cleanup.failed'
+  }
 
-export interface CleanupDiagnostic extends AttemptIdentity {
+export type CleanupDiagnostic = CleanupIdentity & {
   readonly type: 'cleanup.failed'
   readonly operationId: symbol
   readonly error: unknown
@@ -91,10 +94,10 @@ export interface ObservationOptions {
 
 /** Publishes the transitions of one operation. Call each method after committing its transition. */
 export interface LifecyclePublisher {
-  cleanupFailed(attempt: AttemptInfo): void
+  cleanupFailed(attempt: AttemptInfo | PolicyInfo): void
   operationStarted(): void
   attemptStarted(attempt: AttemptInfo): void
-  attemptSettled(attempt: AttemptInfo, result: { outcome: OutcomeKind; late: boolean }): void
+  attemptSettled(attempt: AttemptInfo, result: Pick<AttemptSettledEvent, 'outcome' | 'late'>): void
   operationQuiescent(): void
   operationSettled(outcome: OutcomeKind): void
 }
@@ -188,13 +191,17 @@ function deliver(observer: LifecycleObserver, event: LifecycleEvent): void {
 }
 
 export function reportCleanupFailure(
-  attempt: AttemptInfo,
-  { options, error }: { options: ObservationOptions; error: unknown },
+  attempt: AttemptInfo | PolicyInfo,
+  {
+    options,
+    error,
+    operationId,
+  }: { options: ObservationOptions; error: unknown; operationId: symbol },
 ): void {
   safely(() =>
     options.onDiagnostic?.({
       type: 'cleanup.failed',
-      operationId: attempt.operationId,
+      operationId,
       ...identify(attempt),
       error,
     }),
@@ -219,6 +226,9 @@ async function absorbRejection(returned: unknown): Promise<void> {
   }
 }
 
-function identify(attempt: AttemptInfo): AttemptIdentity {
+function identify(attempt: AttemptInfo): AttemptIdentity
+function identify(attempt: AttemptInfo | PolicyInfo): CleanupIdentity
+function identify(attempt: AttemptInfo | PolicyInfo): CleanupIdentity {
+  if (!('number' in attempt)) return { policyId: attempt.id }
   return { attemptId: attempt.id, attemptNumber: attempt.number, attemptType: attempt.type }
 }
