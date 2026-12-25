@@ -10,8 +10,6 @@ import { systemTimeSource } from '@resilience/time/system'
 import { Attributes } from './attributes.js'
 import {
   classifyExecutionOutcome,
-  classifyOutcome,
-  type Classification,
   type ClassifiedOutcome,
   type OutcomeClassifier,
 } from './classification.js'
@@ -23,6 +21,7 @@ import {
   type ExecutionContext,
   type ExecutionRuntime,
   type PolicyInfo,
+  type PolicyContext,
 } from './context.js'
 import { ContinuationClosedError, UnsafeRepetitionError } from './errors.js'
 import {
@@ -32,7 +31,7 @@ import {
   type ObservationOptions,
 } from './observation.js'
 import { failure, rejected, success, type AttemptOutcome, type Outcome } from './outcome.js'
-import type { ContinuationOverrides, Policy } from './policy.js'
+import type { Continuation, ContinuationOverrides, Policy, TransformPolicy } from './policy.js'
 import { createQuiescence } from './quiescence.js'
 import { resolveSemantics, type OperationSemantics } from './repetition.js'
 import { OperationStorage } from './storage.js'
@@ -79,8 +78,8 @@ export type {
 export { ContinuationClosedError, RejectionError, UnsafeRepetitionError } from './errors.js'
 export { failure, rejected, success } from './outcome.js'
 export type { AttemptOutcome, Outcome, OutcomeKind } from './outcome.js'
-export { definePolicy } from './policy.js'
-export type { Continuation, ContinuationOverrides, Policy } from './policy.js'
+export { definePolicy, defineTransform } from './policy.js'
+export type { Continuation, ContinuationOverrides, Policy, TransformPolicy } from './policy.js'
 export { checkRepetition } from './repetition.js'
 export type {
   AttemptEvidence,
@@ -148,10 +147,16 @@ function inspectResult(value: unknown): WorkResult<unknown> {
   return { kind: 'pending', promise }
 }
 
-interface Execution<T> {
-  readonly policies: readonly Policy[]
-  readonly work: Work<T>
-  readonly options: ExecutionOptions<Awaited<T>>
+// The tuple check in compose establishes compatibility at each position.
+// The runtime loop needs only the common calling convention.
+interface RuntimePolicy extends Pick<Policy, 'name' | 'instance'> {
+  wrap(context: PolicyContext, next: Continuation<unknown>): Promise<Outcome<unknown>>
+}
+
+interface Execution {
+  readonly policies: readonly RuntimePolicy[]
+  readonly work: Work<unknown>
+  readonly options: ExecutionOptions
 }
 
 interface LayerInput {
@@ -162,7 +167,7 @@ interface LayerInput {
 }
 
 /** The policies and work downstream of one position in a pipeline. */
-type Layer<T> = (input: LayerInput) => Promise<Outcome<T>>
+type Layer = (input: LayerInput) => Promise<Outcome<unknown>>
 
 function interruption(scope: CancellationScope): AttemptOutcome<never> | undefined {
   const cancellation = scope.cancellation
@@ -201,7 +206,7 @@ export interface ExecutionHandle<T> {
   waitForQuiescence(timeout: Duration): Promise<boolean>
 }
 
-function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<Awaited<T>> {
+function launch({ policies, work, options }: Execution): ExecutionHandle<unknown> {
   const { parent } = options
   const classifiers = options.classifiers ?? []
   const onDiagnostic = readDiagnosticHandler(options)
@@ -284,17 +289,39 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
   const storage = new OperationStorage()
   let invoked = false
   let workInvoked = false
-  function classifyOperation(outcome: Outcome<Awaited<T>>): Classification {
-    return classifyExecutionOutcome({
+  // Only reuse answers issued by this operation. A policy can replay a result
+  // from an earlier call, or replace it with a synthetic outcome.
+  const classifiedContexts = new WeakMap<
+    Outcome<unknown>,
+    {
+      attributes: Attributes
+      invoked: boolean
+      result: ClassifiedOutcome<unknown>
+    }
+  >()
+  function classifyOperation(
+    outcome: Outcome<unknown>,
+    attributes: Attributes,
+  ): ClassifiedOutcome<unknown> {
+    const cached = classifiedContexts.get(outcome)
+    if (cached?.attributes === attributes && cached.invoked === workInvoked) return cached.result
+    const context =
+      attributes === rootAttributes || !root
+        ? operationContext
+        : createContext({ fields: { operation, runtime }, scope: root }, attributes)
+    const classification = classifyExecutionOutcome({
       outcome,
-      context: operationContext,
+      context,
       classifiers,
       invoked: workInvoked,
       subject: 'operation',
       onDiagnostic,
     })
+    const result = Object.freeze({ ...outcome, classification })
+    classifiedContexts.set(result, { attributes, invoked: workInvoked, result })
+    return result
   }
-  async function invokeWork({ attributes, owner }: LayerInput): Promise<Outcome<Awaited<T>>> {
+  async function invokeWork({ attributes, owner }: LayerInput): Promise<Outcome<unknown>> {
     // The kernel keeps no evidence about earlier attempts yet, so it refuses every repetition.
     if (invoked) return rejected(new UnsafeRepetitionError())
     invoked = true
@@ -334,7 +361,7 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
     return interruption(scope) ?? outcome
   }
 
-  function wrapLayer(downstream: Layer<Awaited<T>>, policy: Policy): Layer<Awaited<T>> {
+  function wrapLayer(downstream: Layer, policy: RuntimePolicy): Layer {
     return async ({ attributes, isOpen, owner }) => {
       const info = Object.freeze({
         id: runtime.generateId(),
@@ -344,26 +371,18 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
       const policyScope = openScope(owner, info)
       let returned = false
       const isStillOpen = (): boolean => !returned && isOpen()
-      const received = new Set<Outcome<Awaited<T>>>()
-      async function next(
-        overrides?: ContinuationOverrides,
-      ): Promise<ClassifiedOutcome<Awaited<T>>> {
+      const received = new Set<Outcome<unknown>>()
+      async function next(overrides?: ContinuationOverrides): Promise<ClassifiedOutcome<unknown>> {
+        const branch = overrides?.attributes ?? attributes
         const outcome = isStillOpen()
           ? (interruption(scope) ??
             (await downstream({
-              attributes: overrides?.attributes ?? attributes,
+              attributes: branch,
               isOpen: isStillOpen,
               owner: policyScope,
             })))
           : rejected(new ContinuationClosedError())
-        const classification = classifyOutcome({
-          outcome,
-          context,
-          classifiers,
-          invoked: workInvoked,
-          onDiagnostic,
-        })
-        const classified = { ...outcome, classification }
+        const classified = classifyOperation(outcome, branch)
         received.add(classified)
         return classified
       }
@@ -383,7 +402,7 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
     }
   }
 
-  async function runPipeline(): Promise<Outcome<Awaited<T>>> {
+  async function runPipeline(): Promise<Outcome<unknown>> {
     const pipeline = policies.reduceRight(wrapLayer, invokeWork)
     const outcome = await pipeline({
       attributes: rootAttributes,
@@ -393,7 +412,7 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
     return interruption(scope) ?? outcome
   }
 
-  async function settle(): Promise<ClassifiedOutcome<Awaited<T>>> {
+  async function settle(): Promise<ClassifiedOutcome<unknown>> {
     try {
       publisher?.operationStarted()
       const outcome =
@@ -403,9 +422,13 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
       if (outstanding !== 0) {
         scope.cancel(new CancellationError('The operation settled before this work finished'))
       }
-      const classification = classifyOperation(outcome)
-      publisher?.operationSettled({ outcome: outcome.kind, classification })
-      return { ...outcome, classification }
+      const result = classifyOperation(outcome, rootAttributes)
+      publisher?.operationSettled({
+        outcome: outcome.kind,
+        classification: result.classification,
+        ...(outcome.policy ? { policy: outcome.policy } : {}),
+      })
+      return result
     } finally {
       if (!settled) scope.dispose()
       checkQuiescence()
@@ -481,29 +504,74 @@ export interface Pipeline {
   readonly executeOutcome: typeof executeOutcome
 }
 
+type AnyPolicy = Policy | TransformPolicy<never, unknown>
+type Composable = AnyPolicy | Pipeline | TransformPipeline<never, unknown, unknown>
+
+type CompatibleWork<T, Input> = Work<T> & ([Awaited<T>] extends [Input] ? unknown : never)
+
+/** Classifiers may see work, intermediate values and the final answer. */
+export interface TransformPipeline<Input, Output, Values = Input | Output> {
+  readonly policies: readonly AnyPolicy[]
+  readonly start: <T>(
+    work: CompatibleWork<T, Input>,
+    options?: ExecutionOptions<Values>,
+  ) => ExecutionHandle<Output>
+  readonly execute: <T>(
+    work: CompatibleWork<T, Input>,
+    options?: ExecutionOptions<Values>,
+  ) => Promise<Awaited<Output>>
+  readonly executeOutcome: <T>(
+    work: CompatibleWork<T, Input>,
+    options?: ExecutionOptions<Values>,
+  ) => Promise<ClassifiedOutcome<Output>>
+}
+
+// Fold from outside in. Each new output must fit the previous input.
+// Keep invalid branches visible when a layer is a union. Using never would
+// discard the incompatible alternative and accept the remaining pipeline.
+type Connect<Outer, Input, Output, Values> = Outer extends Pipeline
+  ? TransformPipeline<Input, Output, Values>
+  : Outer extends TransformPipeline<infer Required, infer Result, infer Seen>
+    ? [Output] extends [Required]
+      ? TransformPipeline<Input, Result, Seen | Values>
+      : false
+    : false
+
+type Composed<Layers, Outer = Pipeline> = Layers extends readonly [infer Head, ...infer Tail]
+  ? Head extends Pipeline
+    ? Composed<Tail, Outer>
+    : Head extends TransformPolicy<infer Input, infer Output>
+      ? Composed<Tail, Connect<Outer, Input, Output, Input | Output>>
+      : Head extends TransformPipeline<infer Input, infer Output, infer Values>
+        ? Composed<Tail, Connect<Outer, Input, Output, Values>>
+        : Composed<Tail, Outer>
+  : Layers extends readonly (Policy | Pipeline)[]
+    ? Outer
+    : false
+
 /**
  * Nests policies around work in the order given, outermost first. A pipeline
  * among the layers contributes its policies in place.
  */
-export function compose(...layers: readonly (Policy | Pipeline)[]): Pipeline {
+export function compose<const Layers extends readonly Composable[]>(
+  ...layers: Layers & (false extends Composed<Layers> ? never : unknown)
+): Composed<Layers>
+export function compose(...layers: readonly Composable[]): unknown {
   const policies = Object.freeze(
     layers.flatMap((layer) => ('wrap' in layer ? [layer] : layer.policies)),
   )
   return Object.freeze({
     policies,
-    start<T>(work: Work<T>, options: ExecutionOptions<Awaited<T>> = {}) {
+    start(work: Work<unknown>, options: ExecutionOptions = {}) {
       return launch({ policies, work, options })
     },
-    async executeOutcome<T>(
-      work: Work<T>,
-      options: ExecutionOptions<Awaited<T>> = {},
-    ): Promise<ClassifiedOutcome<Awaited<T>>> {
+    async executeOutcome(
+      work: Work<unknown>,
+      options: ExecutionOptions = {},
+    ): Promise<ClassifiedOutcome<unknown>> {
       return launch({ policies, work, options }).outcome
     },
-    async execute<T>(
-      work: Work<T>,
-      options: ExecutionOptions<Awaited<T>> = {},
-    ): Promise<Awaited<T>> {
+    async execute(work: Work<unknown>, options: ExecutionOptions = {}): Promise<unknown> {
       return unwrap(await launch({ policies, work, options }).outcome)
     },
   })

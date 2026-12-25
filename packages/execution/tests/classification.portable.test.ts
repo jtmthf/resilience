@@ -1,8 +1,11 @@
 import { describe, expect, it } from '@fixture/test-runner'
 import {
   classifyOutcome,
+  AttributeKey,
   compose,
   definePolicy,
+  defineTransform,
+  success,
   execute,
   executeOutcome,
   rejected,
@@ -265,4 +268,89 @@ describe('execution classification', () => {
     expect(outcome.classification).toEqual(expected)
     expect(outcome.policy).toBeUndefined()
   })
+})
+
+it('records a synthetic cache hit without starting work or reporting recovery', async () => {
+  const observer = createRecordingObserver()
+  const cache = defineTransform<number, number>({
+    name: 'cache',
+    wrap: () => Promise.resolve(success(7)),
+  })
+  let calls = 0
+  const result = await compose(cache).executeOutcome(() => ++calls, {
+    observers: [observer],
+    classifiers: [(outcome) => (outcome.policy ? { healthImpact: 'healthy' } : {})],
+  })
+  expect(calls).toBe(0)
+  expect(result.kind === 'success' && result.value).toBe(7)
+  expect(result.policy?.name).toBe('cache')
+  expect(result.classification.healthImpact).toBe('neutral')
+  expect(result.classification.completionCertainty).toBe('not-completed')
+  expect(observer.events.map((event) => event.type)).toEqual([
+    'operation.started',
+    'operation.settled',
+    'operation.quiescent',
+  ])
+  const settled = observer.events.find((event) => event.type === 'operation.settled')
+  expect(settled?.policy).toEqual(result.policy)
+})
+
+it('shares downstream classification across wrappers and keeps a failed attempt after fallback', async () => {
+  const observer = createRecordingObserver()
+  const seen: Classification[] = []
+  const inspect = definePolicy({
+    name: 'inspect',
+    async wrap(_context, next) {
+      const result = await next()
+      seen.push(result.classification)
+      return result
+    },
+  })
+  const fallback = defineTransform<number, number | null>({
+    name: 'fallback',
+    async wrap(_context, next) {
+      const result = await next()
+      return result.classification.healthImpact === 'unhealthy' ? success(null) : result
+    },
+  })
+  const classified: string[] = []
+  const pipeline = compose(inspect, fallback, inspect, inspect)
+  const result = await pipeline.executeOutcome(() => Promise.reject(new Error('offline')), {
+    observers: [observer],
+    classifiers: [
+      (outcome, context) => {
+        classified.push('attempt' in context ? 'attempt' : (outcome.policy?.name ?? outcome.kind))
+        return { healthImpact: outcome.kind === 'failure' ? 'unhealthy' : 'healthy' }
+      },
+    ],
+  })
+  expect(result.kind === 'success' && result.value).toBe(null)
+  expect(result.policy?.name).toBe('fallback')
+  expect(result.classification.completionCertainty).toBe('unknown')
+  expect(result.classification.healthImpact).toBe('neutral')
+  const attempt = observer.events.find((event) => event.type === 'attempt.settled')
+  expect(attempt?.outcome).toBe('failure')
+  expect(attempt?.classification.healthImpact).toBe('unhealthy')
+  expect(seen.map((answer) => answer.healthImpact)).toEqual(['unhealthy', 'unhealthy', 'neutral'])
+  expect(classified).toEqual(['attempt', 'failure', 'fallback'])
+})
+
+it('reclassifies a forwarded result when branch attributes change', async () => {
+  const local = new AttributeKey<boolean>('local')
+  const branch = definePolicy({
+    name: 'branch',
+    wrap: (context, next) => next(context.withAttribute(local, true)),
+  })
+  const seen: boolean[] = []
+  const result = await compose(branch).executeOutcome(() => 1, {
+    classifiers: [
+      (_outcome, context) => {
+        const isLocal = context.attributes.get(local) ?? false
+        seen.push(isLocal)
+        return { healthImpact: isLocal ? 'unhealthy' : 'neutral' }
+      },
+    ],
+  })
+  expect(seen).toEqual([true, true, false])
+  expect(result.classification.healthImpact).toBe('neutral')
 })

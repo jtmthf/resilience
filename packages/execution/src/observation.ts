@@ -70,6 +70,7 @@ export interface OperationQuiescentEvent extends EventMetadata {
 }
 
 export interface OperationSettledEvent extends EventMetadata, SettlementSummary {
+  readonly policy?: PolicyInfo
   readonly type: 'operation.settled'
 }
 
@@ -110,7 +111,7 @@ export interface LifecyclePublisher {
     result: Pick<AttemptSettledEvent, 'outcome' | 'late' | 'classification'>,
   ): void
   operationQuiescent(): void
-  operationSettled(summary: Settlement): void
+  operationSettled(summary: Settlement & Pick<OperationSettledEvent, 'policy'>): void
 }
 
 /** Returns undefined without observers so that callers skip all event-only work. */

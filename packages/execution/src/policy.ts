@@ -22,6 +22,7 @@ export type Continuation<T> = (overrides?: ContinuationOverrides) => Promise<Cla
 
 /** A named rule that wraps the execution of any operation. */
 export interface Policy {
+  readonly transform?: never
   /** Describes the rule. Several policies can share a name. */
   readonly name: string
   /** Distinguishes this policy from others with the same name. */
@@ -33,6 +34,24 @@ export interface Policy {
 /** Creates an immutable policy, inferring the parameters of `wrap`. */
 export function definePolicy(definition: Policy): Policy {
   return Object.freeze({
+    name: definition.name,
+    instance: definition.instance,
+    wrap: definition.wrap.bind(definition),
+  })
+}
+
+/** A policy that accepts a specific downstream value and can change its type. */
+export interface TransformPolicy<Input, Output> extends Pick<Policy, 'name' | 'instance'> {
+  readonly transform: true
+  readonly wrap: (context: PolicyContext, next: Continuation<Input>) => Promise<Outcome<Output>>
+}
+
+/** Declares both sides of a transformation, including any pass-through values in Output. */
+export function defineTransform<Input, Output>(
+  definition: Omit<TransformPolicy<Input, Output>, 'transform'>,
+): TransformPolicy<Input, Output> {
+  return Object.freeze({
+    transform: true as const,
     name: definition.name,
     instance: definition.instance,
     wrap: definition.wrap.bind(definition),
