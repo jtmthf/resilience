@@ -21,18 +21,27 @@ export interface ContinuationOverrides {
    * than the policy's own changes nothing.
    */
   readonly deadline?: Deadline | undefined
+  /**
+   * Cancels this call alone, such as a hedge that is no longer needed. The call
+   * resolves to a cancellation with the signal's reason and its work is asked
+   * to stop, but the operation and its other calls continue. Work that ignores
+   * the request stays outstanding.
+   */
+  readonly signal?: CancellationScopeOptions['signal']
 }
 
 /**
  * Runs the rest of the pipeline. A context derived with `withAttribute` can be
- * passed directly as the overrides, because every other field is ignored.
+ * passed directly as the overrides, because its signal and deadline already
+ * apply and every other field is ignored.
  *
  * It closes when the promise returned by `wrap`, or by any enclosing policy,
- * settles. Later calls resolve to a rejection and start nothing.
+ * settles. Later calls resolve to a rejection and start nothing. Unfinished
+ * calls are cancelled, but the operation tracks their work until it finishes.
  *
- * It can be called repeatedly. The kernel checks repetition safety each time a
- * call is about to invoke the work, and refuses an unsafe one with an
- * `UnsafeRepetitionError` that no policy can bypass.
+ * It can be called repeatedly or concurrently. The kernel checks repetition
+ * safety each time a call is about to invoke the work, and refuses an unsafe
+ * one with an `UnsafeRepetitionError` that no policy can bypass.
  */
 export interface Continuation<T> {
   (overrides?: ContinuationOverrides): Promise<ClassifiedOutcome<T>>
@@ -49,11 +58,12 @@ export interface Continuation<T> {
    */
   shouldRepeat(outcome: ClassifiedOutcome<unknown>, options?: RepeatOptions): boolean
   /**
-   * Waits for attempts of this operation whose results no call received, such
-   * as one that outlived its call's deadline. Resolves to the actual result of
-   * the first to succeed or, once none is outstanding, the last to finish.
-   * Success excludes a returned value classified as a failure. Each result is
-   * reported to one wait, except that simultaneous waits can share it.
+   * Waits for attempts of this operation that their calls abandoned, such as
+   * one that outlived its call's deadline or cancellation. An attempt that a
+   * call is still waiting for is left to that call. Resolves to the actual
+   * result of the first to succeed or, once none is outstanding, the last to
+   * finish. Success excludes a returned value classified as a failure. Each
+   * result is reported to one wait, except that simultaneous waits can share it.
    *
    * Resolves to undefined when there is nothing to wait for, and to a timeout or
    * cancellation when the wait ends first. The attempts continue regardless.

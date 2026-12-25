@@ -6,13 +6,13 @@
 
 Keep the execution contracts in one `@resilience/execution` package built on time and cancellation. Basic execution requires no schedule or concrete policy. Pass context explicitly so the kernel works across the runtimes in [ADR 0002](adr/0002-portable-core.md).
 
-Standalone execution and an empty pipeline provide the same context, lifecycle, cancellation and observation guarantees as a populated pipeline. Nest policies in declaration order, outermost first. Each policy can invoke the next layer zero, one or multiple times, including concurrently. Only invocation of the underlying work counts as a physical attempt.
+Standalone execution and an empty pipeline provide the same context, lifecycle, cancellation and observation guarantees as a populated pipeline. Nest policies in declaration order, outermost first. Each policy can invoke the next layer zero, one or multiple times, including concurrently. A call counts as a physical attempt only once it [starts](adr/0011-start-an-attempt-when-it-is-announced.md), immediately before invoking the underlying work.
 
 ## Identity and context
 
 Give each logical operation a unique opaque ID independent of tracing, an optional stable operation name and an optional explicit dependency identifier. Never infer dependency identity. Policies choose how to group operations.
 
-Give each physical attempt a unique ID, its operation ID and a one-based number in invocation order, including concurrent invocations. Record the reason separately. Support `initial`, `retry`, `hedge` and custom attempt types.
+Give each physical attempt a unique ID, its operation ID and a one-based number in start order, including concurrent attempts. Record the reason separately. Support `initial`, `retry`, `hedge` and custom attempt types.
 
 Assign a separate identity to each policy invocation. A hedge refused by an inner limiter has a policy invocation history but consumes no physical attempt ID or number.
 
@@ -100,7 +100,7 @@ Expose a standalone eligibility check with reasons for denial, including unknown
 
 ## Policy contract
 
-Use a structural asynchronous wrapper over an execution context and a continuation, with a `definePolicy` factory. Require a descriptive name and allow an optional instance identifier. The kernel derives downstream contexts and manages scopes. A continuation accepts optional overrides for narrower deadlines, invocation intent and attributes while preserving protected fields. Close it when its policy invocation settles. Later calls must fail without starting work. Track and cancel any unfinished work.
+Use a structural asynchronous wrapper over an execution context and a continuation, with a `definePolicy` factory. Require a descriptive name and allow an optional instance identifier. The kernel derives downstream contexts and manages scopes. A continuation accepts optional overrides for narrower deadlines, cancellation signals, invocation intent and attributes while preserving protected fields. Close it when its policy invocation settles. Later calls must fail without starting work. Track and cancel any unfinished work.
 
 Returning a winning outcome closes the policy scope and requests cancellation of unfinished downstream work, including losing hedges. Policies can request cancellation earlier. Retain resources needed by losing attempts until their work finishes.
 
@@ -129,7 +129,7 @@ Use a discriminated union of immutable events. Reserve the following names for k
 
 Include operation ID, monotonic timestamp and a strictly increasing sequence number per logical operation, even when timestamps tie. Include parent operation ID, operation name, dependency and attempt or policy identities when applicable. Capture a wall-clock anchor at observed operation start. Additional wall-clock readings are opt-in. Avoid retaining mutable contexts.
 
-Settlement events summarize outcome kind, classification and duration. Omit application values, messages, stacks, attributes and idempotency keys unless explicitly selected. Emit `attempt.settled` exactly once when physical work settles. Mark it late if the logical operation has already settled. Ending a wait alone never settles a physical attempt.
+Settlement events summarize outcome kind, classification and duration. Omit application values, messages, stacks, attributes and idempotency keys unless explicitly selected. Emit `attempt.settled` exactly once for every started attempt, when its physical work settles or when cancellation during `attempt.started` prevents that work. Mark it late if the logical operation has already settled. Ending a wait alone never settles a physical attempt.
 
 Combine runtime, pipeline and execution observers deterministically. Support synchronous `onEvent` delivery and optional event filters that narrow the callback type. Check interest before constructing payloads. Without observers, skip event allocation, event-only clock reads and projections. Avoid unused diagnostic payloads.
 

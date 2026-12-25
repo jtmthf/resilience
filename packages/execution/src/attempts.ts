@@ -32,6 +32,17 @@ export class AttemptRecord<T> {
   })
   /** Whether a call or wait that is still current delivered the actual result. */
   received = false
+  readonly #isAwaited: () => boolean
+
+  /** `isAwaited` reports whether the call that made the reservation is still waiting. */
+  constructor(isAwaited: () => boolean) {
+    this.#isAwaited = isAwaited
+  }
+
+  /** Whether no call received the actual result or is still waiting to. */
+  get isAbandoned(): boolean {
+    return !this.received && (this.#outcome !== undefined || !this.#isAwaited())
+  }
 
   /** The actual result of the work, even if its caller stopped waiting. */
   get outcome(): ClassifiedOutcome<T> | undefined {
@@ -71,13 +82,13 @@ export class AttemptHistory<T> {
   }
 
   /** Checks and reserves in one synchronous step, so racing callers cannot both pass. */
-  reserve(): AttemptRecord<T> | UnsafeRepetitionError {
+  reserve(isAwaited: () => boolean): AttemptRecord<T> | UnsafeRepetitionError {
     const eligibility = this.check()
     if (!eligibility.eligible) {
       const { reason } = eligibility
       return new UnsafeRepetitionError(reason, { priorOutcome: this.#outcomeBehind(reason) })
     }
-    const record = new AttemptRecord<T>()
+    const record = new AttemptRecord<T>(isAwaited)
     this.#records.add(record)
     return record
   }
@@ -99,16 +110,16 @@ export class AttemptHistory<T> {
   }
 
   /**
-   * Resolves to the first success among results that nobody received or, once
-   * all have finished, the last of them. Undefined if there are none.
+   * Resolves to the first success among abandoned attempts or, once all have
+   * finished, the last of their results. Undefined if there are none.
    */
-  async unreceivedOutcome(): Promise<ClassifiedOutcome<T> | undefined> {
-    const awaited = Array.from(this.#records).filter((record) => !record.received)
-    if (awaited.length === 0) return undefined
+  async abandonedOutcome(): Promise<ClassifiedOutcome<T> | undefined> {
+    const abandoned = Array.from(this.#records).filter((record) => record.isAbandoned)
+    if (abandoned.length === 0) return undefined
     return new Promise((resolve) => {
-      let remaining = awaited.length
+      let remaining = abandoned.length
       let last: ClassifiedOutcome<T> | undefined
-      for (const record of awaited) {
+      for (const record of abandoned) {
         void record.finished.then(() => {
           remaining--
           last = record.outcome ?? last

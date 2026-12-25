@@ -184,7 +184,7 @@ interface LayerInput {
   readonly cancellation: CancellationScope
   readonly attributes: Attributes
   readonly attemptType?: AttemptType | undefined
-  /** Reports each result delivered under this call, so an expired call can disown it. */
+  /** Reports each result delivered under this call, so an interrupted call can disown it. */
   readonly onReceived: (record: Pick<AttemptRecord<unknown>, 'received'>) => void
   /** Whether every enclosing policy invocation is still running. */
   readonly isOpen: () => boolean
@@ -374,7 +374,7 @@ function launch({ policies, work, options }: Execution): ExecutionHandle<unknown
     const { attributes, cancellation } = input
     const typeOf = (number: number): AttemptType =>
       input.attemptType ?? (number === 1 ? 'initial' : 'retry')
-    const record = history.reserve()
+    const record = history.reserve(() => !interruption(cancellation))
     if (UnsafeRepetitionError.is(record)) {
       publisher?.repetitionDenied({ reason: record.reason, attemptType: typeOf(started + 1) })
       return rejected(record)
@@ -396,8 +396,25 @@ function launch({ policies, work, options }: Execution): ExecutionHandle<unknown
       publisher?.attemptStarted(attempt)
       const cancelled = interruption(cancellation)
       if (cancelled) {
-        // Only invoked work takes a number, unless an observer already started the next attempt.
-        if (started === number) started--
+        // An announced attempt keeps its number and settles even though its work never ran.
+        // No classifier can contradict that, and no reservation remains to block a repetition.
+        const classification = Object.freeze({
+          ...classifyExecutionOutcome({
+            outcome: cancelled,
+            context: undefined,
+            classifiers: [],
+            invoked,
+            subject: 'attempt',
+            attempt,
+            onDiagnostic,
+          }),
+          healthImpact: 'neutral' as const,
+        })
+        publisher?.attemptSettled(attempt, {
+          outcome: cancelled.kind,
+          late: settled,
+          classification,
+        })
         return cancelled
       }
       const attemptScope = openScope(input, attempt)
@@ -464,20 +481,26 @@ function launch({ policies, work, options }: Execution): ExecutionHandle<unknown
         const { deadline } = overrides
         const narrowed =
           deadline !== undefined && enclosing.deadline.constrain(deadline) !== enclosing.deadline
-        if (!narrowed) return proceed({ cancellation: enclosing, onReceived: input.onReceived })
+        // A derived context passed as the overrides carries the signal that already applies.
+        const signal = overrides.signal === enclosing.signal ? undefined : overrides.signal
+        if (!narrowed && signal === undefined)
+          return proceed({ cancellation: enclosing, onReceived: input.onReceived })
         const receipts: Parameters<LayerInput['onReceived']>[0][] = []
         let answer: Outcome<unknown> | undefined
-        const outcome = await waitWithin({ parent: enclosing, deadline }, async (cancellation) => {
-          answer = await proceed({
-            cancellation,
-            onReceived(record) {
-              receipts.push(record)
-              input.onReceived(record)
-            },
-          })
-          return answer
-        })
-        // The timeout replaced any result that an inner policy already held.
+        const outcome = await waitWithin(
+          { parent: enclosing, signal, deadline },
+          async (cancellation) => {
+            answer = await proceed({
+              cancellation,
+              onReceived(record) {
+                receipts.push(record)
+                input.onReceived(record)
+              },
+            })
+            return answer
+          },
+        )
+        // The interruption replaced any result that an inner policy already held.
         if (outcome !== answer) for (const record of receipts) record.received = false
         return outcome
       }
@@ -497,7 +520,7 @@ function launch({ policies, work, options }: Execution): ExecutionHandle<unknown
         const { signal, deadline } = limits
         const outcome = await waitWithin(
           { parent: policyScope.cancellation, signal, deadline },
-          () => history.unreceivedOutcome(),
+          () => history.abandonedOutcome(),
         )
         if (outcome === undefined) return undefined
         // The raw value never passed through the transformation this policy sits outside.
