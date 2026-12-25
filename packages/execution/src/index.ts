@@ -1,40 +1,54 @@
-import type { MonotonicInstant } from '@resilience/time'
+import type { Clock } from '@resilience/time'
 import { systemClock } from '@resilience/time/system'
+import type { AttemptContext } from './context.js'
+import { createLifecyclePublisher, type ObservationOptions } from './observation.js'
+import type { Outcome } from './outcome.js'
 
-/** Immutable identities and start times for a single invocation of the work. */
-export interface AttemptContext {
-  readonly operation: {
-    readonly id: symbol
-    readonly startedAt: MonotonicInstant
-  }
-  readonly attempt: {
-    readonly id: symbol
-    readonly operationId: symbol
-    readonly number: number
-    readonly type: 'initial'
-    readonly startedAt: MonotonicInstant
-  }
-}
+export type { AttemptContext } from './context.js'
+export type {
+  AttemptSettledEvent,
+  AttemptStartedEvent,
+  LifecycleEvent,
+  LifecycleObserver,
+  ObservationOptions,
+  OperationSettledEvent,
+  OperationStartedEvent,
+} from './observation.js'
+export type { Outcome } from './outcome.js'
 
 type Work<T> = (context: AttemptContext) => T
 
-export type Outcome<T> =
-  | { readonly kind: 'success'; readonly value: T }
-  | { readonly kind: 'failure'; readonly error: unknown }
+export interface ExecutionOptions extends ObservationOptions {
+  /** Supplies start times and event timestamps. Defaults to the system clock. */
+  readonly clock?: Clock
+}
 
-export async function executeOutcome<T>(work: Work<T>): Promise<Outcome<Awaited<T>>> {
+export async function executeOutcome<T>(
+  work: Work<T>,
+  options: ExecutionOptions = {},
+): Promise<Outcome<Awaited<T>>> {
+  const { clock = systemClock } = options
   const operation = Object.freeze({
     id: Symbol('operation'),
-    startedAt: systemClock.monotonicNow(),
+    startedAt: clock.monotonicNow(),
   })
+  const publisher = createLifecyclePublisher(operation, { ...options, clock })
+  publisher?.operationStarted()
   const attempt = Object.freeze({
     id: Symbol('attempt'),
     operationId: operation.id,
     number: 1,
     type: 'initial',
-    startedAt: systemClock.monotonicNow(),
+    startedAt: clock.monotonicNow(),
   })
-  const context = Object.freeze({ operation, attempt })
+  publisher?.attemptStarted(attempt)
+  const outcome = await settle(work, Object.freeze({ operation, attempt }))
+  publisher?.attemptSettled(attempt, outcome.kind)
+  publisher?.operationSettled(outcome.kind)
+  return outcome
+}
+
+async function settle<T>(work: Work<T>, context: AttemptContext): Promise<Outcome<Awaited<T>>> {
   try {
     return { kind: 'success', value: await work(context) }
   } catch (error) {
@@ -42,8 +56,8 @@ export async function executeOutcome<T>(work: Work<T>): Promise<Outcome<Awaited<
   }
 }
 
-export async function execute<T>(work: Work<T>): Promise<Awaited<T>> {
-  const outcome = await executeOutcome(work)
+export async function execute<T>(work: Work<T>, options?: ExecutionOptions): Promise<Awaited<T>> {
+  const outcome = await executeOutcome(work, options)
   if (outcome.kind === 'failure') throw outcome.error
   return outcome.value
 }

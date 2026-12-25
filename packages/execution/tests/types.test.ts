@@ -4,6 +4,8 @@ import {
   execute,
   executeOutcome,
   type AttemptContext,
+  type AttemptSettledEvent,
+  type LifecycleEvent,
   type Outcome,
 } from '../src/index.js'
 
@@ -21,4 +23,10 @@ it('infers the fulfilled result and narrows each outcome', async () => {
       expectTypeOf(outcome.error).toEqualTypeOf<unknown>()
     }
   }
+})
+
+it('narrows lifecycle events by type', () => {
+  type Settled = Extract<LifecycleEvent, { type: 'attempt.settled' }>
+  expectTypeOf<Settled>().toEqualTypeOf<AttemptSettledEvent>()
+  expectTypeOf<Settled['outcome']>().toEqualTypeOf<'success' | 'failure'>()
 })

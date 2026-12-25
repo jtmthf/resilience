@@ -14,6 +14,10 @@ Use `execute(work)` from `@resilience/execution` to await a value or catch the o
 value. Use `executeOutcome(work)` to inspect a success or failure. Both accept synchronous or
 asynchronous work and pass it an attempt context with operation and attempt IDs and monotonic
 start times. An empty pipeline from `compose()` exposes the same two methods.
+Pass `{ observers }` as the second argument to receive ordered operation and attempt
+[lifecycle events](packages/execution/src/observation.ts), which carry timing and outcome kinds but
+no application values or errors. `createRecordingObserver()` from `@resilience/execution/testing`
+records them, and passing a virtual `clock` makes their timings reproducible.
 
 `@resilience/schedule` provides reusable [schedules](packages/schedule/README.md) that decide
 whether and when work may recur, leaving waiting and execution to the caller. Its
