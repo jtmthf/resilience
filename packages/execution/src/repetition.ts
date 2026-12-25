@@ -101,7 +101,7 @@ function denied(reason: RepetitionDenialReason): RepetitionEligibility {
   return Object.freeze({ eligible: false, reason })
 }
 
-export function hadNoEffect(attempt: AttemptEvidence): boolean {
+function hadNoEffect(attempt: AttemptEvidence): boolean {
   return attempt.status === 'settled' && attempt.completionCertainty === 'not-completed'
 }
 

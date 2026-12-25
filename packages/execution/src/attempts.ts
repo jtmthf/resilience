@@ -1,9 +1,8 @@
-import type { Classification, ClassifiedOutcome } from './classification.js'
+import type { Classification, ClassifiedOutcome, CompletionCertainty } from './classification.js'
 import { UnsafeRepetitionError } from './errors.js'
 import type { AttemptOutcome, Outcome } from './outcome.js'
 import {
   checkRepetition,
-  hadNoEffect,
   type AttemptEvidence,
   type OperationSemantics,
   type RepetitionDenialReason,
@@ -11,6 +10,17 @@ import {
 } from './repetition.js'
 
 const OUTSTANDING: AttemptEvidence = Object.freeze({ status: 'outstanding' })
+
+/** The evidence behind each denial that a settled attempt can cause. */
+const BLOCKING_CERTAINTY: Readonly<
+  Record<RepetitionDenialReason, CompletionCertainty | undefined>
+> = {
+  'prior-completion': 'completed',
+  'unknown-completion': 'unknown',
+  'unsafe-overlap': undefined,
+  // Attempts of one operation always share its key.
+  'key-mismatch': undefined,
+}
 
 /** One reservation to invoke the work, which stays outstanding until it settles. */
 export class AttemptRecord<T> {
@@ -20,7 +30,7 @@ export class AttemptRecord<T> {
   readonly finished: Promise<void> = new Promise((resolve) => {
     this.#finish = resolve
   })
-  /** Whether a policy or the caller received the actual result. */
+  /** Whether a call or wait that is still current delivered the actual result. */
   received = false
 
   /** The actual result of the work, even if its caller stopped waiting. */
@@ -72,6 +82,16 @@ export class AttemptHistory<T> {
     return record
   }
 
+  settle(
+    record: AttemptRecord<T>,
+    result: { readonly outcome: AttemptOutcome<T>; readonly classification: Classification },
+  ): void {
+    // Settled records follow the order in which they finished.
+    this.#records.delete(record)
+    this.#records.add(record)
+    record.settle(result.outcome, result.classification)
+  }
+
   /** Withdraws a reservation whose work was never invoked. */
   release(record: AttemptRecord<T>): void {
     this.#records.delete(record)
@@ -82,7 +102,7 @@ export class AttemptHistory<T> {
    * Resolves to the first success among results that nobody received or, once
    * all have finished, the last of them. Undefined if there are none.
    */
-  async lateOutcome(): Promise<ClassifiedOutcome<T> | undefined> {
+  async unreceivedOutcome(): Promise<ClassifiedOutcome<T> | undefined> {
     const awaited = Array.from(this.#records).filter((record) => !record.received)
     if (awaited.length === 0) return undefined
     return new Promise((resolve) => {
@@ -100,22 +120,22 @@ export class AttemptHistory<T> {
     })
   }
 
-  /** Records that a wait delivered `outcome`, which also supersedes earlier late results. */
-  receive(outcome: Outcome<T>): void {
+  /**
+   * The records that a wait accounts for by delivering `outcome`: its own and
+   * any other unreceived result it supersedes. None if the wait was interrupted.
+   */
+  coveredBy(outcome: Outcome<T>): readonly AttemptRecord<T>[] {
     const settled = Array.from(this.#records).filter((record) => record.outcome !== undefined)
-    if (!settled.some((record) => record.outcome === outcome)) return
-    for (const record of settled) record.received = true
+    if (!settled.some((record) => record.outcome === outcome)) return []
+    return settled.filter((record) => !record.received)
   }
 
   /** The latest settled outcome that caused the denial. An unsettled attempt has none. */
   #outcomeBehind(reason: RepetitionDenialReason): ClassifiedOutcome<T> | undefined {
-    if (reason === 'unsafe-overlap') return undefined
+    const certainty = BLOCKING_CERTAINTY[reason]
+    if (certainty === undefined) return undefined
     return Array.from(this.#records)
       .reverse()
-      .find(({ evidence }) =>
-        reason === 'prior-completion'
-          ? evidence.status === 'settled' && evidence.completionCertainty === 'completed'
-          : evidence.status === 'settled' && !hadNoEffect(evidence),
-      )?.outcome
+      .find(({ outcome }) => outcome?.classification.completionCertainty === certainty)?.outcome
   }
 }

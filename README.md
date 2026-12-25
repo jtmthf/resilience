@@ -33,7 +33,7 @@ kernel checks safety whenever a call is about to invoke the work and rejects an 
 `UnsafeRepetitionError` carrying the reason and any prior outcome. To decide first,
 `next.checkRepetition()` reports safety and `next.shouldRepeat(outcome)` also requires a retryable
 outcome, or an unknown one if you pass `{ retryUnknown: true }`. After a call times out,
-`next.waitForOutstanding({ deadline })` can still return the actual late result instead of
+`next.waitForOutstanding({ deadline })` can still return that attempt's actual result instead of
 submitting the work again.
 Pass `{ observers }` as the second argument to receive ordered operation and attempt
 [lifecycle events](packages/execution/src/observation.ts), which carry timing and outcome kinds but

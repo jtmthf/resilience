@@ -299,6 +299,37 @@ describe('narrowed deadlines', () => {
     expect(timers.pendingTimerCount).toBe(0)
   })
 
+  it('spends no attempt number on work that expiry prevented', async () => {
+    const time = createVirtualClock()
+    const recorder = createRecordingObserver()
+    const repeatingAfterTimeout = definePolicy({
+      name: 'repeating after timeout',
+      async wrap(_context, next) {
+        const outcome = await next({ deadline: Deadline.after(second, time) })
+        return outcome.kind === 'timeout' ? next() : outcome
+      },
+    })
+    let delayed = false
+    const attempt = await compose(repeatingAfterTimeout).execute((context) => context.attempt, {
+      runtime: { time },
+      observers: [
+        recorder,
+        {
+          onEvent(event) {
+            if (event.type !== 'attempt.started' || delayed) return
+            delayed = true
+            time.advanceBy(second)
+          },
+        },
+      ],
+    })
+    expect([attempt.number, attempt.type]).toEqual([1, 'initial'])
+    const ids = recorder.events.flatMap((event) =>
+      event.type === 'attempt.started' ? [event.attemptId] : [],
+    )
+    expect(new Set(ids).size).toBe(2)
+  })
+
   it('refuses an override from another timeline as a policy defect', async () => {
     const foreign = definePolicy({
       name: 'foreign',
@@ -325,11 +356,6 @@ function payment() {
         })
       }),
   }
-}
-
-/** Lets every pending promise reaction run. */
-async function flush(): Promise<void> {
-  for (let turn = 0; turn < 50; turn++) await Promise.resolve()
 }
 
 describe('eligibility checks', () => {
@@ -504,10 +530,10 @@ describe('waiting for outstanding attempts', () => {
       semantics: keyed,
     })
     await time.advanceByAsync(second)
-    await flush()
+    await time.advanceByAsync(Duration.zero)
     expect(submissions.length).toBe(1)
     submissions[0]?.({ error: new Error('declined by gateway') })
-    await flush()
+    await time.advanceByAsync(Duration.zero)
     expect(submissions.length).toBe(2)
     submissions[1]?.({ value: 'paid' })
     const outcome = await handle.outcome
@@ -547,13 +573,13 @@ describe('waiting for outstanding attempts', () => {
       })
       const handle = compose(waiting).start(work, { runtime: { time } })
       await time.advanceByAsync(second)
-      await flush()
+      await time.advanceByAsync(Duration.zero)
       const reason = { stop: target }
       if (target === 'operation') handle.cancel(reason)
       else controller.abort(reason)
       const outcome = await handle.outcome
       expect(outcome.kind).toBe(target === 'operation' ? 'cancelled' : 'timeout')
-      await flush()
+      await time.advanceByAsync(Duration.zero)
       const [wait] = waits
       expect(wait?.kind).toBe('cancelled')
       expect(wait?.kind === 'cancelled' && wait.error).toBe(reason)
@@ -582,7 +608,7 @@ describe('waiting for outstanding attempts', () => {
     const result = compose(backingOff).execute(work, { runtime: { time } })
     await time.advanceByAsync(second)
     submissions[0]?.({ value: 'paid' })
-    await flush()
+    await time.advanceByAsync(Duration.zero)
     await time.advanceByAsync(second)
     expect(await result).toBe('paid')
     expect(seen).toEqual(['paid', undefined])
@@ -605,7 +631,7 @@ describe('waiting for outstanding attempts', () => {
     })
     await time.advanceByAsync(second)
     submissions[2]?.({ error: new Error('offline') })
-    await flush()
+    await time.advanceByAsync(Duration.zero)
     submissions[1]?.({ value: 'second' })
     const outcome = await handle.outcome
     expect(outcome.kind === 'success' && outcome.value).toBe('second')
@@ -613,6 +639,61 @@ describe('waiting for outstanding attempts', () => {
     submissions[0]?.({ value: 'first' })
     await handle.quiescence
     expect(submissions.length).toBe(3)
+  })
+
+  it('still reports a success that an inner policy delayed past the deadline', async () => {
+    for (const innerWaits of [false, true]) {
+      const time = createVirtualClock()
+      const { submissions, work } = payment()
+      const slow = definePolicy({
+        name: 'slow',
+        async wrap(_context, next) {
+          const outcome = innerWaits
+            ? await next({ deadline: Deadline.after(Duration.milliseconds(1), time) })
+            : await next()
+          const result = innerWaits ? ((await next.waitForOutstanding()) ?? outcome) : outcome
+          await time.sleep(Duration.seconds(2))
+          return result
+        },
+      })
+      const result = compose(patient(time, second), slow).executeOutcome(work, {
+        runtime: { time },
+      })
+      await time.advanceByAsync(Duration.milliseconds(1))
+      submissions[0]?.({ value: 'paid' })
+      await time.advanceByAsync(second)
+      const outcome = await result
+      expect(outcome.kind === 'success' && outcome.value).toBe('paid')
+      expect(submissions.length).toBe(1)
+      await time.advanceByAsync(Duration.seconds(2))
+    }
+  })
+
+  it('reports the last failure to finish when every attempt failed before the wait', async () => {
+    const time = createVirtualClock()
+    const { submissions, work } = payment()
+    let late: ClassifiedOutcome<unknown> | undefined
+    const backingOff = definePolicy({
+      name: 'backing off',
+      async wrap(_context, next) {
+        const deadline = Deadline.after(second, time)
+        const [outcome] = await Promise.all([next({ deadline }), next({ deadline })])
+        await time.sleep(second)
+        late = await next.waitForOutstanding()
+        return outcome
+      },
+    })
+    const result = compose(backingOff).executeOutcome(work, {
+      runtime: { time },
+      semantics: { kind: 'read-only' },
+    })
+    await time.advanceByAsync(second)
+    submissions[1]?.({ error: 'finished first' })
+    await time.advanceByAsync(Duration.zero)
+    submissions[0]?.({ error: 'finished last' })
+    await time.advanceByAsync(second)
+    await result
+    expect(late?.kind === 'failure' && late.error).toBe('finished last')
   })
 
   it('refuses to wait once the policy has returned', async () => {
