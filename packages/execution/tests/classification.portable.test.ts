@@ -1,6 +1,14 @@
 import { describe, expect, it } from '@fixture/test-runner'
-import { classifyOutcome, execute, executeOutcome } from '../src/index.js'
-import type { ExecutionDiagnostic } from '../src/index.js'
+import {
+  classifyOutcome,
+  compose,
+  definePolicy,
+  execute,
+  executeOutcome,
+  rejected,
+  RejectionError,
+} from '../src/index.js'
+import type { Classification, ExecutionDiagnostic } from '../src/index.js'
 import { createRecordingObserver } from '../src/testing.js'
 
 describe('execution classification', () => {
@@ -62,7 +70,13 @@ describe('execution classification', () => {
         completionCertainty: 'unknown',
       },
     })
-    expect(diagnostics.map(({ type, subject, error }) => ({ type, subject, error }))).toEqual([
+    expect(
+      diagnostics.flatMap((diagnostic) =>
+        diagnostic.type === 'classifier.failed'
+          ? [{ type: diagnostic.type, subject: diagnostic.subject, error: diagnostic.error }]
+          : [],
+      ),
+    ).toEqual([
       { type: 'classifier.failed', subject: 'attempt', error: classifierError },
       { type: 'classifier.failed', subject: 'operation', error: classifierError },
     ])
@@ -181,10 +195,9 @@ describe('execution classification', () => {
   })
 
   it('classifies a pre-invocation rejection as having no effect', async () => {
-    const refusal = new Error('refused')
     const context = await execute((attempt) => attempt)
     const classification = classifyOutcome({
-      outcome: { kind: 'rejected', error: refusal },
+      outcome: rejected(new RejectionError('refused')),
       context,
       invoked: false,
     })
@@ -194,5 +207,62 @@ describe('execution classification', () => {
       failureCategory: 'rejected',
       completionCertainty: 'not-completed',
     })
+  })
+
+  it('classifies a policy refusal without starting an attempt', async () => {
+    const error = new RejectionError('refused')
+    const policy = definePolicy({
+      name: 'refuse',
+      wrap: () => Promise.resolve(rejected(error)),
+    })
+    let calls = 0
+    const outcome = await compose(policy).executeOutcome(() => {
+      calls++
+      return 'paid'
+    })
+    expect(calls).toBe(0)
+    expect(outcome.kind).toBe('rejected')
+    expect(outcome.kind === 'rejected' && outcome.error).toBe(error)
+    expect(outcome.policy?.name).toBe('refuse')
+    expect(outcome.classification).toEqual({
+      retryability: 'non-retryable',
+      healthImpact: 'neutral',
+      failureCategory: 'rejected',
+      completionCertainty: 'not-completed',
+    })
+  })
+
+  it('lets policies inspect classified downstream outcomes', async () => {
+    const seen: Classification[] = []
+    const policy = definePolicy({
+      name: 'inspect',
+      async wrap(_context, next) {
+        const downstream = await next()
+        seen.push(downstream.classification)
+        return downstream
+      },
+    })
+    const response = { status: 503 }
+    const outcome = await compose(policy).executeOutcome(() => response, {
+      classifiers: [
+        (candidate) =>
+          candidate.kind === 'success' && candidate.value.status === 503
+            ? {
+                retryability: 'retryable',
+                healthImpact: 'unhealthy',
+                failureCategory: 'overload',
+              }
+            : {},
+      ],
+    })
+    const expected = {
+      retryability: 'retryable' as const,
+      healthImpact: 'unhealthy' as const,
+      failureCategory: 'overload' as const,
+      completionCertainty: 'unknown' as const,
+    }
+    expect(seen).toEqual([expected])
+    expect(outcome.classification).toEqual(expected)
+    expect(outcome.policy).toBeUndefined()
   })
 })

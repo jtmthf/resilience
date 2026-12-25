@@ -3,6 +3,8 @@ import {
   classifyOutcome,
   compose,
   execute,
+  rejected,
+  RejectionError,
   type Classification,
   type ClassifiedOutcome,
 } from '@resilience/execution'
@@ -27,7 +29,11 @@ export const executed: Promise<ClassifiedOutcome<string>> = compose().executeOut
 )
 export const rejectedClassification: Promise<Classification> = execute((context) => context).then(
   (context) =>
-    classifyOutcome({ outcome: { kind: 'rejected', error: 'refused' }, context, invoked: false }),
+    classifyOutcome({
+      outcome: rejected(new RejectionError('refused')),
+      context,
+      invoked: false,
+    }),
 )
 // @ts-expect-error execution unwraps the promise and preserves the result type
 export const wrongResult: Promise<number> = compose().execute(() => Promise.resolve('ok'))

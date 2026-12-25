@@ -41,8 +41,7 @@ export interface ClassifierFailedDiagnostic {
   readonly attemptId?: symbol
 }
 
-export type ExecutionDiagnostic = ClassifierFailedDiagnostic
-export type ExecutionDiagnosticHandler = (diagnostic: ExecutionDiagnostic) => void
+export type ClassifierDiagnosticHandler = (diagnostic: ClassifierFailedDiagnostic) => void
 
 export interface ClassifyOutcomeOptions<T> {
   readonly outcome: Outcome<T>
@@ -50,14 +49,14 @@ export interface ClassifyOutcomeOptions<T> {
   readonly classifiers?: readonly OutcomeClassifier<T>[] | undefined
   /** Whether underlying work was invoked before producing this outcome. */
   readonly invoked: boolean
-  readonly onDiagnostic?: ExecutionDiagnosticHandler | undefined
+  readonly onDiagnostic?: ClassifierDiagnosticHandler | undefined
 }
 
 interface DiagnosticOptions {
-  readonly context: ExecutionContext
+  readonly context: ExecutionContext | undefined
   readonly subject: 'attempt' | 'operation'
   readonly attempt?: AttemptInfo
-  readonly onDiagnostic: ExecutionDiagnosticHandler | undefined
+  readonly onDiagnostic: ClassifierDiagnosticHandler | undefined
 }
 
 interface ExecutionClassificationOptions<T> extends DiagnosticOptions {
@@ -87,17 +86,19 @@ export function classifyExecutionOutcome<T>(
 ): Classification {
   const { outcome, context, classifiers, invoked } = options
   const resolved: ResolvedClassification = {}
-  for (const classifier of classifiers) {
-    try {
-      const answer = classifier(outcome, context)
-      if (!answer) continue
-      resolveDimension({ resolved, answer, key: 'retryability' })
-      resolveDimension({ resolved, answer, key: 'healthImpact' })
-      resolveDimension({ resolved, answer, key: 'failureCategory' })
-      resolveDimension({ resolved, answer, key: 'completionCertainty' })
-    } catch (error) {
-      reportClassifierFailure(options, error)
-      break
+  if (context !== undefined) {
+    for (const classifier of classifiers) {
+      try {
+        const answer = classifier(outcome, context)
+        if (!answer) continue
+        resolveDimension({ resolved, answer, key: 'retryability' })
+        resolveDimension({ resolved, answer, key: 'healthImpact' })
+        resolveDimension({ resolved, answer, key: 'failureCategory' })
+        resolveDimension({ resolved, answer, key: 'completionCertainty' })
+      } catch (error) {
+        reportClassifierFailure(options, error)
+        break
+      }
     }
   }
   const defaults = conservativeDefaults({
@@ -126,13 +127,13 @@ function resolveDimension<K extends keyof Classification>(options: {
 }
 
 function reportClassifierFailure(options: DiagnosticOptions, error: unknown): void {
-  const { onDiagnostic } = options
-  if (!onDiagnostic) return
-  const diagnostic: ExecutionDiagnostic = Object.freeze({
+  const { onDiagnostic, context } = options
+  if (!onDiagnostic || !context) return
+  const diagnostic: ClassifierFailedDiagnostic = Object.freeze({
     type: 'classifier.failed',
     subject: options.subject,
     error,
-    operationId: options.context.operation.id,
+    operationId: context.operation.id,
     ...(options.attempt ? { attemptId: options.attempt.id } : {}),
   })
   try {
@@ -155,8 +156,8 @@ function conservativeDefaults<T>(options: DefaultOptions<T>): Classification {
       }
     case 'failure':
       return {
-        retryability: 'unknown',
-        healthImpact: 'unknown',
+        retryability: outcome.policy === undefined ? 'unknown' : 'non-retryable',
+        healthImpact: outcome.policy === undefined ? 'unknown' : 'neutral',
         failureCategory: 'unknown',
         completionCertainty,
       }
