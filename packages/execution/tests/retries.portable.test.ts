@@ -5,6 +5,8 @@ import {
   AttributeKey,
   compose,
   definePolicy,
+  defineTransform,
+  success,
   UnsafeRepetitionError,
   type Continuation,
   type AttemptContext,
@@ -694,6 +696,46 @@ describe('waiting for outstanding attempts', () => {
     await time.advanceByAsync(second)
     await result
     expect(late?.kind === 'failure' && late.error).toBe('finished last')
+  })
+
+  it('keeps a raw late success from policies outside a transformation', async () => {
+    const time = createVirtualClock()
+    for (const position of ['outside', 'inside'] as const) {
+      const { submissions, work } = payment()
+      const waits: unknown[] = []
+      const waiting = definePolicy({
+        name: 'waiting',
+        async wrap(_context, next) {
+          const outcome = await next({ deadline: Deadline.after(second, time) })
+          const late = await next.waitForOutstanding()
+          const eligibility = next.checkRepetition()
+          waits.push(late?.kind, eligibility.eligible || eligibility.reason)
+          return late ?? outcome
+        },
+      })
+      const measuring = defineTransform<string, number>({
+        name: 'measuring',
+        async wrap(_context, next) {
+          const outcome = await next()
+          return outcome.kind === 'success' ? success(outcome.value.length) : outcome
+        },
+      })
+      const pipeline =
+        position === 'outside' ? compose(waiting, measuring) : compose(measuring, waiting)
+      const result = pipeline.executeOutcome(work, { runtime: { time } })
+      await time.advanceByAsync(second)
+      submissions[0]?.({ value: 'paid' })
+      const outcome = await result
+      if (position === 'outside') {
+        // The wait still ends with the attempt, but its string is not the promised number.
+        expect(waits).toEqual([undefined, 'prior-completion'])
+        expect(outcome.kind).toBe('timeout')
+      } else {
+        expect(waits).toEqual(['success', 'prior-completion'])
+        expect(outcome.kind === 'success' && outcome.value).toBe(4)
+      }
+      expect(submissions.length).toBe(1)
+    }
   })
 
   it('refuses to wait once the policy has returned', async () => {
