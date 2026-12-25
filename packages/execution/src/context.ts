@@ -23,11 +23,18 @@ export interface OperationInfo {
   readonly startedAt: MonotonicInstant
 }
 
+/**
+ * The reason for invoking an attempt. A policy can declare its own. The type is
+ * descriptive and never affects whether an attempt is safe.
+ */
+export type AttemptType = 'initial' | 'retry' | 'hedge' | (string & Record<never, never>)
+
 export interface AttemptInfo {
   readonly id: symbol
   readonly operationId: symbol
+  /** One-based position in invocation order. */
   readonly number: number
-  readonly type: 'initial'
+  readonly type: AttemptType
   readonly startedAt: MonotonicInstant
 }
 

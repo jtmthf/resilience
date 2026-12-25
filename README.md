@@ -27,8 +27,14 @@ and invocation evidence, `classifyOutcome({ outcome, context, invoked })` from
 Declare what repeating an operation does with the `semantics` option. An operation is
 non-idempotent unless declared otherwise, and children never inherit a declaration or its key.
 `checkRepetition({ semantics, attempts })` immediately reports whether another attempt is
-[safe](packages/execution/src/repetition.ts), with the reason if not. The kernel still
-refuses to invoke the work more than once per operation.
+[safe](packages/execution/src/repetition.ts), with the reason if not. A policy can repeat the work by
+calling `next({ attemptType: 'retry' })` and can give each call its own shorter `deadline`. The
+kernel checks safety whenever a call is about to invoke the work and rejects an unsafe one with an
+`UnsafeRepetitionError` carrying the reason and any prior outcome. To decide first,
+`next.checkRepetition()` reports safety and `next.shouldRepeat(outcome)` also requires a retryable
+outcome, or an unknown one if you pass `{ retryUnknown: true }`. After a call times out,
+`next.waitForOutstanding({ deadline })` can still return the actual late result instead of
+submitting the work again.
 Pass `{ observers }` as the second argument to receive ordered operation and attempt
 [lifecycle events](packages/execution/src/observation.ts), which carry timing and outcome kinds but
 no application values or errors. `createRecordingObserver()` from `@resilience/execution/testing`

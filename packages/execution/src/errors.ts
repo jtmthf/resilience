@@ -1,4 +1,6 @@
 import { ResilienceError } from '@resilience/cancellation'
+import type { ClassifiedOutcome } from './classification.js'
+import type { RepetitionDenialReason } from './repetition.js'
 
 // Registered symbols are shared by every installed copy of the package. A
 // change to what an identifier guarantees requires a new identifier.
@@ -58,9 +60,22 @@ export class ContinuationClosedError extends RejectionError {
 export class UnsafeRepetitionError extends RejectionError {
   override readonly code = 'ERR_UNSAFE_REPETITION'
 
-  constructor(message = 'The operation has already invoked its work') {
-    super(message)
+  /** The safety rule that another attempt would have broken. */
+  readonly reason: RepetitionDenialReason
+  /**
+   * The settled attempt behind the denial, with its original value or error.
+   * Absent when the denial concerns an attempt that is still outstanding.
+   */
+  readonly priorOutcome: ClassifiedOutcome<unknown> | undefined
+
+  constructor(
+    reason: RepetitionDenialReason,
+    options?: { readonly priorOutcome?: ClassifiedOutcome<unknown> | undefined },
+  ) {
+    super(`Repeating the operation would be unsafe (${reason})`)
     this.name = 'UnsafeRepetitionError'
+    this.reason = reason
+    this.priorOutcome = options?.priorOutcome
   }
 
   static {

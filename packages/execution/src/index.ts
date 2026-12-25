@@ -7,6 +7,7 @@ import {
 } from '@resilience/cancellation'
 import type { Duration } from '@resilience/time'
 import { systemTimeSource } from '@resilience/time/system'
+import { AttemptHistory } from './attempts.js'
 import { Attributes } from './attributes.js'
 import {
   classifyExecutionOutcome,
@@ -20,6 +21,7 @@ import {
   scopeOf,
   type AttemptContext,
   type AttemptInfo,
+  type AttemptType,
   type ExecutionContext,
   type ExecutionRuntime,
   type PolicyInfo,
@@ -32,7 +34,13 @@ import {
   type ObservationOptions,
 } from './observation.js'
 import { failure, rejected, success, type AttemptOutcome, type Outcome } from './outcome.js'
-import type { ContinuationOverrides, Policy } from './policy.js'
+import type {
+  Continuation,
+  ContinuationOverrides,
+  Policy,
+  RepeatOptions,
+  WaitLimits,
+} from './policy.js'
 import { createQuiescence } from './quiescence.js'
 import { resolveSemantics, type OperationSemantics } from './repetition.js'
 import { OperationStorage } from './storage.js'
@@ -55,6 +63,7 @@ export type {
 export type {
   AttemptContext,
   AttemptInfo,
+  AttemptType,
   ExecutionContext,
   ExecutionResources,
   ExecutionRuntime,
@@ -75,12 +84,19 @@ export type {
   ObservationOptions,
   OperationSettledEvent,
   OperationStartedEvent,
+  RepetitionDeniedEvent,
 } from './observation.js'
 export { ContinuationClosedError, RejectionError, UnsafeRepetitionError } from './errors.js'
 export { failure, rejected, success } from './outcome.js'
 export type { AttemptOutcome, Outcome, OutcomeKind } from './outcome.js'
 export { definePolicy } from './policy.js'
-export type { Continuation, ContinuationOverrides, Policy } from './policy.js'
+export type {
+  Continuation,
+  ContinuationOverrides,
+  Policy,
+  RepeatOptions,
+  WaitLimits,
+} from './policy.js'
 export { checkRepetition } from './repetition.js'
 export type {
   AttemptEvidence,
@@ -156,7 +172,10 @@ interface Execution<T> {
 
 interface LayerInput {
   readonly owner?: ExecutionScope
+  /** Bounds this call. It can end before the owner's scope does. */
+  readonly cancellation: CancellationScope
   readonly attributes: Attributes
+  readonly attemptType?: AttemptType | undefined
   /** Whether every enclosing policy invocation is still running. */
   readonly isOpen: () => boolean
 }
@@ -172,7 +191,7 @@ function interruption(scope: CancellationScope): AttemptOutcome<never> | undefin
 }
 
 /** Resolves once the scope is cancelled, however long its work continues. */
-function untilInterrupted(scope: CancellationScope): Promise<Outcome<never>> {
+function untilInterrupted(scope: CancellationScope): Promise<AttemptOutcome<never>> {
   // Only the listener contract is needed with ECMAScript-only declarations.
   const signal: {
     addEventListener(type: 'abort', listener: () => void, options: { once: true }): void
@@ -187,6 +206,26 @@ function untilInterrupted(scope: CancellationScope): Promise<Outcome<never>> {
       { once: true },
     )
   })
+}
+
+/**
+ * Bounds a wait by a new scope, which ends with it. Whatever `run` started can
+ * outlive the wait.
+ */
+async function waitWithin<T>(
+  limits: CancellationScopeOptions,
+  run: (scope: CancellationScope) => Promise<T>,
+): Promise<T | AttemptOutcome<never>> {
+  const scope = createCancellationScope(limits)
+  try {
+    const interrupted = interruption(scope)
+    if (interrupted) return interrupted
+    const result = await Promise.race([untilInterrupted(scope), run(scope)])
+    // An expired deadline wins even if its timer has yet to fire.
+    return interruption(scope) ?? result
+  } finally {
+    scope.dispose()
+  }
 }
 
 export interface ExecutionHandle<T> {
@@ -238,10 +277,10 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
   let operationContext: ExecutionContext | undefined
   let root: ExecutionScope | undefined
   function openScope(
-    enclosing: ExecutionScope | undefined,
+    { owner: enclosing, cancellation }: Pick<LayerInput, 'owner' | 'cancellation'>,
     source: AttemptInfo | PolicyInfo,
   ): ExecutionScope {
-    const owner = new ExecutionScope(enclosing?.cancellation ?? scope, (error) => {
+    const owner = new ExecutionScope(cancellation, (error) => {
       publisher?.cleanupFailed(source)
       reportCleanupFailure(source, { options, error, operationId: operation.id })
     })
@@ -282,7 +321,8 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
   }
 
   const storage = new OperationStorage()
-  let invoked = false
+  const history = new AttemptHistory<Awaited<T>>(semantics)
+  let started = 0
   let workInvoked = false
   function classifyOperation(outcome: Outcome<Awaited<T>>): Classification {
     return classifyExecutionOutcome({
@@ -294,68 +334,94 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
       onDiagnostic,
     })
   }
-  async function invokeWork({ attributes, owner }: LayerInput): Promise<Outcome<Awaited<T>>> {
-    // The kernel keeps no evidence about earlier attempts yet, so it refuses every repetition.
-    if (invoked) return rejected(new UnsafeRepetitionError())
-    invoked = true
-    const attempt = Object.freeze({
-      id: runtime.generateId(),
-      operationId: operation.id,
-      number: 1,
-      type: 'initial',
-      startedAt: runtime.time.monotonicNow(),
-    })
-    const before = interruption(scope)
-    if (before) return before
-    publisher?.attemptStarted(attempt)
-    const cancelled = interruption(scope)
-    if (cancelled) return cancelled
-    const attemptScope = openScope(owner, attempt)
-    const context = createContext(
-      { fields: { operation, attempt, runtime }, scope: attemptScope },
-      attributes,
-    )
-    workInvoked = true
-    outstanding++
-    const outcome = await captureOutcome(work, { context, scope: attemptScope })
-    outstanding--
-    const classification = classifyExecutionOutcome({
-      outcome,
-      context,
-      classifiers,
-      invoked: workInvoked,
-      subject: 'attempt',
-      attempt,
-      onDiagnostic,
-    })
-    publisher?.attemptSettled(attempt, { outcome: outcome.kind, late: settled, classification })
-    layerReturned(attemptScope)
-    // Reading cancellation enforces overdue deadlines even before timer delivery.
-    return interruption(scope) ?? outcome
+  async function invokeWork(input: LayerInput): Promise<Outcome<Awaited<T>>> {
+    const { attributes, cancellation } = input
+    const record = history.reserve()
+    if (UnsafeRepetitionError.is(record)) {
+      // A denial implies an earlier attempt, so an undeclared type means a retry.
+      const { attemptType = 'retry' } = input
+      publisher?.repetitionDenied({ reason: record.reason, attemptType })
+      return rejected(record)
+    }
+    let invoked = false
+    try {
+      const id = runtime.generateId()
+      const startedAt = runtime.time.monotonicNow()
+      const before = interruption(cancellation)
+      if (before) return before
+      started++
+      const attempt = Object.freeze({
+        id,
+        operationId: operation.id,
+        number: started,
+        type: input.attemptType ?? (started === 1 ? 'initial' : 'retry'),
+        startedAt,
+      })
+      publisher?.attemptStarted(attempt)
+      const cancelled = interruption(cancellation)
+      if (cancelled) return cancelled
+      const attemptScope = openScope(input, attempt)
+      const context = createContext(
+        { fields: { operation, attempt, runtime }, scope: attemptScope },
+        attributes,
+      )
+      invoked = true
+      workInvoked = true
+      outstanding++
+      const outcome = await captureOutcome(work, { context, scope: attemptScope })
+      outstanding--
+      const classification = classifyExecutionOutcome({
+        outcome,
+        context,
+        classifiers,
+        invoked,
+        subject: 'attempt',
+        attempt,
+        onDiagnostic,
+      })
+      record.settle(outcome, classification)
+      publisher?.attemptSettled(attempt, { outcome: outcome.kind, late: settled, classification })
+      layerReturned(attemptScope)
+      // Reading cancellation enforces overdue deadlines even before timer delivery.
+      const ended = interruption(cancellation)
+      if (ended) return ended
+      record.received = true
+      return outcome
+    } finally {
+      if (!invoked) history.release(record)
+    }
   }
 
   function wrapLayer(downstream: Layer<Awaited<T>>, policy: Policy): Layer<Awaited<T>> {
-    return async ({ attributes, isOpen, owner }) => {
+    return async (input) => {
+      const { attributes, isOpen } = input
       const info = Object.freeze({
         id: runtime.generateId(),
         name: policy.name,
         instance: policy.instance,
       })
-      const policyScope = openScope(owner, info)
+      const policyScope = openScope(input, info)
       let returned = false
       const isStillOpen = (): boolean => !returned && isOpen()
       const received = new Set<Outcome<Awaited<T>>>()
-      async function next(
-        overrides?: ContinuationOverrides,
-      ): Promise<ClassifiedOutcome<Awaited<T>>> {
-        const outcome = isStillOpen()
-          ? (interruption(scope) ??
-            (await downstream({
-              attributes: overrides?.attributes ?? attributes,
-              isOpen: isStillOpen,
-              owner: policyScope,
-            })))
-          : rejected(new ContinuationClosedError())
+      function continueDownstream(
+        overrides: ContinuationOverrides = {},
+      ): Promise<Outcome<Awaited<T>>> {
+        const enclosing = policyScope.cancellation
+        const run = (cancellation: CancellationScope): Promise<Outcome<Awaited<T>>> =>
+          downstream({
+            attributes: overrides.attributes ?? attributes,
+            attemptType: overrides.attemptType ?? input.attemptType,
+            isOpen: isStillOpen,
+            owner: policyScope,
+            cancellation,
+          })
+        const { deadline } = overrides
+        const narrowed =
+          deadline !== undefined && enclosing.deadline.constrain(deadline) !== enclosing.deadline
+        return narrowed ? waitWithin({ parent: enclosing, deadline }, run) : run(enclosing)
+      }
+      function classify(outcome: Outcome<Awaited<T>>): ClassifiedOutcome<Awaited<T>> {
         const classification = classifyOutcome({
           outcome,
           context,
@@ -367,6 +433,40 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
         received.add(classified)
         return classified
       }
+      const canContinue = (): boolean => isStillOpen() && !interruption(policyScope.cancellation)
+      async function waitForOutstanding(
+        limits: WaitLimits = {},
+      ): Promise<ClassifiedOutcome<Awaited<T>> | undefined> {
+        if (!isStillOpen()) return classify(rejected(new ContinuationClosedError()))
+        const { signal, deadline } = limits
+        const late = await waitWithin({ parent: policyScope.cancellation, signal, deadline }, () =>
+          history.lateOutcome(),
+        )
+        if (late === undefined) return undefined
+        history.receive(late)
+        return classify(late)
+      }
+      const next: Continuation<Awaited<T>> = Object.freeze(
+        Object.assign(
+          async (overrides?: ContinuationOverrides) =>
+            classify(
+              isStillOpen()
+                ? (interruption(policyScope.cancellation) ?? (await continueDownstream(overrides)))
+                : rejected(new ContinuationClosedError()),
+            ),
+          {
+            checkRepetition: () => history.check(),
+            shouldRepeat: (
+              { classification: { retryability } }: ClassifiedOutcome<unknown>,
+              { retryUnknown = false }: RepeatOptions = {},
+            ) =>
+              (retryability === 'retryable' || (retryUnknown && retryability === 'unknown')) &&
+              canContinue() &&
+              history.check().eligible,
+            waitForOutstanding,
+          },
+        ),
+      )
       const fields = { operation, policy: info, runtime, storage }
       const context = createContext({ fields, scope: policyScope }, attributes)
       try {
@@ -388,6 +488,7 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
     const outcome = await pipeline({
       attributes: rootAttributes,
       isOpen: () => true,
+      cancellation: scope,
     })
     // A policy's own answer cannot beat an expired deadline either.
     return interruption(scope) ?? outcome

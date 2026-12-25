@@ -105,6 +105,9 @@ it('keeps policies generic over the result of the work', () => {
     wrap<T>(context: PolicyContext, next: Continuation<T>) {
       expectTypeOf(context.storage.get(new StorageKey('n', () => 1))).toEqualTypeOf<number>()
       expectTypeOf(next()).toEqualTypeOf<Promise<ClassifiedOutcome<T>>>()
+      expectTypeOf(next.waitForOutstanding()).toEqualTypeOf<
+        Promise<ClassifiedOutcome<T> | undefined>
+      >()
       return next({ attributes: new Attributes() })
     },
   })
