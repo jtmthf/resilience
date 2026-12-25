@@ -2,6 +2,7 @@ import { expectTypeOf, it } from 'vitest'
 import {
   AttributeKey,
   Attributes,
+  checkRepetition,
   compose,
   definePolicy,
   execute,
@@ -19,7 +20,9 @@ import {
   type Continuation,
   type ExecutionContext,
   type LifecycleEvent,
+  type OperationSemantics,
   type OutcomeClassifier,
+  type RepetitionDenialReason,
   type Policy,
   type PolicyContext,
 } from '../src/index.js'
@@ -118,4 +121,19 @@ it('keeps policies generic over the result of the work', () => {
   rejected(new Error('full'))
   // @ts-expect-error Work is not a policy.
   compose(() => 'work')
+})
+
+it('ties idempotency keys to keyed semantics and reasons to denials', () => {
+  const result = checkRepetition({ attempts: [] })
+  if (!result.eligible) expectTypeOf(result.reason).toEqualTypeOf<RepetitionDenialReason>()
+  const declarations: OperationSemantics[] = [
+    { kind: 'keyed-idempotent', key: 'payment-1' },
+    // @ts-expect-error Keyed idempotency requires a key.
+    { kind: 'keyed-idempotent' },
+    // @ts-expect-error Only keyed idempotency accepts a key.
+    { kind: 'idempotent', key: 'payment-1' },
+    // @ts-expect-error Non-idempotent work can never overlap.
+    { kind: 'non-idempotent', concurrencySafe: true },
+  ]
+  expectTypeOf(declarations).toEqualTypeOf<OperationSemantics[]>()
 })
