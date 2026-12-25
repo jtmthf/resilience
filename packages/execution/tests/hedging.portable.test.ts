@@ -270,7 +270,7 @@ describe('starting concurrent attempts', () => {
     ])
   })
 
-  it('blocks an unsafe hedge while a timed-out or cancelled attempt is outstanding', async () => {
+  it('hedges only if overlap is safe while a timed-out or cancelled attempt is outstanding', async () => {
     for (const stop of ['deadline', 'signal'] as const) {
       for (const concurrencySafe of [false, true]) {
         const time = createVirtualClock()
@@ -378,6 +378,7 @@ describe('cancelling one call', () => {
     expect(released).toEqual(['right', 'left'])
     expect(await handle.outcome).toBe(outcome)
   })
+
   it('starts nothing when its signal is already aborted', async () => {
     const reason = { stop: true }
     const { submissions, work } = controlledWork()
@@ -409,5 +410,37 @@ describe('cancelling one call', () => {
     await time.advanceByAsync(ms(1))
     submissions[0]?.resolve('late')
     expect(await result).toBe('late')
+  })
+  it('waits only for abandoned attempts, not one that another call still awaits', async () => {
+    const time = createVirtualClock()
+    const { submissions, work } = controlledWork()
+    const controller = new AbortController()
+    const lost = new Error('lost')
+    const waits: (ClassifiedOutcome<unknown> | undefined)[] = []
+    const replacing = definePolicy({
+      name: 'replacing',
+      async wrap(_context, next) {
+        const abandoned = next({ signal: controller.signal })
+        const hedge = next({ attemptType: 'hedge' })
+        await abandoned
+        waits.push(await next.waitForOutstanding(), await next.waitForOutstanding())
+        return hedge
+      },
+    })
+    const handle = compose(replacing).start(work, { runtime: { time }, semantics: readOnly })
+    controller.abort()
+    await time.advanceByAsync(ms(1))
+    submissions[0]?.reject(lost)
+    await time.advanceByAsync(ms(1))
+    // The hedge is still running, but its own call will report it.
+    expect(handle.outstandingWork).toBe(1)
+    expect(waits.length).toBe(2)
+    const [late, again] = waits
+    expect(late?.kind === 'failure' && late.error).toBe(lost)
+    expect(again).toBe(undefined)
+    submissions[1]?.resolve('hedge')
+    const outcome = await handle.outcome
+    expect(outcome.kind === 'success' && outcome.value).toBe('hedge')
+    await handle.quiescence
   })
 })

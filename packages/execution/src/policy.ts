@@ -58,11 +58,12 @@ export interface Continuation<T> {
    */
   shouldRepeat(outcome: ClassifiedOutcome<unknown>, options?: RepeatOptions): boolean
   /**
-   * Waits for attempts of this operation whose results no call received, such
-   * as one that outlived its call's deadline or cancellation. Resolves to the
-   * actual result of the first to succeed or, once none is outstanding, the
-   * last to finish. Success excludes a returned value classified as a failure. Each result is
-   * reported to one wait, except that simultaneous waits can share it.
+   * Waits for attempts of this operation that their calls abandoned, such as
+   * one that outlived its call's deadline or cancellation. An attempt that a
+   * call is still waiting for is left to that call. Resolves to the actual
+   * result of the first to succeed or, once none is outstanding, the last to
+   * finish. Success excludes a returned value classified as a failure. Each
+   * result is reported to one wait, except that simultaneous waits can share it.
    *
    * Resolves to undefined when there is nothing to wait for, and to a timeout or
    * cancellation when the wait ends first. The attempts continue regardless.

@@ -374,7 +374,7 @@ function launch({ policies, work, options }: Execution): ExecutionHandle<unknown
     const { attributes, cancellation } = input
     const typeOf = (number: number): AttemptType =>
       input.attemptType ?? (number === 1 ? 'initial' : 'retry')
-    const record = history.reserve()
+    const record = history.reserve(() => !interruption(cancellation))
     if (UnsafeRepetitionError.is(record)) {
       publisher?.repetitionDenied({ reason: record.reason, attemptType: typeOf(started + 1) })
       return rejected(record)
@@ -503,7 +503,7 @@ function launch({ policies, work, options }: Execution): ExecutionHandle<unknown
         const { signal, deadline } = limits
         const outcome = await waitWithin(
           { parent: policyScope.cancellation, signal, deadline },
-          () => history.unreceivedOutcome(),
+          () => history.abandonedOutcome(),
         )
         if (outcome === undefined) return undefined
         // The raw value never passed through the transformation this policy sits outside.

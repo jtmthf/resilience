@@ -100,7 +100,7 @@ Expose a standalone eligibility check with reasons for denial, including unknown
 
 ## Policy contract
 
-Use a structural asynchronous wrapper over an execution context and a continuation, with a `definePolicy` factory. Require a descriptive name and allow an optional instance identifier. The kernel derives downstream contexts and manages scopes. A continuation accepts optional overrides for narrower deadlines, invocation intent and attributes while preserving protected fields. Close it when its policy invocation settles. Later calls must fail without starting work. Track and cancel any unfinished work.
+Use a structural asynchronous wrapper over an execution context and a continuation, with a `definePolicy` factory. Require a descriptive name and allow an optional instance identifier. The kernel derives downstream contexts and manages scopes. A continuation accepts optional overrides for narrower deadlines, cancellation signals, invocation intent and attributes while preserving protected fields. Close it when its policy invocation settles. Later calls must fail without starting work. Track and cancel any unfinished work.
 
 Returning a winning outcome closes the policy scope and requests cancellation of unfinished downstream work, including losing hedges. Policies can request cancellation earlier. Retain resources needed by losing attempts until their work finishes.
 
