@@ -2,6 +2,7 @@ import type { ExecutionScope } from './scope.js'
 import type { CancellationScope } from '@resilience/cancellation'
 import type { MonotonicInstant, TimeSource } from '@resilience/time'
 import type { AttributeKey, Attributes } from './attributes.js'
+import type { OperationSemantics } from './repetition.js'
 import type { OperationStorage } from './storage.js'
 
 export interface ExecutionRuntime {
@@ -16,6 +17,8 @@ export interface OperationInfo {
   readonly parentId?: symbol
   readonly name: string | undefined
   readonly dependency: string | undefined
+  /** Shared by every attempt. Undeclared operations are non-idempotent. */
+  readonly semantics: OperationSemantics
   readonly id: symbol
   readonly startedAt: MonotonicInstant
 }
