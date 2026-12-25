@@ -35,6 +35,10 @@ kernel checks safety whenever a call is about to invoke the work and rejects an 
 outcome, or an unknown one if you pass `{ retryUnknown: true }`. After a call times out,
 `next.waitForOutstanding({ deadline })` can still return that attempt's actual result instead of
 submitting the work again.
+A policy can also call `next({ attemptType: 'hedge' })` while an earlier call is still running, if
+the declared semantics allow overlapping attempts. Returning the winner cancels unfinished calls, and
+passing a call its own `signal` cancels that one sooner. Losing work keeps its resources until it
+finishes and reports its actual result without replacing the winner.
 Pass `{ observers }` as the second argument to receive ordered operation and attempt
 [lifecycle events](packages/execution/src/observation.ts), which carry timing and outcome kinds but
 no application values or errors. `createRecordingObserver()` from `@resilience/execution/testing`

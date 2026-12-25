@@ -184,7 +184,7 @@ interface LayerInput {
   readonly cancellation: CancellationScope
   readonly attributes: Attributes
   readonly attemptType?: AttemptType | undefined
-  /** Reports each result delivered under this call, so an expired call can disown it. */
+  /** Reports each result delivered under this call, so an interrupted call can disown it. */
   readonly onReceived: (record: Pick<AttemptRecord<unknown>, 'received'>) => void
   /** Whether every enclosing policy invocation is still running. */
   readonly isOpen: () => boolean
@@ -464,20 +464,26 @@ function launch({ policies, work, options }: Execution): ExecutionHandle<unknown
         const { deadline } = overrides
         const narrowed =
           deadline !== undefined && enclosing.deadline.constrain(deadline) !== enclosing.deadline
-        if (!narrowed) return proceed({ cancellation: enclosing, onReceived: input.onReceived })
+        // A derived context passed as the overrides carries the signal that already applies.
+        const signal = overrides.signal === enclosing.signal ? undefined : overrides.signal
+        if (!narrowed && signal === undefined)
+          return proceed({ cancellation: enclosing, onReceived: input.onReceived })
         const receipts: Parameters<LayerInput['onReceived']>[0][] = []
         let answer: Outcome<unknown> | undefined
-        const outcome = await waitWithin({ parent: enclosing, deadline }, async (cancellation) => {
-          answer = await proceed({
-            cancellation,
-            onReceived(record) {
-              receipts.push(record)
-              input.onReceived(record)
-            },
-          })
-          return answer
-        })
-        // The timeout replaced any result that an inner policy already held.
+        const outcome = await waitWithin(
+          { parent: enclosing, signal, deadline },
+          async (cancellation) => {
+            answer = await proceed({
+              cancellation,
+              onReceived(record) {
+                receipts.push(record)
+                input.onReceived(record)
+              },
+            })
+            return answer
+          },
+        )
+        // The interruption replaced any result that an inner policy already held.
         if (outcome !== answer) for (const record of receipts) record.received = false
         return outcome
       }
