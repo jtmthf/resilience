@@ -155,4 +155,26 @@ it('checks transforms from the work out through nested pipelines', () => {
   const unordered = [length, fallback]
   // @ts-expect-error Only a tuple establishes the order of transformations.
   compose(...unordered)
+  const maybeFallback = (enabled: boolean) => (enabled ? fallback : passThrough)
+  // @ts-expect-error One possible inner policy returns a nullable number.
+  compose(length, maybeFallback(true))
+})
+
+it('unwraps work before transformation and awaits the final execute value', () => {
+  const promised = defineTransform<number, Promise<string>>({
+    name: 'promised',
+    wrap: () => Promise.resolve(success(Promise.resolve('answer'))),
+  })
+  const consume = defineTransform<Promise<string>, string>({
+    name: 'consume',
+    async wrap(_context, next) {
+      const result = await next()
+      return result.kind === 'success' ? success(await result.value) : result
+    },
+  })
+  const work = () => Promise.resolve(1)
+  expectTypeOf(compose(promised).execute(work)).toEqualTypeOf<Promise<string>>()
+  expectTypeOf(compose(compose(consume), promised).execute(work)).toEqualTypeOf<Promise<string>>()
+  // @ts-expect-error Work yields a fulfilled string to the innermost policy.
+  void compose(passThrough, compose(consume)).execute(() => Promise.resolve('answer'))
 })

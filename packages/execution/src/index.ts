@@ -153,7 +153,7 @@ interface LayerInput {
 }
 
 /** The policies and work downstream of one position in a pipeline. */
-type Layer<T> = (input: LayerInput) => Promise<Outcome<T>>
+type Layer = (input: LayerInput) => Promise<Outcome<unknown>>
 
 function interruption(scope: CancellationScope): AttemptOutcome<never> | undefined {
   const cancellation = scope.cancellation
@@ -345,7 +345,7 @@ function launch({ policies, work, options }: Execution): ExecutionHandle<unknown
     return interruption(scope) ?? outcome
   }
 
-  function wrapLayer(downstream: Layer<unknown>, policy: RuntimePolicy): Layer<unknown> {
+  function wrapLayer(downstream: Layer, policy: RuntimePolicy): Layer {
     return async ({ attributes, isOpen, owner }) => {
       const info = Object.freeze({
         id: runtime.generateId(),
@@ -491,31 +491,35 @@ export interface Pipeline {
 type AnyPolicy = Policy | TransformPolicy<never, unknown>
 type Composable = AnyPolicy | Pipeline | TransformPipeline<never, unknown, unknown>
 
+type CompatibleWork<T, Input> = Work<T> & ([Awaited<T>] extends [Input] ? unknown : never)
+
 /** Classifiers may see work, intermediate values and the final answer. */
 export interface TransformPipeline<Input, Output, Values = Input | Output> {
   readonly policies: readonly AnyPolicy[]
-  readonly start: (
-    work: Work<Input | PromiseLike<Input>>,
+  readonly start: <T>(
+    work: CompatibleWork<T, Input>,
     options?: ExecutionOptions<Values>,
   ) => ExecutionHandle<Output>
-  readonly execute: (
-    work: Work<Input | PromiseLike<Input>>,
+  readonly execute: <T>(
+    work: CompatibleWork<T, Input>,
     options?: ExecutionOptions<Values>,
-  ) => Promise<Output>
-  readonly executeOutcome: (
-    work: Work<Input | PromiseLike<Input>>,
+  ) => Promise<Awaited<Output>>
+  readonly executeOutcome: <T>(
+    work: CompatibleWork<T, Input>,
     options?: ExecutionOptions<Values>,
   ) => Promise<ClassifiedOutcome<Output>>
 }
 
 // Fold from outside in. Each new output must fit the previous input.
+// Keep invalid branches visible when a layer is a union. Using never would
+// discard the incompatible alternative and accept the remaining pipeline.
 type Connect<Outer, Input, Output, Values> = Outer extends Pipeline
   ? TransformPipeline<Input, Output, Values>
   : Outer extends TransformPipeline<infer Required, infer Result, infer Seen>
     ? [Output] extends [Required]
       ? TransformPipeline<Input, Result, Seen | Values>
-      : never
-    : TransformPipeline<Input, Output, Values>
+      : false
+    : false
 
 type Composed<Layers, Outer = Pipeline> = Layers extends readonly [infer Head, ...infer Tail]
   ? Head extends Pipeline
@@ -527,14 +531,14 @@ type Composed<Layers, Outer = Pipeline> = Layers extends readonly [infer Head, .
         : Composed<Tail, Outer>
   : Layers extends readonly (Policy | Pipeline)[]
     ? Outer
-    : never
+    : false
 
 /**
  * Nests policies around work in the order given, outermost first. A pipeline
  * among the layers contributes its policies in place.
  */
 export function compose<const Layers extends readonly Composable[]>(
-  ...layers: Layers & ([Composed<Layers>] extends [never] ? never : unknown)
+  ...layers: Layers & (false extends Composed<Layers> ? never : unknown)
 ): Composed<Layers>
 export function compose(...layers: readonly Composable[]): unknown {
   const policies = Object.freeze(
