@@ -42,7 +42,7 @@ it('times out uncooperative work and observes its late rejection', async () => {
   reject(new Error('late'))
 })
 
-it('checks completion against monotonic time even before timer delivery', async () => {
+function delayedTimers() {
   const clock = createVirtualClock()
   const timers = createVirtualClock()
   const time = {
@@ -51,6 +51,11 @@ it('checks completion against monotonic time even before timer delivery', async 
     schedule: timers.schedule.bind(timers),
     sleep: timers.sleep.bind(timers),
   }
+  return { clock, timers, time }
+}
+
+it('checks completion against monotonic time even before timer delivery', async () => {
+  const { clock, timers, time } = delayedTimers()
   for (const fail of [false, true]) {
     const result = await executeOutcome(
       () => {
@@ -137,4 +142,41 @@ it('keeps the first cancellation source through a tied child and late success', 
     }
     expect(await result).toBe(outcome)
   }
+})
+
+it('enforces expiry before a live external abort when timer delivery lags', async () => {
+  const { clock, timers, time } = delayedTimers()
+  const controller = new AbortController()
+  const result = executeOutcome(() => clock.sleep(Duration.seconds(2)), {
+    signal: controller.signal,
+    runtime: { time },
+    deadline: Deadline.after(budget, time),
+  })
+  clock.advanceBy(budget)
+  controller.abort('too late')
+  expect((await result).kind).toBe('timeout')
+  expect(timers.pendingTimerCount).toBe(0)
+})
+
+it('preserves the chosen outcome when releasing a deadline timer throws', async () => {
+  const clock = createVirtualClock()
+  const time = {
+    monotonicNow: () => clock.monotonicNow(),
+    wallNow: () => clock.wallNow(),
+    sleep: clock.sleep.bind(clock),
+    schedule(delay: Duration, callback: () => void) {
+      const timer = clock.schedule(delay, callback)
+      return {
+        cancel() {
+          timer.cancel()
+          throw new Error('release failed')
+        },
+      }
+    },
+  }
+  const outcome = await executeOutcome(() => 42, {
+    runtime: { time },
+    deadline: Deadline.after(budget, time),
+  })
+  expect(outcome).toEqual({ kind: 'success', value: 42 })
 })
