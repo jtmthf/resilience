@@ -1,0 +1,78 @@
+import { expect, it } from '@fixture/test-runner'
+import { Deadline, Duration } from '@resilience/time'
+import { createVirtualClock } from '@resilience/time/testing'
+import { compose, start } from '../src/index.js'
+import { createRecordingObserver } from '../src/testing.js'
+
+const budget = Duration.seconds(1)
+
+it('keeps an ignored timeout outstanding until the physical success', async () => {
+  const time = createVirtualClock()
+  const recorder = createRecordingObserver()
+  const handle = start(() => time.sleep(Duration.seconds(2)), {
+    runtime: { time },
+    deadline: Deadline.after(budget, time),
+    observers: [recorder],
+  })
+  time.advanceBy(budget)
+  const outcome = await handle.outcome
+  expect(outcome.kind).toBe('timeout')
+  expect(handle.operationId).toBe(recorder.events[0]?.operationId)
+  expect(handle.outstandingWork).toBe(1)
+  time.advanceBy(budget)
+  await handle.quiescence
+  expect(handle.outstandingWork).toBe(0)
+  expect(await handle.outcome).toBe(outcome)
+  expect(
+    recorder.events.map((event) =>
+      event.type === 'attempt.settled' ? [event.type, event.outcome, event.late] : event.type,
+    ),
+  ).toEqual([
+    'operation.started',
+    'attempt.started',
+    'operation.settled',
+    ['attempt.settled', 'success', true],
+    'operation.quiescent',
+  ])
+})
+
+it('expires only the wait and drains after a cancelled attempt rejects', async () => {
+  const time = createVirtualClock()
+  const recorder = createRecordingObserver()
+  let reject!: () => void
+  const work = new Promise<never>((_, fail) => {
+    reject = () => fail(new Error('late'))
+  })
+  const handle = compose().start(() => work, { runtime: { time }, observers: [recorder] })
+  const reason = { stop: true }
+  handle.cancel(reason)
+  const outcome = await handle.outcome
+  expect(outcome.kind).toBe('cancelled')
+  if (outcome.kind === 'cancelled') expect(outcome.error).toBe(reason)
+  let drained = false
+  void handle.quiescence.then(() => {
+    drained = true
+  })
+  const wait = handle.waitForQuiescence(budget)
+  time.advanceBy(budget)
+  expect(await wait).toBe(false)
+  expect(drained).toBe(false)
+  expect(handle.outstandingWork).toBe(1)
+  expect(recorder.events.map((event) => event.type)).toEqual([
+    'operation.started',
+    'attempt.started',
+    'operation.settled',
+  ])
+  const next = handle.waitForQuiescence(budget)
+  reject()
+  expect(await next).toBe(true)
+  await handle.quiescence
+  expect(time.pendingTimerCount).toBe(0)
+  expect(await handle.waitForQuiescence(budget)).toBe(true)
+  expect(
+    recorder.events.flatMap((event) =>
+      event.type === 'attempt.settled' ? [[event.outcome, event.late]] : [],
+    ),
+  ).toEqual([['failure', true]])
+  expect(recorder.events.at(-1)?.type).toBe('operation.quiescent')
+})

@@ -201,6 +201,7 @@ it('records only the logical operation when an observer cancels at submission', 
   expect(recorder.events.map((event) => event.type)).toEqual([
     'operation.started',
     'operation.settled',
+    'operation.quiescent',
   ])
   const settled = recorder.events[1]
   if (settled?.type === 'operation.settled') expect(settled.outcome).toBe('cancelled')

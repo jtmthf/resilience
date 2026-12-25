@@ -3,6 +3,8 @@ import {
   type CancellationScope,
   type CancellationScopeOptions,
 } from '@resilience/cancellation'
+import type { Duration } from '@resilience/time'
+import { createQuiescence } from './quiescence.js'
 import { systemTimeSource } from '@resilience/time/system'
 import { Attributes, type AttributeKey } from './attributes.js'
 import type { AttemptContext, ExecutionContext, ExecutionRuntime } from './context.js'
@@ -23,6 +25,7 @@ export type {
   LifecycleEvent,
   LifecycleObserver,
   ObservationOptions,
+  OperationQuiescentEvent,
   OperationSettledEvent,
   OperationStartedEvent,
 } from './observation.js'
@@ -51,10 +54,29 @@ function interruption(scope: CancellationScope): Outcome<never> | undefined {
   return { kind: source === 'deadline' ? 'timeout' : 'cancelled', error: reason }
 }
 
+export interface ExecutionHandle<T> {
+  readonly operationId: symbol
+  cancel(reason?: unknown): void
+  readonly outcome: Promise<Outcome<T>>
+  /** Number of physical attempts that have yet to finish. */
+  readonly outstandingWork: number
+  /** Resolves after settlement, outstanding work and scope cleanup. */
+  readonly quiescence: Promise<void>
+  /** Returns false if the wait expires. Does not cancel work. */
+  waitForQuiescence(timeout: Duration): Promise<boolean>
+}
+
 export async function executeOutcome<T>(
   work: Work<T>,
   options: ExecutionOptions = {},
 ): Promise<Outcome<Awaited<T>>> {
+  return start(work, options).outcome
+}
+
+export function start<T>(
+  work: Work<T>,
+  options: ExecutionOptions = {},
+): ExecutionHandle<Awaited<T>> {
   const { parent } = options
   const parentScope = parent && scopes.get(parent)
   if (parent && !parentScope) throw new TypeError('Expected a parent execution context')
@@ -76,14 +98,19 @@ export async function executeOutcome<T>(
     deadline: options.deadline,
     time: runtime.time,
   })
-  try {
-    const publisher = createLifecyclePublisher(operation, { ...options, clock: runtime.time })
-    publisher?.operationStarted()
-    const cancelled = interruption(scope)
-    if (cancelled) {
-      publisher?.operationSettled(cancelled.kind)
-      return cancelled
-    }
+  const publisher = createLifecyclePublisher(operation, { ...options, clock: runtime.time })
+  let settled = false
+  let outstanding = 0
+  const { quiescence, waitForQuiescence, finish } = createQuiescence(runtime.time)
+
+  function checkQuiescence(): void {
+    if (!settled || outstanding !== 0) return
+    scope.dispose()
+    finish()
+    publisher?.operationQuiescent()
+  }
+
+  function runAttempt(): Promise<Outcome<Awaited<T>>> {
     const attempt = Object.freeze({
       id: runtime.generateId(),
       operationId: operation.id,
@@ -124,18 +151,42 @@ export async function executeOutcome<T>(
     async function invoke(): Promise<Outcome<Awaited<T>>> {
       const before = interruption(scope)
       if (before) return before
+      outstanding++
       publisher?.attemptStarted(attempt)
       const outcome = interruption(scope) ?? (await captureOutcome(work, context))
-      publisher?.attemptSettled(attempt, outcome.kind)
+      outstanding--
+      publisher?.attemptSettled(attempt, { outcome: outcome.kind, late: settled })
+      checkQuiescence()
       // Reading cancellation enforces overdue deadlines even before timer delivery.
       return interruption(scope) ?? outcome
     }
-    const result = await Promise.race([abort, invoke()])
-    publisher?.operationSettled(result.kind)
-    return result
-  } finally {
-    scope.dispose()
+    return Promise.race([abort, invoke()])
   }
+
+  async function run(): Promise<Outcome<Awaited<T>>> {
+    try {
+      publisher?.operationStarted()
+      const result = interruption(scope) ?? (await runAttempt())
+      settled = true
+      publisher?.operationSettled(result.kind)
+      return result
+    } finally {
+      if (!settled) scope.dispose()
+      checkQuiescence()
+    }
+  }
+  return Object.freeze({
+    operationId: operation.id,
+    cancel(reason?: unknown) {
+      if (!settled) scope.cancel(reason)
+    },
+    outcome: run(),
+    get outstandingWork() {
+      return outstanding
+    },
+    quiescence,
+    waitForQuiescence,
+  })
 }
 
 async function captureOutcome<T>(
@@ -159,10 +210,11 @@ export async function execute<T>(
 }
 
 export interface Pipeline {
+  readonly start: typeof start
   readonly execute: typeof execute
   readonly executeOutcome: typeof executeOutcome
 }
 
 export function compose(): Pipeline {
-  return Object.freeze({ execute, executeOutcome })
+  return Object.freeze({ start, execute, executeOutcome })
 }
