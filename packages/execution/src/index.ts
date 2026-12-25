@@ -1,8 +1,11 @@
 import { systemTimeSource } from '@resilience/time/system'
-import { Attributes, type AttributeKey } from './attributes.js'
-import type { AttemptContext, ExecutionRuntime } from './context.js'
+import { Attributes } from './attributes.js'
+import { bindAttributes, type AttemptContext, type ExecutionRuntime } from './context.js'
+import { ContinuationClosedError, UnsafeRepetitionError } from './errors.js'
 import { createLifecyclePublisher, type ObservationOptions } from './observation.js'
-import type { Outcome } from './outcome.js'
+import { failure, rejected, success, type AttemptOutcome, type Outcome } from './outcome.js'
+import type { ContinuationOverrides, Policy } from './policy.js'
+import { OperationStorage } from './storage.js'
 
 export { Attributes, AttributeKey } from './attributes.js'
 export type {
@@ -11,6 +14,8 @@ export type {
   ExecutionContext,
   ExecutionRuntime,
   OperationInfo,
+  PolicyContext,
+  PolicyInfo,
 } from './context.js'
 export type {
   AttemptSettledEvent,
@@ -21,7 +26,13 @@ export type {
   OperationSettledEvent,
   OperationStartedEvent,
 } from './observation.js'
-export type { Outcome, OutcomeKind } from './outcome.js'
+export { ContinuationClosedError, RejectionError, UnsafeRepetitionError } from './errors.js'
+export { failure, rejected, success } from './outcome.js'
+export type { AttemptOutcome, Outcome, OutcomeKind } from './outcome.js'
+export { definePolicy } from './policy.js'
+export type { Continuation, ContinuationOverrides, Policy } from './policy.js'
+export { StorageKey } from './storage.js'
+export type { OperationStorage } from './storage.js'
 
 const systemRandom = Object.freeze({ next: () => Math.random() })
 
@@ -34,10 +45,22 @@ export interface ExecutionOptions extends ObservationOptions {
 
 type Work<T> = (context: AttemptContext) => T
 
-export async function executeOutcome<T>(
-  work: Work<T>,
-  options: ExecutionOptions = {},
-): Promise<Outcome<Awaited<T>>> {
+interface Execution<T> {
+  readonly policies: readonly Policy[]
+  readonly work: Work<T>
+  readonly options: ExecutionOptions
+}
+
+interface Entry {
+  readonly attributes: Attributes
+  /** Whether every enclosing policy invocation is still running. */
+  readonly isOpen: () => boolean
+}
+
+/** The policies and work downstream of one position in a pipeline. */
+type Layer<T> = (entry: Entry) => Promise<Outcome<T>>
+
+async function run<T>({ policies, work, options }: Execution<T>): Promise<Outcome<Awaited<T>>> {
   const services = options.runtime
   const runtime: ExecutionRuntime = Object.freeze({
     time: services?.time ?? systemTimeSource,
@@ -52,56 +75,114 @@ export async function executeOutcome<T>(
   })
   const publisher = createLifecyclePublisher(operation, { ...options, clock: runtime.time })
   publisher?.operationStarted()
-  const attempt = Object.freeze({
-    id: runtime.generateId(),
-    operationId: operation.id,
-    number: 1,
-    type: 'initial',
-    startedAt: runtime.time.monotonicNow(),
-  })
-  publisher?.attemptStarted(attempt)
-  function derive(attributes: Attributes): AttemptContext {
-    return Object.freeze({
-      operation,
-      attempt,
-      runtime,
-      attributes,
-      withAttribute<V>(key: AttributeKey<V>, value: V) {
-        return derive(attributes.with(key, value))
-      },
+
+  const storage = new OperationStorage()
+  let invoked = false
+  async function invokeWork({ attributes }: Entry): Promise<Outcome<Awaited<T>>> {
+    // Without declared semantics, no repetition can be shown to be safe.
+    if (invoked) return rejected(new UnsafeRepetitionError())
+    invoked = true
+    const attempt = Object.freeze({
+      id: runtime.generateId(),
+      operationId: operation.id,
+      number: 1,
+      type: 'initial',
+      startedAt: runtime.time.monotonicNow(),
     })
+    publisher?.attemptStarted(attempt)
+    const context = bindAttributes({ operation, attempt, runtime }, attributes)
+    let outcome: AttemptOutcome<Awaited<T>>
+    try {
+      outcome = success(await work(context))
+    } catch (error) {
+      outcome = failure(error)
+    }
+    publisher?.attemptSettled(attempt, outcome.kind)
+    return outcome
   }
-  const outcome = await captureOutcome(work, derive(options.attributes ?? new Attributes()))
-  publisher?.attemptSettled(attempt, outcome.kind)
+
+  function wrapLayer(downstream: Layer<Awaited<T>>, policy: Policy): Layer<Awaited<T>> {
+    return async ({ attributes, isOpen }) => {
+      const info = Object.freeze({
+        id: runtime.generateId(),
+        name: policy.name,
+        instance: policy.instance,
+      })
+      let returned = false
+      const isStillOpen = (): boolean => !returned && isOpen()
+      const received = new Set<Outcome<Awaited<T>>>()
+      async function next(overrides?: ContinuationOverrides): Promise<Outcome<Awaited<T>>> {
+        if (!isStillOpen()) return rejected(new ContinuationClosedError())
+        const outcome = await downstream({
+          attributes: overrides?.attributes ?? attributes,
+          isOpen: isStillOpen,
+        })
+        received.add(outcome)
+        return outcome
+      }
+      const context = bindAttributes({ operation, policy: info, runtime, storage }, attributes)
+      try {
+        const outcome = await policy.wrap(context, next)
+        // An outcome retained from another invocation did not come from downstream.
+        return received.has(outcome) ? outcome : { ...outcome, policy: info }
+      } catch (error) {
+        return { ...failure(error), policy: info }
+      } finally {
+        returned = true
+      }
+    }
+  }
+
+  const pipeline = policies.reduceRight(wrapLayer, invokeWork)
+  const outcome = await pipeline({
+    attributes: options.attributes ?? new Attributes(),
+    isOpen: () => true,
+  })
   publisher?.operationSettled(outcome.kind)
   return outcome
 }
 
-async function captureOutcome<T>(
+function unwrap<T>(outcome: Outcome<T>): T {
+  if (outcome.kind !== 'success') throw outcome.error
+  return outcome.value
+}
+
+export function executeOutcome<T>(
   work: Work<T>,
-  context: AttemptContext,
+  options: ExecutionOptions = {},
 ): Promise<Outcome<Awaited<T>>> {
-  try {
-    return { kind: 'success', value: await work(context) }
-  } catch (error) {
-    return { kind: 'failure', error }
-  }
+  return run({ policies: [], work, options })
 }
 
 export async function execute<T>(
   work: Work<T>,
   options: ExecutionOptions = {},
 ): Promise<Awaited<T>> {
-  const outcome = await executeOutcome(work, options)
-  if (outcome.kind === 'failure') throw outcome.error
-  return outcome.value
+  return unwrap(await executeOutcome(work, options))
 }
 
 export interface Pipeline {
+  /** Every policy, including those from nested pipelines, outermost first. */
+  readonly policies: readonly Policy[]
   readonly execute: typeof execute
   readonly executeOutcome: typeof executeOutcome
 }
 
-export function compose(): Pipeline {
-  return Object.freeze({ execute, executeOutcome })
+/**
+ * Nests policies around work in the order given, outermost first. A pipeline
+ * among the layers contributes its policies in place.
+ */
+export function compose(...layers: readonly (Policy | Pipeline)[]): Pipeline {
+  const policies = Object.freeze(
+    layers.flatMap((layer) => ('wrap' in layer ? [layer] : layer.policies)),
+  )
+  return Object.freeze({
+    policies,
+    executeOutcome<T>(work: Work<T>, options: ExecutionOptions = {}) {
+      return run({ policies, work, options })
+    },
+    async execute<T>(work: Work<T>, options: ExecutionOptions = {}): Promise<Awaited<T>> {
+      return unwrap(await run({ policies, work, options }))
+    },
+  })
 }

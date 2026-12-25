@@ -1,0 +1,34 @@
+import type { Attributes } from './attributes.js'
+import type { PolicyContext } from './context.js'
+import type { Outcome } from './outcome.js'
+
+/** Local changes to the context that the rest of the pipeline receives. */
+export interface ContinuationOverrides {
+  /** Replaces the inherited attributes downstream, leaving this policy's context unchanged. */
+  readonly attributes?: Attributes | undefined
+}
+
+/**
+ * Runs the rest of the pipeline. A context derived with `withAttribute` can be
+ * passed directly as the overrides, because every other field is ignored.
+ */
+export type Continuation<T> = (overrides?: ContinuationOverrides) => Promise<Outcome<T>>
+
+/** A named rule that wraps the execution of any operation. */
+export interface Policy {
+  /** Describes the rule. Several policies can share a name. */
+  readonly name: string
+  /** Distinguishes this policy from others with the same name. */
+  readonly instance?: string | undefined
+  /** Runs once per invocation and returns the outcome that the next outer layer receives. */
+  wrap<T>(context: PolicyContext, next: Continuation<T>): Promise<Outcome<T>>
+}
+
+/** Creates an immutable policy, inferring the parameters of `wrap`. */
+export function definePolicy(definition: Policy): Policy {
+  return Object.freeze({
+    name: definition.name,
+    instance: definition.instance,
+    wrap: definition.wrap.bind(definition),
+  })
+}

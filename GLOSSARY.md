@@ -81,6 +81,9 @@ The remaining work downstream of a **Policy**. The policy can invoke it zero or 
 **Policy invocation**:
 One entry into a **Policy** during a **Logical operation**. It has its own identity even if it produces no **Physical attempt**.
 
+**Operation storage**:
+Mutable state that **Policy invocations** share within one **Logical operation**. It is separate from the state a **Policy** keeps across operations.
+
 **Synthetic outcome**:
 An **Outcome** supplied by a **Policy** in place of a downstream result, such as a cached value or a fallback.
 
