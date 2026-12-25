@@ -1,3 +1,4 @@
+import { ExecutionScope } from './scope.js'
 import {
   CancellationError,
   createCancellationScope,
@@ -11,12 +12,17 @@ import {
   createContext,
   scopeOf,
   type AttemptContext,
+  type AttemptInfo,
   type ExecutionContext,
   type ExecutionRuntime,
   type PolicyInfo,
 } from './context.js'
 import { ContinuationClosedError, UnsafeRepetitionError } from './errors.js'
-import { createLifecyclePublisher, type ObservationOptions } from './observation.js'
+import {
+  reportCleanupFailure,
+  createLifecyclePublisher,
+  type ObservationOptions,
+} from './observation.js'
 import { failure, rejected, success, type AttemptOutcome, type Outcome } from './outcome.js'
 import type { ContinuationOverrides, Policy } from './policy.js'
 import { createQuiescence } from './quiescence.js'
@@ -27,12 +33,16 @@ export type {
   AttemptContext,
   AttemptInfo,
   ExecutionContext,
+  ExecutionResources,
   ExecutionRuntime,
   OperationInfo,
   PolicyContext,
   PolicyInfo,
 } from './context.js'
 export type {
+  CleanupDiagnostic,
+  CleanupFailedEvent,
+  OperationQuiescentEvent,
   AttemptSettledEvent,
   AttemptStartedEvent,
   LifecycleEvent,
@@ -63,6 +73,29 @@ export interface ExecutionOptions
 
 type Work<T> = (context: AttemptContext) => T
 
+type WorkResult<T> =
+  | { kind: 'success'; value: Awaited<T> }
+  | { kind: 'pending'; promise: Promise<Awaited<T>> }
+
+// A plain value must close admission before start() returns. Read a foreign
+// thenable's method once and invoke it in a promise job, as await would.
+function inspectResult<T>(value: T): WorkResult<T>
+function inspectResult(value: unknown): WorkResult<unknown> {
+  if (value instanceof Promise) return { kind: 'pending', promise: value }
+  const then: unknown =
+    value !== null && (typeof value === 'object' || typeof value === 'function')
+      ? Reflect.get(value, 'then')
+      : undefined
+  if (typeof then !== 'function') return { kind: 'success', value }
+  const promise = Promise.resolve().then(
+    () =>
+      new Promise((resolve, reject) => {
+        Reflect.apply(then, value, [resolve, reject])
+      }),
+  )
+  return { kind: 'pending', promise }
+}
+
 interface Execution<T> {
   readonly policies: readonly Policy[]
   readonly work: Work<T>
@@ -70,6 +103,7 @@ interface Execution<T> {
 }
 
 interface LayerInput {
+  readonly owner?: ExecutionScope
   readonly attributes: Attributes
   /** Whether every enclosing policy invocation is still running. */
   readonly isOpen: () => boolean
@@ -127,32 +161,67 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
   })
   const operation = Object.freeze({
     id: runtime.generateId(),
+    ...(parent && { parentId: parent.operation.id }),
     name: options.name,
     dependency: options.dependency,
     startedAt: runtime.time.monotonicNow(),
   })
   const scope = createCancellationScope({
-    parent: parentScope,
+    parent: parentScope?.cancellation,
     signal: options.signal,
     deadline: options.deadline,
     time: runtime.time,
   })
-  const publisher = createLifecyclePublisher(operation, { ...options, clock: runtime.time })
+  const publisher = createLifecyclePublisher(operation, {
+    observers: options.observers,
+    wallTimeOnEveryEvent: options.wallTimeOnEveryEvent,
+    clock: runtime.time,
+  })
+
+  let root: ExecutionScope | undefined
+  function openScope(
+    enclosing: ExecutionScope | undefined,
+    source: AttemptInfo | PolicyInfo,
+  ): ExecutionScope {
+    const owner = new ExecutionScope(enclosing?.cancellation ?? scope, (error) => {
+      publisher?.cleanupFailed(source)
+      reportCleanupFailure(source, { options, error, operationId: operation.id })
+    })
+    if (enclosing) enclosing.attach(owner)
+    else root = owner
+    return owner
+  }
 
   let settled = false
   let outstanding = 0
   const { quiescence, waitForQuiescence, finish } = createQuiescence(runtime.time)
 
+  // Inner layers can release as they finish. The outermost layer must also
+  // wait for settlement, which may come before or after the pipeline returns.
+  let rootReturned = false
+  function layerReturned(layer: ExecutionScope): void {
+    if (layer !== root) return layer.drain()
+    rootReturned = true
+    checkQuiescence()
+  }
+
   function checkQuiescence(): void {
-    if (!settled || outstanding !== 0) return
+    if (!settled || (root && !rootReturned)) return
     scope.dispose()
+    if (root) {
+      root.drain()
+      void root.quiescence.then(complete)
+    } else complete()
+  }
+
+  function complete(): void {
     finish()
     publisher?.operationQuiescent()
   }
 
   const storage = new OperationStorage()
   let invoked = false
-  async function invokeWork({ attributes }: LayerInput): Promise<Outcome<Awaited<T>>> {
+  async function invokeWork({ attributes, owner }: LayerInput): Promise<Outcome<Awaited<T>>> {
     // Without declared semantics, no repetition can be shown to be safe.
     if (invoked) return rejected(new UnsafeRepetitionError())
     invoked = true
@@ -166,25 +235,30 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
     const before = interruption(scope)
     if (before) return before
     publisher?.attemptStarted(attempt)
-    const context = createContext({ fields: { operation, attempt, runtime }, scope }, attributes)
     const cancelled = interruption(scope)
     if (cancelled) return cancelled
+    const attemptScope = openScope(owner, attempt)
+    const context = createContext(
+      { fields: { operation, attempt, runtime }, scope: attemptScope },
+      attributes,
+    )
     outstanding++
-    const outcome = await captureOutcome(work, context)
+    const outcome = await captureOutcome(work, { context, scope: attemptScope })
     outstanding--
     publisher?.attemptSettled(attempt, { outcome: outcome.kind, late: settled })
-    checkQuiescence()
+    layerReturned(attemptScope)
     // Reading cancellation enforces overdue deadlines even before timer delivery.
     return interruption(scope) ?? outcome
   }
 
   function wrapLayer(downstream: Layer<Awaited<T>>, policy: Policy): Layer<Awaited<T>> {
-    return async ({ attributes, isOpen }) => {
+    return async ({ attributes, isOpen, owner }) => {
       const info = Object.freeze({
         id: runtime.generateId(),
         name: policy.name,
         instance: policy.instance,
       })
+      const policyScope = openScope(owner, info)
       let returned = false
       const isStillOpen = (): boolean => !returned && isOpen()
       const received = new Set<Outcome<Awaited<T>>>()
@@ -194,13 +268,14 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
             (await downstream({
               attributes: overrides?.attributes ?? attributes,
               isOpen: isStillOpen,
+              owner: policyScope,
             })))
           : rejected(new ContinuationClosedError())
         received.add(outcome)
         return outcome
       }
       const fields = { operation, policy: info, runtime, storage }
-      const context = createContext({ fields, scope }, attributes)
+      const context = createContext({ fields, scope: policyScope }, attributes)
       try {
         const outcome = await policy.wrap(context, next)
         // An outcome retained from another invocation did not come from downstream.
@@ -209,6 +284,8 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
         return { ...failure(error), policy: info }
       } finally {
         returned = true
+        policyScope.close(new CancellationError('The policy returned before this work finished'))
+        layerReturned(policyScope)
       }
     }
   }
@@ -241,28 +318,33 @@ function launch<T>({ policies, work, options }: Execution<T>): ExecutionHandle<A
     }
   }
 
-  return Object.freeze({
+  const handle = Object.freeze({
     operationId: operation.id,
     cancel(reason?: unknown) {
       if (!settled) scope.cancel(reason)
     },
     outcome: settle(),
     get outstandingWork() {
-      return outstanding
+      return outstanding + (root?.outstandingWork ?? 0)
     },
     quiescence,
     waitForQuiescence,
   })
+  parentScope?.attach(handle)
+  return handle
 }
 
 async function captureOutcome<T>(
   work: Work<T>,
-  context: AttemptContext,
+  { context, scope }: { context: AttemptContext; scope: ExecutionScope },
 ): Promise<AttemptOutcome<Awaited<T>>> {
   try {
-    return success(await work(context))
+    const result = inspectResult(work(context))
+    return result.kind === 'success' ? result : success(await result.promise)
   } catch (error) {
     return failure(error)
+  } finally {
+    scope.close()
   }
 }
 
