@@ -169,16 +169,16 @@ async function recover(time) {
     },
   })
   const enter = (context) => {
-    const name = context.attributes.get(region)
-    regions.push([context.operation.name, name])
+    const regionName = context.attributes.get(region)
+    regions.push([context.operation.name, regionName])
     budgets.push(Number(context.deadline.remaining().nanoseconds))
-    return name
+    return regionName
   }
   const handle = compose(fallback, replicas).start(
     async (context) => {
-      const name = enter(context)
-      context.defer(release(name + ' pool'))
-      if (name === 'east') {
+      const regionName = enter(context)
+      context.defer(release(regionName + ' pool'))
+      if (regionName === 'east') {
         await time.sleep(ns(100))
         return { status: 503 }
       }
@@ -189,7 +189,7 @@ async function recover(time) {
         },
       })
       context.onCancel(() => {
-        interrupted.push([nowOn(time), name])
+        interrupted.push([nowOn(time), regionName])
       })
       child = start(
         async (nested) => {
@@ -212,7 +212,7 @@ async function recover(time) {
     },
   )
   const outcome = await handle.outcome
-  const settled = [nowOn(time), outcome.kind, outcome.value, handle.outstandingWork]
+  const settled = [nowOn(time), outcome.kind, outcome.value === null, handle.outstandingWork]
   const childOutcome = await child.outcome
   const childSettled = [nowOn(time), childOutcome.kind, childOutcome.error.code]
   await handle.quiescence
@@ -242,7 +242,7 @@ async function recover(time) {
   }
 }
 
-async function replay(time) {
+async function runScenarios(time) {
   const [repeated, waited, expired, cancelled, recovered] = await Promise.all([
     pay(time, {
       semantics: { kind: 'keyed-idempotent', key: 'order-1', concurrencySafe: true },
@@ -260,7 +260,7 @@ async function replay(time) {
 export async function replayKernel(count) {
   const time = createVirtualClock()
   const end = time.monotonicNow().add(ns(5000))
-  const replays = Promise.all(Array.from({ length: count }, () => replay(time)))
+  const replays = Promise.all(Array.from({ length: count }, () => runScenarios(time)))
   await time.advanceToAsync(end)
   // Work ends at 5000 ns, before a leaked deadline could fire and hide itself.
   if (time.pendingTimerCount !== 0) {
@@ -275,11 +275,14 @@ const firstAttempt = [
   [0, 'policy.entered', 3, 'attempt budget'],
   [0, 'attempt.started', 4, 1, 'initial'],
 ]
-const refusedRetry = [
+const delayedRetry = [
   ...firstAttempt,
   [2000, 'policy.exited', 3, 'timeout'],
   [2000, 'policy.custom.retrying.delayed', 2, 883],
   [2883, 'policy.entered', 5, 'attempt budget'],
+]
+const refusedRetry = [
+  ...delayedRetry,
   [2883, 'repetition.denied', 'unsafe-overlap'],
   [2883, 'policy.exited', 5, 'rejected'],
 ]
@@ -299,10 +302,7 @@ export const expectedReplay = {
       [5000, 1],
     ],
     trace: [
-      ...firstAttempt,
-      [2000, 'policy.exited', 3, 'timeout'],
-      [2000, 'policy.custom.retrying.delayed', 2, 883],
-      [2883, 'policy.entered', 5, 'attempt budget'],
+      ...delayedRetry,
       [2883, 'attempt.started', 6, 2, 'retry'],
       [3883, 'attempt.settled', 6, 'success', 'in time'],
       [3883, 'policy.exited', 5, 'success'],
@@ -357,8 +357,8 @@ export const expectedReplay = {
     ],
   },
   recovered: {
-    // West and its child are both outstanding.
-    settled: [100, 'success', null, 2],
+    // The fallback supplied null while west and its child were both outstanding.
+    settled: [100, 'success', true, 2],
     childSettled: [100, 'cancelled', 'ERR_CANCELLED'],
     quiescentAt: 400,
     regions: [

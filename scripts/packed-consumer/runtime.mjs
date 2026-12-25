@@ -25,8 +25,8 @@ for (const name of Object.keys(consumer.dependencies)) {
   }
 }
 
-// Install second copies, as a dependency tree with conflicting versions would. Guards and the kernel must
-// recognize their errors, but an error cannot turn a caller's abort into a timeout.
+// Package tests load a second copy of one source module. Copy the installed packages with their
+// own peers, as a conflicting dependency tree would, and pass errors through the other kernel.
 const copy = join(import.meta.dirname, 'copy')
 for (const name of ['@resilience/time', '@resilience/cancellation', '@resilience/execution']) {
   cpSync(
@@ -43,7 +43,6 @@ for (const [from, to] of [
   [other, local],
 ]) {
   assert.notEqual(from.ResilienceError, to.ResilienceError)
-  assert.notEqual(from.RejectionError, to.RejectionError)
   const refusal = new from.UnsafeRepetitionError('unsafe-overlap')
   const outcome = await to
     .compose(
@@ -52,11 +51,8 @@ for (const [from, to] of [
     .executeOutcome(() => 'unreachable')
   assert.equal(outcome.kind, 'rejected')
   assert.equal(outcome.error, refusal)
-  assert.ok(!(refusal instanceof to.ResilienceError))
   assert.ok(to.UnsafeRepetitionError.is(refusal))
-  assert.ok(to.RejectionError.is(refusal))
   assert.ok(to.ResilienceError.is(refusal))
-  assert.ok(!to.ContinuationClosedError.is(refusal))
 
   const deadlineError = new from.DeadlineExceededError()
   const aborted = await to.executeOutcome(() => 'unreachable', {

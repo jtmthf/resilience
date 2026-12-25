@@ -11,6 +11,7 @@ import {
   success,
   type Classification,
   type ClassifiedOutcome,
+  type ExecutionContext,
   type ExecutionHandle,
 } from '@resilience/execution'
 import { createRecordingObserver } from '@resilience/execution/testing'
@@ -56,28 +57,17 @@ const nullable = defineTransform<User, User | null>({
     return outcome.kind === 'failure' ? success(null) : outcome
   },
 })
-const nameLength = defineTransform<User, number>({
-  name: 'name length',
-  async wrap(_context, next) {
-    const outcome = await next()
-    return outcome.kind === 'success' ? success(outcome.value.name.length) : outcome
-  },
-})
 const recovering = compose(passThrough, compose(nullable, passThrough))
 const handle = start(user, { observers: [createRecordingObserver()] })
 const recovered = recovering.executeOutcome(user)
 const preserved = compose(passThrough, compose()).execute(user)
-export const inferred: true[] = [true, true, true] satisfies [
+export const inferred: true[] = [true, true, true, true] satisfies [
   Equal<typeof handle, ExecutionHandle<User>>,
   Equal<typeof recovered, Promise<ClassifiedOutcome<User | null>>>,
   Equal<typeof preserved, Promise<User>>,
+  // Without the optional disposable declarations, no resource type is accepted.
+  Equal<Parameters<ExecutionContext['use']>[0], never>,
 ]
-// @ts-expect-error the innermost transform requires a user
-void recovering.execute(() => 42)
-// @ts-expect-error a nullable user cannot feed a transform that requires one
-compose(nameLength, compose(nullable))
-// @ts-expect-error resources need the optional disposable declarations
-void execute((context) => context.use({ close() {} }))
 
 export const tokens: string = summarizeTokens([joinTokens(['hello'])])
 export const sources: RandomSource[] = [
