@@ -1,3 +1,4 @@
+import { AttemptScope } from './scope.js'
 import {
   createCancellationScope,
   type CancellationScope,
@@ -8,7 +9,11 @@ import { createQuiescence } from './quiescence.js'
 import { systemTimeSource } from '@resilience/time/system'
 import { Attributes, type AttributeKey } from './attributes.js'
 import type { AttemptContext, ExecutionContext, ExecutionRuntime } from './context.js'
-import { createLifecyclePublisher, type ObservationOptions } from './observation.js'
+import {
+  reportCleanupFailure,
+  createLifecyclePublisher,
+  type ObservationOptions,
+} from './observation.js'
 import type { Outcome } from './outcome.js'
 
 export { Attributes, AttributeKey } from './attributes.js'
@@ -16,10 +21,13 @@ export type {
   AttemptContext,
   AttemptInfo,
   ExecutionContext,
+  ExecutionResources,
   ExecutionRuntime,
   OperationInfo,
 } from './context.js'
 export type {
+  CleanupDiagnostic,
+  CleanupFailedEvent,
   AttemptSettledEvent,
   AttemptStartedEvent,
   LifecycleEvent,
@@ -43,7 +51,7 @@ export interface ExecutionOptions
   readonly dependency?: string | undefined
 }
 
-const scopes = new WeakMap<ExecutionContext, CancellationScope>()
+const scopes = new WeakMap<ExecutionContext, AttemptScope>()
 
 type Work<T> = (context: AttemptContext) => T
 
@@ -88,17 +96,19 @@ export function start<T>(
   })
   const operation = Object.freeze({
     id: runtime.generateId(),
+    ...(parent && { parentId: parent.operation.id }),
     name: options.name,
     dependency: options.dependency,
     startedAt: runtime.time.monotonicNow(),
   })
   const publisher = createLifecyclePublisher(operation, { ...options, clock: runtime.time })
   const scope = createCancellationScope({
-    parent: parentScope,
+    parent: parentScope?.cancellation,
     signal: options.signal,
     deadline: options.deadline,
     time: runtime.time,
   })
+  let owner: AttemptScope | undefined
   let settled = false
   let outstanding = 0
   const { quiescence, waitForQuiescence, finish } = createQuiescence(runtime.time)
@@ -106,6 +116,12 @@ export function start<T>(
   function checkQuiescence(): void {
     if (!settled || outstanding !== 0) return
     scope.dispose()
+    const draining = owner?.drain()
+    if (draining) void draining.then(complete)
+    else complete()
+  }
+
+  function complete(): void {
     finish()
     publisher?.operationQuiescent()
   }
@@ -118,9 +134,16 @@ export function start<T>(
       type: 'initial',
       startedAt: runtime.time.monotonicNow(),
     })
+    const attemptScope = new AttemptScope(scope, (error) => {
+      publisher?.cleanupFailed(attempt)
+      if (options.onDiagnostic)
+        reportCleanupFailure(attempt, { onDiagnostic: options.onDiagnostic, error })
+    })
+    owner = attemptScope
     function derive(attributes: Attributes): AttemptContext {
       const branch = Object.freeze({
-        signal: scope.signal,
+        ...attemptScope.resources,
+        signal: attemptScope.cancellation.signal,
         deadline: scope.deadline,
         operation,
         attempt,
@@ -130,14 +153,14 @@ export function start<T>(
           return derive(attributes.with(key, value))
         },
       })
-      scopes.set(branch, scope)
+      scopes.set(branch, attemptScope)
       return branch
     }
     const context = derive(options.attributes ?? parent?.attributes ?? new Attributes())
     // Only the listener contract is needed with ECMAScript-only declarations.
     const signal: {
       addEventListener(type: 'abort', listener: () => void, options: { once: true }): void
-    } = context.signal
+    } = scope.signal
     const abort = new Promise<Outcome<never>>((resolve) => {
       signal.addEventListener(
         'abort',
@@ -148,6 +171,24 @@ export function start<T>(
         { once: true },
       )
     })
+    async function captureOutcome(): Promise<Outcome<Awaited<T>>> {
+      try {
+        const result = work(context)
+        // A synchronous return closes admission before start() hands back the handle.
+        if (
+          result === null ||
+          (typeof result !== 'object' && typeof result !== 'function') ||
+          !('then' in result)
+        ) {
+          attemptScope.close()
+        }
+        return { kind: 'success', value: await result }
+      } catch (error) {
+        return { kind: 'failure', error }
+      } finally {
+        attemptScope.close()
+      }
+    }
     async function invoke(): Promise<Outcome<Awaited<T>>> {
       const before = interruption(scope)
       if (before) return before
@@ -155,7 +196,7 @@ export function start<T>(
       const cancelled = interruption(scope)
       if (cancelled) return cancelled
       outstanding++
-      const outcome = await captureOutcome(work, context)
+      const outcome = await captureOutcome()
       outstanding--
       publisher?.attemptSettled(attempt, { outcome: outcome.kind, late: settled })
       checkQuiescence()
@@ -177,29 +218,20 @@ export function start<T>(
       checkQuiescence()
     }
   }
-  return Object.freeze({
+  const handle = Object.freeze({
     operationId: operation.id,
     cancel(reason?: unknown) {
       if (!settled) scope.cancel(reason)
     },
     outcome: run(),
     get outstandingWork() {
-      return outstanding
+      return outstanding + (owner?.outstandingWork ?? 0)
     },
     quiescence,
     waitForQuiescence,
   })
-}
-
-async function captureOutcome<T>(
-  work: Work<T>,
-  context: AttemptContext,
-): Promise<Outcome<Awaited<T>>> {
-  try {
-    return { kind: 'success', value: await work(context) }
-  } catch (error) {
-    return { kind: 'failure', error }
-  }
+  parentScope?.attach(handle)
+  return handle
 }
 
 export async function execute<T>(

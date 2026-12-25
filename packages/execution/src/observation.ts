@@ -4,6 +4,7 @@ import type { OutcomeKind } from './outcome.js'
 
 interface EventMetadata {
   readonly operationId: symbol
+  readonly parentOperationId?: symbol
   /** Present when the caller named the operation. */
   readonly operationName?: string
   /** Present when the caller declared the operation's dependency. */
@@ -43,6 +44,16 @@ export interface AttemptSettledEvent extends EventMetadata, AttemptIdentity, Set
   readonly late: boolean
 }
 
+export interface CleanupFailedEvent extends EventMetadata, AttemptIdentity {
+  readonly type: 'cleanup.failed'
+}
+
+export interface CleanupDiagnostic extends AttemptIdentity {
+  readonly type: 'cleanup.failed'
+  readonly operationId: symbol
+  readonly error: unknown
+}
+
 export interface OperationQuiescentEvent extends EventMetadata {
   readonly type: 'operation.quiescent'
 }
@@ -53,6 +64,7 @@ export interface OperationSettledEvent extends EventMetadata, SettlementSummary 
 
 /** An immutable record of one transition, free of application values and errors. */
 export type LifecycleEvent =
+  | CleanupFailedEvent
   | OperationStartedEvent
   | AttemptStartedEvent
   | AttemptSettledEvent
@@ -69,6 +81,8 @@ export interface LifecycleObserver {
 }
 
 export interface ObservationOptions {
+  /** Receives the original cleanup error, which lifecycle events omit. */
+  readonly onDiagnostic?: (diagnostic: CleanupDiagnostic) => void
   /** Receive every event synchronously, in the order given. */
   readonly observers?: readonly LifecycleObserver[] | undefined
   /** Reads the wall clock for every event rather than only when an operation starts. */
@@ -77,6 +91,7 @@ export interface ObservationOptions {
 
 /** Publishes the transitions of one operation. Call each method after committing its transition. */
 export interface LifecyclePublisher {
+  cleanupFailed(attempt: AttemptInfo): void
   operationStarted(): void
   attemptStarted(attempt: AttemptInfo): void
   attemptSettled(attempt: AttemptInfo, result: { outcome: OutcomeKind; late: boolean }): void
@@ -94,6 +109,7 @@ export function createLifecyclePublisher(
   const observers = [...options.observers]
   const identity = {
     operationId: operation.id,
+    ...(operation.parentId === undefined ? {} : { parentOperationId: operation.parentId }),
     ...(operation.name === undefined ? {} : { operationName: operation.name }),
     ...(operation.dependency === undefined ? {} : { dependency: operation.dependency }),
   }
@@ -127,6 +143,12 @@ export function createLifecyclePublisher(
   }
 
   return {
+    cleanupFailed: (attempt) =>
+      publish(() => ({
+        type: 'cleanup.failed',
+        ...nextMetadataWithOptionalWallTime(clock.monotonicNow()),
+        ...identify(attempt),
+      })),
     operationStarted: () =>
       publish(() => ({
         type: 'operation.started',
@@ -162,8 +184,26 @@ export function createLifecyclePublisher(
 }
 
 function deliver(observer: LifecycleObserver, event: LifecycleEvent): void {
+  safely(() => observer.onEvent(event))
+}
+
+export function reportCleanupFailure(
+  attempt: AttemptInfo,
+  options: ObservationOptions & { error: unknown },
+): void {
+  safely(() =>
+    options.onDiagnostic?.({
+      type: 'cleanup.failed',
+      operationId: attempt.operationId,
+      ...identify(attempt),
+      error: options.error,
+    }),
+  )
+}
+
+function safely(callback: () => void): void {
   try {
-    const returned: unknown = observer.onEvent(event)
+    const returned: unknown = callback()
     if (returned !== undefined) void absorbRejection(returned)
   } catch {
     // An observer cannot affect execution or the other observers.
