@@ -1,55 +1,38 @@
-import type { MonotonicInstant, TimeSource } from '@resilience/time'
 import { systemTimeSource } from '@resilience/time/system'
-
 import { Attributes, type AttributeKey } from './attributes.js'
-export { Attributes, AttributeKey } from './attributes.js'
+import type { AttemptContext, ExecutionRuntime } from './context.js'
+import { createLifecyclePublisher, type ObservationOptions } from './observation.js'
+import type { Outcome } from './outcome.js'
 
-export interface ExecutionRuntime {
-  readonly time: TimeSource
-  /** Uniform samples in [0, 1), compatible with schedule random sources. */
-  readonly random: { next(): number }
-  /** Supply a distinct opaque identity for each operation and attempt. */
-  readonly generateId: () => symbol
-}
+export { Attributes, AttributeKey } from './attributes.js'
+export type {
+  AttemptContext,
+  AttemptInfo,
+  ExecutionContext,
+  ExecutionRuntime,
+  OperationInfo,
+} from './context.js'
+export type {
+  AttemptSettledEvent,
+  AttemptStartedEvent,
+  LifecycleEvent,
+  LifecycleObserver,
+  ObservationOptions,
+  OperationSettledEvent,
+  OperationStartedEvent,
+} from './observation.js'
+export type { Outcome, OutcomeKind } from './outcome.js'
 
 const systemRandom = Object.freeze({ next: () => Math.random() })
 
-export interface ExecutionOptions {
+export interface ExecutionOptions extends ObservationOptions {
   readonly attributes?: Attributes | undefined
   readonly runtime?: Partial<ExecutionRuntime> | undefined
   readonly name?: string | undefined
   readonly dependency?: string | undefined
 }
 
-/** Shared operation metadata and branch-local attribute bindings. */
-export interface ExecutionContext {
-  readonly attributes: Attributes
-  withAttribute<T>(key: AttributeKey<T>, value: T): ExecutionContext
-  readonly runtime: ExecutionRuntime
-  readonly operation: {
-    readonly name: string | undefined
-    readonly dependency: string | undefined
-    readonly id: symbol
-    readonly startedAt: MonotonicInstant
-  }
-}
-
-export interface AttemptContext extends ExecutionContext {
-  withAttribute<T>(key: AttributeKey<T>, value: T): AttemptContext
-  readonly attempt: {
-    readonly id: symbol
-    readonly operationId: symbol
-    readonly number: number
-    readonly type: 'initial'
-    readonly startedAt: MonotonicInstant
-  }
-}
-
 type Work<T> = (context: AttemptContext) => T
-
-export type Outcome<T> =
-  | { readonly kind: 'success'; readonly value: T }
-  | { readonly kind: 'failure'; readonly error: unknown }
 
 export async function executeOutcome<T>(
   work: Work<T>,
@@ -67,6 +50,8 @@ export async function executeOutcome<T>(
     dependency: options.dependency,
     startedAt: runtime.time.monotonicNow(),
   })
+  const publisher = createLifecyclePublisher(operation, { ...options, clock: runtime.time })
+  publisher?.operationStarted()
   const attempt = Object.freeze({
     id: runtime.generateId(),
     operationId: operation.id,
@@ -74,6 +59,7 @@ export async function executeOutcome<T>(
     type: 'initial',
     startedAt: runtime.time.monotonicNow(),
   })
+  publisher?.attemptStarted(attempt)
   function derive(attributes: Attributes): AttemptContext {
     return Object.freeze({
       operation,
@@ -85,7 +71,16 @@ export async function executeOutcome<T>(
       },
     })
   }
-  const context = derive(options.attributes ?? new Attributes())
+  const outcome = await captureOutcome(work, derive(options.attributes ?? new Attributes()))
+  publisher?.attemptSettled(attempt, outcome.kind)
+  publisher?.operationSettled(outcome.kind)
+  return outcome
+}
+
+async function captureOutcome<T>(
+  work: Work<T>,
+  context: AttemptContext,
+): Promise<Outcome<Awaited<T>>> {
   try {
     return { kind: 'success', value: await work(context) }
   } catch (error) {
