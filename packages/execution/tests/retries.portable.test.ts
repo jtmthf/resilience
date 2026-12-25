@@ -301,7 +301,7 @@ describe('narrowed deadlines', () => {
     expect(timers.pendingTimerCount).toBe(0)
   })
 
-  it('spends no attempt number on work that expiry prevented', async () => {
+  it('settles an announced attempt that expiry kept from running, then starts the next', async () => {
     const time = createVirtualClock()
     const recorder = createRecordingObserver()
     const repeatingAfterTimeout = definePolicy({
@@ -325,11 +325,39 @@ describe('narrowed deadlines', () => {
         },
       ],
     })
-    expect([attempt.number, attempt.type]).toEqual([1, 'initial'])
-    const ids = recorder.events.flatMap((event) =>
-      event.type === 'attempt.started' ? [event.attemptId] : [],
-    )
-    expect(new Set(ids).size).toBe(2)
+    // Undeclared semantics allow the second attempt because the first never ran.
+    expect([attempt.number, attempt.type]).toEqual([2, 'retry'])
+    expect(
+      recorder.events.flatMap((event): unknown[][] => {
+        if (event.type === 'attempt.started') return [[event.type, event.attemptNumber]]
+        if (event.type !== 'attempt.settled') return []
+        return [[event.type, event.attemptNumber, event.outcome, event.classification]]
+      }),
+    ).toEqual([
+      ['attempt.started', 1],
+      [
+        'attempt.settled',
+        1,
+        'timeout',
+        {
+          retryability: 'unknown',
+          healthImpact: 'neutral',
+          failureCategory: 'timeout',
+          completionCertainty: 'not-completed',
+        },
+      ],
+      ['attempt.started', 2],
+      [
+        'attempt.settled',
+        2,
+        'success',
+        {
+          retryability: 'non-retryable',
+          healthImpact: 'healthy',
+          completionCertainty: 'completed',
+        },
+      ],
+    ])
   })
 
   it('refuses an override from another timeline as a policy defect', async () => {

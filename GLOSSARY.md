@@ -25,10 +25,13 @@ An identifier for the service or resource an operation relies on. Different kind
 A distinct **Logical operation** attached to a parent **Logical operation** and subject to its **Cancellation** and **Deadline**.
 
 **Physical attempt**:
-One invocation of the underlying work for a **Logical operation**, with its own identity, timing and **Outcome**. Attempts can overlap.
+One committed effort to run the underlying work for a **Logical operation**, with its own identity, timing and **Outcome**. It starts immediately before the work is invoked, so **Cancellation** at that moment can end it without the work running. Attempts can overlap.
+
+**Abandoned attempt**:
+A **Physical attempt** whose requester stopped waiting before receiving its **Outcome**. It can still be **Outstanding work** or have already finished.
 
 **Attempt number**:
-The position of a **Physical attempt** in invocation order within its **Logical operation**, starting at one.
+The position of a **Physical attempt** in start order within its **Logical operation**, starting at one.
 
 **Attempt type**:
 The reason for invoking a **Physical attempt**, such as an initial invocation, a retry after an unsuccessful outcome or a speculative hedge alongside outstanding work.

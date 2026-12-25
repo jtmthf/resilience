@@ -396,8 +396,25 @@ function launch({ policies, work, options }: Execution): ExecutionHandle<unknown
       publisher?.attemptStarted(attempt)
       const cancelled = interruption(cancellation)
       if (cancelled) {
-        // Only invoked work takes a number, unless an observer already started the next attempt.
-        if (started === number) started--
+        // An announced attempt keeps its number and settles even though its work never ran.
+        // No classifier can contradict that, and no reservation remains to block a repetition.
+        const classification = Object.freeze({
+          ...classifyExecutionOutcome({
+            outcome: cancelled,
+            context: undefined,
+            classifiers: [],
+            invoked,
+            subject: 'attempt',
+            attempt,
+            onDiagnostic,
+          }),
+          healthImpact: 'neutral' as const,
+        })
+        publisher?.attemptSettled(attempt, {
+          outcome: cancelled.kind,
+          late: settled,
+          classification,
+        })
         return cancelled
       }
       const attemptScope = openScope(input, attempt)

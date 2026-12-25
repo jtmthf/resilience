@@ -443,4 +443,48 @@ describe('cancelling one call', () => {
     expect(outcome.kind === 'success' && outcome.value).toBe('hedge')
     await handle.quiescence
   })
+  it('pairs every start with one settlement when an observer cancels a hedge', async () => {
+    const recorder = createRecordingObserver()
+    const controller = new AbortController()
+    const { submissions, work } = controlledWork()
+    const replacing = definePolicy({
+      name: 'replacing',
+      async wrap(_context, next) {
+        const initial = next()
+        await next({ attemptType: 'hedge', signal: controller.signal })
+        void next({ attemptType: 'hedge' })
+        for (const submission of submissions) submission.resolve('done')
+        return initial
+      },
+    })
+    const handle = compose(replacing).start(work, {
+      semantics: readOnly,
+      classifiers: [
+        // The kernel knows the work never ran, so this rule must not apply to it.
+        (outcome) => (outcome.kind === 'cancelled' ? { completionCertainty: 'unknown' } : {}),
+      ],
+      observers: [
+        recorder,
+        {
+          onEvent(event) {
+            if (event.type === 'attempt.started' && event.attemptNumber === 2) controller.abort()
+          },
+        },
+      ],
+    })
+    await handle.quiescence
+    const attempts = recorder.events.flatMap((event) => {
+      if (event.type === 'attempt.started') return [[event.attemptNumber, 'started']]
+      if (event.type !== 'attempt.settled') return []
+      return [[event.attemptNumber, event.outcome, event.classification.completionCertainty]]
+    })
+    expect(attempts).toEqual([
+      [1, 'started'],
+      [2, 'started'],
+      [2, 'cancelled', 'not-completed'],
+      [3, 'started'],
+      [1, 'success', 'completed'],
+      [3, 'success', 'completed'],
+    ])
+  })
 })
