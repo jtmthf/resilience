@@ -106,13 +106,18 @@ export function classifyExecutionOutcome<T>(
     invoked,
     classifiedAsFailure: resolved.failureCategory !== undefined,
   })
+  const synthetic = outcome.kind === 'success' && outcome.policy !== undefined
   return Object.freeze({
     retryability: resolved.retryability ?? defaults.retryability,
-    healthImpact: resolved.healthImpact ?? defaults.healthImpact,
+    healthImpact: synthetic ? 'neutral' : (resolved.healthImpact ?? defaults.healthImpact),
     ...((resolved.failureCategory ?? defaults.failureCategory) === undefined
       ? {}
       : { failureCategory: resolved.failureCategory ?? defaults.failureCategory }),
-    completionCertainty: resolved.completionCertainty ?? defaults.completionCertainty,
+    completionCertainty: synthetic
+      ? invoked
+        ? 'unknown'
+        : 'not-completed'
+      : (resolved.completionCertainty ?? defaults.completionCertainty),
   })
 }
 

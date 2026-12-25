@@ -4,6 +4,7 @@ import {
   Attributes,
   compose,
   definePolicy,
+  defineTransform,
   execute,
   executeOutcome,
   rejected,
@@ -118,4 +119,40 @@ it('keeps policies generic over the result of the work', () => {
   rejected(new Error('full'))
   // @ts-expect-error Work is not a policy.
   compose(() => 'work')
+})
+
+it('checks transforms from the work out through nested pipelines', () => {
+  const fallback = defineTransform<number, number | null>({
+    name: 'fallback',
+    async wrap(_context, next) {
+      const result = await next()
+      return result.kind === 'failure' ? success(null) : result
+    },
+  })
+  const length = defineTransform<string, number>({
+    name: 'length',
+    async wrap(_context, next) {
+      const result = await next()
+      return result.kind === 'success' ? success(result.value.length) : result
+    },
+  })
+  const pipeline = compose(
+    passThrough,
+    compose(fallback),
+    passThrough,
+    compose(length, passThrough),
+  )
+  const work = () => Promise.resolve('value')
+  expectTypeOf(pipeline.execute(work)).toEqualTypeOf<Promise<number | null>>()
+  expectTypeOf(pipeline.start(work)).toEqualTypeOf<ExecutionHandle<number | null>>()
+  expectTypeOf(pipeline.executeOutcome(work)).toEqualTypeOf<
+    Promise<ClassifiedOutcome<number | null>>
+  >()
+  // @ts-expect-error The innermost transform expects a string.
+  void pipeline.execute(() => 42)
+  // @ts-expect-error A nullable number cannot feed a string transform.
+  compose(length, compose(fallback))
+  const unordered = [length, fallback]
+  // @ts-expect-error Only a tuple establishes the order of transformations.
+  compose(...unordered)
 })
