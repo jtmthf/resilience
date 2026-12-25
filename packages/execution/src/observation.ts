@@ -118,10 +118,15 @@ export interface PolicyEvent<Type extends PolicyEventType = PolicyEventType, Pay
   readonly payload: Payload
 }
 
+/**
+ * Published immediately before the work is invoked. If the attempt is cancelled
+ * or expires during delivery, it settles without running the work.
+ */
 export interface AttemptStartedEvent extends EventMetadata, AttemptIdentity {
   readonly type: 'attempt.started'
 }
 
+/** Published exactly once for every attempt that started. */
 export interface AttemptSettledEvent extends EventMetadata, AttemptIdentity, SettlementSummary {
   readonly type: 'attempt.settled'
   readonly outcome: AttemptOutcome<unknown>['kind']

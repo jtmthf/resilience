@@ -35,7 +35,7 @@ export type AttemptType = 'initial' | 'retry' | 'hedge' | (string & Record<never
 export interface AttemptInfo {
   readonly id: symbol
   readonly operationId: symbol
-  /** One-based position in invocation order. */
+  /** One-based position in start order. Never reused. */
   readonly number: number
   readonly type: AttemptType
   readonly startedAt: MonotonicInstant
