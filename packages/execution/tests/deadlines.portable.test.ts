@@ -1,3 +1,4 @@
+import { createRecordingObserver } from '../src/testing.js'
 import { Deadline, Duration, WallClockInstant } from '@resilience/time'
 import { createVirtualClock } from '@resilience/time/testing'
 import { expect, it } from '@fixture/test-runner'
@@ -179,4 +180,52 @@ it('preserves the chosen outcome when releasing a deadline timer throws', async 
     deadline: Deadline.after(budget, time),
   })
   expect(outcome).toEqual({ kind: 'success', value: 42 })
+})
+
+it('records only the logical operation when an observer cancels at submission', async () => {
+  const controller = new AbortController()
+  const recorder = createRecordingObserver()
+  let calls = 0
+  await executeOutcome(() => ++calls, {
+    signal: controller.signal,
+    observers: [
+      recorder,
+      {
+        onEvent(event) {
+          if (event.type === 'operation.started') controller.abort('stop')
+        },
+      },
+    ],
+  })
+  expect(calls).toBe(0)
+  expect(recorder.events.map((event) => event.type)).toEqual([
+    'operation.started',
+    'operation.settled',
+  ])
+  const settled = recorder.events[1]
+  if (settled?.type === 'operation.settled') expect(settled.outcome).toBe('cancelled')
+})
+
+it('records a late physical success separately from the logical timeout', async () => {
+  const time = createVirtualClock()
+  const recorder = createRecordingObserver()
+  const result = executeOutcome(() => time.sleep(Duration.seconds(2)), {
+    runtime: { time },
+    deadline: Deadline.after(budget, time),
+    observers: [recorder],
+  })
+  time.advanceBy(budget)
+  expect((await result).kind).toBe('timeout')
+  expect(recorder.events.map((event) => event.type)).toEqual([
+    'operation.started',
+    'attempt.started',
+    'operation.settled',
+  ])
+  await time.advanceByAsync(budget)
+  expect(
+    recorder.events.flatMap((event) => ('outcome' in event ? [[event.type, event.outcome]] : [])),
+  ).toEqual([
+    ['operation.settled', 'timeout'],
+    ['attempt.settled', 'success'],
+  ])
 })

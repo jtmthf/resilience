@@ -3,23 +3,35 @@ import {
   type CancellationScope,
   type CancellationScopeOptions,
 } from '@resilience/cancellation'
-import type { MonotonicInstant, TimeSource } from '@resilience/time'
 import { systemTimeSource } from '@resilience/time/system'
-
 import { Attributes, type AttributeKey } from './attributes.js'
-export { Attributes, AttributeKey } from './attributes.js'
+import type { AttemptContext, ExecutionContext, ExecutionRuntime } from './context.js'
+import { createLifecyclePublisher, type ObservationOptions } from './observation.js'
+import type { Outcome } from './outcome.js'
 
-export interface ExecutionRuntime {
-  readonly time: TimeSource
-  /** Uniform samples in [0, 1), compatible with schedule random sources. */
-  readonly random: { next(): number }
-  /** Supply a distinct opaque identity for each operation and attempt. */
-  readonly generateId: () => symbol
-}
+export { Attributes, AttributeKey } from './attributes.js'
+export type {
+  AttemptContext,
+  AttemptInfo,
+  ExecutionContext,
+  ExecutionRuntime,
+  OperationInfo,
+} from './context.js'
+export type {
+  AttemptSettledEvent,
+  AttemptStartedEvent,
+  LifecycleEvent,
+  LifecycleObserver,
+  ObservationOptions,
+  OperationSettledEvent,
+  OperationStartedEvent,
+} from './observation.js'
+export type { Outcome, OutcomeKind } from './outcome.js'
 
 const systemRandom = Object.freeze({ next: () => Math.random() })
 
-export interface ExecutionOptions extends Pick<CancellationScopeOptions, 'signal' | 'deadline'> {
+export interface ExecutionOptions
+  extends ObservationOptions, Pick<CancellationScopeOptions, 'signal' | 'deadline'> {
   /** Attach to a live context, inheriting its cancellation and deadline. */
   readonly parent?: ExecutionContext | undefined
   readonly attributes?: Attributes | undefined
@@ -28,39 +40,9 @@ export interface ExecutionOptions extends Pick<CancellationScopeOptions, 'signal
   readonly dependency?: string | undefined
 }
 
-/** Shared operation metadata and branch-local attribute bindings. */
-export interface ExecutionContext extends Pick<CancellationScope, 'signal' | 'deadline'> {
-  readonly attributes: Attributes
-  withAttribute<T>(key: AttributeKey<T>, value: T): ExecutionContext
-  readonly runtime: ExecutionRuntime
-  readonly operation: {
-    readonly name: string | undefined
-    readonly dependency: string | undefined
-    readonly id: symbol
-    readonly startedAt: MonotonicInstant
-  }
-}
-
-export interface AttemptContext extends ExecutionContext {
-  withAttribute<T>(key: AttributeKey<T>, value: T): AttemptContext
-  readonly attempt: {
-    readonly id: symbol
-    readonly operationId: symbol
-    readonly number: number
-    readonly type: 'initial'
-    readonly startedAt: MonotonicInstant
-  }
-}
-
 const scopes = new WeakMap<ExecutionContext, CancellationScope>()
 
 type Work<T> = (context: AttemptContext) => T
-
-export type Outcome<T> =
-  | { readonly kind: 'success'; readonly value: T }
-  | { readonly kind: 'failure'; readonly error: unknown }
-  | { readonly kind: 'cancelled'; readonly error: unknown }
-  | { readonly kind: 'timeout'; readonly error: unknown }
 
 function interruption(scope: CancellationScope): Outcome<never> | undefined {
   const cancellation = scope.cancellation
@@ -95,8 +77,13 @@ export async function executeOutcome<T>(
     time: runtime.time,
   })
   try {
+    const publisher = createLifecyclePublisher(operation, { ...options, clock: runtime.time })
+    publisher?.operationStarted()
     const cancelled = interruption(scope)
-    if (cancelled) return cancelled
+    if (cancelled) {
+      publisher?.operationSettled(cancelled.kind)
+      return cancelled
+    }
     const attempt = Object.freeze({
       id: runtime.generateId(),
       operationId: operation.id,
@@ -137,18 +124,28 @@ export async function executeOutcome<T>(
     async function invoke(): Promise<Outcome<Awaited<T>>> {
       const before = interruption(scope)
       if (before) return before
-      let outcome: Outcome<Awaited<T>>
-      try {
-        outcome = { kind: 'success', value: await work(context) }
-      } catch (error) {
-        outcome = { kind: 'failure', error }
-      }
+      publisher?.attemptStarted(attempt)
+      const outcome = interruption(scope) ?? (await captureOutcome(work, context))
+      publisher?.attemptSettled(attempt, outcome.kind)
       // Reading cancellation enforces overdue deadlines even before timer delivery.
       return interruption(scope) ?? outcome
     }
-    return await Promise.race([abort, invoke()])
+    const result = await Promise.race([abort, invoke()])
+    publisher?.operationSettled(result.kind)
+    return result
   } finally {
     scope.dispose()
+  }
+}
+
+async function captureOutcome<T>(
+  work: Work<T>,
+  context: AttemptContext,
+): Promise<Outcome<Awaited<T>>> {
+  try {
+    return { kind: 'success', value: await work(context) }
+  } catch (error) {
+    return { kind: 'failure', error }
   }
 }
 
