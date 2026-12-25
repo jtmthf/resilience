@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@fixture/test-runner'
-import { ResilienceError } from '@resilience/cancellation'
+import { CancellationError, ResilienceError } from '@resilience/cancellation'
 import { Deadline, Duration } from '@resilience/time'
 import { createVirtualClock } from '@resilience/time/testing'
 import {
@@ -136,6 +136,7 @@ describe('outcomes', () => {
     expect(recorder.events.map((event) => event.type)).toEqual([
       'operation.started',
       'operation.settled',
+      'operation.quiescent',
     ])
     await expect(pipeline.execute(unexpectedWork)).rejects.toBe(error)
   })
@@ -271,7 +272,7 @@ describe('continuations', () => {
       }
     }
     expect(entered).toEqual([])
-    expect(recorder.events.length).toBe(4)
+    expect(recorder.events.length).toBe(6)
   })
 
   it('refuses an inner continuation once an outer policy returns', async () => {
@@ -345,6 +346,7 @@ describe('continuations', () => {
           'attempt.started',
           'attempt.settled',
           'operation.settled',
+          'operation.quiescent',
         ])
       }
     }
@@ -536,5 +538,46 @@ describe('cancellation', () => {
     })
     await compose(probing).execute(() => {}, { runtime: { time }, deadline })
     expect(inherited).toBe(deadline)
+  })
+
+  it('cancels work that an answering policy left running and tracks it to quiescence', async () => {
+    let finish = () => {}
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    let signal: AbortSignal | undefined
+    const hasty = definePolicy({
+      name: 'hasty',
+      wrap(_context, next) {
+        void next()
+        return Promise.resolve(rejected(new RejectionError()))
+      },
+    })
+    const recorder = createRecordingObserver()
+    const handle = compose(hasty).start(
+      (context) => {
+        signal = context.signal
+        return pending
+      },
+      { observers: [recorder] },
+    )
+    expect((await handle.outcome).kind).toBe('rejected')
+    expect(signal?.aborted).toBe(true)
+    expect(CancellationError.is(signal?.reason)).toBe(true)
+    expect(handle.outstandingWork).toBe(1)
+    finish()
+    await handle.quiescence
+    expect(handle.outstandingWork).toBe(0)
+    expect(
+      recorder.events.map((event) =>
+        event.type === 'attempt.settled' ? [event.type, event.outcome, event.late] : event.type,
+      ),
+    ).toEqual([
+      'operation.started',
+      'attempt.started',
+      'operation.settled',
+      ['attempt.settled', 'success', true],
+      'operation.quiescent',
+    ])
   })
 })

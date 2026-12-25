@@ -63,6 +63,7 @@ for (const [name, runner] of [
         { type: 'attempt.started', ...attemptFields, sequence: 2, at: 0n },
         {
           type: 'attempt.settled',
+          late: false,
           ...attemptFields,
           sequence: 3,
           at: 5n,
@@ -77,6 +78,7 @@ for (const [name, runner] of [
           outcome: 'success',
           duration: 5n,
         },
+        { type: 'operation.quiescent', operationId, sequence: 5, at: 5n },
       ]
       expect(await run()).toEqual(expected)
       expect(await run()).toEqual(expected)
@@ -97,8 +99,9 @@ for (const [name, runner] of [
         expect(trace(recorder.events)).toEqual([
           { type: 'operation.started', operationId, sequence: 1, at: 0n, wallTime: 1_000n },
           { type: 'attempt.started', ...attemptFields, sequence: 2, at: 0n },
-          { type: 'attempt.settled', ...attemptFields, sequence: 3, ...settled },
+          { type: 'attempt.settled', late: false, ...attemptFields, sequence: 3, ...settled },
           { type: 'operation.settled', operationId, sequence: 4, ...settled },
+          { type: 'operation.quiescent', operationId, sequence: 5, at: 0n },
         ])
       }
     })
@@ -132,8 +135,8 @@ for (const [name, runner] of [
       const error = new Error('offline')
       const outcome = await runner.executeOutcome(() => Promise.reject(error), { observers })
       expect(outcome).toEqual({ kind: 'failure', error })
-      expect(failures).toBe(24)
-      expect(before.events.length).toBe(8)
+      expect(failures).toBe(30)
+      expect(before.events.length).toBe(10)
       expect(after.events).toEqual(before.events)
     })
 
@@ -143,7 +146,7 @@ for (const [name, runner] of [
       expect(await runner.execute(() => 'paid', { observers })).toBe('paid')
       const stalled = [{ onEvent: () => new Promise<void>(() => {}) }, recorder]
       expect(await runner.execute(() => 'paid', { observers: stalled })).toBe('paid')
-      expect(recorder.events.length).toBe(8)
+      expect(recorder.events.length).toBe(10)
     })
   })
 }
@@ -180,7 +183,7 @@ describe('event-only clock readings', () => {
     const { runtime, readings } = createCountingRuntime()
     const recorder = createRecordingObserver()
     await execute(() => 'value', { runtime, observers: [recorder, createRecordingObserver()] })
-    expect(readings).toEqual({ monotonic: 4, wall: 1 })
+    expect(readings).toEqual({ monotonic: 5, wall: 1 })
     expect(recorder.events.filter((event) => 'wallTime' in event).length).toBe(1)
   })
 
@@ -188,8 +191,9 @@ describe('event-only clock readings', () => {
     const { runtime, readings } = createCountingRuntime()
     const recorder = createRecordingObserver()
     await execute(() => 'value', { runtime, observers: [recorder], wallTimeOnEveryEvent: true })
-    expect(readings).toEqual({ monotonic: 4, wall: 4 })
+    expect(readings).toEqual({ monotonic: 5, wall: 5 })
     expect(recorder.events.map((event) => event.wallTime?.epochNanoseconds)).toEqual([
+      1_000n,
       1_000n,
       1_000n,
       1_000n,
@@ -226,7 +230,7 @@ describe('event correlation', () => {
     const options = { name: 'checkout', dependency: 'payments', observers: [recorder] }
     await execute(() => 'value', options)
     expect(recorder.events.map((event) => [event.operationName, event.dependency])).toEqual(
-      Array(4).fill(['checkout', 'payments']),
+      Array(5).fill(['checkout', 'payments']),
     )
   })
 
@@ -266,6 +270,8 @@ describe('event delivery', () => {
       'second attempt.settled at 4',
       'first operation.settled at 6',
       'second operation.settled at 6',
+      'first operation.quiescent at 8',
+      'second operation.quiescent at 8',
     ])
   })
 
@@ -274,7 +280,7 @@ describe('event delivery', () => {
     const second = createRecordingObserver()
     const observers: LifecycleObserver[] = [first, second]
     await execute(() => observers.splice(0), { observers })
-    expect(second.events.length).toBe(4)
+    expect(second.events.length).toBe(5)
     for (const [index, event] of first.events.entries()) {
       expect(second.events[index]).toBe(event)
       expect(Object.isFrozen(event)).toBe(true)
@@ -288,12 +294,12 @@ describe('event delivery', () => {
     )
     for (const { operation, attempt } of contexts) {
       const events = recorder.events.filter((event) => event.operationId === operation.id)
-      expect(events.map((event) => event.sequence)).toEqual([1, 2, 3, 4])
+      expect(events.map((event) => event.sequence)).toEqual([1, 2, 3, 4, 5])
       const attempts = events.flatMap((event) => ('attemptId' in event ? [event.attemptId] : []))
       expect(attempts).toEqual([attempt.id, attempt.id])
       expect(events[0]?.at).toBe(operation.startedAt)
       expect(events[1]?.at).toBe(attempt.startedAt)
     }
-    expect(recorder.events.length).toBe(8)
+    expect(recorder.events.length).toBe(10)
   })
 })

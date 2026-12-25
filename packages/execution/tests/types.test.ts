@@ -10,6 +10,8 @@ import {
   RejectionError,
   StorageKey,
   success,
+  start,
+  type ExecutionHandle,
   type AttemptContext,
   type AttemptSettledEvent,
   type Continuation,
@@ -25,7 +27,12 @@ it('infers the fulfilled result and narrows each outcome', async () => {
   const work = (context: AttemptContext) =>
     Promise.resolve({ ok: false, id: context.operation.id } as const)
   type Result = { readonly ok: false; readonly id: symbol }
-  for (const runner of [{ execute, executeOutcome }, compose(), compose(passThrough, compose())]) {
+  for (const runner of [
+    { start, execute, executeOutcome },
+    compose(),
+    compose(passThrough, compose()),
+  ]) {
+    expectTypeOf(runner.start(work)).toEqualTypeOf<ExecutionHandle<Result>>()
     expectTypeOf(runner.execute(work)).toEqualTypeOf<Promise<Result>>()
     const outcome = await runner.executeOutcome(work)
     expectTypeOf(outcome).toEqualTypeOf<Outcome<Result>>()
