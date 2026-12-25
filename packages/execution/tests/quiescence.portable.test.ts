@@ -76,3 +76,25 @@ it('expires only the wait and drains after a cancelled attempt rejects', async (
   ).toEqual([['failure', true]])
   expect(recorder.events.at(-1)?.type).toBe('operation.quiescent')
 })
+
+it('does not report physical settlement when a start observer prevents invocation', async () => {
+  const controller = new AbortController()
+  const recorder = createRecordingObserver()
+  let calls = 0
+  const handle = start(() => ++calls, {
+    signal: controller.signal,
+    observers: [
+      recorder,
+      {
+        onEvent(event) {
+          if (event.type === 'attempt.started') controller.abort()
+        },
+      },
+    ],
+  })
+  expect((await handle.outcome).kind).toBe('cancelled')
+  await handle.quiescence
+  expect(calls).toBe(0)
+  expect(handle.outstandingWork).toBe(0)
+  expect(recorder.events.some((event) => event.type === 'attempt.settled')).toBe(false)
+})

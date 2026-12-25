@@ -3,7 +3,14 @@ import { Deadline, Duration, WallClockInstant } from '@resilience/time'
 import { createVirtualClock } from '@resilience/time/testing'
 import { expect, it } from '@fixture/test-runner'
 import { DeadlineExceededError } from '@resilience/cancellation'
-import { AttributeKey, type Outcome, compose, execute, executeOutcome } from '../src/index.js'
+import {
+  AttributeKey,
+  type Outcome,
+  compose,
+  execute,
+  executeOutcome,
+  start,
+} from '../src/index.js'
 
 it('preserves pre-abort reasons and allocates only logical operation IDs', async () => {
   for (const reason of [new DeadlineExceededError(), { stop: true }, null]) {
@@ -229,4 +236,14 @@ it('records a late physical success separately from the logical timeout', async 
     ['operation.settled', 'timeout'],
     ['attempt.settled', 'success'],
   ])
+})
+
+it('expires a quiescence wait even if its timer is delayed', async () => {
+  const { clock, timers, time } = delayedTimers()
+  const handle = start(() => clock.sleep(budget), { runtime: { time } })
+  const waiting = handle.waitForQuiescence(budget)
+  clock.advanceBy(budget)
+  await handle.quiescence
+  expect(await waiting).toBe(false)
+  expect(timers.pendingTimerCount).toBe(0)
 })

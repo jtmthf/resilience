@@ -1,6 +1,6 @@
-import type { Duration, Timer } from '@resilience/time'
+import { Deadline, type Duration, type TimeSource } from '@resilience/time'
 
-export function createQuiescence(timer: Timer): {
+export function createQuiescence(time: TimeSource): {
   quiescence: Promise<void>
   waitForQuiescence: (timeout: Duration) => Promise<boolean>
   finish: () => void
@@ -15,13 +15,18 @@ export function createQuiescence(timer: Timer): {
 
   function waitForQuiescence(timeout: Duration): Promise<boolean> {
     if (finished) return Promise.resolve(true)
-    return new Promise((done) => {
-      const alarm = timer.schedule(timeout, () => {
+    return new Promise((done, reject) => {
+      const deadline = Deadline.after(timeout, time)
+      const alarm = time.schedule(timeout, () => {
         waits.delete(onFinish)
         done(false)
       })
       function onFinish(): void {
-        done(true)
+        try {
+          done(deadline.remaining()?.nanoseconds !== 0n)
+        } catch (error) {
+          reject(error)
+        }
         try {
           alarm.cancel()
         } catch {

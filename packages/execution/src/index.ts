@@ -92,13 +92,13 @@ export function start<T>(
     dependency: options.dependency,
     startedAt: runtime.time.monotonicNow(),
   })
+  const publisher = createLifecyclePublisher(operation, { ...options, clock: runtime.time })
   const scope = createCancellationScope({
     parent: parentScope,
     signal: options.signal,
     deadline: options.deadline,
     time: runtime.time,
   })
-  const publisher = createLifecyclePublisher(operation, { ...options, clock: runtime.time })
   let settled = false
   let outstanding = 0
   const { quiescence, waitForQuiescence, finish } = createQuiescence(runtime.time)
@@ -151,9 +151,11 @@ export function start<T>(
     async function invoke(): Promise<Outcome<Awaited<T>>> {
       const before = interruption(scope)
       if (before) return before
-      outstanding++
       publisher?.attemptStarted(attempt)
-      const outcome = interruption(scope) ?? (await captureOutcome(work, context))
+      const cancelled = interruption(scope)
+      if (cancelled) return cancelled
+      outstanding++
+      const outcome = await captureOutcome(work, context)
       outstanding--
       publisher?.attemptSettled(attempt, { outcome: outcome.kind, late: settled })
       checkQuiescence()
