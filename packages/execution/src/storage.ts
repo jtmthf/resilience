@@ -19,6 +19,10 @@ export class StorageKey<out T> {
 export class OperationStorage {
   readonly #values = new Map<object, unknown>()
 
+  constructor() {
+    Object.freeze(this)
+  }
+
   /** Returns the operation's value for the key, creating it on first use. */
   get<T>(key: StorageKey<T>): T
   get(key: StorageKey<unknown>): unknown {

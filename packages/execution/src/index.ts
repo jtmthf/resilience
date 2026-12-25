@@ -1,6 +1,11 @@
 import { systemTimeSource } from '@resilience/time/system'
 import { Attributes } from './attributes.js'
-import { bindAttributes, type AttemptContext, type ExecutionRuntime } from './context.js'
+import {
+  bindAttributes,
+  type AttemptContext,
+  type ExecutionRuntime,
+  type PolicyInfo,
+} from './context.js'
 import { ContinuationClosedError, UnsafeRepetitionError } from './errors.js'
 import { createLifecyclePublisher, type ObservationOptions } from './observation.js'
 import { failure, rejected, success, type AttemptOutcome, type Outcome } from './outcome.js'
@@ -51,14 +56,14 @@ interface Execution<T> {
   readonly options: ExecutionOptions
 }
 
-interface Entry {
+interface LayerInput {
   readonly attributes: Attributes
   /** Whether every enclosing policy invocation is still running. */
   readonly isOpen: () => boolean
 }
 
 /** The policies and work downstream of one position in a pipeline. */
-type Layer<T> = (entry: Entry) => Promise<Outcome<T>>
+type Layer<T> = (input: LayerInput) => Promise<Outcome<T>>
 
 async function run<T>({ policies, work, options }: Execution<T>): Promise<Outcome<Awaited<T>>> {
   const services = options.runtime
@@ -78,7 +83,7 @@ async function run<T>({ policies, work, options }: Execution<T>): Promise<Outcom
 
   const storage = new OperationStorage()
   let invoked = false
-  async function invokeWork({ attributes }: Entry): Promise<Outcome<Awaited<T>>> {
+  async function invokeWork({ attributes }: LayerInput): Promise<Outcome<Awaited<T>>> {
     // Without declared semantics, no repetition can be shown to be safe.
     if (invoked) return rejected(new UnsafeRepetitionError())
     invoked = true
@@ -112,11 +117,12 @@ async function run<T>({ policies, work, options }: Execution<T>): Promise<Outcom
       const isStillOpen = (): boolean => !returned && isOpen()
       const received = new Set<Outcome<Awaited<T>>>()
       async function next(overrides?: ContinuationOverrides): Promise<Outcome<Awaited<T>>> {
-        if (!isStillOpen()) return rejected(new ContinuationClosedError())
-        const outcome = await downstream({
-          attributes: overrides?.attributes ?? attributes,
-          isOpen: isStillOpen,
-        })
+        const outcome = isStillOpen()
+          ? await downstream({
+              attributes: overrides?.attributes ?? attributes,
+              isOpen: isStillOpen,
+            })
+          : rejected(new ContinuationClosedError())
         received.add(outcome)
         return outcome
       }
@@ -124,7 +130,7 @@ async function run<T>({ policies, work, options }: Execution<T>): Promise<Outcom
       try {
         const outcome = await policy.wrap(context, next)
         // An outcome retained from another invocation did not come from downstream.
-        return received.has(outcome) ? outcome : { ...outcome, policy: info }
+        return received.has(outcome) ? outcome : attribute(outcome, info)
       } catch (error) {
         return { ...failure(error), policy: info }
       } finally {
@@ -142,6 +148,11 @@ async function run<T>({ policies, work, options }: Execution<T>): Promise<Outcom
   return outcome
 }
 
+/** Records the policy that supplied an outcome. Throws if an untyped policy supplied none. */
+function attribute<T>(outcome: Outcome<T>, policy: PolicyInfo): Outcome<T> {
+  return outcome.kind === 'success' ? { ...success(outcome.value), policy } : { ...outcome, policy }
+}
+
 function unwrap<T>(outcome: Outcome<T>): T {
   if (outcome.kind !== 'success') throw outcome.error
   return outcome.value
@@ -151,14 +162,11 @@ export function executeOutcome<T>(
   work: Work<T>,
   options: ExecutionOptions = {},
 ): Promise<Outcome<Awaited<T>>> {
-  return run({ policies: [], work, options })
+  return compose().executeOutcome(work, options)
 }
 
-export async function execute<T>(
-  work: Work<T>,
-  options: ExecutionOptions = {},
-): Promise<Awaited<T>> {
-  return unwrap(await executeOutcome(work, options))
+export function execute<T>(work: Work<T>, options: ExecutionOptions = {}): Promise<Awaited<T>> {
+  return compose().execute(work, options)
 }
 
 export interface Pipeline {

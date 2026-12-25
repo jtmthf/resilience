@@ -11,6 +11,11 @@ export interface ContinuationOverrides {
 /**
  * Runs the rest of the pipeline. A context derived with `withAttribute` can be
  * passed directly as the overrides, because every other field is ignored.
+ *
+ * It closes when the promise returned by `wrap`, or by any enclosing policy,
+ * settles. Later calls resolve to a rejection and start nothing. Until the
+ * kernel can check repetition safety, only one call per operation can reach the
+ * work.
  */
 export type Continuation<T> = (overrides?: ContinuationOverrides) => Promise<Outcome<T>>
 

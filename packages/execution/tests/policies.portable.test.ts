@@ -90,10 +90,11 @@ describe('wrapping', () => {
       name: 'overriding',
       wrap(context, next) {
         received = context
-        for (const field of ['operation', 'policy', 'runtime', 'attributes']) {
+        for (const field of ['operation', 'policy', 'runtime', 'attributes', 'storage']) {
           expect(Reflect.set(context, field, {})).toBe(false)
         }
         expect(Reflect.set(context.policy, 'name', 'other')).toBe(false)
+        expect(Reflect.set(context.storage, 'get', () => {})).toBe(false)
         const forged = { operation: {}, attempt: {}, runtime: {} }
         return next(Object.assign({ attributes: context.attributes }, forged))
       },
@@ -218,6 +219,17 @@ describe('outcomes', () => {
   })
 })
 
+it('treats a policy that returns no outcome as a policy failure', async () => {
+  const forgetful = definePolicy({
+    name: 'forgetful',
+    wrap: () => Promise.resolve(undefined as never),
+  })
+  const outcome = await compose(forgetful).executeOutcome(unexpectedWork)
+  expect(outcome.kind).toBe('failure')
+  if (outcome.kind === 'failure') expect(outcome.error).toBeInstanceOf(TypeError)
+  expect(outcome.policy?.name).toBe('forgetful')
+})
+
 describe('continuations', () => {
   /** Exposes its continuation, then returns without calling it. */
   function leaking(saved: Continuation<unknown>[]): Policy {
@@ -265,10 +277,11 @@ describe('continuations', () => {
       resume = resolve
     })
     let late: Promise<Outcome<unknown>> | undefined
+    let outerView: Promise<Outcome<unknown>> | undefined
     const impatient = definePolicy({
       name: 'impatient',
       wrap(_context, next) {
-        void next()
+        outerView = next()
         return Promise.resolve(rejected(new RejectionError()))
       },
     })
@@ -287,6 +300,8 @@ describe('continuations', () => {
     await paused
     const refused = await late
     expect(refused?.kind === 'rejected' && refused.error.code).toBe('ERR_CONTINUATION_CLOSED')
+    // The kernel refused the call, so neither policy is its source.
+    expect((await outerView)?.policy).toBe(undefined)
   })
 
   it('starts the work once however a policy repeats it', async () => {
@@ -407,23 +422,20 @@ describe('composition', () => {
   it('separates instance, operation and invocation state under concurrent reuse', async () => {
     const entries = new StorageKey('entries', () => ({ count: 0 }))
     const sameName = new StorageKey('entries', () => ({ count: 0 }))
+    const positions: number[] = []
     let instanceCount = 0
     const counting = definePolicy({
       name: 'counting',
       async wrap(context, next) {
-        let invocationCount = 0
         instanceCount++
-        invocationCount++
         const stored = context.storage.get(entries)
-        stored.count++
-        const position = stored.count
+        const position = ++stored.count
         await Promise.resolve()
         const outcome = await next()
-        expect(invocationCount).toBe(1)
+        positions.push(position)
         // The inner position has counted itself by now, and no other operation has.
         expect(context.storage.get(entries)).toBe(stored)
         expect(stored.count).toBe(2)
-        expect(position).toBeLessThanOrEqual(2)
         expect(context.withAttribute(new AttributeKey('any'), 1).storage).toBe(context.storage)
         expect(context.storage.get(sameName).count).toBe(0)
         return outcome
@@ -433,5 +445,6 @@ describe('composition', () => {
     const results = await Promise.all([0, 1, 2].map((index) => pipeline.execute(() => index)))
     expect(results).toEqual([0, 1, 2])
     expect(instanceCount).toBe(6)
+    expect(positions.sort((left, right) => left - right)).toEqual([1, 1, 1, 2, 2, 2])
   })
 })
