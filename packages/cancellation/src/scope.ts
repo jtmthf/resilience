@@ -238,7 +238,7 @@ class Scope implements CancellationScope {
     return this.#cancellation
   }
 
-  /** Applies external cancellations without reading any clock. */
+  /** Applies external cancellations still waiting for notification. */
   #catchUpExternal(): void {
     const top = this.#recordExternal() ?? this
     if (top.#cancellation !== undefined) top.#abort()
@@ -278,7 +278,12 @@ class Scope implements CancellationScope {
     const timer = this.#deadlineTimer
     if (timer === undefined) return
     this.#deadlineTimer = undefined
-    timer.cancel()
+    try {
+      timer.cancel()
+    } catch {
+      // A faulty timer must not interrupt subtree cancellation or replace
+      // the operation's outcome. A late callback sees the recorded request.
+    }
   }
 
   /**
@@ -308,7 +313,7 @@ class Scope implements CancellationScope {
 
   /** Records a cancellation for the subtree, except where an external signal aborted earlier. */
   #record(cancellation: Cancellation, notifying?: AbortSignal): void {
-    this.#cancellation = cancellation
+    this.#cancellation = this.#winner(cancellation)
     const recorded: Scope[] = [this]
     for (const scope of recorded) {
       if (scope.#detach !== undefined) scope.#detach()
@@ -317,13 +322,25 @@ class Scope implements CancellationScope {
       for (const child of scope.#children) {
         if (child.#cancellation !== undefined) continue
         const external = child.#external
-        child.#cancellation =
-          external?.aborted === true && external !== notifying
-            ? externalCancellation(external)
-            : scope.#cancellation
+        if (external?.aborted === true && external !== notifying) {
+          child.#cancellation = child.#winner(externalCancellation(external))
+        } else if (child.#deadline !== scope.#deadline && scope.#cancellation !== undefined) {
+          child.#cancellation = child.#winner(scope.#cancellation)
+        } else {
+          child.#cancellation = scope.#cancellation
+        }
         recorded.push(child)
       }
     }
+  }
+
+  // Pre-aborted inputs win at construction. For live requests the timer may
+  // still be waiting for delivery when the external signal arrives.
+  #winner(request: Cancellation): Cancellation {
+    if (request.source === 'external' && this.#deadline.remaining()?.nanoseconds === 0n) {
+      return cancellationFrom('deadline', new DeadlineExceededError())
+    }
+    return request
   }
 
   /** Aborts the recorded subtree's signals, descendants first, and releases it. */

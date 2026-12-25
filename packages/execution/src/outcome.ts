@@ -5,7 +5,8 @@ interface OutcomeSource {
   /**
    * The policy invocation that supplied this outcome or failed unexpectedly.
    * Absent when a success or failure came from the work, or when the kernel
-   * itself refused a call. The kernel records it, replacing any earlier value.
+   * itself refused, cancelled or timed out a call. The kernel records it,
+   * replacing any earlier value.
    */
   readonly policy?: PolicyInfo
 }
@@ -25,13 +26,19 @@ interface Rejected extends OutcomeSource {
   readonly error: RejectionError
 }
 
-/** What a layer of the pipeline returned, threw or refused. */
-export type Outcome<T> = Success<T> | Failure | Rejected
+/** Cancellation or an enforced deadline ended the wait, for the original reason. */
+interface Interrupted extends OutcomeSource {
+  readonly kind: 'cancelled' | 'timeout'
+  readonly error: unknown
+}
+
+/** How a layer of the pipeline ended. */
+export type Outcome<T> = Success<T> | Failure | Rejected | Interrupted
 
 export type OutcomeKind = Outcome<unknown>['kind']
 
-/** How work itself can end, since only policies and the kernel can reject. */
-export type AttemptOutcome<T> = Success<T> | Failure
+/** How a physical attempt can end. A rejected call never becomes an attempt. */
+export type AttemptOutcome<T> = Success<T> | Failure | Interrupted
 
 /** Supplies a value in place of a downstream result, such as a cache hit. */
 export function success<T>(value: T): Success<T> {

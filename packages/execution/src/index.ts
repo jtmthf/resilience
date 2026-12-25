@@ -1,8 +1,15 @@
+import {
+  createCancellationScope,
+  type CancellationScope,
+  type CancellationScopeOptions,
+} from '@resilience/cancellation'
 import { systemTimeSource } from '@resilience/time/system'
 import { Attributes } from './attributes.js'
 import {
-  bindAttributes,
+  createContext,
+  scopeOf,
   type AttemptContext,
+  type ExecutionContext,
   type ExecutionRuntime,
   type PolicyInfo,
 } from './context.js'
@@ -41,7 +48,10 @@ export type { OperationStorage } from './storage.js'
 
 const systemRandom = Object.freeze({ next: () => Math.random() })
 
-export interface ExecutionOptions extends ObservationOptions {
+export interface ExecutionOptions
+  extends ObservationOptions, Pick<CancellationScopeOptions, 'signal' | 'deadline'> {
+  /** Attach to a live context, inheriting its cancellation and deadline. */
+  readonly parent?: ExecutionContext | undefined
   readonly attributes?: Attributes | undefined
   readonly runtime?: Partial<ExecutionRuntime> | undefined
   readonly name?: string | undefined
@@ -65,12 +75,40 @@ interface LayerInput {
 /** The policies and work downstream of one position in a pipeline. */
 type Layer<T> = (input: LayerInput) => Promise<Outcome<T>>
 
+function interruption(scope: CancellationScope): AttemptOutcome<never> | undefined {
+  const cancellation = scope.cancellation
+  if (!cancellation) return undefined
+  const { source, reason } = cancellation
+  return { kind: source === 'deadline' ? 'timeout' : 'cancelled', error: reason }
+}
+
+/** Resolves once the scope is cancelled, however long its work continues. */
+function untilInterrupted(scope: CancellationScope): Promise<Outcome<never>> {
+  // Only the listener contract is needed with ECMAScript-only declarations.
+  const signal: {
+    addEventListener(type: 'abort', listener: () => void, options: { once: true }): void
+  } = scope.signal
+  return new Promise((resolve) => {
+    signal.addEventListener(
+      'abort',
+      () => {
+        const outcome = interruption(scope)
+        if (outcome) resolve(outcome)
+      },
+      { once: true },
+    )
+  })
+}
+
 async function run<T>({ policies, work, options }: Execution<T>): Promise<Outcome<Awaited<T>>> {
+  const { parent } = options
+  const parentScope = parent && scopeOf(parent)
+  if (parent && !parentScope) throw new TypeError('Expected a parent execution context')
   const services = options.runtime
   const runtime: ExecutionRuntime = Object.freeze({
-    time: services?.time ?? systemTimeSource,
-    random: services?.random ?? systemRandom,
-    generateId: services?.generateId?.bind(services) ?? Symbol,
+    time: services?.time ?? parent?.runtime.time ?? systemTimeSource,
+    random: services?.random ?? parent?.runtime.random ?? systemRandom,
+    generateId: services?.generateId?.bind(services) ?? parent?.runtime.generateId ?? Symbol,
   })
   const operation = Object.freeze({
     id: runtime.generateId(),
@@ -78,8 +116,13 @@ async function run<T>({ policies, work, options }: Execution<T>): Promise<Outcom
     dependency: options.dependency,
     startedAt: runtime.time.monotonicNow(),
   })
+  const scope = createCancellationScope({
+    parent: parentScope,
+    signal: options.signal,
+    deadline: options.deadline,
+    time: runtime.time,
+  })
   const publisher = createLifecyclePublisher(operation, { ...options, clock: runtime.time })
-  publisher?.operationStarted()
 
   const storage = new OperationStorage()
   let invoked = false
@@ -94,16 +137,14 @@ async function run<T>({ policies, work, options }: Execution<T>): Promise<Outcom
       type: 'initial',
       startedAt: runtime.time.monotonicNow(),
     })
+    const before = interruption(scope)
+    if (before) return before
     publisher?.attemptStarted(attempt)
-    const context = bindAttributes({ operation, attempt, runtime }, attributes)
-    let outcome: AttemptOutcome<Awaited<T>>
-    try {
-      outcome = success(await work(context))
-    } catch (error) {
-      outcome = failure(error)
-    }
+    const context = createContext({ fields: { operation, attempt, runtime }, scope }, attributes)
+    const outcome = interruption(scope) ?? (await captureOutcome(work, context))
     publisher?.attemptSettled(attempt, outcome.kind)
-    return outcome
+    // Reading cancellation enforces overdue deadlines even before timer delivery.
+    return interruption(scope) ?? outcome
   }
 
   function wrapLayer(downstream: Layer<Awaited<T>>, policy: Policy): Layer<Awaited<T>> {
@@ -118,15 +159,17 @@ async function run<T>({ policies, work, options }: Execution<T>): Promise<Outcom
       const received = new Set<Outcome<Awaited<T>>>()
       async function next(overrides?: ContinuationOverrides): Promise<Outcome<Awaited<T>>> {
         const outcome = isStillOpen()
-          ? await downstream({
+          ? (interruption(scope) ??
+            (await downstream({
               attributes: overrides?.attributes ?? attributes,
               isOpen: isStillOpen,
-            })
+            })))
           : rejected(new ContinuationClosedError())
         received.add(outcome)
         return outcome
       }
-      const context = bindAttributes({ operation, policy: info, runtime, storage }, attributes)
+      const fields = { operation, policy: info, runtime, storage }
+      const context = createContext({ fields, scope }, attributes)
       try {
         const outcome = await policy.wrap(context, next)
         // An outcome retained from another invocation did not come from downstream.
@@ -139,13 +182,36 @@ async function run<T>({ policies, work, options }: Execution<T>): Promise<Outcom
     }
   }
 
-  const pipeline = policies.reduceRight(wrapLayer, invokeWork)
-  const outcome = await pipeline({
-    attributes: options.attributes ?? new Attributes(),
-    isOpen: () => true,
-  })
-  publisher?.operationSettled(outcome.kind)
-  return outcome
+  async function runPipeline(): Promise<Outcome<Awaited<T>>> {
+    const pipeline = policies.reduceRight(wrapLayer, invokeWork)
+    const outcome = await pipeline({
+      attributes: options.attributes ?? parent?.attributes ?? new Attributes(),
+      isOpen: () => true,
+    })
+    // A policy's own answer cannot beat an expired deadline either.
+    return interruption(scope) ?? outcome
+  }
+
+  try {
+    publisher?.operationStarted()
+    const outcome =
+      interruption(scope) ?? (await Promise.race([untilInterrupted(scope), runPipeline()]))
+    publisher?.operationSettled(outcome.kind)
+    return outcome
+  } finally {
+    scope.dispose()
+  }
+}
+
+async function captureOutcome<T>(
+  work: Work<T>,
+  context: AttemptContext,
+): Promise<AttemptOutcome<Awaited<T>>> {
+  try {
+    return success(await work(context))
+  } catch (error) {
+    return failure(error)
+  }
 }
 
 /** Records the policy that supplied an outcome. Throws if an untyped policy supplied none. */

@@ -1,11 +1,14 @@
 import { describe, expect, it } from '@fixture/test-runner'
 import { ResilienceError } from '@resilience/cancellation'
+import { Deadline, Duration } from '@resilience/time'
+import { createVirtualClock } from '@resilience/time/testing'
 import {
   AttributeKey,
   Attributes,
   compose,
   ContinuationClosedError,
   definePolicy,
+  execute,
   failure,
   rejected,
   RejectionError,
@@ -446,5 +449,92 @@ describe('composition', () => {
     expect(results).toEqual([0, 1, 2])
     expect(instanceCount).toBe(6)
     expect(positions.sort((left, right) => left - right)).toEqual([1, 1, 1, 2, 2, 2])
+  })
+})
+
+describe('cancellation', () => {
+  const budget = Duration.seconds(1)
+
+  it('skips every policy when the submission is already cancelled', async () => {
+    const log: string[] = []
+    const reason = { stop: true }
+    const outcome = await compose(tracing('outer', log)).executeOutcome(unexpectedWork, {
+      signal: AbortSignal.abort(reason),
+    })
+    expect(outcome).toEqual({ kind: 'cancelled', error: reason })
+    expect(log).toEqual([])
+  })
+
+  it('starts nothing downstream once the operation is cancelled', async () => {
+    const log: string[] = []
+    const controller = new AbortController()
+    let downstream: Promise<Outcome<unknown>> | undefined
+    const cancelling = definePolicy({
+      name: 'cancelling',
+      wrap(_context, next) {
+        controller.abort('stop')
+        const outcome = next()
+        downstream = outcome
+        return outcome
+      },
+    })
+    const pipeline = compose(cancelling, tracing('inner', log))
+    const outcome = await pipeline.executeOutcome(unexpectedWork, { signal: controller.signal })
+    const expected = { kind: 'cancelled', error: 'stop' }
+    expect(outcome).toEqual(expected)
+    expect(await downstream).toEqual(expected)
+    expect(log).toEqual([])
+  })
+
+  it('settles at the deadline while a policy is still waiting', async () => {
+    const time = createVirtualClock()
+    const waiting = definePolicy({ name: 'waiting', wrap: () => new Promise<never>(() => {}) })
+    const result = compose(waiting).executeOutcome(unexpectedWork, {
+      runtime: { time },
+      deadline: Deadline.after(budget, time),
+    })
+    time.advanceBy(budget)
+    const outcome = await result
+    expect(outcome.kind).toBe('timeout')
+    expect(outcome.policy).toBe(undefined)
+  })
+
+  it('prefers an expired deadline to an answer from a policy', async () => {
+    const clock = createVirtualClock()
+    const timers = createVirtualClock()
+    // Timers never fire here, so only the monotonic check can enforce the deadline.
+    const time = {
+      monotonicNow: () => clock.monotonicNow(),
+      wallNow: () => clock.wallNow(),
+      schedule: timers.schedule.bind(timers),
+      sleep: timers.sleep.bind(timers),
+    }
+    const late = definePolicy({
+      name: 'late',
+      wrap() {
+        clock.advanceBy(budget)
+        return Promise.resolve(rejected(new RejectionError()))
+      },
+    })
+    const outcome = await compose(late).executeOutcome(unexpectedWork, {
+      runtime: { time },
+      deadline: Deadline.after(budget, time),
+    })
+    expect(outcome.kind).toBe('timeout')
+  })
+
+  it('attaches child operations to a policy context', async () => {
+    const time = createVirtualClock()
+    const deadline = Deadline.after(budget, time)
+    let inherited: Deadline | undefined
+    const probing = definePolicy({
+      name: 'probing',
+      async wrap(context, next) {
+        inherited = await execute((child) => child.deadline, { parent: context })
+        return next()
+      },
+    })
+    await compose(probing).execute(() => {}, { runtime: { time }, deadline })
+    expect(inherited).toBe(deadline)
   })
 })

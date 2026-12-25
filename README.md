@@ -11,7 +11,8 @@ In tests, `createVirtualClock()` from `@resilience/time/testing` supplies a `Tim
 moves only when advanced. The [VirtualClock contract](packages/time/src/virtual-clock.ts)
 documents its synchronous and asynchronous controls, failure behavior and execution limit.
 Use `execute(work)` from `@resilience/execution` to await a value or catch the original thrown
-value. Use `executeOutcome(work)` to inspect a success, failure or rejection. Both accept
+value. Use `executeOutcome(work)` to inspect a success, failure, rejection,
+cancellation or timeout. Both accept
 synchronous or asynchronous work and pass it an attempt context with operation and attempt IDs and
 monotonic start times. `compose(...policies)` returns a pipeline with the same two methods, nesting
 policies and other pipelines outermost first. Create a [policy](packages/execution/src/policy.ts)
