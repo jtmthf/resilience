@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@fixture/test-runner'
-import { executeOutcome } from '../src/index.js'
+import { classifyOutcome, execute, executeOutcome } from '../src/index.js'
 import type { ExecutionDiagnostic } from '../src/index.js'
 import { createRecordingObserver } from '../src/testing.js'
 
@@ -177,6 +177,22 @@ describe('execution classification', () => {
         failureCategory: 'unknown',
         completionCertainty: 'unknown',
       },
+    })
+  })
+
+  it('classifies a pre-invocation rejection as having no effect', async () => {
+    const refusal = new Error('refused')
+    const context = await execute((attempt) => attempt)
+    const classification = classifyOutcome({
+      outcome: { kind: 'rejected', error: refusal },
+      context,
+      invoked: false,
+    })
+    expect(classification).toEqual({
+      retryability: 'non-retryable',
+      healthImpact: 'neutral',
+      failureCategory: 'rejected',
+      completionCertainty: 'not-completed',
     })
   })
 })

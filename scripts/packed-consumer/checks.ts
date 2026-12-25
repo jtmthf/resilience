@@ -1,5 +1,11 @@
 // ES-only consumers can compose the public packages without host ambient types.
-import { compose, execute, type ClassifiedOutcome } from '@resilience/execution'
+import {
+  classifyOutcome,
+  compose,
+  execute,
+  type Classification,
+  type ClassifiedOutcome,
+} from '@resilience/execution'
 import { joinTokens } from '@fixture/alpha'
 import { summarizeTokens } from '@fixture/beta'
 import { createCancellationScope, withCancellationScope } from '@resilience/cancellation'
@@ -18,6 +24,10 @@ import { createVirtualClock, ExecutionLimitError } from '@resilience/time/testin
 export const attemptNumber: Promise<number> = execute(({ attempt }) => attempt.number)
 export const executed: Promise<ClassifiedOutcome<string>> = compose().executeOutcome(() =>
   Promise.resolve('ok'),
+)
+export const rejectedClassification: Promise<Classification> = execute((context) => context).then(
+  (context) =>
+    classifyOutcome({ outcome: { kind: 'rejected', error: 'refused' }, context, invoked: false }),
 )
 // @ts-expect-error execution unwraps the promise and preserves the result type
 export const wrongResult: Promise<number> = compose().execute(() => Promise.resolve('ok'))

@@ -34,7 +34,7 @@ it('narrows lifecycle events by type', () => {
   type Settled = Extract<LifecycleEvent, { type: 'attempt.settled' }>
   expectTypeOf<Settled>().toEqualTypeOf<AttemptSettledEvent>()
   expectTypeOf<Settled['outcome']>().toEqualTypeOf<
-    'success' | 'failure' | 'timeout' | 'cancelled'
+    'success' | 'failure' | 'timeout' | 'cancelled' | 'rejected'
   >()
   expectTypeOf<Settled['classification']>().toEqualTypeOf<Classification>()
 })

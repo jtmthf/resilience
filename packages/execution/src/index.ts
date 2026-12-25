@@ -6,7 +6,9 @@ import {
 import { systemTimeSource } from '@resilience/time/system'
 import { Attributes, type AttributeKey } from './attributes.js'
 import {
+  classifyExecutionOutcome,
   classifyOutcome,
+  type Classification,
   type ClassifiedOutcome,
   type ExecutionDiagnosticHandler,
   type OutcomeClassifier,
@@ -16,9 +18,11 @@ import { createLifecyclePublisher, type ObservationOptions } from './observation
 import type { Outcome } from './outcome.js'
 
 export { Attributes, AttributeKey } from './attributes.js'
+export { classifyOutcome } from './classification.js'
 export type {
   Classification,
   ClassifiedOutcome,
+  ClassifyOutcomeOptions,
   ClassifierFailedDiagnostic,
   CompletionCertainty,
   ExecutionDiagnostic,
@@ -79,6 +83,8 @@ export async function executeOutcome<T>(
   options: ExecutionOptions<Awaited<T>> = {},
 ): Promise<ClassifiedOutcome<Awaited<T>>> {
   const { parent } = options
+  const classifiers = options.classifiers ?? []
+  const onDiagnostic = options.onDiagnostic
   const parentScope = parent && scopes.get(parent)
   if (parent && !parentScope) throw new TypeError('Expected a parent execution context')
   const services = options.runtime
@@ -120,16 +126,18 @@ export async function executeOutcome<T>(
       return branch
     }
     const operationContext = derive(options.attributes ?? parent?.attributes ?? new Attributes())
+    function classifyOperation(outcome: Outcome<Awaited<T>>, invoked: boolean): Classification {
+      return classifyOutcome({
+        outcome,
+        context: operationContext,
+        classifiers,
+        invoked,
+        onDiagnostic,
+      })
+    }
     const cancelled = interruption(scope)
     if (cancelled) {
-      const classification = classifyOutcome({
-        outcome: cancelled,
-        context: operationContext,
-        classifiers: options.classifiers ?? [],
-        invoked: false,
-        subject: 'operation',
-        onDiagnostic: options.onDiagnostic,
-      })
+      const classification = classifyOperation(cancelled, false)
       publisher?.operationSettled({ outcome: cancelled.kind, classification })
       return { ...cancelled, classification }
     }
@@ -163,28 +171,21 @@ export async function executeOutcome<T>(
       const interrupted = interruption(scope)
       if (!interrupted) invoked = true
       const outcome = interrupted ?? (await captureOutcome(work, context))
-      const classification = classifyOutcome({
+      const classification = classifyExecutionOutcome({
         outcome,
         context,
-        classifiers: options.classifiers ?? [],
+        classifiers,
         invoked,
         subject: 'attempt',
         attempt,
-        onDiagnostic: options.onDiagnostic,
+        onDiagnostic,
       })
       publisher?.attemptSettled(attempt, { outcome: outcome.kind, classification })
       // Reading cancellation enforces overdue deadlines even before timer delivery.
       return interruption(scope) ?? outcome
     }
     const result = await Promise.race([abort, invoke()])
-    const classification = classifyOutcome({
-      outcome: result,
-      context: operationContext,
-      classifiers: options.classifiers ?? [],
-      invoked,
-      subject: 'operation',
-      onDiagnostic: options.onDiagnostic,
-    })
+    const classification = classifyOperation(result, invoked)
     publisher?.operationSettled({ outcome: result.kind, classification })
     return { ...result, classification }
   } finally {

@@ -44,6 +44,15 @@ export interface ClassifierFailedDiagnostic {
 export type ExecutionDiagnostic = ClassifierFailedDiagnostic
 export type ExecutionDiagnosticHandler = (diagnostic: ExecutionDiagnostic) => void
 
+export interface ClassifyOutcomeOptions<T> {
+  readonly outcome: Outcome<T>
+  readonly context: ExecutionContext
+  readonly classifiers?: readonly OutcomeClassifier<T>[] | undefined
+  /** Whether underlying work was invoked before producing this outcome. */
+  readonly invoked: boolean
+  readonly onDiagnostic?: ExecutionDiagnosticHandler | undefined
+}
+
 interface DiagnosticOptions {
   readonly context: ExecutionContext
   readonly subject: 'attempt' | 'operation'
@@ -51,7 +60,7 @@ interface DiagnosticOptions {
   readonly onDiagnostic: ExecutionDiagnosticHandler | undefined
 }
 
-interface ClassificationOptions<T> extends DiagnosticOptions {
+interface ExecutionClassificationOptions<T> extends DiagnosticOptions {
   readonly outcome: Outcome<T>
   readonly classifiers: readonly OutcomeClassifier<T>[]
   readonly invoked: boolean
@@ -63,25 +72,29 @@ interface DefaultOptions<T> {
   readonly classifiedAsFailure: boolean
 }
 
-export function classifyOutcome<T>(options: ClassificationOptions<T>): Classification {
+/** Resolves partial answers and conservative defaults at a logical operation boundary. */
+export function classifyOutcome<T>(options: ClassifyOutcomeOptions<T>): Classification {
+  return classifyExecutionOutcome({
+    ...options,
+    classifiers: options.classifiers ?? [],
+    subject: 'operation',
+    onDiagnostic: options.onDiagnostic,
+  })
+}
+
+export function classifyExecutionOutcome<T>(
+  options: ExecutionClassificationOptions<T>,
+): Classification {
   const { outcome, context, classifiers, invoked } = options
   const resolved: ResolvedClassification = {}
   for (const classifier of classifiers) {
     try {
       const answer = classifier(outcome, context)
       if (!answer) continue
-      if (resolved.retryability === undefined && answer.retryability !== undefined) {
-        resolved.retryability = answer.retryability
-      }
-      if (resolved.healthImpact === undefined && answer.healthImpact !== undefined) {
-        resolved.healthImpact = answer.healthImpact
-      }
-      if (resolved.failureCategory === undefined && answer.failureCategory !== undefined) {
-        resolved.failureCategory = answer.failureCategory
-      }
-      if (resolved.completionCertainty === undefined && answer.completionCertainty !== undefined) {
-        resolved.completionCertainty = answer.completionCertainty
-      }
+      resolveDimension({ resolved, answer, key: 'retryability' })
+      resolveDimension({ resolved, answer, key: 'healthImpact' })
+      resolveDimension({ resolved, answer, key: 'failureCategory' })
+      resolveDimension({ resolved, answer, key: 'completionCertainty' })
     } catch (error) {
       reportClassifierFailure(options, error)
       break
@@ -100,6 +113,16 @@ export function classifyOutcome<T>(options: ClassificationOptions<T>): Classific
       : { failureCategory: resolved.failureCategory ?? defaults.failureCategory }),
     completionCertainty: resolved.completionCertainty ?? defaults.completionCertainty,
   })
+}
+
+function resolveDimension<K extends keyof Classification>(options: {
+  readonly resolved: ResolvedClassification
+  readonly answer: PartialClassification
+  readonly key: K
+}): void {
+  const { resolved, answer, key } = options
+  const value = answer[key]
+  if (resolved[key] === undefined && value !== undefined) resolved[key] = value
 }
 
 function reportClassifierFailure(options: DiagnosticOptions, error: unknown): void {
@@ -135,6 +158,13 @@ function conservativeDefaults<T>(options: DefaultOptions<T>): Classification {
         retryability: 'unknown',
         healthImpact: 'unknown',
         failureCategory: 'unknown',
+        completionCertainty,
+      }
+    case 'rejected':
+      return {
+        retryability: 'non-retryable',
+        healthImpact: 'neutral',
+        failureCategory: 'rejected',
         completionCertainty,
       }
     case 'timeout':

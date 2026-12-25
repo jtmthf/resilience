@@ -18,7 +18,9 @@ context with operation and attempt IDs and monotonic start times. An empty pipel
 `compose()` exposes the same two methods. Pass ordered synchronous partial
 [classifiers](packages/execution/src/classification.ts) as `classifiers` to interpret returned
 values and exceptions without changing them, and `onDiagnostic` to receive classifier failures
-without the outcome being replaced.
+without the outcome being replaced. When you already hold an execution context and
+invocation evidence, `classifyOutcome({ outcome, context, invoked })` from
+`@resilience/execution` classifies an existing `Outcome` directly.
 Pass `{ observers }` as the second argument to receive ordered operation and attempt
 [lifecycle events](packages/execution/src/observation.ts), which carry timing and outcome kinds but
 no application values or errors, with settlement events also carrying the classification.
