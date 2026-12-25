@@ -39,9 +39,12 @@ A policy can also call `next({ attemptType: 'hedge' })` while an earlier call is
 the declared semantics allow overlapping attempts. Returning the winner cancels unfinished calls, and
 passing a call its own `signal` cancels that one sooner. Losing work keeps its resources until it
 finishes, when observers see how it actually ended. It never replaces the winner.
-Pass `{ observers }` as the second argument to receive ordered operation and attempt
-[lifecycle events](packages/execution/src/observation.ts), which carry timing and outcome kinds but
-no application values or errors. `createRecordingObserver()` from `@resilience/execution/testing`
+Pass `{ observers }` as the second argument to receive ordered operation, policy and attempt
+[lifecycle events](packages/execution/src/observation.ts), which omit application values, errors and
+attributes unless the `settlement` option selects them. Observers can also be shared through a
+`runtime` or `pipeline.observe(...)`, and their failures only reach `onDiagnostic`. A policy can
+publish its own `policy.custom.*` events with `context.emitEvent(type, payload)`.
+`createRecordingObserver()` from `@resilience/execution/testing`
 records them. Pass a `runtime` with a virtual `time` and scripted `generateId` to replay them exactly.
 
 `@resilience/schedule` provides reusable [schedules](packages/schedule/README.md) that decide

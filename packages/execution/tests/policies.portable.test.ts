@@ -154,6 +154,8 @@ describe('outcomes', () => {
     expect(outcome.policy?.instance).toBe('payments')
     expect(recorder.events.map((event) => event.type)).toEqual([
       'operation.started',
+      'policy.entered',
+      'policy.exited',
       'operation.settled',
       'operation.quiescent',
     ])
@@ -299,7 +301,7 @@ describe('continuations', () => {
       }
     }
     expect(entered).toEqual([])
-    expect(recorder.events.length).toBe(6)
+    expect(recorder.events.length).toBe(10)
   })
 
   it('refuses an inner continuation once an outer policy returns', async () => {
@@ -350,8 +352,79 @@ describe('continuations', () => {
         return second
       },
     })
-    for (const policy of [sequential, concurrent]) {
-      for (const pipeline of [compose(policy), compose(policy, tracing('inner', []))]) {
+    const cases = [
+      {
+        expected: [
+          [
+            compose(sequential),
+            [
+              'operation.started',
+              'policy.entered',
+              'attempt.started',
+              'attempt.settled',
+              'repetition.denied',
+              'policy.exited',
+              'operation.settled',
+              'operation.quiescent',
+            ],
+          ],
+          [
+            compose(sequential, tracing('inner', [])),
+            [
+              'operation.started',
+              'policy.entered',
+              'policy.entered',
+              'attempt.started',
+              'attempt.settled',
+              'policy.exited',
+              'policy.entered',
+              'repetition.denied',
+              'policy.exited',
+              'policy.exited',
+              'operation.settled',
+              'operation.quiescent',
+            ],
+          ],
+        ],
+      },
+      {
+        expected: [
+          [
+            compose(concurrent),
+            [
+              'operation.started',
+              'policy.entered',
+              'attempt.started',
+              'repetition.denied',
+              'attempt.settled',
+              'policy.exited',
+              'operation.settled',
+              'operation.quiescent',
+            ],
+          ],
+          [
+            compose(concurrent, tracing('inner', [])),
+            [
+              'operation.started',
+              'policy.entered',
+              'policy.entered',
+              'attempt.started',
+              'policy.entered',
+              'repetition.denied',
+              'attempt.settled',
+              'policy.exited',
+              'policy.exited',
+              'policy.exited',
+              'operation.settled',
+              'operation.quiescent',
+            ],
+          ],
+        ],
+      },
+    ] as const
+
+    for (const { expected } of cases) {
+      for (const [pipeline, expectedTypes] of expected) {
         const recorder = createRecordingObserver()
         let calls = 0
         const work = async () => {
@@ -368,16 +441,7 @@ describe('continuations', () => {
         }
         expect(outcome.policy).toBe(undefined)
         expect(calls).toBe(1)
-        expect(recorder.events.map((event) => event.type)).toEqual([
-          'operation.started',
-          'attempt.started',
-          // An overlapping call is refused before the attempt settles.
-          ...(policy === sequential
-            ? ['attempt.settled', 'repetition.denied']
-            : ['repetition.denied', 'attempt.settled']),
-          'operation.settled',
-          'operation.quiescent',
-        ])
+        expect(recorder.events.map((event) => event.type)).toEqual(expectedTypes)
       }
     }
   })
@@ -612,7 +676,9 @@ describe('cancellation', () => {
       ),
     ).toEqual([
       'operation.started',
+      'policy.entered',
       'attempt.started',
+      'policy.exited',
       'operation.settled',
       ['attempt.settled', 'success', true],
       'operation.quiescent',

@@ -21,11 +21,13 @@ import {
   type Continuation,
   type ExecutionContext,
   type LifecycleEvent,
+  type LifecycleObserver,
   type OperationSemantics,
   type OutcomeClassifier,
   type RepetitionDenialReason,
   type Policy,
   type PolicyContext,
+  type PolicyEvent,
 } from '../src/index.js'
 
 const passThrough = definePolicy({ name: 'pass through', wrap: (_context, next) => next() })
@@ -127,6 +129,57 @@ it('keeps policies generic over the result of the work', () => {
   compose(() => 'work')
 })
 
+it('requires specialized observer filters and restricts custom policy event types', () => {
+  const settledObserver: LifecycleObserver<AttemptSettledEvent> = {
+    types: ['attempt.settled'],
+    onEvent(event) {
+      expectTypeOf(event).toEqualTypeOf<AttemptSettledEvent>()
+    },
+  }
+  expectTypeOf(settledObserver.types).toEqualTypeOf<readonly 'attempt.settled'[]>()
+  expectTypeOf(settledObserver).toEqualTypeOf<LifecycleObserver<AttemptSettledEvent>>()
+
+  // @ts-expect-error A specialized observer must declare the event types it handles.
+  const missingTypes: LifecycleObserver<AttemptSettledEvent> = {
+    onEvent() {},
+  }
+  expectTypeOf(missingTypes).toEqualTypeOf<LifecycleObserver<AttemptSettledEvent>>()
+
+  const wrongFilter: LifecycleObserver<AttemptSettledEvent> = {
+    // @ts-expect-error A specialized observer can only filter to its own event type.
+    types: ['operation.started'],
+    onEvent() {},
+  }
+  expectTypeOf(wrongFilter).toEqualTypeOf<LifecycleObserver<AttemptSettledEvent>>()
+
+  const customObserver: LifecycleObserver<
+    PolicyEvent<'policy.custom.audit.decision', { decision: string }>
+  > = {
+    types: ['policy.custom.audit.decision'],
+    onEvent(event) {
+      expectTypeOf(event).toEqualTypeOf<
+        PolicyEvent<'policy.custom.audit.decision', { decision: string }>
+      >()
+      expectTypeOf(event.payload).toEqualTypeOf<{ decision: string }>()
+    },
+  }
+  expectTypeOf(customObserver).toEqualTypeOf<
+    LifecycleObserver<PolicyEvent<'policy.custom.audit.decision', { decision: string }>>
+  >()
+
+  definePolicy({
+    name: 'emitter',
+    wrap(context, next) {
+      context.emitEvent('policy.custom.audit.decision', () => ({ decision: 'allow' }))
+      // @ts-expect-error Reserved lifecycle event names cannot be emitted by a policy.
+      context.emitEvent('operation.started', () => ({ decision: 'forged' }))
+      // @ts-expect-error Policy events must be namespaced under policy.custom.*.
+      context.emitEvent('decision', () => ({ decision: 'allow' }))
+      return next()
+    },
+  })
+})
+
 it('checks transforms from the work out through nested pipelines', () => {
   const fallback = defineTransform<number, number | null>({
     name: 'fallback',
@@ -151,6 +204,7 @@ it('checks transforms from the work out through nested pipelines', () => {
   const work = () => Promise.resolve('value')
   expectTypeOf(pipeline.execute(work)).toEqualTypeOf<Promise<number | null>>()
   expectTypeOf(pipeline.start(work)).toEqualTypeOf<ExecutionHandle<number | null>>()
+  expectTypeOf(pipeline.observe()).toEqualTypeOf(pipeline)
   expectTypeOf(pipeline.executeOutcome(work)).toEqualTypeOf<
     Promise<ClassifiedOutcome<number | null>>
   >()

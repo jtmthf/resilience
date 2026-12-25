@@ -119,19 +119,21 @@ describe('denied repetition', () => {
       expect(ids).toBe(3)
       expect(recorder.events.map((event) => event.type)).toEqual([
         'operation.started',
+        'policy.entered',
         'attempt.started',
         'attempt.settled',
         'repetition.denied',
+        'policy.exited',
         'operation.settled',
         'operation.quiescent',
       ])
-      expect(recorder.events[3]).toMatchObject({
+      expect(recorder.events[4]).toMatchObject({
         operationId: recorder.events[0]?.operationId,
-        sequence: 4,
+        sequence: 5,
         reason,
         attemptType: 'custom',
       })
-      const values: unknown[] = Object.values(recorder.events[3] ?? {})
+      const values: unknown[] = Object.values(recorder.events[4] ?? {})
       expect(values.includes('paid') || values.includes(error)).toBe(false)
     }
   })
@@ -545,8 +547,12 @@ describe('waiting for outstanding attempts', () => {
       ),
     ).toEqual([
       'operation.started',
+      'policy.entered',
+      'policy.entered',
       'attempt.started',
       ['attempt.settled', 'success', false],
+      'policy.exited',
+      'policy.exited',
       'operation.settled',
       'operation.quiescent',
     ])

@@ -107,9 +107,11 @@ describe('selecting a winner', () => {
       expect(await handle.outcome).toBe(outcome)
       expect(trace(recorder.events)).toEqual([
         [0, 'operation.started'],
+        [0, 'policy.entered'],
         [0, 'attempt.started', 1, 'initial'],
         [100, 'attempt.started', 2, 'hedge'],
         [150, 'attempt.settled', winner, 'success', false],
+        [150, 'policy.exited'],
         [150, 'operation.settled'],
         [400, 'attempt.settled', loser, loserFails ? 'failure' : 'success', true],
         [400, 'operation.quiescent'],
@@ -174,9 +176,11 @@ describe('selecting a winner', () => {
     expect(outcome.kind === 'success' && outcome.value).toBe('hedge')
     await handle.quiescence
     // The operation was still active when the loser finished, so it was not late.
-    expect(trace(recorder.events).slice(3)).toEqual([
+    expect(trace(recorder.events).slice(5)).toEqual([
       [100, 'attempt.settled', 2, 'success', false],
+      [100, 'policy.exited'],
       [150, 'attempt.settled', 1, 'success', false],
+      [200, 'policy.exited'],
       [200, 'operation.settled'],
       [200, 'operation.quiescent'],
     ])
@@ -258,7 +262,9 @@ describe('starting concurrent attempts', () => {
     await time.advanceByAsync(ms(4))
     for (const index of [2, 0, 3, 1]) submissions[index]?.resolve('done')
     await handle.quiescence
-    expect(trace(recorder.events).slice(1, 9)).toEqual([
+    expect(
+      trace(recorder.events).filter(([, type]) => String(type).startsWith('attempt.')),
+    ).toEqual([
       [1, 'attempt.started', 1, 'probe'],
       [2, 'attempt.started', 2, 'hedge'],
       [3, 'attempt.started', 3, 'retry'],

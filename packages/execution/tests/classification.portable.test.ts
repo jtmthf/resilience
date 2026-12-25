@@ -288,6 +288,8 @@ it('records a synthetic cache hit without starting work or reporting recovery', 
   expect(result.classification.completionCertainty).toBe('not-completed')
   expect(observer.events.map((event) => event.type)).toEqual([
     'operation.started',
+    'policy.entered',
+    'policy.exited',
     'operation.settled',
     'operation.quiescent',
   ])

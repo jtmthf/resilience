@@ -19,6 +19,8 @@ export class Attributes {
   }
 
   get<T>(key: AttributeKey<T>): T | undefined
+  /** Reads a key selected for observation without exposing the backing map. */
+  get(key: object): unknown
   get(key: object): unknown {
     // Only with() writes bindings, pairing each key with its own value type.
     return this.#values.get(key)
