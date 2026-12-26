@@ -1,6 +1,10 @@
 # Resilience
 
 A TypeScript workspace for resilience primitives, policies and optional platform adapters.
+Start with [`@resilience/core`](packages/core/README.md), a single import for execution, composition,
+durations and schedules. It re-exports selected APIs from the packages below, which also work on
+their own. It stays private until publishing is enabled.
+
 `@resilience/time` provides exact elapsed [Durations](packages/time/src/duration.ts), immutable
 wall-clock and monotonic instants, and structural `Clock`, `Timer`, `Sleeper` and `TimeSource`
 contracts. It stays private until publishing is enabled. Import `systemClock`, `systemTimer`
@@ -82,6 +86,20 @@ for (const policy of [supplied, broken]) {
   }
   console.log(recorder.events.filter(({ type }) => type === 'policy.exited').length) // 2
 }
+```
+
+Bind repetition guarantees to reusable work with `operation(work, semantics)`. The constructors
+`readOnly()`, `idempotent()`, `keyedIdempotent(key)` and `nonIdempotent()` are available from
+`@resilience/execution`. You can also supply a semantics object. Each execution gets a new operation
+ID, while a keyed declaration retains the application key. Supply an abort signal, classifiers and
+other execution options at the call site.
+
+```ts
+import { execute, operation, readOnly } from '@resilience/execution'
+
+const readStatus = operation(() => 'ready', readOnly())
+const controller = new AbortController()
+const status = await execute(readStatus, { signal: controller.signal })
 ```
 
 `@resilience/schedule` provides reusable [schedules](packages/schedule/README.md) that decide

@@ -8,6 +8,8 @@ import {
   defineTransform,
   execute,
   executeOutcome,
+  operation,
+  readOnly,
   rejected,
   RejectionError,
   StorageKey,
@@ -270,6 +272,11 @@ it('unwraps work before transformation and awaits the final execute value', () =
   expectTypeOf(compose(compose(consume), promised).execute(work)).toEqualTypeOf<Promise<string>>()
   // @ts-expect-error Work yields a fulfilled string to the innermost policy.
   void compose(passThrough, compose(consume)).execute(() => Promise.resolve('answer'))
+  expectTypeOf(compose(promised).execute(operation(work, readOnly()))).toEqualTypeOf<
+    Promise<string>
+  >()
+  // @ts-expect-error The operation still has to satisfy the transform's input.
+  void compose(promised).execute(operation(() => 'invalid', readOnly()))
 })
 
 it('ties idempotency keys to keyed semantics and reasons to denials', () => {
