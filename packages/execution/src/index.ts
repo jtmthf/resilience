@@ -444,7 +444,6 @@ function launch({
       workInvoked = true
       outstanding++
       const outcome = await captureOutcome(work, { context, scope: attemptScope })
-      outstanding--
       const classification = classifyExecutionOutcome({
         outcome,
         context,
@@ -455,6 +454,7 @@ function launch({
         onDiagnostic,
       })
       history.settle(record, { outcome, classification })
+      outstanding--
       publisher?.attemptSettled(attempt, {
         outcome,
         late: settled,

@@ -1,7 +1,7 @@
 import { expect, it } from '@fixture/test-runner'
 import { Deadline, Duration } from '@resilience/time'
 import { createVirtualClock } from '@resilience/time/testing'
-import { compose, start } from '../src/index.js'
+import { compose, definePolicy, start } from '../src/index.js'
 import { createRecordingObserver } from '../src/testing.js'
 
 const budget = Duration.seconds(1)
@@ -111,5 +111,30 @@ it('settles an announced attempt once when a start observer prevents its work', 
     ['attempt.settled', 'cancelled', false],
     'operation.settled',
     'operation.quiescent',
+  ])
+})
+
+it('keeps an attempt outstanding until its classified result is recorded', async () => {
+  const seen: unknown[] = []
+  let inspect = (_subject: string) => {}
+  const inspecting = definePolicy({
+    name: 'inspecting',
+    wrap(_context, next) {
+      inspect = (subject) => {
+        seen.push([subject, handle.outstandingWork, next.checkRepetition()])
+      }
+      return next()
+    },
+  })
+  const handle = compose(inspecting).start(() => Promise.resolve('value'), {
+    classifiers: [(_outcome, context) => inspect('attempt' in context ? 'attempt' : 'operation')],
+    observers: [{ types: ['attempt.settled'], onEvent: ({ type }) => inspect(type) }],
+  })
+  await handle.quiescence
+  const completed = { eligible: false, reason: 'prior-completion' }
+  expect(seen).toEqual([
+    ['attempt', 1, { eligible: false, reason: 'unsafe-overlap' }],
+    ['attempt.settled', 0, completed],
+    ['operation', 0, completed],
   ])
 })
