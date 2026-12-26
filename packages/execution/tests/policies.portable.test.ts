@@ -627,6 +627,103 @@ describe('cancellation', () => {
     expect(outcome.kind).toBe('timeout')
   })
 
+  it('gives the caller of an interrupted policy the interruption, whatever the policy did', async () => {
+    const defect = new Error('defect')
+    const responses = [
+      { name: 'throws the reason', exits: 'interrupted', diagnostics: [] },
+      { name: 'answers', exits: 'success', diagnostics: [] },
+      { name: 'throws a defect', exits: 'failure', diagnostics: ['policy.failed'] },
+    ] as const
+    for (const kind of ['timeout', 'cancelled'] as const) {
+      for (const response of responses) {
+        const time = createVirtualClock()
+        const controller = new AbortController()
+        const recorder = createRecordingObserver()
+        const diagnostics: string[] = []
+        let received: Outcome<unknown> | undefined
+        let reason: unknown
+        const limiting = definePolicy({
+          name: 'limiting',
+          wrap: (_context, next) =>
+            next(
+              kind === 'timeout'
+                ? { deadline: Deadline.after(budget, time) }
+                : { signal: controller.signal },
+            ),
+        })
+        const enclosing = definePolicy({
+          name: 'enclosing',
+          async wrap(_context, next) {
+            const outcome = await next()
+            received = outcome
+            return outcome
+          },
+        })
+        const sleeping = definePolicy({
+          name: 'sleeping',
+          async wrap<T>({ runtime, signal }: PolicyContext, next: Continuation<T>) {
+            const answer = await next()
+            try {
+              const sleep = runtime.time.sleep(Duration.seconds(60), signal)
+              if (kind === 'timeout') time.advanceBy(budget)
+              else controller.abort('stop')
+              await sleep
+            } catch (error) {
+              reason = error
+              if (response.name === 'throws the reason') throw error
+              if (response.name === 'throws a defect') throw defect
+            }
+            return answer
+          },
+        })
+        const handle = compose(limiting, enclosing, sleeping).start(() => 'value', {
+          runtime: { time },
+          observers: [recorder],
+          onDiagnostic: ({ type }) => void diagnostics.push(type),
+        })
+        expect((await handle.outcome).kind).toBe(kind)
+        await handle.quiescence
+
+        expect(received?.kind).toBe(kind)
+        expect(received?.kind !== 'success' && received?.error).toBe(reason)
+        expect(received?.policy).toBe(undefined)
+        const exits = recorder.events.flatMap((event) =>
+          event.type === 'policy.exited' ? [[event.policyName, event.outcome]] : [],
+        )
+        expect(Object.fromEntries(exits)).toEqual({
+          limiting: kind,
+          enclosing: kind,
+          sleeping: response.exits === 'interrupted' ? kind : response.exits,
+        })
+        expect(diagnostics).toEqual(response.diagnostics)
+      }
+    }
+  })
+
+  it('classifies an interruption once as it passes through policies', async () => {
+    const time = createVirtualClock()
+    const forward = (name: string) => definePolicy({ name, wrap: (_context, next) => next() })
+    const limiting = definePolicy({
+      name: 'limiting',
+      wrap: (_context, next) => next({ deadline: Deadline.after(budget, time) }),
+    })
+    const classified: Outcome<unknown>[] = []
+    let finish = () => {}
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const handle = compose(limiting, forward('outer'), forward('inner')).start(() => pending, {
+      runtime: { time },
+      classifiers: [(outcome) => void classified.push(outcome)],
+    })
+    time.advanceBy(budget)
+    await handle.outcome
+    finish()
+    await handle.quiescence
+    // The caller's timeout, the late attempt, then the timeout shared by both inner policies.
+    expect(classified.map(({ kind }) => kind)).toEqual(['timeout', 'success', 'timeout'])
+  })
+
   it('attaches child operations to a policy context', async () => {
     const time = createVirtualClock()
     const deadline = Deadline.after(budget, time)

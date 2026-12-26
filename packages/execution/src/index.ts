@@ -226,6 +226,17 @@ function interruption(scope: CancellationScope): AttemptOutcome<never> | undefin
   return { kind: source === 'deadline' ? 'timeout' : 'cancelled', error: reason }
 }
 
+/** Replaces any other result of an interrupted scope, but keeps an interruption it passes on. */
+function preferInterruption(scope: CancellationScope, outcome: Outcome<unknown>): Outcome<unknown> {
+  const ended = interruption(scope)
+  if (!ended) return outcome
+  const isPassedOn =
+    outcome.kind !== 'success' &&
+    outcome.kind === ended.kind &&
+    outcome.error === scope.cancellation?.reason
+  return isPassedOn ? outcome : ended
+}
+
 /** Resolves once the scope is cancelled, however long its work continues. */
 function untilInterrupted(scope: CancellationScope): Promise<AttemptOutcome<never>> {
   return new Promise((resolve) => {
@@ -636,15 +647,17 @@ function launch({
         const returnedOutcome = await policy.wrap(context, next)
         // An outcome retained from another invocation did not come from downstream.
         outcome = received.has(returnedOutcome) ? returnedOutcome : attribute(returnedOutcome, info)
-        return outcome
+        return preferInterruption(policyScope.cancellation, outcome)
       } catch (error) {
-        outcome = { ...failure(error), policy: info }
-        // Passing on the reason for its own cancellation is not a defect.
-        const { cancellation } = policyScope.cancellation
-        if (!cancellation || cancellation.reason !== error) {
+        const ended = interruption(policyScope.cancellation)
+        // Passing on the reason for its own interruption is not a defect.
+        if (ended && policyScope.cancellation.cancellation?.reason === error) {
+          outcome = ended
+        } else {
+          outcome = { ...failure(error), policy: info }
           reportPolicyFailure(info, { options, error, operationId: operation.id })
         }
-        return outcome
+        return ended ?? outcome
       } finally {
         returned = true
         policyScope.close(new CancellationError('The policy returned before this work finished'))

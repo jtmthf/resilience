@@ -90,7 +90,12 @@ export interface Policy {
   readonly name: string
   /** Distinguishes this policy from others with the same name. */
   readonly instance?: string | undefined
-  /** Runs once per invocation and returns the outcome that the next outer layer receives. */
+  /**
+   * Runs once per invocation and returns the outcome that the next outer layer
+   * receives. If this invocation is cancelled or runs out of time, that layer
+   * receives the cancellation or timeout instead. An interrupted wait can throw
+   * its reason through `wrap` without counting as a failure.
+   */
   wrap<T>(context: PolicyContext, next: Continuation<T>): Promise<Outcome<T>>
 }
 
