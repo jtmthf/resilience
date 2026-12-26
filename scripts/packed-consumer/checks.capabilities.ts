@@ -37,6 +37,8 @@ export type CapabilityDeclarations = [
   Disposable,
   DisposableStack,
   typeof Symbol.dispose,
+  PromiseWithResolvers<void>,
+  typeof Promise.withResolvers,
   typeof roundTripDuration,
   typeof durationSum,
   typeof roundTripInstant,

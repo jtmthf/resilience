@@ -36,10 +36,8 @@ export function whenCancelled(
 }
 
 export class ExecutionScope {
-  #finish!: () => void
-  readonly quiescence: Promise<void> = new Promise<void>((resolve) => {
-    this.#finish = resolve
-  })
+  readonly #quiescence: PromiseWithResolvers<void> = Promise.withResolvers()
+  readonly quiescence: Promise<void> = this.#quiescence.promise
   readonly cancellation: CancellationScope
   readonly #children = new Set<Tracked>()
 
@@ -114,8 +112,8 @@ export class ExecutionScope {
 
   drain(): void {
     if (this.#pending.length || this.#children.size || this.#cleanup.length)
-      void this.#release().then(this.#finish)
-    else this.#finish()
+      void this.#release().then(this.#quiescence.resolve)
+    else this.#quiescence.resolve()
   }
 
   async #release(): Promise<void> {
