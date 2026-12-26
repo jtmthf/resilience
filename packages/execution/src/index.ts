@@ -18,19 +18,20 @@ import {
   type ExecutionRuntime,
   type PolicyContext,
 } from './context.js'
-import { UnsafeRepetitionError } from './errors.js'
-import type { ExecutionHandle } from './handle.js'
-import type { AttemptType, PolicyInfo } from './identity.js'
-import { interruption, preferInterruption, untilInterrupted, waitWithin } from './interruption.js'
 import {
   reportCleanupFailure,
   reportPolicyFailure,
-  createLifecyclePublisher,
   type ExecutionDiagnosticHandler,
-  type LifecycleObserver,
+} from './diagnostics.js'
+import { UnsafeRepetitionError } from './errors.js'
+import type { LifecycleObserver } from './events.js'
+import type { ExecutionHandle } from './handle.js'
+import type { AttemptType, PolicyInfo, ScopeSubject } from './identity.js'
+import { interruption, preferInterruption, untilInterrupted, waitWithin } from './interruption.js'
+import {
+  createLifecyclePublisher,
   type ObservationOptions,
   type PolicyInvocation,
-  type ScopeSubject,
 } from './observation.js'
 import { failure, rejected, success, type AttemptOutcome, type Outcome } from './outcome.js'
 import type {
@@ -68,15 +69,24 @@ export type {
   PolicyContext,
 } from './context.js'
 export type { ExecutionHandle } from './handle.js'
-export type { AttemptInfo, AttemptType, OperationInfo, PolicyInfo } from './identity.js'
+export type {
+  AttemptInfo,
+  AttemptType,
+  OperationInfo,
+  PolicyIdentity,
+  PolicyInfo,
+} from './identity.js'
 export type { ExecutionResources } from './resources.js'
 export type {
   CleanupDiagnostic,
-  CleanupFailedEvent,
   ExecutionDiagnostic,
   ExecutionDiagnosticHandler,
   PolicyFailedDiagnostic,
   ObserverFailedDiagnostic,
+  PolicyEventFailedDiagnostic,
+} from './diagnostics.js'
+export type {
+  CleanupFailedEvent,
   OperationQuiescentEvent,
   AttemptSettledEvent,
   AttemptStartedEvent,
@@ -84,22 +94,19 @@ export type {
   PolicyExitedEvent,
   PolicyEvent,
   PolicyEventType,
-  PolicyEventFailedDiagnostic,
-  PolicyIdentity,
   LifecycleEvent,
   LifecycleObserver,
   ObservedAttribute,
   ObservedAttributeKey,
-  ObservationOptions,
   Settlement,
   SettlementError,
-  SettlementProjectionOptions,
   SettlementSummary,
   OperationSettledEvent,
   OperationStartedEvent,
   RepetitionDeniedEvent,
   ScopeCancelledEvent,
-} from './observation.js'
+} from './events.js'
+export type { ObservationOptions, SettlementProjectionOptions } from './observation.js'
 export { UnsafeRepetitionError } from './errors.js'
 export { ContinuationClosedError, RejectionError } from './rejection.js'
 export { failure, rejected, success } from './outcome.js'
