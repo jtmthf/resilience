@@ -1,5 +1,5 @@
 import { expect, it } from '@fixture/test-runner'
-import { compose, execute, keyedIdempotent, operation, start } from '../src/index.js'
+import { compose, execute, idempotent, keyedIdempotent, operation, start } from '../src/index.js'
 
 it('reuses a snapshot of the declaration across independent logical operations', async () => {
   const semantics = { ...keyedIdempotent('order-1') }
@@ -7,7 +7,9 @@ it('reuses a snapshot of the declaration across independent logical operations',
   semantics.key = 'changed'
 
   const first = start(work)
-  const second = compose().executeOutcome(work, { semantics: keyedIdempotent('order-1') })
+  const second = compose().executeOutcome(work, {
+    semantics: keyedIdempotent('order-1', { concurrencySafe: false }),
+  })
   const [left, right] = await Promise.all([first.outcome, second])
   if (left.kind !== 'success' || right.kind !== 'success') {
     throw new Error('Expected both operations to succeed')
@@ -15,7 +17,10 @@ it('reuses a snapshot of the declaration across independent logical operations',
   expect(left.value.id).not.toBe(right.value.id)
   expect(left.value.semantics).toMatchObject({ kind: 'keyed-idempotent', key: 'order-1' })
   expect(right.value.semantics).toEqual(left.value.semantics)
-  expect((await execute(work)).semantics).toEqual(left.value.semantics)
+  const repeated = await execute(work)
+  expect(repeated.id).not.toBe(left.value.id)
+  expect(repeated.id).not.toBe(right.value.id)
+  expect(repeated.semantics).toEqual(left.value.semantics)
 })
 
 it('rejects conflicting overrides before invoking work', async () => {
@@ -23,7 +28,13 @@ it('rejects conflicting overrides before invoking work', async () => {
     throw new Error('Unexpected invocation')
   }, keyedIdempotent('order-1'))
 
-  await expect(execute(work, { semantics: keyedIdempotent('other') })).rejects.toThrow('conflict')
+  for (const semantics of [
+    keyedIdempotent('other'),
+    keyedIdempotent('order-1', { concurrencySafe: true }),
+    idempotent(),
+  ]) {
+    await expect(execute(work, { semantics })).rejects.toThrow('conflict')
+  }
 })
 
 it('accepts classifiers and cancellation for bound work', async () => {
