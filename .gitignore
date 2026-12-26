@@ -6,3 +6,4 @@ coverage/
 .turbo/
 .DS_Store
 pnpm-debug.log*
+.vitest/

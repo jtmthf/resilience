@@ -1,0 +1,31 @@
+{
+  "name": "@fixture/compat",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "node node_modules/typescript/bin/tsc --build . declarations/es-only declarations/host declarations/capabilities && node node_modules/typescript-min/bin/tsc --build declarations/es-only declarations/host declarations/capabilities",
+    "test": "vitest run",
+    "lint": "oxlint .",
+    "portable:vitest": "vitest run --config hosts/vitest.ts",
+    "portable:native": "node hosts/native.ts"
+  },
+  "dependencies": {
+    "@fixture/alpha": "workspace:^",
+    "@fixture/beta": "workspace:^",
+    "@fixture/test-runner": "workspace:*",
+    "@resilience/cancellation": "workspace:^",
+    "@resilience/execution": "workspace:^",
+    "@resilience/schedule": "workspace:^",
+    "@resilience/time": "workspace:^"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "catalog:",
+    "@types/node": "catalog:",
+    "@vitest/browser-playwright": "catalog:",
+    "playwright": "catalog:",
+    "typescript": "catalog:",
+    "typescript-min": "catalog:",
+    "vitest": "catalog:"
+  }
+}
