@@ -10,7 +10,7 @@ import {
   type OutcomeClassifier,
 } from '../src/index.js'
 
-const ATTEMPTS = 20_000
+const ATTEMPTS = 2_000
 const second = Duration.seconds(1)
 const readOnly: OperationSemantics = { kind: 'read-only' }
 const idempotent: OperationSemantics = { kind: 'idempotent' }
@@ -40,7 +40,6 @@ const valueOf = (outcome: ClassifiedOutcome<unknown> | undefined) =>
   outcome?.kind === 'success' ? outcome.value : outcome?.error
 
 describe('sustained repetition', () => {
-  // Rechecking every earlier attempt each time would exceed the test timeout.
   it('remembers an early uncertain effect after many attempts that had none', async () => {
     let attempts = 0
     const outcome = await compose(repeating(ATTEMPTS)).executeOutcome(

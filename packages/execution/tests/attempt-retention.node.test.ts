@@ -124,3 +124,29 @@ it('releases interrupted waits while the attempt they waited for is outstanding'
   expect(outcome.kind === 'success' && outcome.value).toBe('late')
   expect(retained).toBeLessThanOrEqual(2)
 })
+
+it('checks eligibility at a cost that does not grow with finished attempts', async () => {
+  const samples: number[] = []
+  const repeating = definePolicy({
+    name: 'repeating',
+    async wrap(_context, next) {
+      for (let sample = 0; sample < 100; sample++) {
+        const startedAt = performance.now()
+        for (let index = 0; index < 100; index++) {
+          await next()
+          next.checkRepetition()
+        }
+        samples.push(performance.now() - startedAt)
+      }
+      return next()
+    },
+  })
+  await compose(repeating).execute(() => 'done', { semantics: readOnly })
+  // Medians discount pauses from garbage collection and other processes.
+  const median = (values: readonly number[]) =>
+    [...values].sort((left, right) => left - right)[Math.floor(values.length / 2)] ?? Number.NaN
+  const early = median(samples.slice(0, 10))
+  const late = median(samples.slice(-10))
+  // Rescanning every earlier attempt would make the late samples many times slower.
+  expect(late / early).toBeLessThan(3)
+})
