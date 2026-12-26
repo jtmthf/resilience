@@ -680,15 +680,17 @@ describe('waiting for outstanding attempts', () => {
   })
 
   it('still reports a success that an inner policy delayed past the deadline', async () => {
-    for (const innerWaits of [false, true]) {
+    for (const slowPolicy of ['forwards', 'waits', 'sets an earlier deadline'] as const) {
+      const innerWaits = slowPolicy === 'waits'
+      const limit = innerWaits ? Duration.milliseconds(1) : Duration.milliseconds(500)
       const time = createVirtualClock()
       const { submissions, work } = payment()
       const slow = definePolicy({
         name: 'slow',
         async wrap(_context, next) {
-          const outcome = innerWaits
-            ? await next({ deadline: Deadline.after(Duration.milliseconds(1), time) })
-            : await next()
+          const outcome = await next(
+            slowPolicy === 'forwards' ? {} : { deadline: Deadline.after(limit, time) },
+          )
           const result = innerWaits ? ((await next.waitForOutstanding()) ?? outcome) : outcome
           await time.sleep(Duration.seconds(2))
           return result
