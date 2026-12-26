@@ -1,6 +1,6 @@
 # Compatibility baseline
 
-Package tests exercise the shared behavior of the production packages. The private [`@fixture/compat`](../fixtures/compat/package.json) package owns the cross-host runs and checks the built entry points and declarations. A separate consumer installs local tarballs in a clean directory to verify the published interfaces.
+Package tests exercise the shared behavior of the production packages. The private [`@fixture/compat`](../fixtures/compat/package.json) package owns the cross-host runs. It catches built JavaScript or declarations that break on a supported host or compiler even though the source tests pass. A separate consumer installs local tarballs in a clean directory to verify the published interfaces.
 
 ## Support matrix
 
@@ -21,16 +21,16 @@ CI runs the portable suites and the packed consumer on the minimum Node.js, Bun 
 
 Run `pnpm test` for the local Node.js suite. Run `pnpm test:portable` to build workspace dependencies and test production packages on the five hosts. The same files run directly from the workspace on every applicable host.
 
-| File under `packages/*/tests/` | Hosts                                        | Imports                                                    |
-| ------------------------------ | -------------------------------------------- | ---------------------------------------------------------- |
-| `*.portable.test.ts`           | Node.js, Chromium, workerd, Bun, Deno        | `describe`, `it` and `expect` from `@fixture/test-runner`  |
-| `*.vitest.test.ts`             | Node.js, Chromium, workerd                   | `vitest` for mocks, spies or fake timers                   |
-| `*.node.test.ts`               | Node.js                                      | `vitest` for Node-specific checks such as signal retention |
-| `types.test.ts`                | Workspace TypeScript and local Node.js suite | `vitest` for type assertions                               |
+| File under `packages/*/tests/` or `fixtures/compat/tests/` | Hosts                                        | Imports                                                    |
+| ---------------------------------------------------------- | -------------------------------------------- | ---------------------------------------------------------- |
+| `*.portable.test.ts`                                       | Node.js, Chromium, workerd, Bun, Deno        | `describe`, `it` and `expect` from `@fixture/test-runner`  |
+| `*.vitest.test.ts`                                         | Node.js, Chromium, workerd                   | `vitest` for mocks, spies or fake timers                   |
+| `*.node.test.ts`                                           | Node.js                                      | `vitest` for Node-specific checks such as signal retention |
+| `types.test.ts`                                            | Workspace TypeScript and local Node.js suite | `vitest` for type assertions                               |
 
 Start with a portable test. Examples include the [deadline properties](../packages/time/tests/deadline.property.portable.test.ts), [seeded reference vectors](../packages/schedule/tests/seeded-random.portable.test.ts) and [scope stress test](../packages/cancellation/tests/with-scope.portable.test.ts). Keep host-specific assertions in separate files so all other cases still run on every host.
 
-The compat package also runs one portable test of its own, the [deterministic execution scenario](#deterministic-execution). It declares every public package as a dependency, so Turbo builds them all first. Add a new public package to its dependencies.
+The compat package also runs the [deterministic execution scenario](#deterministic-execution) as a portable test, and in isolation as a Node.js test. It declares every public package as a dependency, so Turbo builds them all first. Add a new public package to its dependencies.
 
 [Vitest projects](../fixtures/compat/hosts/vitest.ts) run on Node.js, Playwright Chromium and Cloudflare's local workerd. The [private runner fixture](../fixtures/test-runner/package.json) selects the test interface by package export condition. Bun uses `bun:test`. Deno uses `Deno.test` with Jest's standalone `expect` and a small adapter for grouping and table tests. Use synchronous describe blocks and scalar or tuple rows with `it.each`. Deno resolves the workspace's .js specifiers to .ts through sloppy imports. The workspace typecheck checks these files once against the Vitest interface.
 

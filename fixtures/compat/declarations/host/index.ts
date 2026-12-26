@@ -16,7 +16,7 @@ export async function consumeWithUsing(signal: AbortSignal): Promise<void> {
   if (!resource.disposed) await systemTimeSource.sleep(duration, child)
 }
 
-// The installed declarations accept native disposables and preserve their type.
+// The built declarations accept native disposables and preserve their type.
 export const owned: Promise<DisposableStack> = execute((context) =>
   context.use(new DisposableStack()),
 )
