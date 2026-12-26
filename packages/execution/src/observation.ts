@@ -153,7 +153,7 @@ export function createLifecyclePublisher(
     }
   }
 
-  function observerFailed(eventType: LifecycleEvent['type'], error: unknown): void {
+  function onObserverFailure(eventType: LifecycleEvent['type'], error: unknown): void {
     reportObserverFailure(eventType, { options, error, operationId: operation.id })
   }
 
@@ -162,7 +162,7 @@ export function createLifecyclePublisher(
       try {
         return observer.types === undefined || observer.types.includes(type)
       } catch (error) {
-        observerFailed(type, error)
+        onObserverFailure(type, error)
         return false
       }
     })
@@ -191,7 +191,7 @@ export function createLifecyclePublisher(
           deliver({
             observer,
             event: delivery.event,
-            onFailure: (error) => observerFailed(delivery.event.type, error),
+            onFailure: (error) => onObserverFailure(delivery.event.type, error),
           })
         }
       }
