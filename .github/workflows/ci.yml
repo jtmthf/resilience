@@ -21,7 +21,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
 
-  consumer:
+  compat:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -30,12 +30,17 @@ jobs:
         with:
           node-version: 24.24.0
           cache: pnpm
+      - id: runtimes
+        name: Read Bun and Deno minimums
+        run: |
+          echo "bun=$(sed -n 's/^bun = "\(.*\)"$/\1/p' mise.toml)" >> "$GITHUB_OUTPUT"
+          echo "deno=$(sed -n 's/^deno = "\(.*\)"$/\1/p' mise.toml)" >> "$GITHUB_OUTPUT"
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.5.0
+          bun-version: ${{ steps.runtimes.outputs.bun }}
       - uses: denoland/setup-deno@v2
         with:
-          deno-version: v2.9.9
+          deno-version: v${{ steps.runtimes.outputs.deno }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm check:compat

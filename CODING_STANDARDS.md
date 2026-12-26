@@ -18,4 +18,4 @@ For two fixed parameters of the same type, use a named object unless the functio
 
 ## Behavior tests go in portable tests
 
-Follow [choosing a test](docs/compatibility.md#choosing-a-test). `fixtures/compat` covers built declarations and the deterministic execution scenario, and the packed consumer covers packaging. A new export needs portable tests, and joins either one only when it affects what they cover.
+Follow [choosing a test](docs/compatibility.md#choosing-a-test). `fixtures/compat` covers built declarations, the host capability probes and the deterministic execution scenario. Packaging is checked by tsdown, publint and knip during builds and `pnpm check`. A new export needs portable tests and joins `fixtures/compat` only when it affects what it covers.

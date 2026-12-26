@@ -192,9 +192,6 @@ catalogs:
     '@vitest/browser-playwright':
       specifier: 5.1.2
       version: 5.1.2
-    esbuild:
-      specifier: 0.28.2
-      version: 0.28.2
     expect:
       specifier: 30.2.0
       version: 30.2.0
@@ -204,9 +201,6 @@ catalogs:
     knip:
       specifier: 6.58.0
       version: 6.58.0
-    miniflare:
-      specifier: 5.20261216.0
-      version: 5.20261216.0
     oxfmt:
       specifier: 0.83.0
       version: 0.83.0
@@ -242,15 +236,9 @@ importers:
 
   .:
     devDependencies:
-      esbuild:
-        specifier: 'catalog:'
-        version: 0.28.2
       knip:
         specifier: 'catalog:'
         version: 6.58.0
-      miniflare:
-        specifier: 'catalog:'
-        version: 5.20261216.0(@types/node@26.6.12)
       oxfmt:
         specifier: 'catalog:'
         version: 0.83.0
@@ -260,9 +248,6 @@ importers:
       oxlint-tsgolint:
         specifier: 'catalog:'
         version: 7.1.2000
-      playwright:
-        specifier: 'catalog:'
-        version: 1.66.1
       publint:
         specifier: 'catalog:'
         version: 0.3.25
@@ -272,9 +257,6 @@ importers:
       typescript:
         specifier: 'catalog:'
         version: 7.1.2
-      typescript-min:
-        specifier: 'catalog:'
-        version: typescript@7.0.2
 
   fixtures/alpha:
     devDependencies:

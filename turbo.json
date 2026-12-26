@@ -21,25 +21,7 @@
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/.oxlintrc.json"]
     },
-    "//#lint:root": {
-      "inputs": ["scripts/**", ".oxlintrc.json"]
-    },
     "//#format:check": { "inputs": ["$TURBO_DEFAULT$", "!.agents/**", "!.claude/**"] },
-    "//#knip": { "inputs": ["$TURBO_DEFAULT$", "knip.json"] },
-    "//#typecheck:configs": {
-      "inputs": ["$TURBO_DEFAULT$", "tsconfig.base.json", "tsconfig.tsdown.json"]
-    },
-    "//#consumer": {
-      "dependsOn": [
-        "@fixture/alpha#build",
-        "@fixture/beta#build",
-        "@resilience/time#build",
-        "@resilience/execution#build",
-        "@resilience/schedule#build",
-        "@resilience/cancellation#build"
-      ],
-      "cache": false
-    },
     "portable:vitest": {
       "dependsOn": ["^build"],
       "cache": false
