@@ -41,7 +41,7 @@ the declared semantics allow overlapping attempts. Returning the winner cancels 
 passing a call its own `signal` cancels that one sooner. Losing work keeps its resources until it
 finishes, when observers see how it actually ended. It never replaces the winner.
 Pass `{ observers }` as the second argument to receive ordered operation, policy and attempt
-[lifecycle events](packages/execution/src/observation.ts), which omit application values, errors and
+[lifecycle events](packages/execution/src/events.ts), which omit application values, errors and
 attributes unless the `settlement` option selects them. Observers can also be shared through a
 `runtime` or `pipeline.observe(...)`, and their failures only reach `onDiagnostic`. A policy can
 publish its own `policy.custom.*` events with `context.emitEvent(type, payload)`.

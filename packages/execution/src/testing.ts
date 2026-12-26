@@ -1,4 +1,4 @@
-import type { LifecycleEvent, LifecycleObserver } from './observation.js'
+import type { LifecycleEvent, LifecycleObserver } from './events.js'
 
 export interface RecordingObserver extends LifecycleObserver {
   /** A snapshot of the events received so far, in delivery order. */
