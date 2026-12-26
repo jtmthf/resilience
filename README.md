@@ -21,7 +21,8 @@ with `definePolicy({ name, wrap })`. Its `wrap(context, next)` calls `next()` to
 `success(value)`, `failure(error)` or `rejected(error)` without running the work. Pass ordered
 synchronous partial [classifiers](packages/execution/src/classification.ts) as `classifiers` to
 interpret returned values and exceptions without changing them, and `onDiagnostic` to receive
-classifier failures without the outcome being replaced. When you already hold an execution context
+classifier failures without the outcome being replaced. Classifiers are not consulted about a timeout
+or cancellation that kept the work from running. When you already hold an execution context
 and invocation evidence, `classifyOutcome({ outcome, context, invoked })` from
 `@resilience/execution` classifies an existing `Outcome` directly.
 Declare what repeating an operation does with the `semantics` option. An operation is

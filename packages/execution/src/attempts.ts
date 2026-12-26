@@ -3,6 +3,7 @@ import { UnsafeRepetitionError } from './errors.js'
 import type { AttemptOutcome } from './outcome.js'
 import {
   checkRepetition,
+  hadNoEffect,
   type AttemptEvidence,
   type OperationSemantics,
   type RepetitionDenialReason,
@@ -184,8 +185,7 @@ export class AttemptHistory<T> {
   /** Whether invoked work, finished or not, may have had the operation's intended effect. */
   get mayHaveHadEffect(): boolean {
     return Array.from(this.#records).some(
-      ({ isInvoked, outcome }) =>
-        isInvoked && outcome?.classification.completionCertainty !== 'not-completed',
+      ({ isInvoked, evidence }) => isInvoked && !hadNoEffect(evidence),
     )
   }
 

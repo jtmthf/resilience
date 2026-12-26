@@ -10,8 +10,8 @@ import { systemTimeSource } from '@resilience/time/system'
 import { AttemptDelivery, AttemptHistory } from './attempts.js'
 import { Attributes } from './attributes.js'
 import {
-  classifyExecutionOutcome,
-  type Classification,
+  OperationClassification,
+  classifyUnrun,
   type ClassifiedOutcome,
   type OutcomeClassifier,
 } from './classification.js'
@@ -154,7 +154,10 @@ export interface ExecutionOptions<T = unknown>
    * non-idempotent. Children never inherit it or its key.
    */
   readonly semantics?: OperationSemantics | undefined
-  /** Synchronous partial classifications, in descending priority order. */
+  /**
+   * Synchronous partial classifications, in descending priority order. They are
+   * not consulted about an interruption that kept the work from running.
+   */
   readonly classifiers?: readonly OutcomeClassifier<T>[] | undefined
   /** Receives instrumentation failures without changing the execution outcome. */
   readonly onDiagnostic?: ExecutionDiagnosticHandler | undefined
@@ -326,56 +329,18 @@ function launch({
 
   const storage = new OperationStorage()
   const history = new AttemptHistory<unknown>(semantics)
-  // Only reuse answers issued by this operation. A policy can replay a result
-  // from an earlier call, or replace it with a synthetic outcome.
-  const classifiedContexts = new WeakMap<
-    Outcome<unknown>,
-    {
-      attributes: Attributes
-      invoked: boolean
-      answer: Classification
-      result: ClassifiedOutcome<unknown>
-    }
-  >()
-  /** An answer about the latest outcome cannot establish that an earlier attempt had no effect. */
-  function retainUncertainty(answer: Classification): Classification {
-    return answer.completionCertainty === 'not-completed' && history.mayHaveHadEffect
-      ? Object.freeze({ ...answer, completionCertainty: 'unknown' })
-      : answer
-  }
-  function classifyOperation(
-    outcome: Outcome<unknown>,
-    attributes: Attributes,
-  ): ClassifiedOutcome<unknown> {
-    const cached = classifiedContexts.get(outcome)
-    const invoked = history.hasInvokedWork
-    const reusable = cached?.attributes === attributes && cached.invoked === invoked
-    const answer = reusable
-      ? cached.answer
-      : classifyExecutionOutcome({
-          outcome,
-          context:
-            attributes === rootAttributes || !root
-              ? operationContext
-              : createContext({ fields: { operation, runtime }, scope: root }, attributes),
-          classifiers,
-          invoked,
-          subject: 'operation',
-          onDiagnostic,
-        })
-    // Other attempts can start or settle after the classifiers answered.
-    const classification = retainUncertainty(answer)
-    if (
-      reusable &&
-      cached.result.classification.completionCertainty === classification.completionCertainty
-    )
-      return cached.result
-    const result = Object.freeze({ ...outcome, classification })
-    const entry = { attributes, invoked, answer, result }
-    classifiedContexts.set(outcome, entry)
-    classifiedContexts.set(result, entry)
-    return result
-  }
+  const classifications = new OperationClassification({
+    classifiers,
+    history,
+    onDiagnostic,
+    contextWith(attributes): ExecutionContext {
+      if (!root || !operationContext) throw new TypeError('The operation never began')
+      return attributes === rootAttributes
+        ? operationContext
+        : createContext({ fields: { operation, runtime }, scope: root }, attributes)
+    },
+  })
+
   async function invokeWork(input: LayerInput): Promise<Outcome<unknown>> {
     const { attributes, cancellation, parentPolicyId } = input
     const caller = parentPolicyId === undefined ? {} : { parentPolicyId }
@@ -409,23 +374,10 @@ function launch({
       const cancelled = interruption(cancellation)
       if (cancelled) {
         // An announced attempt keeps its number and settles even though its work never ran.
-        // No classifier can contradict that, and no reservation remains to block a repetition.
-        const classification = Object.freeze({
-          ...classifyExecutionOutcome({
-            outcome: cancelled,
-            context: undefined,
-            classifiers: [],
-            invoked: false,
-            subject: 'attempt',
-            attempt,
-            onDiagnostic,
-          }),
-          healthImpact: 'neutral' as const,
-        })
         publisher?.attemptSettled(attempt, {
           outcome: cancelled,
           late: settled,
-          classification,
+          classification: classifyUnrun(cancelled),
           attributes,
           ...caller,
         })
@@ -438,15 +390,7 @@ function launch({
       )
       record.invoke()
       const outcome = await captureOutcome(work, { context, scope: attemptScope })
-      const classification = classifyExecutionOutcome({
-        outcome,
-        context,
-        classifiers,
-        invoked: true,
-        subject: 'attempt',
-        attempt,
-        onDiagnostic,
-      })
+      const classification = classifications.ofAttempt(outcome, context)
       history.settle(record, { outcome, classification })
       publisher?.attemptSettled(attempt, {
         outcome,
@@ -514,7 +458,7 @@ function launch({
         outcome: Outcome<unknown>,
         branch: Attributes = attributes,
       ): ClassifiedOutcome<unknown> {
-        const classified = classifyOperation(outcome, branch)
+        const classified = classifications.ofOperation(outcome, branch)
         received.add(classified)
         return classified
       }
@@ -596,7 +540,7 @@ function launch({
           if (outcome === undefined) throw new TypeError('The policy exited without an outcome')
           // The next outer layer reuses this answer, so observing only adds classifier
           // calls for an outcome that an interruption discards.
-          const { classification } = classifyOperation(outcome, attributes)
+          const { classification } = classifications.ofOperation(outcome, attributes)
           return { outcome, classification, attributes }
         })
         layerReturned(policyScope)
@@ -632,7 +576,7 @@ function launch({
       if (history.outstandingWork !== 0) {
         scope.cancel(new CancellationError('The operation settled before this work finished'))
       }
-      const result = classifyOperation(outcome, rootAttributes)
+      const result = classifications.ofOperation(outcome, rootAttributes)
       publisher?.operationSettled({
         outcome,
         classification: result.classification,
