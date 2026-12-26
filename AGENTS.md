@@ -14,7 +14,7 @@ Before writing or reviewing code or tests, read [the coding standards](CODING_ST
 
 ### Issue tracker
 
-Issues and specs live in GitHub Issues in `jtmthf/resilience` via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues and specs live in GitHub Issues in `jtmthf/resilience` via the `gh` CLI. See `docs/agents/issue-tracker.md`. Before opening, updating or merging a PR, read its "Closing work" section.
 
 ### Triage labels
 
