@@ -207,6 +207,9 @@ catalogs:
     oxlint:
       specifier: 1.98.0
       version: 1.98.0
+    oxlint-plugin-eslint:
+      specifier: 1.98.0
+      version: 1.98.0
     oxlint-tsgolint:
       specifier: 7.1.2000
       version: 7.1.2000
@@ -245,6 +248,9 @@ importers:
       oxlint:
         specifier: 'catalog:'
         version: 1.98.0(oxlint-tsgolint@7.1.2000)
+      oxlint-plugin-eslint:
+        specifier: 'catalog:'
+        version: 1.98.0
       oxlint-tsgolint:
         specifier: 'catalog:'
         version: 7.1.2000
@@ -2193,6 +2199,10 @@ packages:
       vite-plus:
         optional: true
 
+  oxlint-plugin-eslint@1.98.0:
+    resolution: {integrity: sha512-uVfgLcGpqgAo8GslKoXHcF310xqUXLn1JCq/h1hVXqpUo4hpC3mILRnlNrnYbIVTNEzjoLcaVttj5XtY+o/n7w==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+
   oxlint-tsgolint@7.1.2000:
     resolution: {integrity: sha512-68l34ESlIXFn0JtCinOxbQbGQLBUW26FNXMzyNFjNdpRdHcKGuWF9hbalDC5qaZyc9X1O4Uo3pIQj76GUJIHaA==}
     hasBin: true
@@ -3840,6 +3850,8 @@ snapshots:
       '@oxfmt/binding-win32-arm64-msvc': 0.83.0
       '@oxfmt/binding-win32-ia32-msvc': 0.83.0
       '@oxfmt/binding-win32-x64-msvc': 0.83.0
+
+  oxlint-plugin-eslint@1.98.0: {}
 
   oxlint-tsgolint@7.1.2000:
     optionalDependencies:

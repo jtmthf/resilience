@@ -100,14 +100,9 @@ each new public package to its dependencies.
 
 TypeScript checks source, tests and build configurations. Knip checks dependency
 declarations and ignores the private packages bundled into their consumers. Schedule
-also checks its source with ES-only declarations because their test tools
-need DOM types. Oxlint checks unsafe uses of `any` in source and tests. In source,
-declare function return types and narrow untrusted values with runtime checks.
-Type assertions other than `as const` belong in tests that exercise invalid inputs.
-
-Portable package source can import local modules via `./`, other packages via
-`@resilience/<name>` and the time system adapter via `@resilience/time/system`.
-Keep fixtures and testing entry points in tests.
+also checks its source with ES-only declarations because its test tools
+need DOM types. The [coding standards](CODING_STANDARDS.md) cover the
+judgement calls that these tools cannot check.
 
 To work on a single package or fixture, filter the task from the workspace root.
 
@@ -125,8 +120,7 @@ package's test command. Remove the replay options afterward.
 
 `pnpm check:compat` runs shared package tests in Node.js, Chromium, Cloudflare
 Workers, Bun and Deno, along with host capability probes and a deterministic replay
-of the built packages. Use `*.portable.test.ts` for shared cases and import
-`describe`, `it` and `expect` from `@fixture/test-runner`. See
+of the built packages. Use `*.portable.test.ts` for shared cases. See
 [choosing a test](docs/compatibility.md#choosing-a-test) for runner-specific cases.
 
 Builds run tsdown with publint and reject imports outside each package's declared

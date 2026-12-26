@@ -26,7 +26,8 @@ describe('cancellation source', () => {
     const options = { signal: external.signal }
     const active = createCancellationScope(options)
     external.abort(reason)
-    const expected = { source: 'external', reason: external.signal.reason as unknown }
+    const externalReason: unknown = external.signal.reason
+    const expected = { source: 'external', reason: externalReason }
     expect(active.cancellation).toEqual(expected)
     expect(createCancellationScope(options).cancellation).toEqual(expected)
   })

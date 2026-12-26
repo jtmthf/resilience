@@ -242,8 +242,9 @@ describe('failed advancement', () => {
     clock.schedule(seconds(1), repeat)
     clock.schedule(seconds(60), () => {})
     const error = thrownBy(() => clock.runAll())
-    expect(error).toBeInstanceOf(ExecutionLimitError)
-    const { instant, executed, pending } = error as ExecutionLimitError
+    if (!(error instanceof ExecutionLimitError))
+      throw new Error('Expected an execution limit error', { cause: error })
+    const { instant, executed, pending } = error
     expect(instant.equals(clock.monotonicNow())).toBe(true)
     expect(instant.nanoseconds).toBe(3_000_000_000n)
     expect({ runs, executed, pending }).toEqual({ runs: 3, executed: 3, pending: 2 })

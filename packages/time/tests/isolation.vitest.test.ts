@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Duration, type TimeSource } from '../src/index.js'
-import { createVirtualClock, type VirtualClock } from '../src/testing.js'
+import { createVirtualClock } from '../src/testing.js'
 
 describe('isolation', () => {
   afterEach(() => {
@@ -17,8 +17,8 @@ describe('isolation', () => {
     for (const name of ['setTimeout', 'setInterval', 'setImmediate', 'queueMicrotask']) {
       vi.stubGlobal(name, forbidden)
     }
-    const source: TimeSource = createVirtualClock()
-    const clock = source as VirtualClock
+    const clock = createVirtualClock()
+    const source: TimeSource = clock
     const controller = new AbortController()
     const completed = source.sleep(Duration.seconds(1), controller.signal)
     const cancelled = source.sleep(Duration.seconds(9), controller.signal)

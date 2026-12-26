@@ -18,6 +18,7 @@
     "knip": "catalog:",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
+    "oxlint-plugin-eslint": "catalog:",
     "oxlint-tsgolint": "catalog:",
     "publint": "catalog:",
     "turbo": "catalog:",
