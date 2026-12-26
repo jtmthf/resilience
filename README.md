@@ -92,7 +92,7 @@ commit the updated lockfile.
 
 ## Everyday checks
 
-Run `pnpm check` for the same build, formatting, lint, type and test checks as CI.
+Run `pnpm check` for the same build, formatting, lint, type, test and knip checks as CI.
 Turbo runs independent tasks in parallel and caches each result. Use `pnpm format`
 to apply formatting. Run `pnpm check:compat` for the second CI job after installing
 the [additional runtimes](#packaging-compatibility-and-benchmarks).
@@ -104,9 +104,10 @@ The portable suites belong to [`@fixture/compat`](fixtures/compat/package.json),
 each new public package to its dependencies. The consumer check still lists the packages
 it packs in [`turbo.json`](turbo.json).
 
-TypeScript checks source, tests and dependency declarations. Schedule and beta
-also check their source with ES-only declarations because their test tools need
-DOM types. Oxlint checks unsafe uses of `any` in source and tests. In source,
+TypeScript checks source, tests and build configurations. Knip checks dependency
+declarations and ignores the private packages bundled into their consumers. Schedule
+and beta also check their source with ES-only declarations because their test tools
+need DOM types. Oxlint checks unsafe uses of `any` in source and tests. In source,
 declare function return types and narrow untrusted values with runtime checks.
 Type assertions other than `as const` belong in tests that exercise invalid inputs.
 

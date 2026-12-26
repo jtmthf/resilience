@@ -14,17 +14,22 @@
     "test:portable": "turbo run portable:vitest portable:native",
     "lint:root": "oxlint scripts",
     "check:compat": "turbo run portable:vitest portable:native consumer",
-    "check": "turbo run build format:check lint lint:root typecheck test",
+    "check": "turbo run build format:check lint lint:root typecheck typecheck:configs test knip",
+    "knip": "knip --production --strict",
+    "typecheck:configs": "tsc -p tsconfig.tsdown.json",
     "consumer": "node scripts/verify-packed-consumer.mjs"
   },
   "devDependencies": {
     "esbuild": "catalog:",
+    "knip": "catalog:",
     "miniflare": "catalog:",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
     "oxlint-tsgolint": "catalog:",
     "playwright": "catalog:",
+    "publint": "catalog:",
     "turbo": "catalog:",
+    "typescript": "catalog:",
     "typescript-min": "catalog:"
   },
   "engines": {

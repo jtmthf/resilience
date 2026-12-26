@@ -25,6 +25,10 @@
       "inputs": ["scripts/**", ".oxlintrc.json"]
     },
     "//#format:check": { "inputs": ["$TURBO_DEFAULT$", "!.agents/**", "!.claude/**"] },
+    "//#knip": { "inputs": ["$TURBO_DEFAULT$", "knip.json"] },
+    "//#typecheck:configs": {
+      "inputs": ["$TURBO_DEFAULT$", "tsconfig.base.json", "tsconfig.tsdown.json"]
+    },
     "//#consumer": {
       "dependsOn": [
         "@fixture/alpha#build",

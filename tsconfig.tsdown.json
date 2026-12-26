@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "ESNext.Disposable"],
+    "allowImportingTsExtensions": true,
+    "declaration": false,
+    "isolatedDeclarations": false
+  },
+  "include": [
+    "scripts/tsdown-config.ts",
+    "packages/*/tsdown.config.ts",
+    "fixtures/*/tsdown.config.ts"
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "$schema": "./node_modules/knip/schema.json",
+  "include": ["dependencies", "unlisted", "binaries", "unresolved", "catalog", "catalogReferences"],
+  "ignoreDependencies": ["@resilience/decimal", "@resilience/subscription"],
+  "workspaces": {
+    "fixtures/compat": {
+      "entry": ["declarations/**/*.ts!"]
+    }
+  }
+}
