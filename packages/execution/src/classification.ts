@@ -1,5 +1,7 @@
-import type { AttemptInfo, ExecutionContext } from './context.js'
-import type { Outcome } from './outcome.js'
+import type { AttemptHistory } from './attempts.js'
+import type { Attributes } from './attributes.js'
+import type { AttemptContext, AttemptInfo, ExecutionContext } from './context.js'
+import type { AttemptOutcome, Interrupted, Outcome } from './outcome.js'
 
 export type Retryability = 'retryable' | 'non-retryable' | 'unknown'
 export type HealthImpact = 'healthy' | 'unhealthy' | 'neutral' | 'unknown'
@@ -53,13 +55,15 @@ export interface ClassifyOutcomeOptions<T> {
 }
 
 interface DiagnosticOptions {
-  readonly context: ExecutionContext | undefined
+  readonly context: ExecutionContext
   readonly subject: 'attempt' | 'operation'
   readonly attempt?: AttemptInfo
   readonly onDiagnostic: ClassifierDiagnosticHandler | undefined
 }
 
-interface ExecutionClassificationOptions<T> extends DiagnosticOptions {
+interface ExecutionClassificationOptions<T> extends Omit<DiagnosticOptions, 'context'> {
+  /** Called only to consult classifiers. An operation that never began has no context. */
+  readonly context: () => ExecutionContext
   readonly outcome: Outcome<T>
   readonly classifiers: readonly OutcomeClassifier<T>[]
   readonly invoked: boolean
@@ -79,20 +83,109 @@ interface DefaultOptions<T> {
 export function classifyOutcome<T>(options: ClassifyOutcomeOptions<T>): Classification {
   return classifyExecutionOutcome({
     ...options,
+    context: () => options.context,
     classifiers: options.classifiers ?? [],
     subject: 'operation',
     onDiagnostic: options.onDiagnostic,
   })
 }
 
-export function classifyExecutionOutcome<T>(
-  options: ExecutionClassificationOptions<T>,
-): Classification {
-  const { outcome, context, classifiers, invoked } = options
-  const resolved: ResolvedClassification = {}
+/** The fixed answer about an interruption that kept the work from running. */
+export function classifyUnrun(outcome: Interrupted): Classification {
+  return Object.freeze(
+    conservativeDefaults({ outcome, invoked: false, classifiedAsFailure: false }),
+  )
+}
+
+interface OperationSources {
+  readonly classifiers: readonly OutcomeClassifier[]
+  readonly history: AttemptHistory<unknown>
+  /** The operation's context with these attributes. */
+  readonly contextWith: (attributes: Attributes) => ExecutionContext
+  readonly onDiagnostic: ClassifierDiagnosticHandler | undefined
+}
+
+/** An answer from the classifiers and the circumstances in which they gave it. */
+interface Answer {
+  readonly attributes: Attributes
+  readonly invoked: boolean
+  readonly classification: Classification
+  readonly result: ClassifiedOutcome<unknown>
+}
+
+/** Classifies the outcomes of one logical operation against the history of its attempts. */
+export class OperationClassification {
+  readonly #sources: OperationSources
+  // Only reuse answers issued by this operation. A policy can replay a result
+  // from an earlier call, or replace it with a synthetic outcome.
+  readonly #answers = new WeakMap<Outcome<unknown>, Answer>()
+
+  constructor(sources: OperationSources) {
+    this.#sources = sources
+  }
+
+  /** Classifies the outcome of an attempt whose work was invoked. */
+  ofAttempt(outcome: AttemptOutcome<unknown>, context: AttemptContext): Classification {
+    const { classifiers, onDiagnostic } = this.#sources
+    return classifyExecutionOutcome({
+      outcome,
+      context: () => context,
+      classifiers,
+      invoked: true,
+      subject: 'attempt',
+      attempt: context.attempt,
+      onDiagnostic,
+    })
+  }
+
+  /** Classifies an outcome as an answer from the operation, reusing any answer that still holds. */
+  ofOperation(outcome: Outcome<unknown>, attributes: Attributes): ClassifiedOutcome<unknown> {
+    const { classifiers, history, contextWith, onDiagnostic } = this.#sources
+    const invoked = history.hasInvokedWork
+    const previous = this.#answers.get(outcome)
+    const reusable =
+      previous?.attributes === attributes && previous.invoked === invoked ? previous : undefined
+    const answer =
+      reusable?.classification ??
+      classifyExecutionOutcome({
+        outcome,
+        context: () => contextWith(attributes),
+        classifiers,
+        invoked,
+        subject: 'operation',
+        onDiagnostic,
+      })
+    // Other attempts can start or settle after the classifiers answered.
+    const classification = this.#retainUncertainty(answer)
+    if (
+      reusable?.result.classification.completionCertainty === classification.completionCertainty
+    ) {
+      return reusable.result
+    }
+    const result = Object.freeze({ ...outcome, classification })
+    const entry = { attributes, invoked, classification: answer, result }
+    this.#answers.set(outcome, entry)
+    this.#answers.set(result, entry)
+    return result
+  }
+
+  /** An answer about the latest outcome cannot establish that an earlier attempt had no effect. */
+  #retainUncertainty(answer: Classification): Classification {
+    return answer.completionCertainty === 'not-completed' && this.#sources.history.mayHaveHadEffect
+      ? Object.freeze({ ...answer, completionCertainty: 'unknown' })
+      : answer
+  }
+}
+
+function classifyExecutionOutcome<T>(options: ExecutionClassificationOptions<T>): Classification {
+  const { outcome, classifiers, invoked } = options
   // A rule for interrupted work would wrongly suggest a possible effect.
-  const neverRan = !invoked && (outcome.kind === 'timeout' || outcome.kind === 'cancelled')
-  if (!neverRan && context !== undefined) {
+  if (!invoked && (outcome.kind === 'timeout' || outcome.kind === 'cancelled')) {
+    return classifyUnrun(outcome)
+  }
+  const resolved: ResolvedClassification = {}
+  if (classifiers.length !== 0) {
+    const context = options.context()
     for (const classifier of classifiers) {
       try {
         const answer = classifier(outcome, context)
@@ -102,7 +195,7 @@ export function classifyExecutionOutcome<T>(
         resolveDimension({ resolved, answer, key: 'failureCategory' })
         resolveDimension({ resolved, answer, key: 'completionCertainty' })
       } catch (error) {
-        reportClassifierFailure(options, error)
+        reportClassifierFailure({ ...options, context }, error)
         break
       }
     }
@@ -139,7 +232,7 @@ function resolveDimension<K extends keyof Classification>(options: {
 
 function reportClassifierFailure(options: DiagnosticOptions, error: unknown): void {
   const { onDiagnostic, context } = options
-  if (!onDiagnostic || !context) return
+  if (!onDiagnostic) return
   const diagnostic: ClassifierFailedDiagnostic = Object.freeze({
     type: 'classifier.failed',
     subject: options.subject,
