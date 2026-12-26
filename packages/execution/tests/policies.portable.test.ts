@@ -217,6 +217,7 @@ describe('outcomes', () => {
     })
     expect(await pipeline.executeOutcome(() => Promise.reject(error))).toEqual({
       kind: 'failure',
+      failureSource: 'application',
       error,
       classification: workFailureClassification,
     })

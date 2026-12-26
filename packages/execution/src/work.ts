@@ -1,5 +1,5 @@
 import type { AttemptContext } from './context.js'
-import { failure, success, type AttemptOutcome } from './outcome.js'
+import { success, type AttemptOutcome } from './outcome.js'
 import type { ExecutionScope } from './scope.js'
 
 export type Work<T> = (context: AttemptContext) => T
@@ -36,7 +36,7 @@ export async function captureOutcome<T>(
     const result = inspectResult(work(context))
     return result.kind === 'success' ? result : success(await result.promise)
   } catch (error) {
-    return failure(error)
+    return { kind: 'failure', failureSource: 'application', error }
   } finally {
     scope.close()
   }

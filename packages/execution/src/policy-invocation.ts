@@ -5,7 +5,7 @@ import type { PolicyInfo } from './identity.js'
 import { interruption, preferInterruption } from './interruption.js'
 import type { Layer, LayerCall, OperationServices } from './layer.js'
 import type { PolicyInvocation } from './observation.js'
-import { failure, success, type Outcome } from './outcome.js'
+import { success, type Outcome } from './outcome.js'
 import type { Continuation, Policy } from './policy.js'
 import type { OperationStorage } from './storage.js'
 
@@ -99,7 +99,12 @@ async function invokePolicy(
       if (ended && ended.error === error) {
         ending = { outcome: ended, answer: ended }
       } else {
-        const outcome = { ...failure(error), policy: info }
+        const outcome: Outcome<never> = {
+          kind: 'failure',
+          failureSource: 'policy-exception',
+          error,
+          policy: info,
+        }
         services.onPolicyFailure(info, error)
         ending = { outcome, answer: ended ?? outcome }
       }
@@ -122,5 +127,8 @@ async function invokePolicy(
 
 /** Records the policy that supplied an outcome. Throws if an untyped policy supplied none. */
 function attribute<T>(outcome: Outcome<T>, policy: PolicyInfo): Outcome<T> {
+  if (outcome.kind === 'failure') {
+    return { kind: 'failure', failureSource: 'policy', error: outcome.error, policy }
+  }
   return outcome.kind === 'success' ? { ...success(outcome.value), policy } : { ...outcome, policy }
 }

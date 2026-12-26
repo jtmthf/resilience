@@ -8,6 +8,7 @@ import {
   definePolicy,
   execute,
   executeOutcome,
+  failure,
   start as startOperation,
   type AttemptStartedEvent,
   type ExecutionDiagnostic,
@@ -161,7 +162,12 @@ for (const [name, runner] of [
       expect(await runner.execute(() => 'paid', { observers })).toBe('paid')
       const error = new Error('offline')
       const outcome = await runner.executeOutcome(() => Promise.reject(error), { observers })
-      expect(outcome).toEqual({ kind: 'failure', error, classification: failureClassification })
+      expect(outcome).toEqual({
+        kind: 'failure',
+        failureSource: 'application',
+        error,
+        classification: failureClassification,
+      })
       expect(failures).toBe(30)
       expect(before.events.length).toBe(10)
       expect(after.events).toEqual(before.events)
@@ -485,6 +491,58 @@ describe('observer failure diagnostics', () => {
 })
 
 describe('policy defect diagnostics', () => {
+  it('distinguishes failure sources through an outer policy and classifiers', async () => {
+    const error = new Error('same error for every source')
+    const passThrough = definePolicy({ name: 'outer', wrap: (_context, next) => next() })
+    const supplied = definePolicy({ name: 'supplied', wrap: async () => failure(error) })
+    const broken = definePolicy({
+      name: 'broken',
+      wrap() {
+        throw error
+      },
+    })
+    for (const { policies, source, policy } of [
+      { policies: [], source: 'application', policy: undefined },
+      { policies: [supplied], source: 'policy', policy: 'supplied' },
+      { policies: [broken], source: 'policy-exception', policy: 'broken' },
+    ]) {
+      const recorder = createRecordingObserver()
+      const diagnostics: ExecutionDiagnostic[] = []
+      const outcome = await compose(passThrough, ...policies).executeOutcome(
+        () => {
+          throw error
+        },
+        {
+          observers: [recorder],
+          onDiagnostic: (diagnostic) => {
+            diagnostics.push(diagnostic)
+          },
+          classifiers: [
+            (candidate) =>
+              candidate.kind === 'failure'
+                ? { failureCategory: candidate.failureSource }
+                : undefined,
+          ],
+        },
+      )
+      expect(outcome.kind).toBe('failure')
+      if (outcome.kind === 'failure') {
+        expect(outcome.error).toBe(error)
+        expect(outcome.failureSource).toBe(source)
+      }
+      expect(outcome.policy?.name).toBe(policy)
+      expect(outcome.classification.failureCategory).toBe(source)
+      expect(
+        recorder.events
+          .filter((event) => event.type === 'policy.exited')
+          .map((event) => event.classification.failureCategory),
+      ).toEqual(policies.length ? [source, source] : [source])
+      expect(diagnostics.map((diagnostic) => diagnostic.type)).toEqual(
+        source === 'policy-exception' ? ['policy.failed'] : [],
+      )
+    }
+  })
+
   it('reports an unexpected policy defect privately and keeps policy failure defaults', async () => {
     const testOperationId = Symbol('operation')
     const policyId = Symbol('policy')
