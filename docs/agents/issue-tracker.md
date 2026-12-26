@@ -20,7 +20,14 @@ File issues only into the user's own repo. Never file into `mattpocock/skills` (
 
 ## Closing work
 
-Work reaches `main` through a pull request, and merging it closes the ticket. Put `Closes #<n>` in the PR body for each ticket it finishes. Before requesting the merge, tick the acceptance criteria the PR meets in the ticket body, and wait for both CI jobs to pass.
+Work reaches `main` through a pull request, and merging it closes the ticket. Put `Closes #<n>` in the PR body for each ticket it finishes.
+
+Opening a PR is done when:
+
+- every acceptance criterion it meets is ticked in the ticket body, and any it doesn't meet is named in the PR;
+- both CI jobs have finished on the latest commit and you have reported the result.
+
+If commits after the last code review change behavior, including conflict resolutions, call the Skill tool with `code-review` from the last reviewed commit before the merge. For a merge of `main`, review how its conflicts were resolved and how the two sides interact, not the changes already reviewed on `main`.
 
 When a parent spec's last child closes, check the parent's own acceptance criteria against `main` and tick those that pass. Once all pass, close it with a comment linking the PRs. Otherwise leave it open and comment with the remaining work.
 
