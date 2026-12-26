@@ -1,4 +1,5 @@
 import { decimalValue, type Rational } from '@resilience/decimal'
+import { describeType } from './describe-type.js'
 import { divideRounding, type RoundingOptions } from './rounding.js'
 import { requireTemporal, type TemporalValue, type TemporalReceiver } from './temporal.js'
 import { exactNanoseconds, NANOSECONDS_PER } from './units.js'
@@ -40,7 +41,7 @@ export class Duration {
   /** Reads another Duration's nanoseconds, rejecting anything else. */
   static #nanosecondsOf(value: unknown): bigint {
     if (typeof value !== 'object' || value === null || !(#nanoseconds in value)) {
-      throw new TypeError(`Expected a Duration, received ${typeName(value)}`)
+      throw new TypeError(`Expected a Duration, received ${describeType(value)}`)
     }
     return value.#nanoseconds
   }
@@ -52,7 +53,7 @@ export class Duration {
     try {
       Reflect.get(temporal.Duration.prototype, 'sign', value)
     } catch {
-      throw new TypeError(`Expected a Temporal.Duration, received ${typeName(value)}`)
+      throw new TypeError(`Expected a Temporal.Duration, received ${describeType(value)}`)
     }
     // Copy from internal slots so own properties cannot hide calendar fields.
     const duration = temporal.Duration.from(value)
@@ -269,7 +270,7 @@ function nonNegativeValue(value: number | bigint, label: string): Rational {
     return { numerator: value, denominator: 1n }
   }
   if (typeof value !== 'number') {
-    throw new TypeError(`${label} must be a number or bigint, received ${typeName(value)}`)
+    throw new TypeError(`${label} must be a number or bigint, received ${describeType(value)}`)
   }
   if (!Number.isFinite(value) || value < 0) {
     throw new RangeError(`${label} must be finite and non-negative, received ${value}`)
@@ -278,8 +279,4 @@ function nonNegativeValue(value: number | bigint, label: string): Rational {
     throw new RangeError(`${label} ${value} is not a safe integer; pass a bigint instead`)
   }
   return decimalValue(value)
-}
-
-function typeName(value: unknown): string {
-  return value === null ? 'null' : typeof value
 }

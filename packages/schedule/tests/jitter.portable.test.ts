@@ -14,17 +14,11 @@ import {
   type Jitter,
   type RandomSource,
   type ScheduleContext,
-  type ScheduleDriver,
 } from '../src/index.js'
 import { createScriptedRandom, createSeededRandom } from '../src/testing.js'
+import { ms, nextDelayInNanoseconds } from './helpers.js'
 
 const LARGEST_SAMPLE = 1 - 2 ** -53
-
-/** The next delay in nanoseconds, or stop. */
-function outcome<Input>(driver: ScheduleDriver<Input>, input: Input): bigint | 'stop' {
-  const decision = driver.next(input)
-  return decision.type === 'stop' ? 'stop' : decision.delay.nanoseconds
-}
 
 /** The delays in nanoseconds that a jittered fixed delay emits, one for each sample. */
 function sampled({ jitter, delay, samples }: { jitter: Jitter; delay: bigint; samples: number[] }) {
@@ -32,7 +26,7 @@ function sampled({ jitter, delay, samples }: { jitter: Jitter; delay: bigint; sa
     time: createVirtualClock(),
     random: createScriptedRandom(samples),
   })
-  return samples.map(() => outcome(driver, 'input'))
+  return samples.map(() => nextDelayInNanoseconds(driver, 'input'))
 }
 
 describe('decorrelated jitter and backoff', () => {
@@ -44,12 +38,12 @@ describe('decorrelated jitter and backoff', () => {
   }
 
   it('samples from the base towards three times the previous emitted delay', () => {
-    for (const schedule of schedules(Duration.milliseconds(100), Duration.milliseconds(400))) {
+    for (const schedule of schedules(ms(100), ms(400))) {
       const driver = schedule.driver({
         time: createVirtualClock(),
         random: createScriptedRandom([0.5, 0.5, 0.5, 0.5]),
       })
-      expect(Array.from({ length: 4 }, () => outcome(driver, 0))).toEqual([
+      expect(Array.from({ length: 4 }, () => nextDelayInNanoseconds(driver, 0))).toEqual([
         200_000_000n,
         350_000_000n,
         400_000_000n,
@@ -78,7 +72,7 @@ describe('decorrelated jitter and backoff', () => {
         random: createScriptedRandom(samples),
       })
       // The first draw floors to 8 and caps at 7. The next floors 3 + 0.2 × 18 to 6.
-      expect(samples.map(() => outcome(driver, 0))).toEqual([7n, 6n, 5n, 3n, 6n])
+      expect(samples.map(() => nextDelayInNanoseconds(driver, 0))).toEqual([7n, 6n, 5n, 3n, 6n])
     }
   })
 
@@ -88,10 +82,17 @@ describe('decorrelated jitter and backoff', () => {
       const begin = (seed: number) => schedule.driver({ time, random: createSeededRandom(seed) })
       const left = begin(0)
       const right = begin(1234567)
-      expect([outcome(left, 0), outcome(right, 0), outcome(left, 0)]).toEqual([276n, 170n, 414n])
-      expect(outcome(right, 0)).toBe(171n)
+      expect([
+        nextDelayInNanoseconds(left, 0),
+        nextDelayInNanoseconds(right, 0),
+        nextDelayInNanoseconds(left, 0),
+      ]).toEqual([276n, 170n, 414n])
+      expect(nextDelayInNanoseconds(right, 0)).toBe(171n)
       const replay = begin(0)
-      expect([outcome(replay, 0), outcome(replay, 0)]).toEqual([276n, 414n])
+      expect([nextDelayInNanoseconds(replay, 0), nextDelayInNanoseconds(replay, 0)]).toEqual([
+        276n,
+        414n,
+      ])
     }
   })
 
@@ -187,7 +188,7 @@ describe('delay-scaling jitter', () => {
         time: createVirtualClock(),
         random,
       })
-      expect(outcome(driver, 'input')).toBe(0n)
+      expect(nextDelayInNanoseconds(driver, 'input')).toBe(0n)
       expect(random.next()).toBe(0.25)
     }
   })
@@ -253,11 +254,11 @@ describe('jittered', () => {
     )
     const random = createScriptedRandom([0.5, 0.25])
     const driver = jittered(schedule, fullJitter()).driver({ time: createVirtualClock(), random })
-    expect([outcome(driver, 80), outcome(driver, 0), outcome(driver, 80)]).toEqual([
-      40n,
-      'stop',
-      'stop',
-    ])
+    expect([
+      nextDelayInNanoseconds(driver, 80),
+      nextDelayInNanoseconds(driver, 0),
+      nextDelayInNanoseconds(driver, 80),
+    ]).toEqual([40n, 'stop', 'stop'])
     expect(random.next()).toBe(0.25)
   })
 
@@ -268,20 +269,34 @@ describe('jittered', () => {
     const left = begin(0)
     const right = begin(1234567)
     // The published samples start 0.8833, 0.43153, 0.026434 for 0 and 0.35008, 0.17364 for 1234567.
-    expect([outcome(left, 0), outcome(right, 0), outcome(left, 0)]).toEqual([883n, 350n, 863n])
-    expect([outcome(right, 0), outcome(left, 0)]).toEqual([347n, 105n])
+    expect([
+      nextDelayInNanoseconds(left, 0),
+      nextDelayInNanoseconds(right, 0),
+      nextDelayInNanoseconds(left, 0),
+    ]).toEqual([883n, 350n, 863n])
+    expect([nextDelayInNanoseconds(right, 0), nextDelayInNanoseconds(left, 0)]).toEqual([
+      347n,
+      105n,
+    ])
     const replay = begin(0)
-    expect([outcome(replay, 0), outcome(replay, 0), outcome(replay, 0)]).toEqual([883n, 863n, 105n])
+    expect([
+      nextDelayInNanoseconds(replay, 0),
+      nextDelayInNanoseconds(replay, 0),
+      nextDelayInNanoseconds(replay, 0),
+    ]).toEqual([883n, 863n, 105n])
   })
 
   it('leaves the original schedule unvaried', () => {
     const time = createVirtualClock()
     const backoff = exponential(Duration.nanoseconds(1000))
     const varied = jittered(backoff, fullJitter())
-    outcome(varied.driver({ time, random: createScriptedRandom([0.5]) }), 'input')
+    nextDelayInNanoseconds(varied.driver({ time, random: createScriptedRandom([0.5]) }), 'input')
     // Any draw would exhaust the empty script and throw.
     const plain = backoff.driver({ time, random: createScriptedRandom([]) })
-    expect([outcome(plain, 'input'), outcome(plain, 'input')]).toEqual([1000n, 2000n])
+    expect([
+      nextDelayInNanoseconds(plain, 'input'),
+      nextDelayInNanoseconds(plain, 'input'),
+    ]).toEqual([1000n, 2000n])
   })
 
   it('applies transformations in the order they wrap the schedule', () => {
@@ -294,6 +309,6 @@ describe('jittered', () => {
       random: createScriptedRandom([0.5, 0.2]),
     })
     // Equal jitter takes 0.5 and emits 75 ns, then full jitter takes 0.2.
-    expect(outcome(driver, 'input')).toBe(15n)
+    expect(nextDelayInNanoseconds(driver, 'input')).toBe(15n)
   })
 })
