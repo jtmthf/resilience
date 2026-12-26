@@ -10,12 +10,7 @@ import {
   type ScheduleDriver,
 } from '../src/index.js'
 import { createScriptedRandom, createSeededRandom } from '../src/testing.js'
-
-const ms = (quantity: number) => Duration.milliseconds(quantity)
-
-/** Durations hide their value from structural equality, so compare their serialized form. */
-const outcome = (decision: ScheduleDecision) =>
-  decision.type === 'stop' ? 'stop' : decision.delay.toString()
+import { formatDecision, ms } from './helpers.js'
 
 /** Returns what the action threw, wrapped so that a thrown undefined is distinguishable. */
 function thrownBy(action: () => unknown): { readonly error: unknown } | undefined {
@@ -45,14 +40,14 @@ describe('fixed and immediate schedules', () => {
   it('permits every recurrence after the same delay, whatever the input', () => {
     const driver = fixed(ms(100)).driver({ time: createVirtualClock() })
     for (const input of ['failure', 503, undefined]) {
-      expect(outcome(driver.next(input))).toBe('PT0.1S')
+      expect(formatDecision(driver.next(input))).toBe('PT0.1S')
     }
   })
 
   it('permits zero delay, which immediate() names', () => {
     const time = createVirtualClock()
     for (const schedule of [fixed(Duration.zero), immediate()]) {
-      expect(outcome(schedule.driver({ time }).next('input'))).toBe('PT0S')
+      expect(formatDecision(schedule.driver({ time }).next('input'))).toBe('PT0S')
     }
   })
 
@@ -76,9 +71,9 @@ describe('createSchedule', () => {
     )
     const driver = schedule.driver({ time })
     time.advanceBy(ms(7))
-    expect(outcome(driver.next('first'))).toBe('PT0.02S')
+    expect(formatDecision(driver.next('first'))).toBe('PT0.02S')
     time.advanceBy(ms(20))
-    expect(outcome(driver.next('second'))).toBe('PT0.04S')
+    expect(formatDecision(driver.next('second'))).toBe('PT0.04S')
     driver.next('third')
     expect(seen).toEqual([
       ['first', 0, 'PT0.007S', undefined],
@@ -100,9 +95,12 @@ describe('createSchedule', () => {
       },
     )
     const driver = schedule.driver({ time, random })
-    expect(outcome(driver.next(1))).toBe('stop')
+    expect(formatDecision(driver.next(1))).toBe('stop')
     const before = readings()
-    expect([outcome(driver.next(2)), outcome(driver.next(3))]).toEqual(['stop', 'stop'])
+    expect([formatDecision(driver.next(2)), formatDecision(driver.next(3))]).toEqual([
+      'stop',
+      'stop',
+    ])
     expect([readings(), steps]).toEqual([before, 1])
   })
 
@@ -133,8 +131,8 @@ describe('createSchedule', () => {
       }
       expect(readings()).toBe(before)
       expect(steps).toBe(2)
-      expect(outcome(sibling.next('good'))).toBe('PT0.001S')
-      expect(outcome(schedule.driver({ time }).next('good'))).toBe('PT0.001S')
+      expect(formatDecision(sibling.next('good'))).toBe('PT0.001S')
+      expect(formatDecision(schedule.driver({ time }).next('good'))).toBe('PT0.001S')
     }
   })
 
@@ -233,7 +231,7 @@ describe('concurrent traversals', () => {
     const time = createVirtualClock()
     const left = sampled.driver({ time, random: createSeededRandom(0) })
     const right = sampled.driver({ time, random: createSeededRandom(1234567) })
-    const next = (driver: ScheduleDriver<unknown>) => outcome(driver.next(undefined))
+    const next = (driver: ScheduleDriver<unknown>) => formatDecision(driver.next(undefined))
     expect([next(left), next(left), next(right)]).toEqual(['PT0.883S', 'PT1.314S', 'PT0.35S'])
     expect([next(right), next(left), next(right)]).toEqual(['PT0.523S', 'PT1.34S', 'PT1.055S'])
     expect([next(left), next(right)]).toEqual(['stop', 'stop'])
@@ -258,7 +256,10 @@ describe('concurrent traversals', () => {
     const late = echo.driver({ time })
     time.setWallClock(WallClockInstant.fromEpochNanoseconds(-1n))
     time.advanceBy(ms(2))
-    expect([outcome(early.next(0)), outcome(late.next(0))]).toEqual(['PT0.007S', 'PT0.002S'])
+    expect([formatDecision(early.next(0)), formatDecision(late.next(0))]).toEqual([
+      'PT0.007S',
+      'PT0.002S',
+    ])
   })
 
   it('uses the system clock and random source by default', () => {

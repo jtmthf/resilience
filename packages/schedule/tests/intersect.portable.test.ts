@@ -1,21 +1,8 @@
 import { expect, it } from '@fixture/test-runner'
-import { Duration } from '@resilience/time'
 import { createVirtualClock } from '@resilience/time/testing'
-import {
-  createSchedule,
-  fixed,
-  fullJitter,
-  type ScheduleContext,
-  type ScheduleDriver,
-} from '../src/index.js'
+import { createSchedule, fixed, fullJitter, type ScheduleContext } from '../src/index.js'
 import { createScriptedRandom } from '../src/testing.js'
-
-const ms = (quantity: number) => Duration.milliseconds(quantity)
-
-function outcome<Input>(driver: ScheduleDriver<Input>, input: Input) {
-  const decision = driver.next(input)
-  return decision.type === 'stop' ? 'stop' : decision.delay.toString()
-}
+import { formatDecision, ms } from './helpers.js'
 
 /** Emits scripted delays, then stops, recording each initialization and step. */
 function scripted({
@@ -52,9 +39,9 @@ it('emits the longer delay, evaluating left to right at one observed instant', (
   const driver = scripted({ name: 'left', delays: [10, 30, 20], log })
     .intersect(scripted({ name: 'right', delays: [20, 10, 20], log }))
     .driver({ time, random: createScriptedRandom([0.25, 0.5]) })
-  expect(outcome(driver, 'a')).toBe('PT0.02S')
-  expect(outcome(driver, 'b')).toBe('PT0.03S')
-  expect(outcome(driver, 'c')).toBe('PT0.02S')
+  expect(formatDecision(driver.next('a'))).toBe('PT0.02S')
+  expect(formatDecision(driver.next('b'))).toBe('PT0.03S')
+  expect(formatDecision(driver.next('c'))).toBe('PT0.02S')
   expect(log).toEqual([
     'left starts with 0.25',
     'left a at PT0.001S',
@@ -75,8 +62,8 @@ it('stops when either side stops, without evaluating the right after the left', 
     scripted({ name: 'right', delays: [10], log }),
   )
   const first = leftStops.driver(options)
-  expect(outcome(first, 'a')).toBe('stop')
-  expect(outcome(first, 'b')).toBe('stop')
+  expect(formatDecision(first.next('a'))).toBe('stop')
+  expect(formatDecision(first.next('b'))).toBe('stop')
   expect(log).toEqual(['left starts with 0', 'left a at PT0S'])
 
   log.length = 0
@@ -84,8 +71,8 @@ it('stops when either side stops, without evaluating the right after the left', 
     scripted({ name: 'right', delays: [], log }),
   )
   const second = rightStops.driver(options)
-  expect(outcome(second, 'a')).toBe('stop')
-  expect(outcome(second, 'b')).toBe('stop')
+  expect(formatDecision(second.next('a'))).toBe('stop')
+  expect(formatDecision(second.next('b'))).toBe('stop')
   expect(log).toEqual([
     'left starts with 0',
     'left a at PT0S',
@@ -99,8 +86,8 @@ it('draws samples from the left before the right', () => {
     .jittered(fullJitter())
     .intersect(fixed(ms(1000)).jittered(fullJitter()))
     .driver({ time: createVirtualClock(), random: createScriptedRandom([0.9, 0.01, 0.1, 0.8]) })
-  expect(outcome(driver, 0)).toBe('PT0.09S')
-  expect(outcome(driver, 0)).toBe('PT0.8S')
+  expect(formatDecision(driver.next(0))).toBe('PT0.09S')
+  expect(formatDecision(driver.next(0))).toBe('PT0.8S')
 })
 
 it('measures the elapsed time of both sides from the creation of the driver', () => {
@@ -109,7 +96,7 @@ it('measures the elapsed time of both sides from the creation of the driver', ()
     .intersect(fixed(ms(1)).limitElapsed(ms(10)))
     .driver({ time })
   time.advanceBy(ms(9))
-  expect(outcome(driver, 0)).toBe('stop')
+  expect(formatDecision(driver.next(0))).toBe('stop')
 })
 
 it('fails the whole intersection with the original error from either side', () => {
