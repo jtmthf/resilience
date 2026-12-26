@@ -21,16 +21,25 @@ export type {
   PolicyContext,
 } from './context.js'
 export type { ExecutionHandle } from './handle.js'
-export type { AttemptInfo, AttemptType, OperationInfo, PolicyInfo } from './identity.js'
+export type {
+  AttemptInfo,
+  AttemptType,
+  OperationInfo,
+  PolicyIdentity,
+  PolicyInfo,
+} from './identity.js'
 export type { ExecutionResources } from './resources.js'
 export type { ExecutionOptions } from './launch.js'
 export type {
   CleanupDiagnostic,
-  CleanupFailedEvent,
   ExecutionDiagnostic,
   ExecutionDiagnosticHandler,
   PolicyFailedDiagnostic,
   ObserverFailedDiagnostic,
+  PolicyEventFailedDiagnostic,
+} from './diagnostics.js'
+export type {
+  CleanupFailedEvent,
   OperationQuiescentEvent,
   AttemptSettledEvent,
   AttemptStartedEvent,
@@ -38,22 +47,19 @@ export type {
   PolicyExitedEvent,
   PolicyEvent,
   PolicyEventType,
-  PolicyEventFailedDiagnostic,
-  PolicyIdentity,
   LifecycleEvent,
   LifecycleObserver,
   ObservedAttribute,
   ObservedAttributeKey,
-  ObservationOptions,
   Settlement,
   SettlementError,
-  SettlementProjectionOptions,
   SettlementSummary,
   OperationSettledEvent,
   OperationStartedEvent,
   RepetitionDeniedEvent,
   ScopeCancelledEvent,
-} from './observation.js'
+} from './events.js'
+export type { ObservationOptions, SettlementProjectionOptions } from './observation.js'
 export { UnsafeRepetitionError } from './errors.js'
 export { ContinuationClosedError, RejectionError } from './rejection.js'
 export { failure, rejected, success } from './outcome.js'

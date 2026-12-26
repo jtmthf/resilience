@@ -10,18 +10,17 @@ import { Attributes } from './attributes.js'
 import type { ClassifiedOutcome } from './classification.js'
 import { OperationClassification, type OutcomeClassifier } from './classifier.js'
 import { scopeOf, type ExecutionContext, type ExecutionRuntime } from './context.js'
+import {
+  reportCleanupFailure,
+  reportPolicyFailure,
+  type ExecutionDiagnosticHandler,
+} from './diagnostics.js'
+import type { LifecycleObserver } from './events.js'
 import type { ExecutionHandle } from './handle.js'
 import type { PolicyInfo } from './identity.js'
 import { interruption, untilInterrupted } from './interruption.js'
 import type { OperationServices } from './layer.js'
-import {
-  createLifecyclePublisher,
-  reportCleanupFailure,
-  reportPolicyFailure,
-  type ExecutionDiagnosticHandler,
-  type LifecycleObserver,
-  type ObservationOptions,
-} from './observation.js'
+import { createLifecyclePublisher, type ObservationOptions } from './observation.js'
 import { OperationScopes } from './operation-scopes.js'
 import type { Outcome } from './outcome.js'
 import { createPolicyLayer, type RuntimePolicy } from './policy-invocation.js'

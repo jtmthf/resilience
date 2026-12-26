@@ -1,7 +1,7 @@
 import type { ClassifiedOutcome } from './classification.js'
+import type { LifecycleObserver } from './events.js'
 import type { ExecutionHandle } from './handle.js'
 import { launch, type ExecutionOptions } from './launch.js'
-import type { LifecycleObserver } from './observation.js'
 import type { Outcome } from './outcome.js'
 import type { Policy, TransformPolicy } from './policy.js'
 import type { Work } from './work.js'
