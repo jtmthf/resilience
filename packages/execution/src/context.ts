@@ -1,10 +1,11 @@
-import type { ExecutionScope } from './scope.js'
 import type { CancellationScope } from '@resilience/cancellation'
-import type { MonotonicInstant, TimeSource } from '@resilience/time'
+import type { TimeSource } from '@resilience/time'
 import type { AttributeKey, Attributes } from './attributes.js'
-import type { OperationSemantics } from './repetition.js'
-import type { OperationStorage } from './storage.js'
+import type { AttemptInfo, OperationInfo, PolicyInfo } from './identity.js'
 import type { LifecycleObserver, PolicyEventType } from './observation.js'
+import type { ExecutionResources } from './resources.js'
+import type { ExecutionScope } from './scope.js'
+import type { OperationStorage } from './storage.js'
 
 export interface ExecutionRuntime {
   readonly time: TimeSource
@@ -14,38 +15,6 @@ export interface ExecutionRuntime {
   readonly generateId: () => symbol
   /** Observes every execution that uses this runtime before pipeline and execution observers. */
   readonly observers?: readonly LifecycleObserver[] | undefined
-}
-
-export interface OperationInfo {
-  readonly parentId?: symbol
-  readonly name: string | undefined
-  readonly dependency: string | undefined
-  /** Shared by every attempt. Undeclared operations are non-idempotent. */
-  readonly semantics: OperationSemantics
-  readonly id: symbol
-  readonly startedAt: MonotonicInstant
-}
-
-/**
- * The reason for invoking an attempt. A policy can declare its own. The type is
- * descriptive and never affects whether an attempt is safe.
- */
-export type AttemptType = 'initial' | 'retry' | 'hedge' | (string & Record<never, never>)
-
-export interface AttemptInfo {
-  readonly id: symbol
-  readonly operationId: symbol
-  /** One-based position in start order. Never reused. */
-  readonly number: number
-  readonly type: AttemptType
-  readonly startedAt: MonotonicInstant
-}
-
-/** One entry into a policy during a logical operation. */
-export interface PolicyInfo {
-  readonly id: symbol
-  readonly name: string
-  readonly instance: string | undefined
 }
 
 /** Shared operation metadata and branch-local attribute bindings. */
@@ -60,23 +29,6 @@ export interface ExecutionContext
 export interface AttemptContext extends ExecutionContext {
   withAttribute<T>(key: AttributeKey<T>, value: T): AttemptContext
   readonly attempt: AttemptInfo
-}
-
-// Keep declarations usable without the optional disposable library.
-type Resource = SymbolConstructor extends {
-  readonly dispose: infer Sync extends symbol
-  readonly asyncDispose: infer Async extends symbol
-}
-  ? { [K in Sync]: () => void } | { [K in Async]: () => PromiseLike<void> }
-  : never
-
-export interface ExecutionResources {
-  /** Register a disposable and return it. Async disposal takes precedence. */
-  use<T extends Resource>(resource: T): T
-  /** Run after attached work drains, in reverse registration order with use(). */
-  defer(cleanup: () => void | PromiseLike<void>): void
-  /** Interrupt live work on cancellation. Normal completion skips these callbacks. */
-  onCancel(interrupt: (reason: unknown) => void): void
 }
 
 export interface PolicyContext extends ExecutionContext {

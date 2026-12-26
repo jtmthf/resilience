@@ -5,27 +5,22 @@ import {
   type CancellationScope,
   type CancellationScopeOptions,
 } from '@resilience/cancellation'
-import type { Duration } from '@resilience/time'
 import { systemTimeSource } from '@resilience/time/system'
 import { AttemptDelivery, AttemptHistory } from './attempts.js'
 import { Attributes } from './attributes.js'
-import {
-  OperationClassification,
-  classifyUnrun,
-  type ClassifiedOutcome,
-  type OutcomeClassifier,
-} from './classification.js'
+import type { ClassifiedOutcome } from './classification.js'
+import { OperationClassification, classifyUnrun, type OutcomeClassifier } from './classifier.js'
 import {
   createContext,
   scopeOf,
   type AttemptContext,
-  type AttemptType,
   type ExecutionContext,
   type ExecutionRuntime,
   type PolicyContext,
-  type PolicyInfo,
 } from './context.js'
-import { ContinuationClosedError, UnsafeRepetitionError } from './errors.js'
+import { UnsafeRepetitionError } from './errors.js'
+import type { ExecutionHandle } from './handle.js'
+import type { AttemptType, PolicyInfo } from './identity.js'
 import { interruption, preferInterruption, untilInterrupted, waitWithin } from './interruption.js'
 import {
   reportCleanupFailure,
@@ -47,35 +42,34 @@ import type {
   WaitLimits,
 } from './policy.js'
 import { createQuiescence } from './quiescence.js'
-import { resolveSemantics, type OperationSemantics } from './repetition.js'
+import { ContinuationClosedError } from './rejection.js'
+import { resolveSemantics } from './repetition.js'
+import type { OperationSemantics } from './semantics.js'
 import { OperationStorage } from './storage.js'
 
 export { Attributes, AttributeKey } from './attributes.js'
-export { classifyOutcome } from './classification.js'
 export type {
   Classification,
   ClassifiedOutcome,
-  ClassifyOutcomeOptions,
   ClassifierDiagnosticHandler,
   ClassifierFailedDiagnostic,
   CompletionCertainty,
   FailureCategory,
   HealthImpact,
-  OutcomeClassifier,
   PartialClassification,
   Retryability,
 } from './classification.js'
+export { classifyOutcome } from './classifier.js'
+export type { ClassifyOutcomeOptions, OutcomeClassifier } from './classifier.js'
 export type {
   AttemptContext,
-  AttemptInfo,
-  AttemptType,
   ExecutionContext,
-  ExecutionResources,
   ExecutionRuntime,
-  OperationInfo,
   PolicyContext,
-  PolicyInfo,
 } from './context.js'
+export type { ExecutionHandle } from './handle.js'
+export type { AttemptInfo, AttemptType, OperationInfo, PolicyInfo } from './identity.js'
+export type { ExecutionResources } from './resources.js'
 export type {
   CleanupDiagnostic,
   CleanupFailedEvent,
@@ -106,7 +100,8 @@ export type {
   RepetitionDeniedEvent,
   ScopeCancelledEvent,
 } from './observation.js'
-export { ContinuationClosedError, RejectionError, UnsafeRepetitionError } from './errors.js'
+export { UnsafeRepetitionError } from './errors.js'
+export { ContinuationClosedError, RejectionError } from './rejection.js'
 export { failure, rejected, success } from './outcome.js'
 export type { AttemptOutcome, Outcome, OutcomeKind } from './outcome.js'
 export { definePolicy, defineTransform } from './policy.js'
@@ -122,10 +117,10 @@ export { checkRepetition } from './repetition.js'
 export type {
   AttemptEvidence,
   CheckRepetitionOptions,
-  OperationSemantics,
   RepetitionDenialReason,
   RepetitionEligibility,
 } from './repetition.js'
+export type { OperationSemantics } from './semantics.js'
 export { StorageKey } from './storage.js'
 export type { OperationStorage } from './storage.js'
 
@@ -221,18 +216,6 @@ interface Layer {
   readonly run: (input: LayerInput) => Promise<Outcome<unknown>>
   /** Whether its values can differ in type from those of the work. */
   readonly isTransformed: boolean
-}
-
-export interface ExecutionHandle<T> {
-  readonly operationId: symbol
-  cancel(reason?: unknown): void
-  readonly outcome: Promise<ClassifiedOutcome<T>>
-  /** Number of physical attempts that have yet to finish. */
-  readonly outstandingWork: number
-  /** Resolves after settlement, outstanding work and scope cleanup. */
-  readonly quiescence: Promise<void>
-  /** Returns false if the wait expires. Does not cancel work. */
-  waitForQuiescence(timeout: Duration): Promise<boolean>
 }
 
 function launch({

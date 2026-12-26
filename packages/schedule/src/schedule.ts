@@ -1,7 +1,7 @@
 import { Duration, type Clock } from '@resilience/time'
 import { systemClock } from '@resilience/time/system'
 import { describeType } from './describe-type.js'
-import type { Jitter } from './jitter.js'
+import type { Jitter } from './jitter-contract.js'
 import { requireDuration } from './require-duration.js'
 import { systemRandom, type RandomSource } from './random.js'
 

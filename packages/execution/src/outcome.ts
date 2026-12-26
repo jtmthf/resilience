@@ -1,5 +1,5 @@
-import type { PolicyInfo } from './context.js'
-import type { RejectionError } from './errors.js'
+import type { PolicyInfo } from './identity.js'
+import type { RejectionError } from './rejection.js'
 
 interface OutcomeSource {
   /**

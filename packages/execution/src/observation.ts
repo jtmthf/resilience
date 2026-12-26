@@ -2,7 +2,7 @@ import type { CancellationSource } from '@resilience/cancellation'
 import type { Clock, Duration, MonotonicInstant, WallClockInstant } from '@resilience/time'
 import type { Classification, ClassifierFailedDiagnostic } from './classification.js'
 import type { AttributeKey, Attributes } from './attributes.js'
-import type { AttemptInfo, AttemptType, OperationInfo, PolicyInfo } from './context.js'
+import type { AttemptInfo, AttemptType, OperationInfo, PolicyInfo } from './identity.js'
 import type { AttemptOutcome, Outcome, OutcomeKind } from './outcome.js'
 import type { RepetitionDenialReason } from './repetition.js'
 
