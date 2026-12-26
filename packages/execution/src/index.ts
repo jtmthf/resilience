@@ -27,6 +27,7 @@ import {
   type PolicyInfo,
 } from './context.js'
 import { ContinuationClosedError, UnsafeRepetitionError } from './errors.js'
+import { interruption, preferInterruption, untilInterrupted, waitWithin } from './interruption.js'
 import {
   reportCleanupFailure,
   reportPolicyFailure,
@@ -217,54 +218,6 @@ interface Layer {
   readonly run: (input: LayerInput) => Promise<Outcome<unknown>>
   /** Whether its values can differ in type from those of the work. */
   readonly isTransformed: boolean
-}
-
-function interruption(scope: CancellationScope): AttemptOutcome<never> | undefined {
-  const cancellation = scope.cancellation
-  if (!cancellation) return undefined
-  const { source, reason } = cancellation
-  return { kind: source === 'deadline' ? 'timeout' : 'cancelled', error: reason }
-}
-
-/** Replaces any other result of an interrupted scope, but keeps an interruption it passes on. */
-function preferInterruption(scope: CancellationScope, outcome: Outcome<unknown>): Outcome<unknown> {
-  const ended = interruption(scope)
-  if (!ended) return outcome
-  const isPassedOn =
-    outcome.kind !== 'success' &&
-    outcome.kind === ended.kind &&
-    outcome.error === scope.cancellation?.reason
-  return isPassedOn ? outcome : ended
-}
-
-/** Resolves once the scope is cancelled, however long its work continues. */
-function untilInterrupted(scope: CancellationScope): Promise<AttemptOutcome<never>> {
-  return new Promise((resolve) => {
-    whenCancelled(scope, () => {
-      const outcome = interruption(scope)
-      if (outcome) resolve(outcome)
-    })
-  })
-}
-
-/**
- * Bounds a wait by a new scope, which ends with it. Whatever `run` started can
- * outlive the wait.
- */
-async function waitWithin<T>(
-  limits: CancellationScopeOptions,
-  run: (scope: CancellationScope) => Promise<T>,
-): Promise<T | AttemptOutcome<never>> {
-  const scope = createCancellationScope(limits)
-  try {
-    const interrupted = interruption(scope)
-    if (interrupted) return interrupted
-    const result = await Promise.race([untilInterrupted(scope), run(scope)])
-    // An expired deadline wins even if its timer has yet to fire.
-    return interruption(scope) ?? result
-  } finally {
-    scope.dispose()
-  }
 }
 
 export interface ExecutionHandle<T> {
@@ -651,7 +604,7 @@ function launch({
       } catch (error) {
         const ended = interruption(policyScope.cancellation)
         // Passing on the reason for its own interruption is not a defect.
-        if (ended && policyScope.cancellation.cancellation?.reason === error) {
+        if (ended && ended.error === error) {
           outcome = ended
         } else {
           outcome = { ...failure(error), policy: info }
