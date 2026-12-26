@@ -116,74 +116,82 @@ class Scope implements CancellationScope {
   }: Omit<CancellationScopeOptions, 'parent'> & { parent: Scope | undefined }) {
     this.#parent = parent
     this.#external = external
-    const resolvedTime = time ?? (parent === undefined ? undefined : parent.#time)
-    this.#time = resolvedTime
-    if (parent !== undefined) {
-      parent.#catchUpExternal()
-      this.#follower = parent.#follower
-      this.#cancellation = parent.#cancellation
-    }
-    if (external !== undefined) {
-      this.#follower = this
-      if (external.aborted) this.#cancellation ??= externalCancellation(external)
-    }
-    let effective = deadline
-    if (parent !== undefined) {
-      try {
-        effective = parent.#deadline.constrain(deadline)
-      } catch (error) {
-        // Pre-aborted inputs take precedence over an incompatible requested deadline.
-        if (this.#cancellation === undefined || !(error instanceof RangeError)) throw error
-        effective = parent.#deadline
-      }
-    }
-    this.#deadline = effective
-    const ownsDeadline = parent === undefined || parent.#deadline !== effective
-    if (effective.isUnlimited) {
+    this.#time = time ?? (parent === undefined ? undefined : parent.#time)
+    const parentFollower = parent === undefined ? undefined : parent.#follower
+    this.#follower = external === undefined ? parentFollower : this
+    this.#cancellation = Scope.#initialCancellation(parent, external)
+    this.#deadline = this.#resolveDeadline(deadline)
+    const ownsDeadline = parent === undefined || parent.#deadline !== this.#deadline
+    if (this.#deadline.isUnlimited) {
       this.#deadlineEnforcer = undefined
     } else {
       this.#deadlineEnforcer = ownsDeadline ? this : parent.#deadlineEnforcer
     }
+
+    if (parent !== undefined) this.#cancellation ??= parent.#catchUp()
     if (this.#cancellation !== undefined) {
       this.#controller.abort(this.#cancellation.reason)
       return
     }
+    if (!this.#startDeadline(ownsDeadline)) return
+    if (external !== undefined) this.#subscribeToExternal(external)
+    if (parent !== undefined) parent.#children.add(this)
+  }
+
+  static #initialCancellation(
+    parent: Scope | undefined,
+    external: AbortSignal | undefined,
+  ): Cancellation | undefined {
+    let cancellation: Cancellation | undefined
     if (parent !== undefined) {
-      this.#cancellation = parent.#catchUp()
-      if (this.#cancellation !== undefined) {
-        this.#controller.abort(this.#cancellation.reason)
-        return
-      }
+      parent.#catchUpExternal()
+      cancellation = parent.#cancellation
     }
-    if (
-      !effective.isUnlimited &&
-      resolvedTime !== undefined &&
-      !effective.isAnchoredTo(resolvedTime)
-    ) {
+    if (external?.aborted === true) cancellation ??= externalCancellation(external)
+    return cancellation
+  }
+
+  #resolveDeadline(requested: Deadline): Deadline {
+    const parent = this.#parent
+    if (parent === undefined) return requested
+    try {
+      return parent.#deadline.constrain(requested)
+    } catch (error) {
+      // Pre-aborted inputs take precedence over an incompatible requested deadline.
+      if (this.#cancellation === undefined || !(error instanceof RangeError)) throw error
+      return parent.#deadline
+    }
+  }
+
+  #startDeadline(ownsDeadline: boolean): boolean {
+    const deadline = this.#deadline
+    const time = this.#time
+    if (!deadline.isUnlimited && time !== undefined && !deadline.isAnchoredTo(time)) {
       throw new RangeError('Deadline must use the same monotonic timeline as the scope time source')
     }
-    const remaining = effective.remaining()
+    const remaining = deadline.remaining()
     if (remaining?.nanoseconds === 0n) {
       this.#cancellation = cancellationFrom('deadline', new DeadlineExceededError())
       this.#controller.abort(this.#cancellation.reason)
-      return
+      return false
     }
     if (ownsDeadline && remaining !== undefined) this.#armDeadline(remaining)
-    if (external !== undefined) {
-      try {
-        this.#detach = onExternalAbort(external, () => {
-          const top = this.#recordExternal(external) ?? this
-          if (this.#cancellation === undefined) {
-            this.#record(externalCancellation(external), external)
-          }
-          return (): void => top.#abort()
-        })
-      } catch (error) {
-        this.#releaseDeadlineTimer()
-        throw error
-      }
+    return true
+  }
+
+  #subscribeToExternal(external: AbortSignal): void {
+    try {
+      this.#detach = onExternalAbort(external, () => {
+        const top = this.#recordExternal(external) ?? this
+        if (this.#cancellation === undefined) {
+          this.#record(externalCancellation(external), external)
+        }
+        return (): void => top.#abort()
+      })
+    } catch (error) {
+      this.#releaseDeadlineTimer()
+      throw error
     }
-    if (parent !== undefined) parent.#children.add(this)
   }
 
   get signal(): AbortSignal {

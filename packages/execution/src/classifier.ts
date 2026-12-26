@@ -163,11 +163,35 @@ export class OperationClassification {
 }
 
 function classifyExecutionOutcome<T>(options: ExecutionClassificationOptions<T>): Classification {
-  const { outcome, classifiers, invoked } = options
+  const { outcome, invoked } = options
   // A rule for interrupted work would wrongly suggest a possible effect.
   if (!invoked && (outcome.kind === 'timeout' || outcome.kind === 'cancelled')) {
     return classifyUnrun(outcome)
   }
+  const resolved = resolveClassifierAnswers(options)
+  const defaults = conservativeDefaults({
+    outcome,
+    invoked,
+    classifiedAsFailure: resolved.failureCategory !== undefined,
+  })
+  const syntheticSuccess = outcome.kind === 'success' && outcome.policy !== undefined
+  const unconfirmedCompletion = invoked ? 'unknown' : 'not-completed'
+  const completionCertainty = syntheticSuccess
+    ? unconfirmedCompletion
+    : (resolved.completionCertainty ?? defaults.completionCertainty)
+  const failureCategory = resolved.failureCategory ?? defaults.failureCategory
+  return Object.freeze({
+    retryability: resolved.retryability ?? defaults.retryability,
+    healthImpact: syntheticSuccess ? 'neutral' : (resolved.healthImpact ?? defaults.healthImpact),
+    ...(failureCategory === undefined ? {} : { failureCategory }),
+    completionCertainty,
+  })
+}
+
+function resolveClassifierAnswers<T>(
+  options: ExecutionClassificationOptions<T>,
+): ResolvedClassification {
+  const { outcome, classifiers } = options
   const resolved: ResolvedClassification = {}
   if (options.context && classifiers.length !== 0) {
     const context = options.context()
@@ -185,22 +209,7 @@ function classifyExecutionOutcome<T>(options: ExecutionClassificationOptions<T>)
       }
     }
   }
-  const defaults = conservativeDefaults({
-    outcome,
-    invoked,
-    classifiedAsFailure: resolved.failureCategory !== undefined,
-  })
-  const syntheticSuccess = outcome.kind === 'success' && outcome.policy !== undefined
-  let completionCertainty = resolved.completionCertainty ?? defaults.completionCertainty
-  if (syntheticSuccess) completionCertainty = invoked ? 'unknown' : 'not-completed'
-  return Object.freeze({
-    retryability: resolved.retryability ?? defaults.retryability,
-    healthImpact: syntheticSuccess ? 'neutral' : (resolved.healthImpact ?? defaults.healthImpact),
-    ...((resolved.failureCategory ?? defaults.failureCategory) === undefined
-      ? {}
-      : { failureCategory: resolved.failureCategory ?? defaults.failureCategory }),
-    completionCertainty,
-  })
+  return resolved
 }
 
 function resolveDimension<K extends keyof Classification>(options: {
