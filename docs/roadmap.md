@@ -13,7 +13,7 @@ Start with a workload and specify the smallest useful, testable increment. For e
 1. **[Project foundation](phase-1.md) (1–6)** — Prove independent builds, tests, benchmarks and release preparation.
 2. **[Time and cancellation](phase-2.md) (7–18)** — Provide clocks, deadlines, cancellation scopes, schedules, backoff and jitter with deterministic tests.
 3. **[Execution kernel](phase-3.md) (19–29)** — Separate logical operations from physical attempts. Define context, outcomes, classification, repetition safety, scopes, policy composition and lifecycle events.
-4. **First policies (30–37)** — Timeout, deadline enforcement, retry, repeat, polling, fallback, conditional policies and composition tests.
+4. **[First policies](phase-4.md) (30–37)** — Timeout, deadline enforcement, retry, repeat, polling, fallback, conditional policies and composition tests.
 
 **Task 37 is the first adoption target.** Exercise a total deadline around retries with a timeout per attempt. Compare the reverse nesting of timeout and retry. Test cancellation and deadline expiry during backoff, unsafe repetition while work is outstanding, and fallback after exhaustion. Use real workload feedback to guide further abstractions.
 
