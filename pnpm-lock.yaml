@@ -269,6 +269,9 @@ importers:
       '@resilience/cancellation':
         specifier: workspace:^
         version: link:../../packages/cancellation
+      '@resilience/core':
+        specifier: workspace:^
+        version: link:../../packages/core
       '@resilience/execution':
         specifier: workspace:^
         version: link:../../packages/execution
@@ -333,6 +336,28 @@ importers:
       vitest:
         specifier: 'catalog:'
         version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+
+  packages/core:
+    dependencies:
+      '@resilience/cancellation':
+        specifier: workspace:^
+        version: link:../cancellation
+      '@resilience/execution':
+        specifier: workspace:^
+        version: link:../execution
+      '@resilience/schedule':
+        specifier: workspace:^
+        version: link:../schedule
+      '@resilience/time':
+        specifier: workspace:^
+        version: link:../time
+    devDependencies:
+      tsdown:
+        specifier: 'catalog:'
+        version: 0.23.11(publint@0.3.25)(typescript@7.1.2)
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.2
 
   packages/decimal:
     devDependencies:

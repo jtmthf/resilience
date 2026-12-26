@@ -11,13 +11,15 @@ can share one definition.
 
 ```ts
 import { fixed } from '@resilience/schedule'
-import { Duration } from '@resilience/time'
 
-const everySecond = fixed(Duration.seconds(1))
+const everySecond = fixed('1s')
 const driver = everySecond.driver()
 const decision = driver.next('any input')
 if (decision.type === 'continue') console.log(`Wait ${decision.delay.toString()}`)
 ```
+
+Every duration input accepts a `Duration` or a string parsed with `Duration.parse` when the schedule
+is constructed. Invalid strings and non-duration values throw immediately.
 
 - `fixed(delay)` permits every recurrence after the same delay, which may be zero.
 - `immediate()` permits every recurrence with zero delay.
@@ -37,14 +39,13 @@ ten-second budget.
 
 ```ts
 import { fixed, proportionalJitter } from '@resilience/schedule'
-import { Duration } from '@resilience/time'
 
-const schedule = fixed(Duration.seconds(1))
-  .delay(Duration.milliseconds(100))
+const schedule = fixed('1s')
+  .delay('100ms')
   .jittered(proportionalJitter(0.2))
-  .cap(Duration.seconds(1))
+  .cap('1s')
   .limit(3)
-  .limitElapsed(Duration.seconds(10))
+  .limitElapsed('10s')
   .while<string>(({ input }) => input === 'retry')
 ```
 
@@ -74,11 +75,10 @@ restarts its backoff after a success or a minute without an evaluation, yet neve
 
 ```ts
 import { exponential } from '@resilience/schedule'
-import { Duration } from '@resilience/time'
 
-const reconnect = exponential(Duration.milliseconds(100), { maximum: Duration.seconds(10) })
+const reconnect = exponential('100ms', { maximum: '10s' })
   .resetWhen<string>(({ input }) => input === 'success')
-  .resetAfter(Duration.minutes(1))
+  .resetAfter('1m')
   .limit(100)
 ```
 

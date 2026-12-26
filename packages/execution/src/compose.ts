@@ -4,6 +4,7 @@ import type { ExecutionHandle } from './handle.js'
 import { launch, type ExecutionOptions } from './launch.js'
 import type { Outcome } from './outcome.js'
 import type { Policy, TransformPolicy } from './policy.js'
+import type { Operation } from './operation.js'
 import type { Work } from './work.js'
 
 function unwrap<T>(outcome: Outcome<T>): T {
@@ -12,21 +13,21 @@ function unwrap<T>(outcome: Outcome<T>): T {
 }
 
 export function start<T>(
-  work: Work<T>,
+  work: Work<T> | Operation<T>,
   options: ExecutionOptions<Awaited<T>> = {},
 ): ExecutionHandle<Awaited<T>> {
   return compose().start(work, options)
 }
 
 export function executeOutcome<T>(
-  work: Work<T>,
+  work: Work<T> | Operation<T>,
   options: ExecutionOptions<Awaited<T>> = {},
 ): Promise<ClassifiedOutcome<Awaited<T>>> {
   return compose().executeOutcome(work, options)
 }
 
 export function execute<T>(
-  work: Work<T>,
+  work: Work<T> | Operation<T>,
   options: ExecutionOptions<Awaited<T>> = {},
 ): Promise<Awaited<T>> {
   return compose().execute(work, options)
@@ -47,7 +48,8 @@ export interface Pipeline {
 type AnyPolicy = Policy | TransformPolicy<never, unknown>
 type Composable = AnyPolicy | Pipeline | TransformPipeline<never, unknown, unknown>
 
-type CompatibleWork<T, Input> = Work<T> & ([Awaited<T>] extends [Input] ? unknown : never)
+type CompatibleWork<T, Input> = (Work<T> | Operation<T>) &
+  ([Awaited<T>] extends [Input] ? unknown : never)
 
 /** Classifiers may see work, intermediate values and the final answer. */
 export interface TransformPipeline<Input, Output, Values = Input | Output> {
@@ -122,16 +124,19 @@ function createPipeline(
     observe(...additional: readonly LifecycleObserver[]) {
       return createPipeline(policies, Object.freeze([...observers, ...additional]))
     },
-    start(work: Work<unknown>, options: ExecutionOptions = {}) {
+    start(work: Work<unknown> | Operation<unknown>, options: ExecutionOptions = {}) {
       return launch({ policies, observers, work, options })
     },
     async executeOutcome(
-      work: Work<unknown>,
+      work: Work<unknown> | Operation<unknown>,
       options: ExecutionOptions = {},
     ): Promise<ClassifiedOutcome<unknown>> {
       return launch({ policies, observers, work, options }).outcome
     },
-    async execute(work: Work<unknown>, options: ExecutionOptions = {}): Promise<unknown> {
+    async execute(
+      work: Work<unknown> | Operation<unknown>,
+      options: ExecutionOptions = {},
+    ): Promise<unknown> {
       return unwrap(await launch({ policies, observers, work, options }).outcome)
     },
   })

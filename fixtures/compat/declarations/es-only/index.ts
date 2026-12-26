@@ -16,6 +16,7 @@ import {
 } from '@resilience/execution'
 import { createRecordingObserver } from '@resilience/execution/testing'
 import { createCancellationScope, withCancellationScope } from '@resilience/cancellation'
+import * as core from '@resilience/core'
 import {
   fixed,
   fullJitter,
@@ -67,6 +68,25 @@ export const inferred: true[] = [true, true, true, true] satisfies [
   Equal<Parameters<ExecutionContext['use']>[0], never>,
 ]
 
+// Values from core and direct imports mix freely.
+export const sharedTypes: true[] = [true, true, true, true] satisfies [
+  Equal<core.Duration, Duration>,
+  Equal<core.Deadline, Deadline>,
+  Equal<core.Schedule<string>, Schedule<string>>,
+  Equal<core.ExecutionContext, ExecutionContext>,
+]
+export const mixed: Promise<User | null> = core
+  .compose(passThrough, recovering, core.definePolicy({ name: 'core', wrap: (_, next) => next() }))
+  .execute(user)
+// Core names the types of the values its callbacks and errors supply.
+export type CoreNames = [
+  core.AttemptInfo,
+  core.OperationInfo,
+  core.PolicyInfo,
+  core.RepetitionDenialReason,
+  core.RepetitionEligibility,
+]
+
 export const sources: RandomSource[] = [
   systemRandom,
   createSeededRandom(1),
@@ -76,19 +96,20 @@ const budget = Duration.hours(1).add(Duration.minutes(30))
 const time = createVirtualClock()
 export const clock: Clock = time
 const initial = Duration.seconds(1)
+linear({ initial: '1s', increment: '1s', maximum: '1h 30m' }).driver({ time }).next('retry')
 linear({ initial, increment: initial, maximum: budget }).driver({ time }).next('retry')
 fullJitter().vary({ delay: initial, random: createSeededRandom(1) })
 new ExecutionLimitError({ instant: time.monotonicNow(), executed: 1, pending: 1 })
 const deadline = Deadline.after(budget, clock)
 const parent = createCancellationScope({ deadline, time })
 export const result: Promise<number> = withCancellationScope(() => 1, { parent })
-const schedule = fixed(Duration.seconds(1))
+const schedule = fixed('1s')
   .while<string>(({ input }) => input.length > 0)
   .resetWhen(({ input }) => input === 'success')
-  .resetAfter(budget)
-  .intersect(fixed(Duration.seconds(2)))
+  .resetAfter('1h 30m')
+  .intersect(fixed('2s'))
   .limit(3)
-  .limitElapsed(budget) satisfies Schedule<string>
+  .limitElapsed('1h 30m') satisfies Schedule<string>
 schedule.driver({ time }).next('retry')
 // @ts-expect-error the composed driver still requires string input
 schedule.driver({ time }).next(42)

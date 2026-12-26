@@ -80,6 +80,13 @@ export type {
   RepetitionDenialReason,
   RepetitionEligibility,
 } from './repetition.js'
-export type { OperationSemantics } from './semantics.js'
+export { operation, type Operation } from './operation.js'
+export {
+  idempotent,
+  keyedIdempotent,
+  nonIdempotent,
+  readOnly,
+  type OperationSemantics,
+} from './semantics.js'
 export { StorageKey } from './storage.js'
 export type { OperationStorage } from './storage.js'

@@ -6,6 +6,7 @@ import {
   MonotonicInstant,
   WallClockInstant,
   type Clock,
+  type DurationInput,
   type MonotonicTimeline,
   type RoundingMode,
   type RoundingOptions,
@@ -126,6 +127,7 @@ describe('Duration type contract', () => {
     expectTypeOf<typeof Duration.seconds>().parameter(0).toEqualTypeOf<number | bigint>()
     expectTypeOf<typeof Duration.seconds>().returns.toEqualTypeOf<Duration>()
     expectTypeOf(Duration.parse('1s')).toEqualTypeOf<Duration>()
+    expectTypeOf<DurationInput>().toEqualTypeOf<Duration | string>()
     expectTypeOf(duration.toUnit('microsecond')).toEqualTypeOf<bigint>()
     expectTypeOf(duration.nanoseconds).toEqualTypeOf<bigint>()
     expectTypeOf<Duration['add']>().parameter(0).toEqualTypeOf<Duration>()

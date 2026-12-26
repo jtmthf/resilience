@@ -1,7 +1,7 @@
 import { decimalValue, type Rational } from '@resilience/decimal'
-import { Duration } from '@resilience/time'
+import { Duration, type DurationInput } from '@resilience/time'
 import { describeType } from './describe-type.js'
-import { requireDuration } from './require-duration.js'
+import { normalizeDuration } from './require-duration.js'
 import { createSchedule, type Schedule } from './schedule.js'
 
 export interface BackoffOptions {
@@ -9,7 +9,7 @@ export interface BackoffOptions {
    * The longest delay, at least the initial one. Growth stops there and every
    * later recurrence repeats it. Without a maximum, delays grow indefinitely.
    */
-  readonly maximum?: Duration | undefined
+  readonly maximum?: DurationInput | undefined
 }
 
 export interface ExponentialOptions extends BackoffOptions {
@@ -18,14 +18,18 @@ export interface ExponentialOptions extends BackoffOptions {
 }
 
 export interface LinearOptions extends BackoffOptions {
-  readonly initial: Duration
-  readonly increment: Duration
+  readonly initial: DurationInput
+  readonly increment: DurationInput
 }
 
 /** Lengthens each successive delay by the same positive increment. */
 export function linear({ initial, increment, maximum }: LinearOptions): Schedule {
-  requirePositive(increment, 'Increment')
-  return growing({ initial, maximum }, () => linearTerms({ initial, increment }))
+  const from = normalizeDuration(initial)
+  const by = normalizeDuration(increment)
+  requirePositive(by, 'Increment')
+  return growing({ initial: from, maximum: normalizeMaximum(maximum) }, () =>
+    linearTerms({ initial: from, increment: by }),
+  )
 }
 
 /**
@@ -33,14 +37,20 @@ export function linear({ initial, increment, maximum }: LinearOptions): Schedule
  * shortest decimal representation. Each exact term is rounded up to a whole
  * nanosecond independently, so rounding never compounds.
  */
-export function exponential(initial: Duration, options: ExponentialOptions = {}): Schedule {
+export function exponential(initial: DurationInput, options: ExponentialOptions = {}): Schedule {
   const ratio = growthRatio(options.factor ?? 2)
-  return growing({ initial, maximum: options.maximum }, () => exponentialTerms(initial, ratio))
+  const from = normalizeDuration(initial)
+  return growing({ initial: from, maximum: normalizeMaximum(options.maximum) }, () =>
+    exponentialTerms(from, ratio),
+  )
 }
 
 /** Emits the initial delay twice, then the sum of the two preceding delays. */
-export function fibonacci(initial: Duration, options: BackoffOptions = {}): Schedule {
-  return growing({ initial, maximum: options.maximum }, () => fibonacciTerms(initial))
+export function fibonacci(initial: DurationInput, options: BackoffOptions = {}): Schedule {
+  const from = normalizeDuration(initial)
+  return growing({ initial: from, maximum: normalizeMaximum(options.maximum) }, () =>
+    fibonacciTerms(from),
+  )
 }
 
 /** An endless progression that computes each term only when it is needed. */
@@ -54,15 +64,19 @@ export function requireBackoffBounds({
   maximum: Duration
 }): void {
   requirePositive(initial, 'Initial delay')
-  if (Duration.compare(requireDuration(maximum), initial) < 0) {
+  if (Duration.compare(maximum, initial) < 0) {
     throw new RangeError(
       `Maximum delay must be at least the initial delay ${initial.toString()}, received ${maximum.toString()}`,
     )
   }
 }
 
+function normalizeMaximum(maximum: DurationInput | undefined): Duration | undefined {
+  return maximum === undefined ? undefined : normalizeDuration(maximum)
+}
+
 function growing(
-  { initial, maximum }: BackoffOptions & { initial: Duration },
+  { initial, maximum }: { initial: Duration; maximum: Duration | undefined },
   progression: () => Terms,
 ): Schedule {
   if (maximum === undefined) requirePositive(initial, 'Initial delay')
@@ -82,7 +96,7 @@ function* saturating(terms: Terms, maximum: Duration): Terms {
   for (;;) yield maximum
 }
 
-function* linearTerms({ initial, increment }: LinearOptions): Terms {
+function* linearTerms({ initial, increment }: { initial: Duration; increment: Duration }): Terms {
   for (let delay = initial; ; delay = delay.add(increment)) yield delay
 }
 
@@ -120,8 +134,8 @@ function growthRatio(factor: unknown): Rational {
   return decimalValue(factor)
 }
 
-function requirePositive(value: unknown, label: string): void {
-  if (Duration.compare(requireDuration(value), Duration.zero) === 0) {
+function requirePositive(value: Duration, label: string): void {
+  if (Duration.compare(value, Duration.zero) === 0) {
     throw new RangeError(`${label} must be positive, received PT0S`)
   }
 }

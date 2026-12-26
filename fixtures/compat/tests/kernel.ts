@@ -3,6 +3,9 @@ import {
   compose,
   definePolicy,
   defineTransform,
+  keyedIdempotent,
+  nonIdempotent,
+  operation,
   start,
   success,
   UnsafeRepetitionError,
@@ -93,7 +96,7 @@ const attemptBudget = definePolicy({
   wrap: ({ runtime }, next) => next({ deadline: Deadline.after(ns(2000), runtime.time) }),
 })
 
-const backoff = exponential(ns(1000)).jittered(fullJitter()).limit(2)
+const backoff = exponential('1us').jittered(fullJitter()).limit(2)
 const retrying = definePolicy({
   name: 'retrying',
   async wrap(context, next) {
@@ -129,27 +132,24 @@ async function pay(time: VirtualClock, { semantics, budget, cancelAt }: Payment)
   const effects: (string | null)[] = []
   const submissions: Cell[][] = []
   const released: Cell[][] = []
-  const handle = compose(retrying, compose(attemptBudget)).start(
-    async (context) => {
-      const { number } = context.attempt
-      const { semantics: declared } = context.operation
-      const key = declared.kind === 'keyed-idempotent' ? declared.key : null
-      submissions.push([nowOn(time), remainingOn(context), key])
-      // The provider applies each key once, and every request that has none.
-      if (key === null || !effects.includes(key)) effects.push(key)
-      context.defer(() => {
-        released.push([nowOn(time), number])
-      })
-      await time.sleep(ns(number === 1 ? 5000 : 1000))
-      return 'receipt ' + number
-    },
-    {
-      name: 'charge',
-      semantics,
-      deadline: Deadline.after(ns(budget), time),
-      runtime: createRuntime(time, recorder),
-    },
-  )
+  const charge = operation(async (context) => {
+    const { number } = context.attempt
+    const { semantics: declared } = context.operation
+    const key = declared.kind === 'keyed-idempotent' ? declared.key : null
+    submissions.push([nowOn(time), remainingOn(context), key])
+    // The provider applies each key once, and every request that has none.
+    if (key === null || !effects.includes(key)) effects.push(key)
+    context.defer(() => {
+      released.push([nowOn(time), number])
+    })
+    await time.sleep(ns(number === 1 ? 5000 : 1000))
+    return 'receipt ' + number
+  }, semantics ?? nonIdempotent())
+  const handle = compose(retrying, compose(attemptBudget)).start(charge, {
+    name: 'charge',
+    deadline: Deadline.after(ns(budget), time),
+    runtime: createRuntime(time, recorder),
+  })
   const reason = { source: 'caller' }
   if (cancelAt !== undefined) time.schedule(ns(cancelAt), () => handle.cancel(reason))
   const outcome = await handle.outcome
@@ -296,7 +296,7 @@ async function recover(time: VirtualClock) {
 async function runScenarios(time: VirtualClock) {
   const [repeated, waited, expired, cancelled, recovered] = await Promise.all([
     pay(time, {
-      semantics: { kind: 'keyed-idempotent', key: 'order-1', concurrencySafe: true },
+      semantics: keyedIdempotent('order-1', { concurrencySafe: true }),
       budget: 9000,
     }),
     pay(time, { budget: 9000 }),
