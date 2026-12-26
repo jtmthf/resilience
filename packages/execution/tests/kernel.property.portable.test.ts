@@ -128,7 +128,7 @@ function comparable(events: readonly LifecycleEvent[]): unknown[] {
   )
 }
 
-function cancellationScope(
+function cancellationScopeKey(
   event: Extract<LifecycleEvent, { type: 'scope.cancelled' }>,
 ): symbol | 'operation' {
   if (event.scope === 'attempt') return event.attemptId
@@ -179,11 +179,11 @@ describe('Kernel properties', () => {
               expect(event.late).toBe(!open.has('operation'))
               break
             case 'scope.cancelled': {
-              const scope = cancellationScope(event)
+              const scopeKey = cancellationScopeKey(event)
               // Only a running scope can be cancelled, and only once.
-              expect(open.has(scope)).toBe(true)
-              expect(cancelled.has(scope)).toBe(false)
-              cancelled.add(scope)
+              expect(open.has(scopeKey)).toBe(true)
+              expect(cancelled.has(scopeKey)).toBe(false)
+              cancelled.add(scopeKey)
               break
             }
             case 'operation.settled':

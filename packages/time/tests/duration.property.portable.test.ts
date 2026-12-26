@@ -1,18 +1,13 @@
 import { assert, bigInt, constantFrom, integer, property, tuple } from 'fast-check'
 import { describe, expect, it } from '@fixture/test-runner'
 import { Duration, type RoundingMode } from '../src/index.js'
+import { compareBigInts } from './compare.js'
 
 const LARGE = 2n ** 200n
 const nanoseconds = bigInt({ min: 0n, max: LARGE })
 const duration = nanoseconds.map((value) => Duration.nanoseconds(value))
 const positive = bigInt({ min: 1n, max: 2n ** 80n })
 const roundingMode = constantFrom<RoundingMode>('floor', 'ceil', 'trunc', 'halfEven')
-
-function compare(left: bigint, right: bigint): -1 | 0 | 1 {
-  if (left < right) return -1
-  if (left > right) return 1
-  return 0
-}
 
 describe('Duration arithmetic properties', () => {
   it('adds commutatively and associatively with zero as identity', async () => {
@@ -57,7 +52,7 @@ describe('Duration arithmetic properties', () => {
   it('orders Durations by their exact nanosecond values', async () => {
     await assert(
       property(nanoseconds, nanoseconds, (a, b) => {
-        const expected = compare(a, b)
+        const expected = compareBigInts(a, b)
         const left = Duration.nanoseconds(a)
         const right = Duration.nanoseconds(b)
         expect(Duration.compare(left, right)).toBe(expected)
