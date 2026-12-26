@@ -16,10 +16,29 @@ interface Success<T> extends OutcomeSource {
   readonly value: T
 }
 
-interface Failure extends OutcomeSource {
+/** How a failure entered the pipeline. */
+export type FailureSource = 'application' | 'policy' | 'policy-exception'
+
+interface FailureDetails {
   readonly kind: 'failure'
   readonly error: unknown
 }
+
+interface ApplicationFailure extends FailureDetails {
+  readonly failureSource: 'application'
+  readonly policy?: never
+}
+
+interface PolicyFailure extends FailureDetails, OutcomeSource {
+  readonly failureSource: 'policy'
+}
+
+interface PolicyException extends FailureDetails {
+  readonly failureSource: 'policy-exception'
+  readonly policy: PolicyInfo
+}
+
+type Failure = ApplicationFailure | PolicyFailure | PolicyException
 
 interface Rejected extends OutcomeSource {
   readonly kind: 'rejected'
@@ -38,7 +57,7 @@ export type Outcome<T> = Success<T> | Failure | Rejected | Interrupted
 export type OutcomeKind = Outcome<unknown>['kind']
 
 /** How a physical attempt can end. A rejected call never becomes an attempt. */
-export type AttemptOutcome<T> = Success<T> | Failure | Interrupted
+export type AttemptOutcome<T> = Success<T> | ApplicationFailure | Interrupted
 
 /** Supplies a value in place of a downstream result, such as a cache hit. */
 export function success<T>(value: T): Success<T> {
@@ -46,8 +65,8 @@ export function success<T>(value: T): Success<T> {
 }
 
 /** Supplies a failure, preserving the original error. */
-export function failure(error: unknown): Failure {
-  return { kind: 'failure', error }
+export function failure(error: unknown): PolicyFailure {
+  return { kind: 'failure', failureSource: 'policy', error }
 }
 
 /** Refuses the operation for the reason the error gives. */

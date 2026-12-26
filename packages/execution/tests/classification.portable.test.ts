@@ -67,6 +67,7 @@ describe('execution classification', () => {
     )
     expect(outcome).toEqual({
       kind: 'failure',
+      failureSource: 'application',
       error: applicationError,
       classification: {
         retryability: 'retryable',
@@ -189,6 +190,7 @@ describe('execution classification', () => {
     })
     expect(failed).toEqual({
       kind: 'failure',
+      failureSource: 'application',
       error,
       classification: {
         retryability: 'unknown',
