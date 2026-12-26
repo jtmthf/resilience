@@ -10,6 +10,12 @@ import {
 const signed = bigInt({ min: -(2n ** 100n), max: 2n ** 100n })
 const nanoseconds = bigInt({ min: 0n, max: 2n ** 100n })
 
+function compare(left: bigint, right: bigint): -1 | 0 | 1 {
+  if (left < right) return -1
+  if (left > right) return 1
+  return 0
+}
+
 describe('Instant arithmetic properties', () => {
   it('round-trips wall-clock Duration arithmetic', async () => {
     await assert(
@@ -27,7 +33,7 @@ describe('Instant arithmetic properties', () => {
       property(signed, signed, (left, right) => {
         const earlier = WallClockInstant.fromEpochNanoseconds(left)
         const later = WallClockInstant.fromEpochNanoseconds(right)
-        const expected = left < right ? -1 : left > right ? 1 : 0
+        const expected = compare(left, right)
         expect(WallClockInstant.compare(earlier, later)).toBe(expected)
         if (left <= right) {
           expect(later.since(earlier).nanoseconds).toBe(right - left)
@@ -44,7 +50,7 @@ describe('Instant arithmetic properties', () => {
         const timeline = createMonotonicTimeline()
         const earlier = timeline.instant(left)
         const later = timeline.instant(right)
-        const expected = left < right ? -1 : left > right ? 1 : 0
+        const expected = compare(left, right)
         expect(MonotonicInstant.compare(earlier, later)).toBe(expected)
         if (left <= right) {
           expect(later.since(earlier).nanoseconds).toBe(right - left)

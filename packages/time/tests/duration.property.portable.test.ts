@@ -8,10 +8,15 @@ const duration = nanoseconds.map((value) => Duration.nanoseconds(value))
 const positive = bigInt({ min: 1n, max: 2n ** 80n })
 const roundingMode = constantFrom<RoundingMode>('floor', 'ceil', 'trunc', 'halfEven')
 
+function compare(left: bigint, right: bigint): -1 | 0 | 1 {
+  if (left < right) return -1
+  if (left > right) return 1
+  return 0
+}
+
 describe('Duration arithmetic properties', () => {
   it('adds commutatively and associatively with zero as identity', async () => {
     await assert(
-      // oxlint-disable-next-line max-params -- fast-check passes one argument per generator.
       property(duration, duration, duration, (a, b, c) => {
         expect(a.add(b).equals(b.add(a))).toBe(true)
         expect(
@@ -52,7 +57,7 @@ describe('Duration arithmetic properties', () => {
   it('orders Durations by their exact nanosecond values', async () => {
     await assert(
       property(nanoseconds, nanoseconds, (a, b) => {
-        const expected = a < b ? -1 : a > b ? 1 : 0
+        const expected = compare(a, b)
         const left = Duration.nanoseconds(a)
         const right = Duration.nanoseconds(b)
         expect(Duration.compare(left, right)).toBe(expected)
@@ -90,7 +95,6 @@ describe('Duration arithmetic properties', () => {
 
   it('rounds an inexact quotient to an adjacent whole nanosecond as requested', async () => {
     await assert(
-      // oxlint-disable-next-line max-params -- fast-check passes one argument per generator.
       property(nanoseconds, positive, roundingMode, (n, k, mode) => {
         const result = Duration.nanoseconds(n).divide(k, { roundingMode: mode }).nanoseconds
         expectRounded(result, { numerator: n, denominator: k, mode })
@@ -105,7 +109,6 @@ describe('Duration arithmetic properties', () => {
         integer({ min: 0, max: 1_000_000_000 }),
         integer({ min: 0, max: 6 }),
         roundingMode,
-        // oxlint-disable-next-line max-params -- fast-check passes one argument per generator.
         (n, digits, scale, mode) => {
           // Up to 15 significant digits, this number reads back as exactly digits / 10^scale.
           const factor = digits / 10 ** scale

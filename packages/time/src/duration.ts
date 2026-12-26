@@ -97,7 +97,9 @@ export class Duration {
   /** Orders two Durations by length: -1, 0 or 1. Usable as a sort comparator. */
   static compare(this: void, left: Duration, right: Duration): -1 | 0 | 1 {
     const difference = Duration.#nanosecondsOf(left) - Duration.#nanosecondsOf(right)
-    return difference < 0n ? -1 : difference > 0n ? 1 : 0
+    if (difference < 0n) return -1
+    if (difference > 0n) return 1
+    return 0
   }
 
   /** Reads ISO time (`PT1H30M`) or a compact sum (`1h 30m`) using w, d, h, m, s,

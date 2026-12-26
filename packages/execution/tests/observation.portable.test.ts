@@ -1183,21 +1183,14 @@ describe('starts queued by a running observer', () => {
 
 describe('scope cancellation', () => {
   const describeCancellations = (events: readonly LifecycleEvent[]) =>
-    events.flatMap((event) =>
-      event.type === 'scope.cancelled'
-        ? [
-            [
-              event.scope,
-              event.source,
-              event.scope === 'attempt'
-                ? event.attemptNumber
-                : event.scope === 'policy'
-                  ? event.policyName
-                  : event.operationName,
-            ],
-          ]
-        : [],
-    )
+    events.flatMap((event) => {
+      if (event.type !== 'scope.cancelled') return []
+      let name: string | number | undefined
+      if (event.scope === 'attempt') name = event.attemptNumber
+      else if (event.scope === 'policy') name = event.policyName
+      else name = event.operationName
+      return [[event.scope, event.source, name]]
+    })
   const outer = definePolicy({ name: 'outer', wrap: (_context, next) => next() })
 
   it('reports every running scope once with the source, descendants first and without the reason', async () => {

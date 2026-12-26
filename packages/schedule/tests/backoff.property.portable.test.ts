@@ -36,15 +36,16 @@ const strategies = record({
   initial: positive,
   increment: positive,
   factor: thousandths.map((value) => value / 1000),
-}).map(({ strategy, initial, increment, factor }) => ({
-  initial,
-  define: (options?: BackoffOptions) =>
-    strategy === 0
-      ? linear({ ...options, initial: ns(initial), increment: ns(increment) })
-      : strategy === 1
-        ? exponential(ns(initial), { ...options, factor })
-        : fibonacci(ns(initial), options),
-}))
+}).map(({ strategy, initial, increment, factor }) => {
+  const define = (options?: BackoffOptions) => {
+    if (strategy === 0) {
+      return linear({ ...options, initial: ns(initial), increment: ns(increment) })
+    }
+    if (strategy === 1) return exponential(ns(initial), { ...options, factor })
+    return fibonacci(ns(initial), options)
+  }
+  return { initial, define }
+})
 
 describe('Backoff properties', () => {
   it('spaces linear delays by exactly the increment', async () => {
@@ -103,7 +104,6 @@ describe('Backoff properties', () => {
         strategies,
         option(positive),
         array(boolean(), { maxLength: 2 * COUNT }),
-        // oxlint-disable-next-line max-params -- fast-check passes one argument per generator.
         ({ initial, define }, headroom, turns) => {
           const maximum = headroom === null ? undefined : ns(initial + headroom)
           const schedule = define({ maximum })

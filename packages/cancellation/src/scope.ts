@@ -139,11 +139,11 @@ class Scope implements CancellationScope {
     }
     this.#deadline = effective
     const ownsDeadline = parent === undefined || parent.#deadline !== effective
-    this.#deadlineEnforcer = effective.isUnlimited
-      ? undefined
-      : ownsDeadline
-        ? this
-        : parent.#deadlineEnforcer
+    if (effective.isUnlimited) {
+      this.#deadlineEnforcer = undefined
+    } else {
+      this.#deadlineEnforcer = ownsDeadline ? this : parent.#deadlineEnforcer
+    }
     if (this.#cancellation !== undefined) {
       this.#controller.abort(this.#cancellation.reason)
       return
@@ -163,7 +163,7 @@ class Scope implements CancellationScope {
       throw new RangeError('Deadline must use the same monotonic timeline as the scope time source')
     }
     const remaining = effective.remaining()
-    if (remaining !== undefined && remaining.nanoseconds === 0n) {
+    if (remaining?.nanoseconds === 0n) {
       this.#cancellation = cancellationFrom('deadline', new DeadlineExceededError())
       this.#controller.abort(this.#cancellation.reason)
       return

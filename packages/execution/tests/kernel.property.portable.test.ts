@@ -1,10 +1,10 @@
 import {
   array,
   assert,
-  asyncProperty,
   constantFrom,
   integer,
   option,
+  property,
   record,
   type Arbitrary,
 } from 'fast-check'
@@ -114,23 +114,32 @@ async function run({ semantics, calls, attempts, deadline, cancelAt }: Scenario)
 /** Matchers cannot see the private state of times, and each run has its own symbols. */
 function comparable(events: readonly LifecycleEvent[]): unknown[] {
   return events.map((event) =>
-    Object.entries(event).map(([key, value]: [string, unknown]) => [
-      key,
-      typeof value === 'symbol'
-        ? value.description
-        : value !== null && typeof value === 'object' && 'nanoseconds' in value
-          ? value.nanoseconds
-          : key === 'wallTime'
-            ? 'wall'
-            : value,
-    ]),
+    Object.entries(event).map(([key, value]: [string, unknown]) => {
+      let comparableValue = value
+      if (typeof value === 'symbol') {
+        comparableValue = value.description
+      } else if (value !== null && typeof value === 'object' && 'nanoseconds' in value) {
+        comparableValue = value.nanoseconds
+      } else if (key === 'wallTime') {
+        comparableValue = 'wall'
+      }
+      return [key, comparableValue]
+    }),
   )
+}
+
+function cancellationScope(
+  event: Extract<LifecycleEvent, { type: 'scope.cancelled' }>,
+): symbol | 'operation' {
+  if (event.scope === 'attempt') return event.attemptId
+  if (event.scope === 'policy') return event.policyId
+  return 'operation'
 }
 
 describe('Kernel properties', () => {
   it('replays every scenario identically', async () => {
     await assert(
-      asyncProperty(scenario, async (input) => {
+      property(scenario, async (input) => {
         const [first, second] = [await run(input), await run(input)]
         expect(comparable(second.events)).toEqual(comparable(first.events))
         expect(second.outcome.kind).toBe(first.outcome.kind)
@@ -140,7 +149,7 @@ describe('Kernel properties', () => {
 
   it('orders events and pairs every start with one end', async () => {
     await assert(
-      asyncProperty(scenario, async (input) => {
+      property(scenario, async (input) => {
         const { events, pendingTimers } = await run(input)
         expect(pendingTimers).toBe(0)
         expect(events.map(({ sequence }) => sequence)).toEqual(events.map((_, index) => index + 1))
@@ -170,12 +179,7 @@ describe('Kernel properties', () => {
               expect(event.late).toBe(!open.has('operation'))
               break
             case 'scope.cancelled': {
-              const scope =
-                event.scope === 'attempt'
-                  ? event.attemptId
-                  : event.scope === 'policy'
-                    ? event.policyId
-                    : 'operation'
+              const scope = cancellationScope(event)
               // Only a running scope can be cancelled, and only once.
               expect(open.has(scope)).toBe(true)
               expect(cancelled.has(scope)).toBe(false)
@@ -200,7 +204,7 @@ describe('Kernel properties', () => {
 
   it('admits exactly the repetitions that the declared semantics allow', async () => {
     await assert(
-      asyncProperty(scenario, async (input) => {
+      property(scenario, async (input) => {
         const { events, mostRunning } = await run(input)
         const { semantics } = input
         const overlaps =
@@ -233,7 +237,7 @@ describe('Kernel properties', () => {
 
   it('never reports that an operation had no effect while an attempt might have', async () => {
     await assert(
-      asyncProperty(scenario, async (input) => {
+      property(scenario, async (input) => {
         const { events } = await run(input)
         const evidence = new Map<symbol, CompletionCertainty>()
         for (const event of events) {

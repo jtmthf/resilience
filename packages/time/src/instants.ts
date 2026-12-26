@@ -301,7 +301,9 @@ function durationNanoseconds(value: Duration): bigint {
 }
 
 function compareNanoseconds(left: bigint, right: bigint): -1 | 0 | 1 {
-  return left < right ? -1 : left > right ? 1 : 0
+  if (left < right) return -1
+  if (left > right) return 1
+  return 0
 }
 
 function elapsedDuration(difference: bigint, negativeMessage: string): Duration {
