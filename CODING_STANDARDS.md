@@ -16,11 +16,15 @@ Prefer a discriminated union to related flags or optional fields whose combinati
 
 ## Entry points only export
 
-A package entry point re-exports from the modules that hold the implementation.
+A package entry point re-exports from the modules that hold the implementation. Some entry points predate this rule and still contain code. Put new code in its own module there too.
 
 ## Explain overloads that return `unknown`
 
 TypeScript accepts an overload implementation returning `unknown` without checking it against the public signatures. Treat it as a hidden type assertion. Prefer a signature the compiler can check. Otherwise, add a comment in the implementation explaining why the value matches what each overload promises, as `get` does in [`attributes.ts`](packages/execution/src/attributes.ts).
+
+## Type assertions in tests
+
+Reserve type assertions in tests for exercising invalid inputs.
 
 ## Name ambiguous arguments
 

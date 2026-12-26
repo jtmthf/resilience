@@ -125,8 +125,7 @@ package's test command. Remove the replay options afterward.
 
 `pnpm check:compat` runs shared package tests in Node.js, Chromium, Cloudflare
 Workers, Bun and Deno, along with host capability probes and a deterministic replay
-of the built packages. Use `*.portable.test.ts` for shared cases and import
-`describe`, `it` and `expect` from `@fixture/test-runner`. See
+of the built packages. Use `*.portable.test.ts` for shared cases. See
 [choosing a test](docs/compatibility.md#choosing-a-test) for runner-specific cases.
 
 Builds run tsdown with publint and reject imports outside each package's declared
