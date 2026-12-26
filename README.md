@@ -48,6 +48,42 @@ publish its own `policy.custom.*` events with `context.emitEvent(type, payload)`
 `createRecordingObserver()` from `@resilience/execution/testing`
 records them. Pass a `runtime` with a virtual `time` and scripted `generateId` to replay them exactly.
 
+For a failure outcome, `failureSource` distinguishes `application`, `policy` and
+`policy-exception`. Returning `failure(error)` supplies a domain error. Throwing
+from a policy reports `policy.failed` through `onDiagnostic`. A policy that returns
+the outcome it received from `next()` preserves the error and its source.
+
+```js
+import { compose, definePolicy, failure } from '@resilience/execution'
+import { createRecordingObserver } from '@resilience/execution/testing'
+
+const error = new Error('quota lookup failed')
+const outer = definePolicy({ name: 'outer', wrap: (_context, next) => next() })
+const supplied = definePolicy({ name: 'supplied', wrap: async () => failure(error) })
+const broken = definePolicy({
+  name: 'broken',
+  wrap() {
+    throw error
+  },
+})
+
+for (const policy of [supplied, broken]) {
+  const recorder = createRecordingObserver()
+  const diagnostics = []
+  const outcome = await compose(outer, policy).executeOutcome(() => 'value', {
+    observers: [recorder],
+    onDiagnostic: ({ type }) => diagnostics.push(type),
+  })
+
+  if (outcome.kind === 'failure') {
+    console.log(outcome.failureSource, outcome.policy?.name, diagnostics)
+    // policy supplied []
+    // policy-exception broken ['policy.failed']
+  }
+  console.log(recorder.events.filter(({ type }) => type === 'policy.exited').length) // 2
+}
+```
+
 `@resilience/schedule` provides reusable [schedules](packages/schedule/README.md) that decide
 whether and when work may recur, leaving waiting and execution to the caller. Its
 `@resilience/schedule/testing` entry point supplies seeded and scripted random sources, and it

@@ -252,8 +252,8 @@ function conservativeDefaults<T>(options: DefaultOptions<T>): Classification {
       }
     case 'failure':
       return {
-        retryability: outcome.policy === undefined ? 'unknown' : 'non-retryable',
-        healthImpact: outcome.policy === undefined ? 'unknown' : 'neutral',
+        retryability: outcome.failureSource === 'application' ? 'unknown' : 'non-retryable',
+        healthImpact: outcome.failureSource === 'application' ? 'unknown' : 'neutral',
         failureCategory: 'unknown',
         completionCertainty,
       }

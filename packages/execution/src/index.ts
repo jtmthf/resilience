@@ -63,7 +63,7 @@ export type { ObservationOptions, SettlementProjectionOptions } from './observat
 export { UnsafeRepetitionError } from './errors.js'
 export { ContinuationClosedError, RejectionError } from './rejection.js'
 export { failure, rejected, success } from './outcome.js'
-export type { AttemptOutcome, Outcome, OutcomeKind } from './outcome.js'
+export type { AttemptOutcome, FailureSource, Outcome, OutcomeKind } from './outcome.js'
 export { definePolicy, defineTransform } from './policy.js'
 export type {
   Continuation,
