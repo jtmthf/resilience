@@ -163,6 +163,7 @@ class Scope implements CancellationScope {
     }
   }
 
+  /** Validates and arms the deadline, returning false if it cancels the scope immediately. */
   #startDeadline(ownsDeadline: boolean): boolean {
     const deadline = this.#deadline
     const time = this.#time
