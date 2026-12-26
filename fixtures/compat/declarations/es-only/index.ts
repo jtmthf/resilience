@@ -15,8 +15,6 @@ import {
   type ExecutionHandle,
 } from '@resilience/execution'
 import { createRecordingObserver } from '@resilience/execution/testing'
-import { joinTokens } from '@fixture/alpha'
-import { summarizeTokens } from '@fixture/beta'
 import { createCancellationScope, withCancellationScope } from '@resilience/cancellation'
 import {
   fixed,
@@ -69,7 +67,6 @@ export const inferred: true[] = [true, true, true, true] satisfies [
   Equal<Parameters<ExecutionContext['use']>[0], never>,
 ]
 
-export const tokens: string = summarizeTokens([joinTokens(['hello'])])
 export const sources: RandomSource[] = [
   systemRandom,
   createSeededRandom(1),

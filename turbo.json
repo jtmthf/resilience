@@ -13,10 +13,6 @@
     "test": {
       "dependsOn": ["^build"]
     },
-    "benchmark": {
-      "dependsOn": ["^build"],
-      "cache": false
-    },
     "lint": {
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/.oxlintrc.json"]

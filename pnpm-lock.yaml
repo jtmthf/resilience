@@ -264,45 +264,8 @@ importers:
         specifier: 'catalog:'
         version: 7.1.2
 
-  fixtures/alpha:
-    devDependencies:
-      fast-check:
-        specifier: 'catalog:'
-        version: 5.0.1
-      tsdown:
-        specifier: 'catalog:'
-        version: 0.23.11(publint@0.3.25)(typescript@7.1.2)
-      typescript:
-        specifier: 'catalog:'
-        version: 7.1.2
-      vitest:
-        specifier: 'catalog:'
-        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
-
-  fixtures/beta:
-    dependencies:
-      '@fixture/alpha':
-        specifier: workspace:^
-        version: link:../alpha
-    devDependencies:
-      tsdown:
-        specifier: 'catalog:'
-        version: 0.23.11(publint@0.3.25)(typescript@7.1.2)
-      typescript:
-        specifier: 'catalog:'
-        version: 7.1.2
-      vitest:
-        specifier: 'catalog:'
-        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
-
   fixtures/compat:
     dependencies:
-      '@fixture/alpha':
-        specifier: workspace:^
-        version: link:../alpha
-      '@fixture/beta':
-        specifier: workspace:^
-        version: link:../beta
       '@resilience/cancellation':
         specifier: workspace:^
         version: link:../../packages/cancellation
