@@ -1,3 +1,15 @@
+## Verifying a change
+
+Run these from the workspace root.
+
+- While iterating, run `pnpm exec turbo run test --filter=@resilience/time -- <test file>` for one test file, with the path relative to the package. Turbo builds the upstream packages that tests import. Running Vitest directly skips that and can test stale builds.
+- Before every commit, run `pnpm format`, then `pnpm check`. It covers everything in CI's `verify` job.
+- After changing package source, portable tests or `fixtures/compat`, also run `pnpm check:compat`. It needs [Bun, Deno and Chromium](README.md#packaging-compatibility-and-benchmarks). If a host is missing, report the check as not run.
+
+## Coding standards
+
+Before writing or reviewing code or tests, read [the coding standards](CODING_STANDARDS.md). They hold the judgement calls that `pnpm check` cannot make.
+
 ## Agent skills
 
 ### Issue tracker

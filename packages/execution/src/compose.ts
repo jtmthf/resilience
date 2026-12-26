@@ -103,6 +103,8 @@ export function compose<const Layers extends readonly Composable[]>(
   ...layers: Layers & (false extends Composed<Layers> ? never : unknown)
 ): Composed<Layers>
 export function compose(...layers: readonly Composable[]): unknown {
+  // Every pipeline has the same methods at runtime. Composed only describes the
+  // values they carry, and the public signature rejects layers that don't connect.
   return createPipeline(
     Object.freeze(layers.flatMap((layer) => ('wrap' in layer ? [layer] : layer.policies))),
     Object.freeze(layers.flatMap((layer) => ('wrap' in layer ? [] : layer.observers))),

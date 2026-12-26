@@ -8,11 +8,23 @@ Use a feature of an adopted tool before writing a script around it. New scripts,
 
 ## One class per concept
 
-Export the implementing class under its public name. Treat an internal rename, a re-exported alias or a double assertion as a sign that the types need a simpler shape.
+Export the implementing class under its public name. Treat an internal rename or a re-exported alias as a sign that the types need a simpler shape.
+
+## Model states as a union
+
+Prefer a discriminated union to related flags or optional fields whose combinations can contradict each other. Each member carries only the data that exists in that state. `AttemptState` in [`attempts.ts`](packages/execution/src/attempts.ts) gives an outcome only to a settled attempt. Independent facts can stay separate booleans.
+
+## Entry points only export
+
+A package entry point re-exports from the modules that hold the implementation.
+
+## Explain overloads that return `unknown`
+
+TypeScript accepts an overload implementation returning `unknown` without checking it against the public signatures. Treat it as a hidden type assertion. Prefer a signature the compiler can check. Otherwise, add a comment in the implementation explaining why the value matches what each overload promises, as `get` does in [`attributes.ts`](packages/execution/src/attributes.ts).
 
 ## Name ambiguous arguments
 
-Oxlint caps declared parameters at two, except in property tests, where fast-check passes one argument per generator. Variadic arguments are allowed when each argument plays the same role, as in `compose(...policies)`. A rest parameter counts as one declaration regardless of how many arguments the caller supplies.
+Use a rest parameter only when each argument plays the same role, as in `compose(...policies)`.
 
 For two fixed parameters of the same type, use a named object unless the function name makes each role clear. For example, `compare(left, right)` is clear, while `linear(initial, increment)` was ambiguous.
 

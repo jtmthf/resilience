@@ -106,13 +106,8 @@ each new public package to its dependencies.
 TypeScript checks source, tests and build configurations. Knip checks dependency
 declarations and ignores the private packages bundled into their consumers. Schedule
 and beta also check their source with ES-only declarations because their test tools
-need DOM types. Oxlint checks unsafe uses of `any` in source and tests. In source,
-declare function return types and narrow untrusted values with runtime checks.
-Type assertions other than `as const` belong in tests that exercise invalid inputs.
-
-Portable package source can import local modules via `./`, other packages via
-`@resilience/<name>` and the time system adapter via `@resilience/time/system`.
-Keep fixtures and testing entry points in tests.
+need DOM types. The [coding standards](CODING_STANDARDS.md) cover the
+judgement calls that these tools cannot check.
 
 To work on a single package or fixture, filter the task from the workspace root.
 

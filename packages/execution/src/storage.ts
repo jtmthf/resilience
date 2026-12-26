@@ -26,6 +26,7 @@ export class OperationStorage {
   /** Returns the operation's value for the key, creating it on first use. */
   get<T>(key: StorageKey<T>): T
   get(key: StorageKey<unknown>): unknown {
+    // Only this method writes values, pairing each key with its own initializer's result.
     if (!this.#values.has(key)) this.#values.set(key, key.initialize())
     return this.#values.get(key)
   }
