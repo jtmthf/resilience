@@ -55,7 +55,7 @@ export class OperationScopes {
     return this.#root?.scope.outstandingWork ?? 0
   }
 
-  get handle(): Pick<ExecutionHandle<unknown>, 'quiescence' | 'waitForQuiescence'> {
+  get completion(): Pick<ExecutionHandle<unknown>, 'quiescence' | 'waitForQuiescence'> {
     const { quiescence, waitForQuiescence } = this.#quiescence
     return { quiescence, waitForQuiescence }
   }
@@ -106,7 +106,7 @@ export class OperationScopes {
   }
 
   /** Call as soon as the outcome is decided, before publishing it. */
-  settle(): void {
+  markSettled(): void {
     this.#settled = true
   }
 

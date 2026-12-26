@@ -37,8 +37,8 @@ interface DiagnosticOptions {
 
 interface ExecutionClassificationOptions<T> extends Omit<DiagnosticOptions, 'context'> {
   /**
-   * Called only to consult classifiers. An operation that never began has no
-   * context, so its classification rests on the defaults alone.
+   * Called only to consult classifiers. Absent if the operation never
+   * began. Only an interruption can end it then, and its classification is fixed.
    */
   readonly context: (() => ExecutionContext) | undefined
   readonly outcome: Outcome<T>

@@ -7,7 +7,7 @@ import type { Layer, LayerCall, OperationServices } from './layer.js'
 import { rejected, type Outcome } from './outcome.js'
 import { captureOutcome, type Work } from './work.js'
 
-/** The innermost layer, where each call is one attempt to invoke the work. */
+/** The innermost layer, where each call makes at most one physical attempt. */
 export function createAttemptLayer(work: Work<unknown>, services: OperationServices): Layer {
   return { run: (call) => invokeAttempt({ work, call }, services), isTransformed: false }
 }
@@ -17,8 +17,8 @@ async function invokeAttempt(
   services: OperationServices,
 ): Promise<Outcome<unknown>> {
   const { operation, runtime, publisher, scopes, history, classifications } = services
-  const { attributes, cancellation, caller } = call
-  const parent = caller === undefined ? {} : { parentPolicyId: caller.policyId }
+  const { attributes, cancellation, parentPolicy } = call
+  const parent = parentPolicy && { parentPolicyId: parentPolicy.id }
   const typeOf = (number: number): AttemptType =>
     call.attemptType ?? (number === 1 ? 'initial' : 'retry')
   const record = history.reserve(() => !interruption(cancellation))
@@ -43,7 +43,7 @@ async function invokeAttempt(
       type: typeOf(number),
       startedAt,
     })
-    publisher?.attemptStarted(attempt, parent)
+    publisher?.attemptStarted(attempt, parent ?? {})
     // Observers must receive a queued start before its work can run.
     if (publisher?.isDelivering === true) await Promise.resolve()
     const cancelled = interruption(cancellation)
@@ -59,7 +59,7 @@ async function invokeAttempt(
       return cancelled
     }
     const { scope } = scopes.open(
-      { enclosing: caller?.opened, cancellation },
+      { enclosing: parentPolicy?.openScope, cancellation },
       { kind: 'attempt', info: attempt },
     )
     const context = createContext({ fields: { operation, attempt, runtime }, scope }, attributes)

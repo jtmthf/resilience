@@ -18,11 +18,17 @@ export interface OperationServices {
   readonly classifications: OperationClassification
 }
 
+/** A policy invocation, as the layers below it see it. */
+export interface ParentPolicy {
+  readonly id: symbol
+  readonly openScope: OpenScope
+}
+
 /** One call from a policy, or from the operation itself, to the layer below it. */
 export interface LayerCall {
   /** The policy invocation that made this call, if any. */
-  readonly caller?: { readonly policyId: symbol; readonly opened: OpenScope }
-  /** Bounds this call. It can end before the caller's scope does. */
+  readonly parentPolicy?: ParentPolicy | undefined
+  /** Bounds this call. It can end before that policy's scope does. */
   readonly cancellation: CancellationScope
   readonly attributes: Attributes
   readonly attemptType?: AttemptType | undefined

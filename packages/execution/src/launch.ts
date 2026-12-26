@@ -174,7 +174,7 @@ export function launch({
         (await Promise.race([untilInterrupted(cancellation), runPipeline()]))
       // The scope can be interrupted after the pipeline answers but before this resumes.
       const outcome = interruption(cancellation) ?? answer
-      scopes.settle()
+      scopes.markSettled()
       // A policy can answer while work it started is still running.
       if (history.outstandingWork !== 0) {
         cancellation.cancel(
@@ -199,7 +199,7 @@ export function launch({
     get outstandingWork() {
       return history.outstandingWork + scopes.outstandingWork
     },
-    ...scopes.handle,
+    ...scopes.completion,
   })
   parentScope?.attach(handle)
   return handle

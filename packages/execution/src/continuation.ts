@@ -2,8 +2,7 @@ import { AttemptDelivery } from './attempts.js'
 import type { Attributes } from './attributes.js'
 import type { ClassifiedOutcome } from './classification.js'
 import { interruption, waitWithin } from './interruption.js'
-import type { Layer, LayerCall, OperationServices } from './layer.js'
-import type { OpenScope } from './operation-scopes.js'
+import type { Layer, LayerCall, OperationServices, ParentPolicy } from './layer.js'
 import { rejected, type Outcome } from './outcome.js'
 import type { Continuation, ContinuationOverrides, RepeatOptions, WaitLimits } from './policy.js'
 import { ContinuationClosedError } from './rejection.js'
@@ -12,9 +11,8 @@ interface ContinuationOptions {
   readonly downstream: Layer
   /** The call that invoked the policy. */
   readonly call: LayerCall
-  readonly policyId: symbol
-  /** The scope of the policy invocation. */
-  readonly opened: OpenScope
+  /** The policy invocation that receives the continuation. */
+  readonly policy: ParentPolicy
   /** Whether this policy invocation, and every one enclosing it, is still running. */
   readonly isOpen: () => boolean
 }
@@ -27,11 +25,11 @@ interface IssuedContinuation {
 
 /** Gives one policy invocation its access to the layers below it. */
 export function createContinuation(
-  { downstream, call, policyId, opened, isOpen }: ContinuationOptions,
+  { downstream, call, policy, isOpen }: ContinuationOptions,
   { history, classifications }: Pick<OperationServices, 'history' | 'classifications'>,
 ): IssuedContinuation {
   const { attributes } = call
-  const { cancellation: enclosing } = opened.scope
+  const { cancellation: enclosing } = policy.openScope.scope
   const received = new Set<Outcome<unknown>>()
 
   async function continueDownstream(
@@ -44,7 +42,7 @@ export function createContinuation(
         attributes: overrides.attributes ?? attributes,
         attemptType: overrides.attemptType ?? call.attemptType,
         isOpen,
-        caller: { policyId, opened },
+        parentPolicy: policy,
         ...limits,
       })
     const { deadline } = overrides
@@ -71,7 +69,7 @@ export function createContinuation(
   ): ClassifiedOutcome<unknown> {
     const classified = classifications.ofOperation(outcome, {
       attributes: branch,
-      contextWith: opened.contextWith,
+      contextWith: policy.openScope.contextWith,
     })
     received.add(classified)
     return classified

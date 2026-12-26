@@ -48,26 +48,31 @@ async function invokePolicy(
   services: PolicyServices,
 ): Promise<Outcome<unknown>> {
   const { operation, runtime, publisher, scopes, classifications, storage } = services
-  const { attributes, attemptType, caller } = call
+  const { attributes, attemptType, parentPolicy } = call
   const info = Object.freeze({
     id: runtime.generateId(),
     name: policy.name,
     instance: policy.instance,
   })
-  const opened = scopes.open(
-    { enclosing: caller?.opened, cancellation: call.cancellation },
+  const openScope = scopes.open(
+    { enclosing: parentPolicy?.openScope, cancellation: call.cancellation },
     { kind: 'policy', info },
   )
-  const { scope, contextWith } = opened
+  const { scope, contextWith } = openScope
   let returned = false
   const { next, isReceived } = createContinuation(
-    { downstream, call, policyId: info.id, opened, isOpen: () => !returned && call.isOpen() },
+    {
+      downstream,
+      call,
+      policy: { id: info.id, openScope },
+      isOpen: () => !returned && call.isOpen(),
+    },
     services,
   )
   const invocation: PolicyInvocation = {
     policy: info,
     attemptType,
-    ...(caller === undefined ? {} : { parentPolicyId: caller.policyId }),
+    ...(parentPolicy && { parentPolicyId: parentPolicy.id }),
   }
   const emitEvent: PolicyContext['emitEvent'] = (type, payload) => {
     publisher?.policyEvent({ invocation, isClosed: returned, type, payload })
