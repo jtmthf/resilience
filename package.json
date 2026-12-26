@@ -32,7 +32,6 @@
     "oxlint-tsgolint": "catalog:",
     "playwright": "catalog:",
     "publint": "catalog:",
-    "tsdown": "catalog:",
     "turbo": "catalog:",
     "typescript": "catalog:",
     "typescript-min": "catalog:",
