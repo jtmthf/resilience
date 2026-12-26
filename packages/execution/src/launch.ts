@@ -75,11 +75,12 @@ function resolveRuntime(
   services: Partial<ExecutionRuntime> | undefined,
   inherited: ExecutionRuntime | undefined,
 ): ExecutionRuntime {
+  const parent: Partial<ExecutionRuntime> = inherited ?? {}
   return Object.freeze({
-    time: services?.time ?? inherited?.time ?? systemTimeSource,
-    random: services?.random ?? inherited?.random ?? systemRandom,
-    generateId: services?.generateId?.bind(services) ?? inherited?.generateId ?? Symbol,
-    observers: services?.observers ?? inherited?.observers,
+    time: services?.time ?? parent.time ?? systemTimeSource,
+    random: services?.random ?? parent.random ?? systemRandom,
+    generateId: services?.generateId?.bind(services) ?? parent.generateId ?? Symbol,
+    observers: services?.observers ?? parent.observers,
   })
 }
 
