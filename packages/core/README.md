@@ -3,8 +3,9 @@
 One import for running work, composing policies and spacing repetitions. It depends only on other
 `@resilience` packages and type-checks with ECMAScript declarations alone.
 
-This policy repeats a read-only operation at most twice, backing off between calls. The
-[compatibility suite](../../fixtures/compat/tests/core-example.ts) runs it on every supported host.
+This policy retries a read-only operation at most twice, backing off between calls. The
+compatibility suite runs [the same example](../../fixtures/compat/tests/core-example.ts) on every
+supported host.
 
 ```ts
 import { compose, definePolicy, Duration, exponential, fullJitter } from '@resilience/core'
@@ -47,7 +48,7 @@ Import these from their own packages:
 | Cancellation scopes                                                | `@resilience/cancellation`                                |
 | Classification and repetition checks, operation storage            | `@resilience/execution`                                   |
 | Individual lifecycle event types                                   | `@resilience/execution`                                   |
-| Custom clocks and timers                                           | `@resilience/time`                                        |
+| Timer contracts and timelines for implementing a `TimeSource`      | `@resilience/time`                                        |
 | The host clock and timers, which executions already use by default | `@resilience/time/system`                                 |
 | Virtual time, reproducible randomness and recording observers      | The `testing` entry point of time, schedule and execution |
 

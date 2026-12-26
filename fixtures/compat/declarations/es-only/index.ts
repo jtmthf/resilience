@@ -68,7 +68,7 @@ export const inferred: true[] = [true, true, true, true] satisfies [
   Equal<Parameters<ExecutionContext['use']>[0], never>,
 ]
 
-// Core and direct imports name the same declarations, so their values mix freely.
+// Values from core and direct imports mix freely.
 export const sharedTypes: true[] = [true, true, true, true] satisfies [
   Equal<core.Duration, Duration>,
   Equal<core.Deadline, Deadline>,
@@ -78,7 +78,14 @@ export const sharedTypes: true[] = [true, true, true, true] satisfies [
 export const mixed: Promise<User | null> = core
   .compose(passThrough, recovering, core.definePolicy({ name: 'core', wrap: (_, next) => next() }))
   .execute(user)
-export const coreBackoff: Schedule = core.exponential(Duration.seconds(1)).limit(2)
+// Core names the types of the values its callbacks and errors supply.
+export type CoreNames = [
+  core.AttemptInfo,
+  core.OperationInfo,
+  core.PolicyInfo,
+  core.RepetitionDenialReason,
+  core.RepetitionEligibility,
+]
 
 export const sources: RandomSource[] = [
   systemRandom,

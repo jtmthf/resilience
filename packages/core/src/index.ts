@@ -17,9 +17,12 @@ export {
 } from '@resilience/execution'
 export type {
   AttemptContext,
+  AttemptInfo,
+  AttemptType,
   Classification,
   ClassifiedOutcome,
   Continuation,
+  ContinuationOverrides,
   ExecutionContext,
   ExecutionDiagnostic,
   ExecutionDiagnosticHandler,
@@ -28,14 +31,21 @@ export type {
   ExecutionRuntime,
   LifecycleEvent,
   LifecycleObserver,
+  OperationInfo,
   OperationSemantics,
   Outcome,
   OutcomeClassifier,
+  PartialClassification,
   Pipeline,
   Policy,
   PolicyContext,
+  PolicyInfo,
+  RepeatOptions,
+  RepetitionDenialReason,
+  RepetitionEligibility,
   TransformPipeline,
   TransformPolicy,
+  WaitLimits,
 } from '@resilience/execution'
 export {
   createSchedule,
@@ -52,6 +62,7 @@ export {
 } from '@resilience/schedule'
 export type {
   Jitter,
+  JitterContext,
   RandomSource,
   Schedule,
   ScheduleContext,

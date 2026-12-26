@@ -86,7 +86,7 @@ The decisions about Temporal and explicit resource management are recorded in [A
 
 The compat package's `typecheck` task checks built declarations with `skipLibCheck: false` in three consumer configurations, each run with TypeScript 7.0.2 and 7.1.2.
 
-- `fixtures/compat/declarations/es-only` uses `lib: ["ES2022"]` and `types: []`, and imports only the host-independent public entry points. It also checks exact pipeline inference. It checks that `@resilience/core` and direct imports share type identities. This proves an ES-only consumer can import core values without adopting host ambient types.
+- `fixtures/compat/declarations/es-only` uses `lib: ["ES2022"]` and `types: []`, and imports only the host-independent public entry points. It also checks exact pipeline inference. It checks that values from `@resilience/core` and direct imports can be mixed. This proves an ES-only consumer can import core values without adopting host ambient types.
 - `fixtures/compat/declarations/host` uses `DOM` plus `ESNext.Disposable` without Temporal declarations, imports the host-typed entry point, performs ordinary Duration arithmetic, consumes a disposable through `using` and asserts that Temporal conversion calls are rejected at compile time on Duration, wall-clock instants and monotonic instants. This proves optional Temporal declarations are not required to use the core values.
 - `fixtures/compat/declarations/capabilities` includes `ES2024.Promise`, `ESNext.Disposable` and `ESNext.Temporal`, checks the conversion round-trip types and asserts that all three features have declarations in the minimum compiler. This verifies the compiler half of the feature evaluation independently of runtime availability.
 
