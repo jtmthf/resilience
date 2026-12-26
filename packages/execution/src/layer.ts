@@ -32,8 +32,8 @@ export interface LayerCall {
   readonly cancellation: CancellationScope
   readonly attributes: Attributes
   readonly attemptType?: AttemptType | undefined
-  /** Collects each result delivered under this call, so that an interrupted call can revoke it. */
-  readonly delivery: AttemptDelivery<unknown>
+  /** Tracks the results that the nearest interruptible call would give up, if one encloses this. */
+  readonly delivery: AttemptDelivery<unknown> | undefined
   /** Whether every enclosing policy invocation is still running. */
   readonly isOpen: () => boolean
 }

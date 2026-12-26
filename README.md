@@ -36,6 +36,10 @@ kernel checks safety whenever a call is about to invoke the work and rejects an 
 outcome, or an unknown one if you pass `{ retryUnknown: true }`. After a call times out or
 is cancelled, `next.waitForOutstanding({ deadline })` can still return that attempt's actual result
 instead of submitting the work again.
+A policy can keep repeating for as long as it is safe. An operation releases each result once it is
+delivered and keeps only what later safety checks and waits need, so neither memory use nor the cost
+of a check grows with the number of finished attempts. Results that a policy or observer collects
+remain its own responsibility.
 A policy can also call `next({ attemptType: 'hedge' })` while an earlier call is still running, if
 the declared semantics allow overlapping attempts. Returning the winner cancels unfinished calls, and
 passing a call its own `signal` cancels that one sooner. Losing work keeps its resources until it

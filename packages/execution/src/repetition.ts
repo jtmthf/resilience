@@ -88,6 +88,10 @@ export function hadNoEffect(attempt: AttemptEvidence): boolean {
   return attempt.status === 'settled' && attempt.completionCertainty === 'not-completed'
 }
 
+/**
+ * Semantics that let settled evidence deny an attempt must never allow overlap.
+ * `AttemptHistory` relies on it to identify the outcome behind a denial.
+ */
 function allowsOverlap(semantics: OperationSemantics): boolean {
   switch (semantics.kind) {
     case 'read-only':

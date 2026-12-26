@@ -65,6 +65,7 @@ export interface Continuation<T> {
    * result of the first to succeed or, once none is outstanding, the last to
    * finish. Success excludes a returned value classified as a failure. Each
    * result is reported to one wait, except that simultaneous waits can share it.
+   * The abandoned results that it supersedes are released without being reported.
    *
    * Resolves to undefined when there is nothing to wait for, and to a timeout or
    * cancellation when the wait ends first. The attempts continue regardless.
