@@ -23,7 +23,7 @@ The [compatibility baseline](compatibility.md) lists the minimum runtime and Typ
 
 Temporal is optional. Duration and WallClockInstant expose `fromTemporal()` and `toTemporal()` without a separate import. Conditional types let consumers use ordinary arithmetic without Temporal declarations. Conversions check availability at runtime.
 
-Explicit resource management is required. Cancellation scopes support both `dispose()` and `using`. The packed consumer tests the `Symbol.dispose` hook and `using` separately.
+Explicit resource management is required. Cancellation scopes support both `dispose()` and `using`. The host capability probes test the `Symbol.dispose` hook and `using` separately.
 
 ## Time
 
@@ -120,7 +120,7 @@ Evaluate intersections left to right and skip the right side when the left stops
 
 ## Verification
 
-Run `pnpm check` for workspace checks and `pnpm check:compat` for the portable suites and packed consumer. The [compatibility baseline](compatibility.md) describes the hosts and declaration checks, including ES-only imports with `skipLibCheck: false`.
+Run `pnpm check` for workspace checks and `pnpm check:compat` for the portable suites and host capability probes. The [compatibility baseline](compatibility.md) describes the hosts and declaration checks, including ES-only imports with `skipLibCheck: false`.
 
 The [compatibility scenario](../fixtures/compat/tests/execution.ts) combines virtual time, seeded jitter, limited exponential backoff, cancellable sleeps and nested scopes with a finite deadline. It replays concurrent traversals and compares decisions, timestamps and cancellation outcomes across success, parent cancellation and expiry during sleep. It also checks wall-clock corrections, timer cleanup and runaway timer diagnostics.
 

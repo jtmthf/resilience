@@ -84,7 +84,7 @@ pnpm install --frozen-lockfile
 
 Bun and Deno are needed only for `pnpm check:compat`. With [mise](https://mise.jdx.dev),
 `mise install` provides the versions pinned in [`mise.toml`](mise.toml), which match the
-documented minimums.
+documented minimums. CI reads the same file for its minimum Bun and Deno versions.
 
 The workspace catalog pins shared tool versions. pnpm rejects workspace dependency
 cycles during installation. After changing dependencies, run `pnpm install` and
@@ -101,8 +101,7 @@ You can run `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` and
 `pnpm format:check` separately. Turbo builds upstream declarations before lint,
 type checking and tests. For example, linting cancellation builds time first.
 The portable suites belong to [`@fixture/compat`](fixtures/compat/package.json), so add
-each new public package to its dependencies. The consumer check still lists the packages
-it packs in [`turbo.json`](turbo.json).
+each new public package to its dependencies.
 
 TypeScript checks source, tests and build configurations. Knip checks dependency
 declarations and ignores the private packages bundled into their consumers. Schedule
@@ -129,27 +128,28 @@ package's test command. Remove the replay options afterward.
 
 ## Packaging, compatibility and benchmarks
 
-`pnpm test:portable` runs shared package tests in Node.js, Chromium, Cloudflare
-Workers, Bun and Deno, along with a deterministic replay of the built packages. Use `*.portable.test.ts` for shared cases and import
+`pnpm check:compat` runs shared package tests in Node.js, Chromium, Cloudflare
+Workers, Bun and Deno, along with host capability probes and a deterministic replay
+of the built packages. Use `*.portable.test.ts` for shared cases and import
 `describe`, `it` and `expect` from `@fixture/test-runner`. See
 [choosing a test](docs/compatibility.md#choosing-a-test) for runner-specific cases.
 
-`pnpm verify:consumer` checks the packed exports, files and dependency ranges,
-then installs the tarballs offline in a temporary directory. It smoke-tests native
-imports and host capabilities and checks declarations with both supported
-TypeScript versions under ES-only, host and Temporal configurations.
+Builds run tsdown with publint and reject imports outside each package's declared
+dependencies. `pnpm check` also runs knip against dependency declarations and typechecks
+the shared build configuration. Compatibility checks run entirely from the workspace
+against built entry points and declarations. The packed tarball install check is retired
+while publishing is disabled and returns with publishing.
 
 To reproduce locally, install the minimum Bun and Deno versions from the
 [compatibility baseline](docs/compatibility.md), install the pinned workspace
-dependencies and the Playwright Chromium build, then run the checks:
+dependencies and the Playwright Chromium build, then run the compatibility checks:
 
 ```sh
 bun --version   # at least 1.5.0
 deno --version  # at least 2.9.9
 pnpm install --frozen-lockfile
-pnpm exec playwright install chromium
-pnpm test:portable
-pnpm verify:consumer
+pnpm --filter @fixture/compat exec playwright install chromium
+pnpm check:compat
 ```
 
 Run `pnpm benchmark` on demand, or select one fixture with

@@ -1,4 +1,4 @@
-# Compatibility hosts at their minimum supported versions. See docs/compatibility.md.
+# Compatibility hosts at their minimum supported versions. CI reads these. See docs/compatibility.md.
 # Node.js comes from .node-version and pnpm from package.json.
 [tools]
 bun = "1.5.0"

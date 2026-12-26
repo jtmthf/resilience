@@ -1,7 +1,0 @@
-# @fixture/alpha is unpublished during Phase 1. Resolve its dependency range
-# from the packed tarball instead of querying a registry.
-packages:
-  - .
-
-overrides:
-  '@fixture/alpha': 'file:./artifacts/fixture-alpha.tgz'

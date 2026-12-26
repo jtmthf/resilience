@@ -1,7 +1,7 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "lib": ["ES2022", "DOM", "ESNext.Disposable", "ESNext.Temporal"],
+    "lib": ["ES2022", "ES2024.Promise", "DOM", "ESNext.Disposable", "ESNext.Temporal"],
     "types": ["node"],
     "allowImportingTsExtensions": true,
     // The Workers plugin ships declarations that do not compile. declarations/ checks our own.

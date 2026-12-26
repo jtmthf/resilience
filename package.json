@@ -7,30 +7,22 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "benchmark": "turbo run benchmark",
-    "lint": "turbo run lint lint:root",
+    "lint": "turbo run lint",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
-    "verify:consumer": "turbo run consumer",
-    "test:portable": "turbo run portable:vitest portable:native",
-    "lint:root": "oxlint scripts",
-    "check:compat": "turbo run portable:vitest portable:native consumer",
-    "check": "turbo run build format:check lint lint:root typecheck typecheck:configs test knip",
+    "check:compat": "turbo run portable:vitest portable:native",
+    "check": "turbo run build format:check lint typecheck test && pnpm typecheck:configs && pnpm knip",
     "knip": "knip --production --strict",
-    "typecheck:configs": "tsc -p tsconfig.tsdown.json",
-    "consumer": "node scripts/verify-packed-consumer.mjs"
+    "typecheck:configs": "tsc -p tsconfig.tsdown.json"
   },
   "devDependencies": {
-    "esbuild": "catalog:",
     "knip": "catalog:",
-    "miniflare": "catalog:",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
     "oxlint-tsgolint": "catalog:",
-    "playwright": "catalog:",
     "publint": "catalog:",
     "turbo": "catalog:",
-    "typescript": "catalog:",
-    "typescript-min": "catalog:"
+    "typescript": "catalog:"
   },
   "engines": {
     "node": ">=24.24.0"
