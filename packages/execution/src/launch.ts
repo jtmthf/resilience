@@ -5,7 +5,7 @@ import {
 } from '@resilience/cancellation'
 import { systemTimeSource } from '@resilience/time/system'
 import { createAttemptLayer } from './attempt-invocation.js'
-import { AttemptDelivery, AttemptHistory } from './attempts.js'
+import { AttemptHistory } from './attempts.js'
 import { Attributes } from './attributes.js'
 import type { ClassifiedOutcome } from './classification.js'
 import { OperationClassification, type OutcomeClassifier } from './classifier.js'
@@ -157,7 +157,7 @@ export function launch({
       attributes,
       isOpen: () => true,
       cancellation,
-      delivery: new AttemptDelivery(),
+      delivery: undefined,
     })
   }
 

@@ -12,7 +12,7 @@ Export the implementing class under its public name. Treat an internal rename or
 
 ## Model states as a union
 
-Prefer a discriminated union to related flags or optional fields whose combinations can contradict each other. Each member carries only the data that exists in that state. `AttemptState` in [`attempts.ts`](packages/execution/src/attempts.ts) gives an outcome only to a settled attempt. Independent facts can stay separate booleans.
+Prefer a discriminated union to related flags or optional fields whose combinations can contradict each other. Each member carries only the data that exists in that state. `AttemptEvidence` in [`repetition.ts`](packages/execution/src/repetition.ts) gives a completion certainty only to a settled attempt. Independent facts can stay separate booleans.
 
 ## Explain overloads that return `unknown`
 

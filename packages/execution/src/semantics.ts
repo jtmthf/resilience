@@ -89,6 +89,10 @@ export function resolveSemantics(declared: OperationSemantics): OperationSemanti
   return nonIdempotent()
 }
 
+/**
+ * Semantics that let a settled attempt with the same key deny another must never
+ * allow overlap. `AttemptHistory` relies on it to identify the outcome behind a denial.
+ */
 export function allowsOverlap(semantics: OperationSemantics): boolean {
   switch (semantics.kind) {
     case 'read-only':

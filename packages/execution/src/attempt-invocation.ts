@@ -77,8 +77,11 @@ async function invokeAttempt(
     scopes.layerReturned(scope)
     // Reading cancellation enforces overdue deadlines even before timer delivery.
     const ended = interruption(cancellation)
-    if (ended) return ended
-    call.delivery.receive(settledAttempt)
+    if (ended) {
+      history.abandon(settledAttempt)
+      return ended
+    }
+    call.delivery?.receive(settledAttempt)
     return outcome
   } finally {
     history.release(record)

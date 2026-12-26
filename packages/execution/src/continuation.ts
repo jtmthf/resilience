@@ -30,7 +30,7 @@ export function createContinuation(
 ): IssuedContinuation {
   const { attributes } = call
   const { cancellation: enclosing } = policy.openScope.scope
-  const received = new Set<Outcome<unknown>>()
+  const received = new WeakSet<Outcome<unknown>>()
 
   async function continueDownstream(
     overrides: ContinuationOverrides = {},
@@ -59,7 +59,7 @@ export function createContinuation(
     )
     if ('answer' in result) return result.answer
     // The interruption replaced any result that an inner policy already held.
-    delivery.revoke()
+    history.abandon(delivery.result)
     return result
   }
 
@@ -80,15 +80,16 @@ export function createContinuation(
   ): Promise<ClassifiedOutcome<unknown> | undefined> {
     if (!isOpen()) return deliver(rejected(new ContinuationClosedError()))
     const { signal, deadline } = limits
-    const late = await waitWithin({ parent: enclosing, signal, deadline }, () =>
-      history.lateResult(),
-    )
-    if (late === undefined) return undefined
+    const late = await waitWithin({ parent: enclosing, signal, deadline }, async (scope) => ({
+      result: await history.lateResult(scope),
+    }))
     if ('kind' in late) return deliver(late)
+    const { result } = late
+    if (result === undefined) return undefined
     // The raw value never passed through the transformation this policy sits outside.
-    if (downstream.isTransformed && late.outcome.kind === 'success') return undefined
-    late.deliverTo(call.delivery)
-    return deliver(late.outcome)
+    if (downstream.isTransformed && result.kind === 'success') return undefined
+    history.deliverLate(call.delivery)
+    return deliver(result)
   }
 
   const next: Continuation<unknown> = Object.freeze(
