@@ -123,6 +123,35 @@ The guarantee that overlapping **Physical attempts** are safe for the same inten
 **Repetition eligibility**:
 Whether another **Physical attempt** is safe given the **Operation semantics**, evidence about prior effects and any **Outstanding work**.
 
+## Execution policies
+
+**Timeout policy**:
+A **Policy** that gives downstream work a fresh time budget on each **Policy invocation**, subject to any earlier **Deadline**.
+
+**Deadline policy**:
+A **Policy** that limits downstream work to a fixed **Deadline** or a budget measured from the start of the **Logical operation**. Re-entering the policy cannot renew that budget.
+
+**Retry**:
+Another invocation of a **Continuation** because classification or a policy predicate indicates that another try might help. The outcome can be a successful response that conveys a failure.
+
+**Retry exhaustion**:
+The point at which another **Retry** would otherwise proceed but the invocation limit or **Schedule** permits no more calls.
+
+**Retry suppression**:
+The decision to withhold a **Retry** because **Repetition eligibility** rules make another attempt unsafe.
+
+**Repeat**:
+Another invocation of a **Continuation** after a successful result, subject to a count, predicate or **Schedule**.
+
+**Polling**:
+Repeated observation until a result satisfies a desired condition or a stopping limit is reached.
+
+**Fallback**:
+A **Synthetic outcome** supplied in response to a downstream **Outcome**.
+
+**Conditional policy**:
+A **Policy** that selects a branch from the **Execution context** each time it is invoked. A branch can apply a **Pipeline** or pass through to the **Continuation** unchanged.
+
 ## Time and cancellation
 
 **Duration**:
