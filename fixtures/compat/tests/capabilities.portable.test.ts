@@ -3,7 +3,7 @@ import {
   probeSignalComposition,
   probeTemporal,
   runtimeCapabilities,
-} from '@fixture/alpha/compat'
+} from './capabilities.ts'
 import { expect, it } from '@fixture/test-runner'
 
 // Node.js 24 predates Temporal. Every other supported host implements it.

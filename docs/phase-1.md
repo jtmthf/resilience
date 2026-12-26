@@ -4,7 +4,7 @@ Prove that a package can be built, tested, benchmarked and prepared for publicat
 
 ## Ongoing checks
 
-The [contributor workflow](../README.md) covers installation, quality, builds, tests and packed consumption. Vitest benchmarks run on demand. The original checklist below records Phase 1 acceptance goals. It does not describe the current CI jobs.
+The [contributor workflow](../README.md) covers installation, quality, builds, tests and packed consumption. The original checklist below records Phase 1 acceptance goals. It does not describe the current CI jobs.
 
 The fixture demonstrations of failing tools, cache behavior and release rehearsals have been retired. Revisit concurrency stress and multi-runtime tests with the first relevant production behavior, detailed performance instrumentation with a representative workload, and publishing automation before the first release.
 

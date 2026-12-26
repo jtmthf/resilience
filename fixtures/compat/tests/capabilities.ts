@@ -40,59 +40,6 @@ export function probeSignalComposition(): SignalCompositionProbe {
   }
 }
 
-export function monotonicNow(): number {
-  return performance.now()
-}
-
-export type SleepOutcome = 'cancelled' | 'completed'
-
-export function sleep(delayMs: number, signal?: AbortSignal): Promise<SleepOutcome> {
-  if (signal?.aborted === true) {
-    return Promise.resolve('cancelled')
-  }
-
-  return new Promise((resolve) => {
-    let settled = false
-    let handle: ReturnType<typeof setTimeout> | undefined
-
-    const settle = (outcome: SleepOutcome): void => {
-      if (settled) {
-        return
-      }
-      settled = true
-      if (handle !== undefined) {
-        clearTimeout(handle)
-        handle = undefined
-      }
-      signal?.removeEventListener('abort', onAbort)
-      resolve(outcome)
-    }
-
-    const onAbort = (): void => settle('cancelled')
-    handle = setTimeout(() => settle('completed'), delayMs)
-    signal?.addEventListener('abort', onAbort, { once: true })
-  })
-}
-
-export function schedule(delayMs: number, callback: () => void): () => void {
-  let cancelled = false
-  const handle = setTimeout(() => {
-    if (cancelled) {
-      return
-    }
-    cancelled = true
-    callback()
-  }, delayMs)
-
-  return () => {
-    if (cancelled) {
-      return
-    }
-    cancelled = true
-    clearTimeout(handle)
-  }
-}
-
 export interface DisposableScope extends Disposable {
   readonly disposed: boolean
   dispose(): void

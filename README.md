@@ -65,11 +65,6 @@ the time and schedule packages, which bundle it, so it is never published or ins
 Time and cancellation each bundle `@resilience/subscription` to manage external abort signals.
 They keep independent registries and notification order as described in [ADR 0007](docs/adr/0007-own-scope-subscriptions.md).
 
-Two private fixtures, `@fixture/alpha` and `@fixture/beta`, exercise independent builds, tests and packaging. `@fixture/beta` depends
-on `@fixture/alpha` through `workspace:^`.
-`@fixture/alpha/compat` exercises the shared host capabilities used by the
-[compatibility baseline](docs/compatibility.md).
-
 ## Getting started
 
 Use the Node.js version in [`.node-version`](.node-version) for development and the pnpm
@@ -95,7 +90,7 @@ commit the updated lockfile.
 Run `pnpm check` for the same build, formatting, lint, type, test and knip checks as CI.
 Turbo runs independent tasks in parallel and caches each result. Use `pnpm format`
 to apply formatting. Run `pnpm check:compat` for the second CI job after installing
-the [additional runtimes](#packaging-compatibility-and-benchmarks).
+the [additional runtimes](#packaging-and-compatibility).
 
 You can run `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` and
 `pnpm format:check` separately. Turbo builds upstream declarations before lint,
@@ -105,7 +100,7 @@ each new public package to its dependencies.
 
 TypeScript checks source, tests and build configurations. Knip checks dependency
 declarations and ignores the private packages bundled into their consumers. Schedule
-and beta also check their source with ES-only declarations because their test tools
+also checks its source with ES-only declarations because their test tools
 need DOM types. Oxlint checks unsafe uses of `any` in source and tests. In source,
 declare function return types and narrow untrusted values with runtime checks.
 Type assertions other than `as const` belong in tests that exercise invalid inputs.
@@ -117,7 +112,7 @@ Keep fixtures and testing entry points in tests.
 To work on a single package or fixture, filter the task from the workspace root.
 
 ```sh
-pnpm exec turbo run build --filter=@fixture/beta
+pnpm exec turbo run build --filter=@resilience/schedule
 pnpm exec turbo run test --filter=@resilience/time
 ```
 
@@ -126,7 +121,7 @@ second argument to the failing `assert` call, for example in
 [the Duration properties](packages/time/tests/duration.property.portable.test.ts), and rerun that
 package's test command. Remove the replay options afterward.
 
-## Packaging, compatibility and benchmarks
+## Packaging and compatibility
 
 `pnpm check:compat` runs shared package tests in Node.js, Chromium, Cloudflare
 Workers, Bun and Deno, along with host capability probes and a deterministic replay
@@ -151,11 +146,6 @@ pnpm install --frozen-lockfile
 pnpm --filter @fixture/compat exec playwright install chromium
 pnpm check:compat
 ```
-
-Run `pnpm benchmark` on demand, or select one fixture with
-`pnpm exec turbo run benchmark --filter=@fixture/beta`. Vitest compares source
-functions on a fixed input. Turbo never caches measurements. Compare repeated
-runs on the same host. These examples have no performance thresholds.
 
 ## Project scope
 
