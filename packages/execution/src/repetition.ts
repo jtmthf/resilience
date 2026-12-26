@@ -1,5 +1,10 @@
 import type { CompletionCertainty } from './classification.js'
-import type { OperationSemantics } from './semantics.js'
+import {
+  allowsOverlap,
+  nonIdempotent,
+  resolveSemantics,
+  type OperationSemantics,
+} from './semantics.js'
 
 interface KeyedEvidence {
   /**
@@ -53,7 +58,8 @@ export interface CheckRepetitionOptions {
  * it can be resolved by waiting for outstanding attempts.
  */
 export function checkRepetition(options: CheckRepetitionOptions): RepetitionEligibility {
-  const semantics = resolveSemantics(options.semantics)
+  const { semantics: declared = nonIdempotent() } = options
+  const semantics = resolveSemantics(declared)
   const { attempts } = options
 
   if (
@@ -86,43 +92,4 @@ function denied(reason: RepetitionDenialReason): RepetitionEligibility {
 /** Whether the evidence rules out an effect, which an outstanding attempt never does. */
 export function hadNoEffect(attempt: AttemptEvidence): boolean {
   return attempt.status === 'settled' && attempt.completionCertainty === 'not-completed'
-}
-
-function allowsOverlap(semantics: OperationSemantics): boolean {
-  switch (semantics.kind) {
-    case 'read-only':
-      return semantics.concurrencySafe ?? true
-    case 'idempotent':
-    case 'keyed-idempotent':
-      return semantics.concurrencySafe ?? false
-    case 'non-idempotent':
-      return false
-  }
-}
-
-/** Copies a valid declaration so that later mutation cannot weaken its safeguards. */
-export function resolveSemantics(declared: OperationSemantics | undefined): OperationSemantics {
-  if (declared === undefined) return Object.freeze({ kind: 'non-idempotent' })
-  const semantics: Readonly<Record<string, unknown>> = { ...declared }
-  const { kind, key, concurrencySafe } = semantics
-  if (concurrencySafe !== undefined && typeof concurrencySafe !== 'boolean') {
-    throw new TypeError('Expected concurrencySafe to be a boolean')
-  }
-  if (kind === 'keyed-idempotent') {
-    if (typeof key !== 'string' || key === '') {
-      throw new TypeError('Keyed-idempotent semantics require a nonempty string key')
-    }
-    return Object.freeze({ kind, key, concurrencySafe })
-  }
-  if (key !== undefined) {
-    throw new TypeError('Only keyed-idempotent semantics accept an idempotency key')
-  }
-  if (kind === 'read-only' || kind === 'idempotent') {
-    return Object.freeze({ kind, concurrencySafe })
-  }
-  if (kind !== 'non-idempotent') throw new TypeError('Expected known operation semantics')
-  if (concurrencySafe === true) {
-    throw new TypeError('Non-idempotent semantics cannot be concurrency safe')
-  }
-  return Object.freeze({ kind })
 }

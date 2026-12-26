@@ -48,6 +48,20 @@ publish its own `policy.custom.*` events with `context.emitEvent(type, payload)`
 `createRecordingObserver()` from `@resilience/execution/testing`
 records them. Pass a `runtime` with a virtual `time` and scripted `generateId` to replay them exactly.
 
+Bind repetition guarantees to reusable work with `operation(work, semantics)`. The constructors
+`readOnly()`, `idempotent()`, `keyedIdempotent(key)` and `nonIdempotent()` are available from
+`@resilience/execution`. You can also supply a semantics object. Each execution gets a new operation
+ID, while a keyed declaration retains the application key. Supply an abort signal, classifiers and
+other execution options at the call site.
+
+```ts
+import { execute, operation, readOnly } from '@resilience/execution'
+
+const readStatus = operation(() => 'ready', readOnly())
+const controller = new AbortController()
+const status = await execute(readStatus, { signal: controller.signal })
+```
+
 `@resilience/schedule` provides reusable [schedules](packages/schedule/README.md) that decide
 whether and when work may recur, leaving waiting and execution to the caller. Its
 `@resilience/schedule/testing` entry point supplies seeded and scripted random sources, and it

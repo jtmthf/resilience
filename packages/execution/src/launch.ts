@@ -24,7 +24,7 @@ import { createLifecyclePublisher, type ObservationOptions } from './observation
 import { OperationScopes } from './operation-scopes.js'
 import type { Outcome } from './outcome.js'
 import { createPolicyLayer, type RuntimePolicy } from './policy-invocation.js'
-import { resolveSemantics } from './repetition.js'
+import { resolveOperation, type Operation } from './operation.js'
 import { whenCancelled } from './scope.js'
 import type { OperationSemantics } from './semantics.js'
 import { OperationStorage } from './storage.js'
@@ -67,7 +67,7 @@ export interface ExecutionOptions<T = unknown>
 interface Execution {
   readonly policies: readonly RuntimePolicy[]
   readonly observers: readonly LifecycleObserver[]
-  readonly work: Work<unknown>
+  readonly work: Work<unknown> | Operation<unknown>
   readonly options: ExecutionOptions
 }
 
@@ -88,7 +88,7 @@ function resolveRuntime(
 export function launch({
   policies,
   observers: pipelineObservers,
-  work,
+  work: input,
   options,
 }: Execution): ExecutionHandle<unknown> {
   const { parent } = options
@@ -96,7 +96,7 @@ export function launch({
   const onDiagnostic = readDiagnosticHandler(options)
   const parentScope = parent && scopeOf(parent)
   if (parent && !parentScope) throw new TypeError('Expected a parent execution context')
-  const semantics = resolveSemantics(options.semantics)
+  const { semantics, work } = resolveOperation(input, options.semantics)
   const runtime = resolveRuntime(options.runtime, parent?.runtime)
   const operation = Object.freeze({
     id: runtime.generateId(),
