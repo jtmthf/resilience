@@ -1,5 +1,5 @@
 import { Duration, type DurationInput } from '@resilience/time'
-import { requireDuration } from './require-duration.js'
+import { normalizeDuration } from './require-duration.js'
 import { createSchedule, type Schedule, type ScheduleDecision } from './schedule.js'
 
 /**
@@ -7,7 +7,7 @@ import { createSchedule, type Schedule, type ScheduleDecision } from './schedule
  * starts at evaluation, so work between evaluations adds to the interval.
  */
 export function fixed(delay: DurationInput): Schedule {
-  const normalized = requireDuration(delay)
+  const normalized = normalizeDuration(delay)
   const decision: ScheduleDecision = Object.freeze({ type: 'continue', delay: normalized })
   return createSchedule(
     () => undefined,

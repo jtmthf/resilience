@@ -4,7 +4,7 @@ import { requireBackoffBounds } from './backoff.js'
 import { describeType } from './describe-type.js'
 import { immediate } from './fixed.js'
 import type { Jitter, JitterContext } from './jitter-contract.js'
-import { requireDuration } from './require-duration.js'
+import { normalizeDuration, requireDuration } from './require-duration.js'
 import { requireSample } from './require-sample.js'
 import { jittered, type Schedule } from './schedule.js'
 
@@ -15,8 +15,8 @@ export interface DecorrelatedOptions {
 
 /** Replaces each permitted delay with a sample based on this driver's previous output. */
 export function decorrelatedJitter(base: DurationInput, options: DecorrelatedOptions): Jitter {
-  const from = requireDuration(base)
-  const limit = requireDuration(options.maximum)
+  const from = normalizeDuration(base)
+  const limit = normalizeDuration(options.maximum)
   requireBackoffBounds({ initial: from, maximum: limit })
   return Object.freeze({
     vary({ random, previousDelay = from }: JitterContext): Duration {

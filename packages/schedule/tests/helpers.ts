@@ -1,7 +1,18 @@
 import { Duration } from '@resilience/time'
-import type { ScheduleDecision, ScheduleDriver } from '../src/index.js'
+import { createVirtualClock } from '@resilience/time/testing'
+import type { Schedule, ScheduleDecision, ScheduleDriver } from '../src/index.js'
 
 export const ms = (quantity: number): Duration => Duration.milliseconds(quantity)
+
+/** The first delays of a fresh traversal, in nanoseconds. */
+export function delays(schedule: Schedule, count: number): bigint[] {
+  const driver = schedule.driver({ time: createVirtualClock() })
+  return Array.from({ length: count }, () => {
+    const decision = driver.next('input')
+    if (decision.type === 'stop') throw new Error('Backoff must permit every recurrence')
+    return decision.delay.nanoseconds
+  })
+}
 
 /** Durations hide their value from structural equality, so compare their serialized form. */
 export function formatDecision(decision: ScheduleDecision): string {

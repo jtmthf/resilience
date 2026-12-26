@@ -1,18 +1,7 @@
 import { describe, expect, it } from '@fixture/test-runner'
 import { Duration } from '@resilience/time'
-import { createVirtualClock } from '@resilience/time/testing'
 import { exponential, fibonacci, linear, type Schedule } from '../src/index.js'
-import { ms } from './helpers.js'
-
-/** The first delays of a fresh traversal, in nanoseconds. */
-function delays(schedule: Schedule, count: number): bigint[] {
-  const driver = schedule.driver({ time: createVirtualClock() })
-  return Array.from({ length: count }, () => {
-    const decision = driver.next('input')
-    if (decision.type === 'stop') throw new Error('Backoff must permit every recurrence')
-    return decision.delay.nanoseconds
-  })
-}
+import { delays, ms } from './helpers.js'
 
 const inMilliseconds = (values: number[]) => values.map((value) => ms(value).nanoseconds)
 
@@ -78,7 +67,7 @@ describe('backoff validation', () => {
     ['fibonacci', (initial) => fibonacci(initial)],
   ]
 
-  it.each(strategies)('requires the initial %s delay to be a positive Duration', (_, create) => {
+  it.each(strategies)('requires the initial %s delay to be positive', (_, create) => {
     expect(() => create(Duration.zero)).toThrow(
       new RangeError('Initial delay must be positive, received PT0S'),
     )
@@ -88,7 +77,7 @@ describe('backoff validation', () => {
     )
   })
 
-  it('rejects a linear increment that is not a positive Duration', () => {
+  it('rejects a non-positive linear increment', () => {
     expect(() => linear({ initial: ms(100), increment: Duration.zero })).toThrow(
       new RangeError('Increment must be positive, received PT0S'),
     )
@@ -153,7 +142,7 @@ describe('backoff maximum', () => {
     }
   })
 
-  it('rejects a maximum that is below the initial delay or not a Duration', () => {
+  it('rejects a maximum that is below the initial delay or not a duration input', () => {
     const strategies = [
       (maximum: Duration) => linear({ initial: ms(100), increment: ms(1), maximum }),
       (maximum: Duration) => exponential(ms(100), { maximum }),

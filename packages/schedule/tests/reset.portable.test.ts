@@ -237,7 +237,7 @@ describe('resetAfter', () => {
     expect(formatDecision(driver.next(0))).toBe('stop')
   })
 
-  it('rejects a threshold that is not a Duration before any traversal', () => {
+  it('rejects a threshold that is not a duration input before any traversal', () => {
     // @ts-expect-error thresholds are Durations or duration strings
     expect(() => fixed(ms(1)).resetAfter(10)).toThrow(
       'Expected a Duration or string, received number',

@@ -110,6 +110,8 @@ describe('decorrelated jitter and backoff', () => {
     expect(() =>
       jitter.vary({ delay: base, random, previousDelay: Duration.nanoseconds(8) }),
     ).toThrow(RangeError)
+    // @ts-expect-error a string is not an emitted Duration
+    expect(() => jitter.vary({ delay: base, random, previousDelay: '3ns' })).toThrow(TypeError)
     expect(random.next()).toBe(0.5)
   })
 })

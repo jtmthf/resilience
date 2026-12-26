@@ -1,7 +1,7 @@
 import { decimalValue, type Rational } from '@resilience/decimal'
 import { Duration, type DurationInput } from '@resilience/time'
 import { describeType } from './describe-type.js'
-import { requireDuration } from './require-duration.js'
+import { normalizeDuration } from './require-duration.js'
 import { createSchedule, type Schedule } from './schedule.js'
 
 export interface BackoffOptions {
@@ -24,8 +24,8 @@ export interface LinearOptions extends BackoffOptions {
 
 /** Lengthens each successive delay by the same positive increment. */
 export function linear({ initial, increment, maximum }: LinearOptions): Schedule {
-  const from = requireDuration(initial)
-  const by = requireDuration(increment)
+  const from = normalizeDuration(initial)
+  const by = normalizeDuration(increment)
   requirePositive(by, 'Increment')
   return growing({ initial: from, maximum: normalizeMaximum(maximum) }, () =>
     linearTerms({ initial: from, increment: by }),
@@ -39,7 +39,7 @@ export function linear({ initial, increment, maximum }: LinearOptions): Schedule
  */
 export function exponential(initial: DurationInput, options: ExponentialOptions = {}): Schedule {
   const ratio = growthRatio(options.factor ?? 2)
-  const from = requireDuration(initial)
+  const from = normalizeDuration(initial)
   return growing({ initial: from, maximum: normalizeMaximum(options.maximum) }, () =>
     exponentialTerms(from, ratio),
   )
@@ -47,7 +47,7 @@ export function exponential(initial: DurationInput, options: ExponentialOptions 
 
 /** Emits the initial delay twice, then the sum of the two preceding delays. */
 export function fibonacci(initial: DurationInput, options: BackoffOptions = {}): Schedule {
-  const from = requireDuration(initial)
+  const from = normalizeDuration(initial)
   return growing({ initial: from, maximum: normalizeMaximum(options.maximum) }, () =>
     fibonacciTerms(from),
   )
@@ -72,7 +72,7 @@ export function requireBackoffBounds({
 }
 
 function normalizeMaximum(maximum: DurationInput | undefined): Duration | undefined {
-  return maximum === undefined ? undefined : requireDuration(maximum)
+  return maximum === undefined ? undefined : normalizeDuration(maximum)
 }
 
 function growing(

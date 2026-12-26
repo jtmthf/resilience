@@ -2,7 +2,7 @@ import { Duration, type Clock, type DurationInput } from '@resilience/time'
 import { systemClock } from '@resilience/time/system'
 import { describeType } from './describe-type.js'
 import type { Jitter } from './jitter-contract.js'
-import { requireDuration } from './require-duration.js'
+import { normalizeDuration } from './require-duration.js'
 import { systemRandom, type RandomSource } from './random.js'
 
 type MonotonicClock = Pick<Clock, 'monotonicNow'>
@@ -138,7 +138,7 @@ export function createSchedule<State, Input = unknown>(
       )
     },
     limitElapsed(budget: DurationInput) {
-      const limit = requireDuration(budget)
+      const limit = normalizeDuration(budget)
       return onDelay(schedule, (delay, { elapsed }) =>
         Duration.compare(elapsed.add(delay), limit) < 0 ? { type: 'continue', delay } : STOP,
       )
@@ -160,14 +160,14 @@ export function createSchedule<State, Input = unknown>(
       )
     },
     delay(extra: DurationInput) {
-      const added = requireDuration(extra)
+      const added = normalizeDuration(extra)
       return schedule.mapDelay((delay) => delay.add(added))
     },
     mapDelay(transform: (delay: Duration) => Duration) {
       return onDelay(schedule, (delay) => ({ type: 'continue', delay: transform(delay) }))
     },
     cap(maximum: DurationInput) {
-      const limit = requireDuration(maximum)
+      const limit = normalizeDuration(maximum)
       return schedule.mapDelay((delay) => (Duration.compare(delay, limit) > 0 ? limit : delay))
     },
     while<T extends Input>(predicate: (context: ScheduleContext<T>) => boolean) {
@@ -184,7 +184,7 @@ export function createSchedule<State, Input = unknown>(
       return resetting<T>(schedule, () => predicate)
     },
     resetAfter(threshold: DurationInput) {
-      const gap = requireDuration(threshold)
+      const gap = normalizeDuration(threshold)
       return resetting(schedule, () => {
         let previous: Duration | undefined
         return ({ elapsed }) => {

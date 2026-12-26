@@ -8,19 +8,9 @@ import {
   fibonacci,
   fixed,
   linear,
-  type Schedule,
 } from '../src/index.js'
 import { createScriptedRandom } from '../src/testing.js'
-import { nextDelayInNanoseconds } from './helpers.js'
-
-function delays(schedule: Schedule, count: number): bigint[] {
-  const driver = schedule.driver({ time: createVirtualClock() })
-  return Array.from({ length: count }, () => {
-    const decision = driver.next('input')
-    if (decision.type === 'stop') throw new Error('Backoff must permit every recurrence')
-    return decision.delay.nanoseconds
-  })
-}
+import { delays, nextDelayInNanoseconds } from './helpers.js'
 
 describe('duration string inputs', () => {
   it('parses fixed interval strings at construction', () => {
