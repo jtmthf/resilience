@@ -678,6 +678,7 @@ describe('cancellation', () => {
       'operation.started',
       'policy.entered',
       'attempt.started',
+      'scope.cancelled',
       'policy.exited',
       'operation.settled',
       ['attempt.settled', 'success', true],

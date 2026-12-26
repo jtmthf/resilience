@@ -46,6 +46,13 @@ function describeEvent(event) {
       return [...line, label(event.attemptId), event.outcome, event.late ? 'late' : 'in time']
     case 'repetition.denied':
       return [...line, event.reason]
+    case 'scope.cancelled':
+      return [
+        ...line,
+        label(event.attemptId ?? event.policyId ?? event.operationId),
+        event.scope,
+        event.source,
+      ]
     case 'operation.settled':
       return [...line, label(event.operationId), event.outcome]
     case 'cleanup.failed':
@@ -277,6 +284,7 @@ const firstAttempt = [
 ]
 const delayedRetry = [
   ...firstAttempt,
+  [2000, 'scope.cancelled', 4, 'attempt', 'deadline'],
   [2000, 'policy.exited', 3, 'timeout'],
   [2000, 'policy.custom.retrying.delayed', 2, 883],
   [2883, 'policy.entered', 5, 'attempt budget'],
@@ -335,6 +343,8 @@ export const expectedReplay = {
     released: [[5000, 1]],
     trace: [
       ...refusedRetry,
+      [4000, 'scope.cancelled', 2, 'policy', 'deadline'],
+      [4000, 'scope.cancelled', 1, 'operation', 'deadline'],
       [4000, 'operation.settled', 1, 'timeout'],
       [4000, 'policy.exited', 2, 'timeout'],
       [5000, 'attempt.settled', 4, 'success', 'late'],
@@ -349,6 +359,10 @@ export const expectedReplay = {
     released: [[5000, 1]],
     trace: [
       ...firstAttempt,
+      [1000, 'scope.cancelled', 4, 'attempt', 'explicit'],
+      [1000, 'scope.cancelled', 3, 'policy', 'explicit'],
+      [1000, 'scope.cancelled', 2, 'policy', 'explicit'],
+      [1000, 'scope.cancelled', 1, 'operation', 'explicit'],
       [1000, 'operation.settled', 1, 'cancelled'],
       [1000, 'policy.exited', 3, 'cancelled'],
       [1000, 'policy.exited', 2, 'cancelled'],
@@ -395,6 +409,9 @@ export const expectedReplay = {
       [0, 'operation.started', 6],
       [0, 'attempt.started', 7, 1, 'initial'],
       [100, 'attempt.settled', 4, 'success', 'in time'],
+      [100, 'scope.cancelled', 7, 'attempt', 'explicit'],
+      [100, 'scope.cancelled', 6, 'operation', 'explicit'],
+      [100, 'scope.cancelled', 5, 'attempt', 'explicit'],
       [100, 'policy.exited', 3, 'success'],
       // The exit cancels west and its child before the outer layers settle.
       [100, 'operation.settled', 6, 'cancelled'],

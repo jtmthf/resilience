@@ -1,3 +1,4 @@
+import type { CancellationSource } from '@resilience/cancellation'
 import type { Clock, Duration, MonotonicInstant, WallClockInstant } from '@resilience/time'
 import type { Classification, ClassifierFailedDiagnostic } from './classification.js'
 import type { AttributeKey, Attributes } from './attributes.js'
@@ -145,6 +146,23 @@ export interface RepetitionDeniedEvent extends EventMetadata, Caller {
   readonly attemptType: AttemptType
 }
 
+type ScopeIdentity =
+  | { readonly scope: 'operation' }
+  | ({ readonly scope: 'policy' } & PolicyIdentity)
+  | ({ readonly scope: 'attempt' } & AttemptIdentity)
+
+/**
+ * An operation, policy invocation or attempt was asked to stop while still
+ * running. Each scope the request reaches reports it once, descendants first.
+ * Scopes that already ended or never opened report nothing. The reason is
+ * application data, so it is omitted.
+ */
+export type ScopeCancelledEvent = EventMetadata &
+  ScopeIdentity & {
+    readonly type: 'scope.cancelled'
+    readonly source: CancellationSource
+  }
+
 type CleanupIdentity = AttemptIdentity | { readonly policyId: symbol }
 export type CleanupFailedEvent = EventMetadata &
   CleanupIdentity & {
@@ -204,6 +222,7 @@ export type LifecycleEvent =
   | AttemptStartedEvent
   | AttemptSettledEvent
   | RepetitionDeniedEvent
+  | ScopeCancelledEvent
   | OperationSettledEvent
   | OperationQuiescentEvent
 
@@ -246,6 +265,8 @@ export interface LifecyclePublisher {
   repetitionDenied(
     denial: Pick<RepetitionDeniedEvent, 'reason' | 'attemptType' | 'parentPolicyId'>,
   ): void
+  /** Omit the subject for the scope of the operation itself. */
+  scopeCancelled(source: CancellationSource, subject?: AttemptInfo | PolicyInfo): void
   operationQuiescent(): void
   operationSettled(summary: SettlementSource): void
 }
@@ -464,6 +485,13 @@ export function createLifecyclePublisher(
         attemptType,
         ...identifyCaller(parentPolicyId),
       })),
+    scopeCancelled: (source, subject) =>
+      publish('scope.cancelled', () => ({
+        type: 'scope.cancelled',
+        ...nextMetadataWithOptionalWallTime(clock.monotonicNow()),
+        source,
+        ...identifyScope(subject),
+      })),
     operationQuiescent: () =>
       publish('operation.quiescent', () => ({
         type: 'operation.quiescent',
@@ -629,6 +657,13 @@ function identifyPolicy(policy: PolicyInfo): PolicyIdentity {
     policyName: policy.name,
     ...(policy.instance === undefined ? {} : { policyInstance: policy.instance }),
   }
+}
+
+function identifyScope(subject: AttemptInfo | PolicyInfo | undefined): ScopeIdentity {
+  if (subject === undefined) return { scope: 'operation' }
+  return 'number' in subject
+    ? { scope: 'attempt', ...identify(subject) }
+    : { scope: 'policy', ...identifyPolicy(subject) }
 }
 
 function identify(attempt: AttemptInfo): AttemptIdentity

@@ -27,6 +27,7 @@
     "@fixture/test-runner": "workspace:*",
     "@resilience/cancellation": "workspace:^",
     "@resilience/time": "workspace:^",
+    "fast-check": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"

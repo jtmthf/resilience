@@ -111,6 +111,7 @@ describe('selecting a winner', () => {
         [0, 'attempt.started', 1, 'initial'],
         [100, 'attempt.started', 2, 'hedge'],
         [150, 'attempt.settled', winner, 'success', false],
+        [150, 'scope.cancelled'],
         [150, 'policy.exited'],
         [150, 'operation.settled'],
         [400, 'attempt.settled', loser, loserFails ? 'failure' : 'success', true],
@@ -178,6 +179,7 @@ describe('selecting a winner', () => {
     // The operation was still active when the loser finished, so it was not late.
     expect(trace(recorder.events).slice(5)).toEqual([
       [100, 'attempt.settled', 2, 'success', false],
+      [100, 'scope.cancelled'],
       [100, 'policy.exited'],
       [150, 'attempt.settled', 1, 'success', false],
       [200, 'policy.exited'],

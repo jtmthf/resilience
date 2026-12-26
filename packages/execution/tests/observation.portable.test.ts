@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@fixture/test-runner'
-import { Duration, WallClockInstant, type TimeSource } from '@resilience/time'
+import { Deadline, Duration, WallClockInstant, type TimeSource } from '@resilience/time'
 import { createVirtualClock } from '@resilience/time/testing'
 import {
   AttributeKey,
@@ -8,6 +8,7 @@ import {
   definePolicy,
   execute,
   executeOutcome,
+  start as startOperation,
   type AttemptStartedEvent,
   type ExecutionDiagnostic,
   type LifecycleEvent,
@@ -1170,12 +1171,104 @@ describe('starts queued by a running observer', () => {
         observers: [observer],
       })
       expect(outcome.kind).toBe(cancels ? 'cancelled' : 'success')
-      expect(log.slice(2, 5)).toEqual([
+      expect(log.slice(2, cancels ? 7 : 5)).toEqual([
         'policy.custom.go',
         'attempt.started',
-        cancels ? 'attempt.settled' : 'work',
+        ...(cancels ? ['scope.cancelled', 'scope.cancelled', 'attempt.settled'] : ['work']),
       ])
       expect(log.includes('work')).toBe(!cancels)
     }
+  })
+})
+
+describe('scope cancellation', () => {
+  const describeCancellations = (events: readonly LifecycleEvent[]) =>
+    events.flatMap((event) =>
+      event.type === 'scope.cancelled'
+        ? [
+            [
+              event.scope,
+              event.source,
+              event.scope === 'attempt'
+                ? event.attemptNumber
+                : event.scope === 'policy'
+                  ? event.policyName
+                  : event.operationName,
+            ],
+          ]
+        : [],
+    )
+  const outer = definePolicy({ name: 'outer', wrap: (_context, next) => next() })
+
+  it('reports every running scope once with the source, descendants first and without the reason', async () => {
+    for (const source of ['explicit', 'external', 'deadline'] as const) {
+      const time = createVirtualClock()
+      const controller = new AbortController()
+      const recorder = createRecordingObserver()
+      const handle = compose(outer).start(() => time.sleep(Duration.seconds(2)), {
+        name: 'charge',
+        runtime: { time },
+        signal: controller.signal,
+        deadline: Deadline.after(Duration.seconds(1), time),
+        observers: [recorder],
+      })
+      await time.advanceByAsync(Duration.milliseconds(1))
+      if (source === 'explicit') handle.cancel('private')
+      if (source === 'external') controller.abort('private')
+      await time.advanceByAsync(Duration.seconds(2))
+      await handle.quiescence
+      expect(describeCancellations(recorder.events)).toEqual([
+        ['attempt', source, 1],
+        ['policy', source, 'outer'],
+        ['operation', source, 'charge'],
+      ])
+      const cancelled = recorder.events.filter(({ type }) => type === 'scope.cancelled')
+      expect(cancelled.every((event) => !Object.values(event).includes('private'))).toBe(true)
+    }
+  })
+
+  it('stays silent when scopes end normally or the submission was already cancelled', async () => {
+    const recorder = createRecordingObserver()
+    await compose(outer).execute(() => 'paid', { observers: [recorder] })
+    const controller = new AbortController()
+    controller.abort()
+    await compose(outer).executeOutcome(() => 'paid', {
+      signal: controller.signal,
+      observers: [recorder],
+    })
+    expect(describeCancellations(recorder.events)).toEqual([])
+  })
+
+  it('reports only the attempt that its own call deadline reached', async () => {
+    const time = createVirtualClock()
+    const recorder = createRecordingObserver()
+    const budget = definePolicy({
+      name: 'budget',
+      wrap: (_context, next) => next({ deadline: Deadline.after(Duration.seconds(1), time) }),
+    })
+    const outcome = compose(budget).executeOutcome(() => time.sleep(Duration.seconds(2)), {
+      runtime: { time },
+      observers: [recorder],
+    })
+    await time.advanceByAsync(Duration.seconds(2))
+    expect((await outcome).kind).toBe('timeout')
+    expect(describeCancellations(recorder.events)).toEqual([['attempt', 'deadline', 1]])
+  })
+
+  it('reports an unfinished child when the work of its parent returns', async () => {
+    const time = createVirtualClock()
+    const recorder = createRecordingObserver()
+    const handle = startOperation(
+      (parent) => {
+        void startOperation(() => time.sleep(Duration.seconds(1)), { parent, name: 'child' })
+      },
+      { name: 'parent', runtime: { time, observers: [recorder] } },
+    )
+    await time.advanceByAsync(Duration.seconds(1))
+    await handle.quiescence
+    expect(describeCancellations(recorder.events)).toEqual([
+      ['attempt', 'disposal', 1],
+      ['operation', 'disposal', 'child'],
+    ])
   })
 })

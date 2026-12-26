@@ -550,6 +550,8 @@ describe('waiting for outstanding attempts', () => {
       'policy.entered',
       'policy.entered',
       'attempt.started',
+      'scope.cancelled',
+      'scope.cancelled',
       ['attempt.settled', 'success', false],
       'policy.exited',
       'policy.exited',

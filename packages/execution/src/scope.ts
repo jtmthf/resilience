@@ -1,12 +1,39 @@
 import {
   ScopeDisposedError,
   createCancellationScope,
+  type Cancellation,
   type CancellationScope,
+  type CancellationSource,
 } from '@resilience/cancellation'
 import type { ExecutionResources } from './context.js'
 import type { ExecutionHandle } from './index.js'
 
 type Tracked = Pick<ExecutionHandle<unknown>, 'outstandingWork' | 'quiescence'>
+
+interface ExecutionScopeHooks {
+  /** Receives each cleanup or interrupt failure. */
+  readonly onFailure: (error: unknown) => void
+  /** Runs once if the scope is cancelled before it closes, ahead of its interrupts. */
+  readonly onCancelled: (source: CancellationSource) => void
+}
+
+/** Calls back once a live scope is cancelled. A scope that starts cancelled never does. */
+export function whenCancelled(
+  scope: CancellationScope,
+  callback: (cancellation: Cancellation) => void,
+): void {
+  // Only the listener contract is needed with ECMAScript-only declarations.
+  const signal: {
+    addEventListener(type: 'abort', listener: () => void, options: { once: true }): void
+  } = scope.signal
+  signal.addEventListener(
+    'abort',
+    () => {
+      if (scope.cancellation) callback(scope.cancellation)
+    },
+    { once: true },
+  )
+}
 
 export class ExecutionScope {
   #finish!: () => void
@@ -58,20 +85,13 @@ export class ExecutionScope {
     }
   }
 
-  constructor(parent: CancellationScope, failed: (error: unknown) => void) {
-    this.#failed = failed
+  constructor(parent: CancellationScope, { onFailure, onCancelled }: ExecutionScopeHooks) {
+    this.#failed = onFailure
     this.cancellation = createCancellationScope({ parent })
-    const signal: {
-      addEventListener(type: 'abort', callback: () => void, options: { once: true }): void
-    } = this.cancellation.signal
-    signal.addEventListener(
-      'abort',
-      () => {
-        for (const callback of this.#interrupts.splice(0))
-          this.#interrupt(callback, this.cancellation.cancellation?.reason)
-      },
-      { once: true },
-    )
+    whenCancelled(this.cancellation, ({ source, reason }) => {
+      if (!this.#closed) onCancelled(source)
+      for (const callback of this.#interrupts.splice(0)) this.#interrupt(callback, reason)
+    })
   }
 
   attach(child: Tracked): void {

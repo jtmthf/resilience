@@ -30,6 +30,8 @@ it('keeps an ignored timeout outstanding until the physical success', async () =
   ).toEqual([
     'operation.started',
     'attempt.started',
+    'scope.cancelled',
+    'scope.cancelled',
     'operation.settled',
     ['attempt.settled', 'success', true],
     'operation.quiescent',
@@ -61,6 +63,8 @@ it('expires only the wait and drains after a cancelled attempt rejects', async (
   expect(recorder.events.map((event) => event.type)).toEqual([
     'operation.started',
     'attempt.started',
+    'scope.cancelled',
+    'scope.cancelled',
     'operation.settled',
   ])
   const next = handle.waitForQuiescence(budget)
@@ -103,6 +107,7 @@ it('settles an announced attempt once when a start observer prevents its work', 
   ).toEqual([
     'operation.started',
     'attempt.started',
+    'scope.cancelled',
     ['attempt.settled', 'cancelled', false],
     'operation.settled',
     'operation.quiescent',
