@@ -71,7 +71,11 @@ interface DefaultOptions<T> {
   readonly classifiedAsFailure: boolean
 }
 
-/** Resolves partial answers and conservative defaults at a logical operation boundary. */
+/**
+ * Resolves partial answers and conservative defaults at a logical operation
+ * boundary. A timeout or cancellation before any work was invoked had no effect,
+ * so its classification is fixed and the classifiers are not consulted.
+ */
 export function classifyOutcome<T>(options: ClassifyOutcomeOptions<T>): Classification {
   return classifyExecutionOutcome({
     ...options,
@@ -86,7 +90,9 @@ export function classifyExecutionOutcome<T>(
 ): Classification {
   const { outcome, context, classifiers, invoked } = options
   const resolved: ResolvedClassification = {}
-  if (context !== undefined) {
+  // A rule for interrupted work would wrongly suggest a possible effect.
+  const neverRan = !invoked && (outcome.kind === 'timeout' || outcome.kind === 'cancelled')
+  if (!neverRan && context !== undefined) {
     for (const classifier of classifiers) {
       try {
         const answer = classifier(outcome, context)
@@ -176,7 +182,7 @@ function conservativeDefaults<T>(options: DefaultOptions<T>): Classification {
     case 'timeout':
       return {
         retryability: 'unknown',
-        healthImpact: 'unknown',
+        healthImpact: invoked ? 'unknown' : 'neutral',
         failureCategory: 'timeout',
         completionCertainty,
       }

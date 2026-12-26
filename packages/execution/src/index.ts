@@ -154,7 +154,10 @@ export interface ExecutionOptions<T = unknown>
    * non-idempotent. Children never inherit it or its key.
    */
   readonly semantics?: OperationSemantics | undefined
-  /** Synchronous partial classifications, in descending priority order. */
+  /**
+   * Synchronous partial classifications, in descending priority order. They are
+   * not consulted about an interruption that kept the work from running.
+   */
   readonly classifiers?: readonly OutcomeClassifier<T>[] | undefined
   /** Receives instrumentation failures without changing the execution outcome. */
   readonly onDiagnostic?: ExecutionDiagnosticHandler | undefined
@@ -409,18 +412,14 @@ function launch({
       const cancelled = interruption(cancellation)
       if (cancelled) {
         // An announced attempt keeps its number and settles even though its work never ran.
-        // No classifier can contradict that, and no reservation remains to block a repetition.
-        const classification = Object.freeze({
-          ...classifyExecutionOutcome({
-            outcome: cancelled,
-            context: undefined,
-            classifiers: [],
-            invoked: false,
-            subject: 'attempt',
-            attempt,
-            onDiagnostic,
-          }),
-          healthImpact: 'neutral' as const,
+        const classification = classifyExecutionOutcome({
+          outcome: cancelled,
+          context: undefined,
+          classifiers,
+          invoked: false,
+          subject: 'attempt',
+          attempt,
+          onDiagnostic,
         })
         publisher?.attemptSettled(attempt, {
           outcome: cancelled,

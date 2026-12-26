@@ -214,6 +214,73 @@ describe('execution classification', () => {
     })
   })
 
+  it('never asks classifiers about an interruption that kept the work from running', async () => {
+    let asked = 0
+    const misleading: OutcomeClassifier = () => {
+      asked++
+      return {
+        retryability: 'retryable',
+        healthImpact: 'unhealthy',
+        failureCategory: 'custom',
+        completionCertainty: 'unknown',
+      }
+    }
+    for (const kind of ['timeout', 'cancelled'] as const) {
+      const expected = {
+        retryability: kind === 'timeout' ? 'unknown' : 'non-retryable',
+        healthImpact: 'neutral',
+        failureCategory: kind,
+        completionCertainty: 'not-completed',
+      }
+      for (const when of ['before the operation', 'in a policy', 'as the attempt starts']) {
+        const time = createVirtualClock()
+        const controller = new AbortController()
+        const second = Duration.seconds(1)
+        const deadline = Deadline.after(second, time)
+        const interrupt = () => {
+          if (kind === 'timeout') time.advanceBy(second)
+          else controller.abort('stop')
+        }
+        const seen: Classification[] = []
+        const interrupting = definePolicy({
+          name: 'interrupting',
+          async wrap(_context, next) {
+            if (when === 'in a policy') interrupt()
+            const outcome = await next()
+            seen.push(outcome.classification)
+            return outcome
+          },
+        })
+        if (when === 'before the operation') interrupt()
+        const handle = compose(interrupting).start(() => expect.unreachable(), {
+          runtime: { time },
+          signal: controller.signal,
+          deadline,
+          classifiers: [misleading],
+          observers: [
+            {
+              types: ['attempt.started'],
+              onEvent() {
+                if (when === 'as the attempt starts') interrupt()
+              },
+            },
+          ],
+        })
+        const outcome = await handle.outcome
+        await handle.quiescence
+        expect(outcome.kind).toBe(kind)
+        expect(outcome.classification).toEqual(expected)
+        expect(seen).toEqual(when === 'before the operation' ? [] : [expected])
+
+        const classification = await execute((context) =>
+          classifyOutcome({ outcome, context, classifiers: [misleading], invoked: false }),
+        )
+        expect(classification).toEqual(expected)
+      }
+    }
+    expect(asked).toBe(0)
+  })
+
   it('classifies a policy refusal without starting an attempt', async () => {
     const error = new RejectionError('refused')
     const policy = definePolicy({
