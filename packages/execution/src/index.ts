@@ -627,16 +627,14 @@ function launch({
     return { run, isTransformed: downstream.isTransformed || policy.transform === true }
   }
 
-  async function runPipeline(): Promise<Outcome<unknown>> {
+  function runPipeline(): Promise<Outcome<unknown>> {
     const pipeline = policies.reduceRight(wrapLayer, { run: invokeWork, isTransformed: false })
-    const outcome = await pipeline.run({
+    return pipeline.run({
       attributes: rootAttributes,
       isOpen: () => true,
       cancellation: scope,
       onReceived: () => {},
     })
-    // A policy's own answer cannot beat an expired deadline either.
-    return interruption(scope) ?? outcome
   }
 
   async function settle(): Promise<ClassifiedOutcome<unknown>> {
@@ -647,8 +645,10 @@ function launch({
         })
         publisher.operationStarted()
       }
-      const outcome =
+      const answer =
         interruption(scope) ?? (await Promise.race([untilInterrupted(scope), runPipeline()]))
+      // The scope can be interrupted after the pipeline answers but before this resumes.
+      const outcome = interruption(scope) ?? answer
       settled = true
       // A policy can answer while work it started is still running.
       if (outstanding !== 0) {
