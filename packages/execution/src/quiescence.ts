@@ -5,10 +5,7 @@ export function createQuiescence(time: TimeSource): {
   waitForQuiescence: (timeout: Duration) => Promise<boolean>
   finish: () => void
 } {
-  let resolve!: () => void
-  const quiescence = new Promise<void>((done) => {
-    resolve = done
-  })
+  const { promise: quiescence, resolve } = Promise.withResolvers<void>()
   // Expired waits must detach even if the work never finishes.
   const waits = new Set<() => void>()
   let finished = false
