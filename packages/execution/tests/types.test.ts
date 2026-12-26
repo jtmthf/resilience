@@ -16,12 +16,14 @@ import {
   type ExecutionHandle,
   type AttemptContext,
   type AttemptSettledEvent,
+  type AttemptStartedEvent,
   type Classification,
   type ClassifiedOutcome,
   type Continuation,
   type ExecutionContext,
   type LifecycleEvent,
   type LifecycleObserver,
+  type OperationQuiescentEvent,
   type OperationSemantics,
   type OutcomeClassifier,
   type RepetitionDenialReason,
@@ -29,6 +31,7 @@ import {
   type PolicyContext,
   type PolicyEvent,
 } from '../src/index.js'
+import type { PublishEvent } from '../src/observation.js'
 
 const passThrough = definePolicy({ name: 'pass through', wrap: (_context, next) => next() })
 
@@ -62,6 +65,36 @@ it('narrows lifecycle events by type', () => {
     'success' | 'failure' | 'timeout' | 'cancelled'
   >()
   expectTypeOf<Settled['classification']>().toEqualTypeOf<Classification>()
+})
+
+it('publishes each lifecycle event only under its own name', () => {
+  const check = (
+    publish: PublishEvent,
+    events: {
+      readonly started: AttemptStartedEvent
+      readonly quiescent: OperationQuiescentEvent
+      readonly audit: PolicyEvent<'policy.custom.audit'>
+      readonly custom: PolicyEvent
+    },
+  ): void => {
+    publish('attempt.started', () => events.started)
+    publish('attempt.started', () => undefined)
+    publish('policy.custom.audit', () => events.audit)
+    publish(events.custom.type, () => events.custom)
+    // @ts-expect-error An event cannot be published under another event's name.
+    publish('attempt.started', () => events.quiescent)
+    // @ts-expect-error A kernel event cannot be published as a custom policy event.
+    publish('policy.custom.audit', () => events.quiescent)
+    // @ts-expect-error A custom policy event cannot be published as a kernel event.
+    publish('attempt.started', () => events.audit)
+    // @ts-expect-error A custom policy event cannot be published under another custom name.
+    publish('policy.custom.decision', () => events.audit)
+    // @ts-expect-error A custom policy event needs a name that matches its type.
+    publish('policy.custom.audit', () => events.custom)
+    // @ts-expect-error Unknown names have no event.
+    publish('attempt.unknown', () => events.started)
+  }
+  expectTypeOf(check).returns.toEqualTypeOf<void>()
 })
 
 it('infers outcome values and execution contexts for classifiers', async () => {
