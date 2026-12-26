@@ -184,7 +184,11 @@ const replicas = definePolicy({
 
 type Reply = { readonly status: number }
 const overload: OutcomeClassifier = (outcome) =>
-  outcome.kind === 'success' && (outcome.value as Reply | null)?.status === 503
+  outcome.kind === 'success' &&
+  typeof outcome.value === 'object' &&
+  outcome.value !== null &&
+  'status' in outcome.value &&
+  outcome.value.status === 503
     ? { failureCategory: 'overload', healthImpact: 'unhealthy' }
     : undefined
 

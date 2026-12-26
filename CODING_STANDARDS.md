@@ -14,17 +14,13 @@ Export the implementing class under its public name. Treat an internal rename or
 
 Prefer a discriminated union to related flags or optional fields whose combinations can contradict each other. Each member carries only the data that exists in that state. `AttemptState` in [`attempts.ts`](packages/execution/src/attempts.ts) gives an outcome only to a settled attempt. Independent facts can stay separate booleans.
 
-## Entry points only export
-
-A package entry point re-exports from the modules that hold the implementation. Some entry points predate this rule and still contain code. Put new code in its own module there too.
-
 ## Explain overloads that return `unknown`
 
 TypeScript accepts an overload implementation returning `unknown` without checking it against the public signatures. Treat it as a hidden type assertion. Prefer a signature the compiler can check. Otherwise, add a comment in the implementation explaining why the value matches what each overload promises, as `get` does in [`attributes.ts`](packages/execution/src/attributes.ts).
 
 ## Type assertions in tests
 
-Reserve type assertions in tests for exercising invalid inputs.
+In tests, use a type assertion only for invalid inputs or for values the types cannot describe, such as host internals. Narrow other values, including caught errors, with `instanceof` or a guard.
 
 ## Name ambiguous arguments
 
