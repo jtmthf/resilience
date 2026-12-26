@@ -1,5 +1,5 @@
 {
-  "$schema": "https://turborepo.com/schema.json",
+  "$schema": "./node_modules/turbo/schema.json",
   "globalDependencies": ["tsconfig.base.json", ".node-version"],
   "tasks": {
     "build": {
@@ -36,12 +36,12 @@
       ],
       "cache": false
     },
-    "//#portable:vitest": {
-      "dependsOn": ["@resilience/cancellation#build", "@resilience/time#build"],
+    "portable:vitest": {
+      "dependsOn": ["^build"],
       "cache": false
     },
-    "//#portable:native": {
-      "dependsOn": ["@resilience/cancellation#build", "@resilience/time#build"],
+    "portable:native": {
+      "dependsOn": ["^build"],
       "cache": false
     }
   }

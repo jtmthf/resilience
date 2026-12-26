@@ -186,6 +186,9 @@ catalogs:
     '@cloudflare/vitest-plugin':
       specifier: 1.13.0
       version: 1.13.0
+    '@types/node':
+      specifier: 26.6.12
+      version: 26.6.12
     '@vitest/browser-playwright':
       specifier: 5.1.2
       version: 5.1.2
@@ -233,12 +236,6 @@ importers:
 
   .:
     devDependencies:
-      '@cloudflare/vitest-plugin':
-        specifier: 'catalog:'
-        version: 1.13.0(@types/node@26.6.12)(vitest@5.1.2)
-      '@vitest/browser-playwright':
-        specifier: 'catalog:'
-        version: 5.1.2(playwright@1.66.1)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2))(vitest@5.1.2)
       esbuild:
         specifier: 'catalog:'
         version: 0.28.2
@@ -263,9 +260,6 @@ importers:
       typescript-min:
         specifier: 'catalog:'
         version: typescript@7.0.2
-      vitest:
-        specifier: 'catalog:'
-        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2))
 
   fixtures/alpha:
     devDependencies:
@@ -294,6 +288,52 @@ importers:
       typescript:
         specifier: 'catalog:'
         version: 7.1.2
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2))
+
+  fixtures/compat:
+    dependencies:
+      '@fixture/alpha':
+        specifier: workspace:^
+        version: link:../alpha
+      '@fixture/beta':
+        specifier: workspace:^
+        version: link:../beta
+      '@fixture/test-runner':
+        specifier: workspace:*
+        version: link:../test-runner
+      '@resilience/cancellation':
+        specifier: workspace:^
+        version: link:../../packages/cancellation
+      '@resilience/execution':
+        specifier: workspace:^
+        version: link:../../packages/execution
+      '@resilience/schedule':
+        specifier: workspace:^
+        version: link:../../packages/schedule
+      '@resilience/time':
+        specifier: workspace:^
+        version: link:../../packages/time
+    devDependencies:
+      '@cloudflare/vitest-plugin':
+        specifier: 'catalog:'
+        version: 1.13.0(@types/node@26.6.12)(vitest@5.1.2)
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.12
+      '@vitest/browser-playwright':
+        specifier: 'catalog:'
+        version: 5.1.2(playwright@1.66.1)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2))(vitest@5.1.2)
+      playwright:
+        specifier: 'catalog:'
+        version: 1.66.1
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.2
+      typescript-min:
+        specifier: 'catalog:'
+        version: typescript@7.0.2
       vitest:
         specifier: 'catalog:'
         version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2))

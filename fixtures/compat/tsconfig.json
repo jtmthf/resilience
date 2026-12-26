@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "ESNext.Disposable", "ESNext.Temporal"],
+    "types": ["node"],
+    "allowImportingTsExtensions": true,
+    // The Workers plugin ships declarations that do not compile. declarations/ checks our own.
+    "skipLibCheck": true
+  },
+  "include": ["hosts/**/*.ts", "tests/**/*.ts"]
+}

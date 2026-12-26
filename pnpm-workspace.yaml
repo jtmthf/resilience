@@ -4,6 +4,7 @@ packages:
 
 catalog:
   '@cloudflare/vitest-plugin': 1.13.0
+  '@types/node': 26.6.12
   '@vitest/browser-playwright': 5.1.2
   expect: 30.2.0
   typescript: 7.1.2

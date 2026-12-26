@@ -63,7 +63,7 @@
       }
     },
     {
-      "files": ["packages/*/src/**/*.ts", "packages/*/tests/**/*.portable.test.ts"],
+      "files": ["packages/*/src/**/*.ts", "{packages,fixtures}/*/tests/**/*.portable.test.ts"],
       "rules": {
         "import/no-nodejs-modules": "error"
       }
@@ -80,7 +80,7 @@
       }
     },
     {
-      "files": ["packages/*/tests/**/*.portable.test.ts"],
+      "files": ["{packages,fixtures}/*/tests/**/*.portable.test.ts"],
       "rules": {
         "no-restricted-imports": [
           "error",

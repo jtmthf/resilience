@@ -122,6 +122,6 @@ Evaluate intersections left to right and skip the right side when the left stops
 
 Run `pnpm check` for workspace checks and `pnpm check:compat` for the portable suites and packed consumer. The [compatibility baseline](compatibility.md) describes the hosts and declaration checks, including ES-only imports with `skipLibCheck: false`.
 
-The [packed consumer](../scripts/packed-consumer/execution.mjs) combines virtual time, seeded jitter, limited exponential backoff, cancellable sleeps and nested scopes with a finite deadline. It replays concurrent traversals and compares decisions, timestamps and cancellation outcomes across success, parent cancellation and expiry during sleep. It also checks wall-clock corrections, timer cleanup and runaway timer diagnostics.
+The [compatibility scenario](../fixtures/compat/tests/execution.ts) combines virtual time, seeded jitter, limited exponential backoff, cancellable sleeps and nested scopes with a finite deadline. It replays concurrent traversals and compares decisions, timestamps and cancellation outcomes across success, parent cancellation and expiry during sleep. It also checks wall-clock corrections, timer cleanup and runaway timer diagnostics.
 
-An [isolated run](../scripts/packed-consumer/isolated.mjs) fails on unexpected access to host clocks, timers or randomness. Separate tests exercise real clocks and timers.
+An [isolated run](../fixtures/compat/tests/isolated.ts) fails on unexpected access to host clocks, timers or randomness. Separate tests exercise real clocks and timers.
