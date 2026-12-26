@@ -2,8 +2,7 @@ import { describe, expect, it } from '@fixture/test-runner'
 import { Duration } from '@resilience/time'
 import { createVirtualClock } from '@resilience/time/testing'
 import { exponential, fibonacci, linear, type Schedule } from '../src/index.js'
-
-const ms = (quantity: number) => Duration.milliseconds(quantity)
+import { ms } from './helpers.js'
 
 /** The first delays of a fresh traversal, in nanoseconds. */
 function delays(schedule: Schedule, count: number): bigint[] {

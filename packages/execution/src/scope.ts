@@ -43,8 +43,8 @@ export class ExecutionScope {
   readonly cancellation: CancellationScope
   readonly #children = new Set<Tracked>()
 
-  readonly #cleanup: Array<() => void | PromiseLike<void>> = []
-  readonly #interrupts: Array<(reason: unknown) => void> = []
+  readonly #cleanup: (() => void | PromiseLike<void>)[] = []
+  readonly #interrupts: ((reason: unknown) => void)[] = []
   #closed = false
   readonly #failed: (error: unknown) => void
   readonly #pending: Promise<void>[] = []

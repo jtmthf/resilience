@@ -65,7 +65,7 @@ the time and schedule packages, which bundle it, so it is never published or ins
 Time and cancellation each bundle `@resilience/subscription` to manage external abort signals.
 They keep independent registries and notification order as described in [ADR 0007](docs/adr/0007-own-scope-subscriptions.md).
 
-Two private fixtures exercise independent builds, tests and packaging. `@fixture/beta` depends
+Two private fixtures, `@fixture/alpha` and `@fixture/beta`, exercise independent builds, tests and packaging. `@fixture/beta` depends
 on `@fixture/alpha` through `workspace:^`.
 `@fixture/alpha/compat` exercises the shared host capabilities used by the
 [compatibility baseline](docs/compatibility.md).
@@ -100,9 +100,9 @@ the [additional runtimes](#packaging-compatibility-and-benchmarks).
 You can run `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` and
 `pnpm format:check` separately. Turbo builds upstream declarations before lint,
 type checking and tests. For example, linting cancellation builds time first.
-The portable suites use the time package directly, and the consumer check packs
-all five buildable workspaces. Update those root dependencies in
-[`turbo.json`](turbo.json) when changing the suites' imports or package list.
+The portable suites belong to [`@fixture/compat`](fixtures/compat/package.json), so add
+each new public package to its dependencies. The consumer check still lists the packages
+it packs in [`turbo.json`](turbo.json).
 
 TypeScript checks source, tests and build configurations. Knip checks dependency
 declarations and ignores the private packages bundled into their consumers. Schedule
@@ -130,7 +130,7 @@ package's test command. Remove the replay options afterward.
 ## Packaging, compatibility and benchmarks
 
 `pnpm test:portable` runs shared package tests in Node.js, Chromium, Cloudflare
-Workers, Bun and Deno. Use `*.portable.test.ts` for shared cases and import
+Workers, Bun and Deno, along with a deterministic replay of the built packages. Use `*.portable.test.ts` for shared cases and import
 `describe`, `it` and `expect` from `@fixture/test-runner`. See
 [choosing a test](docs/compatibility.md#choosing-a-test) for runner-specific cases.
 

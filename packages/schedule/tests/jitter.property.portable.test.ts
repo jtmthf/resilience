@@ -55,7 +55,6 @@ const anyJitter = oneof(
 describe('Jitter properties', () => {
   it('never leaves its exact bounds, and starts from the least whole nanosecond in them', async () => {
     await assert(
-      // oxlint-disable-next-line max-params -- fast-check passes one argument per generator.
       property(anyJitter, anyDelay, anySample, ({ jitter, least, most }, delay, sample) => {
         const [lowest = -1n, value = -1n] = delays({
           jitter,
@@ -71,7 +70,6 @@ describe('Jitter properties', () => {
 
   it('never shortens a delay when the sample grows', async () => {
     await assert(
-      // oxlint-disable-next-line max-params -- fast-check passes one argument per generator.
       property(anyJitter, anyDelay, anySample, anySample, ({ jitter }, delay, left, right) => {
         const samples = [Math.min(left, right), Math.max(left, right)]
         const [shorter = -1n, longer = -1n] = delays({
@@ -91,7 +89,6 @@ describe('Jitter properties', () => {
         anyJitter,
         anyDelay,
         bigInt({ min: 0n, max: 2n ** 64n - 1n }),
-        // oxlint-disable-next-line max-params -- fast-check passes one argument per generator.
         ({ jitter }, delay, seed) => {
           const values = delays({ jitter, delay, random: createSeededRandom(seed), count: 10 })
           expect(delays({ jitter, delay, random: createSeededRandom(seed), count: 10 })).toEqual(

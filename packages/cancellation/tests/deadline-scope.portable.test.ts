@@ -175,7 +175,7 @@ function manualTime(): {
   pending: () => number
 } {
   let now = createMonotonicTimeline().instant(0n)
-  const timers: Array<{ at: bigint; callback: () => void }> = []
+  const timers: { at: bigint; callback: () => void }[] = []
   const source = {
     monotonicNow: () => now,
     wallNow: () => WallClockInstant.fromEpochNanoseconds(0n),

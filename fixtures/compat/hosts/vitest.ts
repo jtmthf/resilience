@@ -1,11 +1,23 @@
-import { playwright } from '@vitest/browser-playwright'
 import { cloudflareTest } from '@cloudflare/vitest-plugin'
+import { playwright } from '@vitest/browser-playwright'
+import { defineConfig, type ViteUserConfig } from 'vitest/config'
 
-const include = ['packages/*/tests/*.portable.test.ts', 'packages/*/tests/*.vitest.test.ts']
-export default {
+const packages = '../../packages/*/tests'
+const include = [
+  'tests/*.portable.test.ts',
+  `${packages}/*.portable.test.ts`,
+  `${packages}/*.vitest.test.ts`,
+]
+
+const config: ViteUserConfig = defineConfig({
   test: {
     projects: [
-      { test: { name: 'node', include: [...include, 'packages/*/tests/*.node.test.ts'] } },
+      {
+        test: {
+          name: 'node',
+          include: [...include, 'tests/*.node.test.ts', `${packages}/*.node.test.ts`],
+        },
+      },
       {
         test: {
           name: 'browser',
@@ -24,4 +36,5 @@ export default {
       },
     ],
   },
-}
+})
+export default config

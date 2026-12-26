@@ -1,3 +1,4 @@
+import { describeType } from './describe-type.js'
 import { Duration } from './duration.js'
 import { requireTemporal, type TemporalValue, type TemporalReceiver } from './temporal.js'
 
@@ -49,7 +50,7 @@ export class WallClockInstant {
     try {
       epochNanoseconds = Reflect.get(temporal.Instant.prototype, 'epochNanoseconds', value)
     } catch {
-      throw new TypeError(`Expected a Temporal.Instant, received ${describe(value)}`)
+      throw new TypeError(`Expected a Temporal.Instant, received ${describeType(value)}`)
     }
     return WallClockInstant.fromEpochNanoseconds(epochNanoseconds)
   }
@@ -77,7 +78,7 @@ export class WallClockInstant {
 
   static #nanosecondsOf(value: unknown): bigint {
     if (typeof value !== 'object' || value === null || !(#epochNanoseconds in value)) {
-      throw new TypeError(`Expected a WallClockInstant, received ${describe(value)}`)
+      throw new TypeError(`Expected a WallClockInstant, received ${describeType(value)}`)
     }
     return value.#epochNanoseconds
   }
@@ -178,7 +179,7 @@ export class MonotonicInstant {
     readonly nanoseconds: bigint
   } {
     if (typeof value !== 'object' || value === null || !(#nanoseconds in value)) {
-      throw new TypeError(`Expected a MonotonicInstant, received ${describe(value)}`)
+      throw new TypeError(`Expected a MonotonicInstant, received ${describeType(value)}`)
     }
     return { timeline: value.#timeline, nanoseconds: value.#nanoseconds }
   }
@@ -278,14 +279,16 @@ export function createMonotonicTimeline(): MonotonicTimeline {
 
 function wallNanoseconds(value: unknown): bigint {
   if (typeof value !== 'bigint') {
-    throw new TypeError(`Expected epoch nanoseconds as a bigint, received ${describe(value)}`)
+    throw new TypeError(`Expected epoch nanoseconds as a bigint, received ${describeType(value)}`)
   }
   return value
 }
 
 function monotonicNanoseconds(value: unknown): bigint {
   if (typeof value !== 'bigint') {
-    throw new TypeError(`Expected monotonic nanoseconds as a bigint, received ${describe(value)}`)
+    throw new TypeError(
+      `Expected monotonic nanoseconds as a bigint, received ${describeType(value)}`,
+    )
   }
   if (value < 0n) {
     throw new RangeError(`Monotonic instant must not be negative, received ${value}`)
@@ -295,13 +298,15 @@ function monotonicNanoseconds(value: unknown): bigint {
 
 function durationNanoseconds(value: Duration): bigint {
   if (!(value instanceof Duration)) {
-    throw new TypeError(`Expected a Duration, received ${describe(value)}`)
+    throw new TypeError(`Expected a Duration, received ${describeType(value)}`)
   }
   return value.nanoseconds
 }
 
 function compareNanoseconds(left: bigint, right: bigint): -1 | 0 | 1 {
-  return left < right ? -1 : left > right ? 1 : 0
+  if (left < right) return -1
+  if (left > right) return 1
+  return 0
 }
 
 function elapsedDuration(difference: bigint, negativeMessage: string): Duration {
@@ -315,8 +320,4 @@ function assertSameTimeline(left: object, right: object): void {
   if (left !== right) {
     throw new RangeError('Cannot compare or measure monotonic instants from different timelines')
   }
-}
-
-function describe(value: unknown): string {
-  return value === null ? 'null' : typeof value
 }

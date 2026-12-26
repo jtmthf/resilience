@@ -17,13 +17,9 @@
     "check": "turbo run build format:check lint lint:root typecheck typecheck:configs test knip",
     "knip": "knip --production --strict",
     "typecheck:configs": "tsc -p tsconfig.tsdown.json",
-    "consumer": "node scripts/verify-packed-consumer.mjs",
-    "portable:vitest": "vitest run --config scripts/vitest.portable.mjs",
-    "portable:native": "node scripts/test-native.mjs"
+    "consumer": "node scripts/verify-packed-consumer.mjs"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "catalog:",
-    "@vitest/browser-playwright": "catalog:",
     "esbuild": "catalog:",
     "knip": "catalog:",
     "miniflare": "catalog:",
@@ -34,8 +30,7 @@
     "publint": "catalog:",
     "turbo": "catalog:",
     "typescript": "catalog:",
-    "typescript-min": "catalog:",
-    "vitest": "catalog:"
+    "typescript-min": "catalog:"
   },
   "engines": {
     "node": ">=24.24.0"

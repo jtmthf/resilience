@@ -6,6 +6,7 @@ import {
   MonotonicInstant,
   WallClockInstant,
 } from '../src/index.js'
+import { compareBigInts } from './compare.js'
 
 const signed = bigInt({ min: -(2n ** 100n), max: 2n ** 100n })
 const nanoseconds = bigInt({ min: 0n, max: 2n ** 100n })
@@ -27,7 +28,7 @@ describe('Instant arithmetic properties', () => {
       property(signed, signed, (left, right) => {
         const earlier = WallClockInstant.fromEpochNanoseconds(left)
         const later = WallClockInstant.fromEpochNanoseconds(right)
-        const expected = left < right ? -1 : left > right ? 1 : 0
+        const expected = compareBigInts(left, right)
         expect(WallClockInstant.compare(earlier, later)).toBe(expected)
         if (left <= right) {
           expect(later.since(earlier).nanoseconds).toBe(right - left)
@@ -44,7 +45,7 @@ describe('Instant arithmetic properties', () => {
         const timeline = createMonotonicTimeline()
         const earlier = timeline.instant(left)
         const later = timeline.instant(right)
-        const expected = left < right ? -1 : left > right ? 1 : 0
+        const expected = compareBigInts(left, right)
         expect(MonotonicInstant.compare(earlier, later)).toBe(expected)
         if (left <= right) {
           expect(later.since(earlier).nanoseconds).toBe(right - left)

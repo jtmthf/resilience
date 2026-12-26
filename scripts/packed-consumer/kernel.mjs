@@ -119,15 +119,11 @@ async function pay(time, { semantics, budget, cancelAt }) {
   const reason = { source: 'caller' }
   if (cancelAt !== undefined) time.schedule(ns(cancelAt), () => handle.cancel(reason))
   const outcome = await handle.outcome
-  const settled = [
-    nowOn(time),
-    outcome.kind === 'success'
-      ? outcome.value
-      : outcome.error === reason
-        ? 'caller'
-        : outcome.error.code,
-    handle.outstandingWork,
-  ]
+  let settledValue
+  if (outcome.kind === 'success') settledValue = outcome.value
+  else if (outcome.error === reason) settledValue = 'caller'
+  else settledValue = outcome.error.code
+  const settled = [nowOn(time), settledValue, handle.outstandingWork]
   await handle.quiescence
   return {
     settled,
