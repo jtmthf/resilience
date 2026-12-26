@@ -128,7 +128,7 @@ package's test command. Remove the replay options afterward.
 
 ## Packaging, compatibility and benchmarks
 
-`pnpm test:portable` runs shared package tests in Node.js, Chromium, Cloudflare
+`pnpm check:compat` runs shared package tests in Node.js, Chromium, Cloudflare
 Workers, Bun and Deno, along with host capability probes and a deterministic replay
 of the built packages. Use `*.portable.test.ts` for shared cases and import
 `describe`, `it` and `expect` from `@fixture/test-runner`. See
@@ -148,7 +148,7 @@ dependencies and the Playwright Chromium build, then run the compatibility check
 bun --version   # at least 1.5.0
 deno --version  # at least 2.9.9
 pnpm install --frozen-lockfile
-pnpm exec playwright install chromium
+pnpm --filter @fixture/compat exec playwright install chromium
 pnpm check:compat
 ```
 

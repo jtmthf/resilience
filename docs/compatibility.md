@@ -19,7 +19,7 @@ CI runs the portable suites on the minimum Node.js, Bun and Deno versions above.
 
 ## Choosing a test
 
-Run `pnpm test` for the local Node.js suite. Run `pnpm test:portable` to build workspace dependencies and test production packages on the five hosts. The same files run directly from the workspace on every applicable host.
+Run `pnpm test` for the local Node.js suite. Run `pnpm check:compat` to build workspace dependencies and test production packages on the five hosts. The same files run directly from the workspace on every applicable host.
 
 | File under `packages/*/tests/` or `fixtures/compat/tests/` | Hosts                                        | Imports                                                    |
 | ---------------------------------------------------------- | -------------------------------------------- | ---------------------------------------------------------- |

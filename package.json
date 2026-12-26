@@ -10,7 +10,6 @@
     "lint": "turbo run lint",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
-    "test:portable": "turbo run portable:vitest portable:native",
     "check:compat": "turbo run portable:vitest portable:native",
     "check": "turbo run build format:check lint typecheck test && pnpm typecheck:configs && pnpm knip",
     "knip": "knip --production --strict",
