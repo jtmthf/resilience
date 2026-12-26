@@ -1,4 +1,4 @@
-import { Duration } from '@resilience/time'
+import { Duration, type DurationInput } from '@resilience/time'
 import { requireDuration } from './require-duration.js'
 import { createSchedule, type Schedule, type ScheduleDecision } from './schedule.js'
 
@@ -6,9 +6,9 @@ import { createSchedule, type Schedule, type ScheduleDecision } from './schedule
  * Permits every recurrence after the same delay, which may be zero. The delay
  * starts at evaluation, so work between evaluations adds to the interval.
  */
-export function fixed(delay: Duration): Schedule {
-  requireDuration(delay)
-  const decision: ScheduleDecision = Object.freeze({ type: 'continue', delay })
+export function fixed(delay: DurationInput): Schedule {
+  const normalized = requireDuration(delay)
+  const decision: ScheduleDecision = Object.freeze({ type: 'continue', delay: normalized })
   return createSchedule(
     () => undefined,
     () => decision,

@@ -49,7 +49,9 @@ publish its own `policy.custom.*` events with `context.emitEvent(type, payload)`
 records them. Pass a `runtime` with a virtual `time` and scripted `generateId` to replay them exactly.
 
 `@resilience/schedule` provides reusable [schedules](packages/schedule/README.md) that decide
-whether and when work may recur, leaving waiting and execution to the caller. Its
+whether and when work may recur, leaving waiting and execution to the caller. Duration inputs such
+as fixed intervals, backoff bounds and schedule combinators accept `Duration` values or duration
+strings parsed at construction. Its
 `@resilience/schedule/testing` entry point supplies seeded and scripted random sources, and it
 also stays private until publishing is enabled.
 `@resilience/cancellation` groups work into scopes. `createCancellationScope({ parent, signal })`

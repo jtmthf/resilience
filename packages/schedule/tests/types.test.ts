@@ -1,7 +1,9 @@
 import { describe, expectTypeOf, it } from 'vitest'
-import { Duration } from '@resilience/time'
+import { Duration, type DurationInput } from '@resilience/time'
 import {
   createSchedule,
+  decorrelated,
+  decorrelatedJitter,
   equalJitter,
   exponential,
   fibonacci,
@@ -13,6 +15,7 @@ import {
   proportionalJitter,
   systemRandom,
   type BackoffOptions,
+  type DecorrelatedOptions,
   type ExponentialOptions,
   type Jitter,
   type LinearOptions,
@@ -79,7 +82,7 @@ describe('Schedule type contract', () => {
       },
     )
     expectTypeOf(schedule).toEqualTypeOf<Schedule<number>>()
-    expectTypeOf(fixed).toEqualTypeOf<(delay: Duration) => Schedule>()
+    expectTypeOf(fixed).toEqualTypeOf<(delay: DurationInput) => Schedule>()
     expectTypeOf(immediate).toEqualTypeOf<() => Schedule>()
     expectTypeOf<Schedule>().toExtend<Schedule<number>>()
   })
@@ -108,6 +111,8 @@ describe('Combinator type contract', () => {
     expectTypeOf(immediate().intersect(immediate())).toEqualTypeOf<Schedule>()
     expectTypeOf(immediate().resetWhen<string>(() => true)).toEqualTypeOf<Schedule<string>>()
     expectTypeOf(named.resetAfter(Duration.zero)).toEqualTypeOf<Schedule<{ name: string }>>()
+    const fromStrings = fixed('1s').delay('1ms').cap('2s').limitElapsed('3s').resetAfter('4s')
+    expectTypeOf(fromStrings).toEqualTypeOf<Schedule>()
   })
 })
 
@@ -116,18 +121,21 @@ export function rejectedBackoffUsage(delay: Duration): void {
   linear({ initial: delay })
   // @ts-expect-error only exponential backoff takes a factor
   fibonacci(delay, { factor: 2 })
-  // @ts-expect-error a maximum is an explicit Duration
+  // @ts-expect-error a maximum is a Duration or duration string
   exponential(delay, { maximum: 1000 })
 }
 
 describe('Backoff type contract', () => {
-  it('returns schedules that accept any input', () => {
+  it('accepts Duration values or duration strings and returns schedules that accept any input', () => {
+    expectTypeOf<LinearOptions['initial']>().toEqualTypeOf<DurationInput>()
+    expectTypeOf<LinearOptions['increment']>().toEqualTypeOf<DurationInput>()
+    expectTypeOf<BackoffOptions['maximum']>().toEqualTypeOf<DurationInput | undefined>()
     expectTypeOf(linear).toEqualTypeOf<(options: LinearOptions) => Schedule>()
     expectTypeOf(exponential).toEqualTypeOf<
-      (initial: Duration, options?: ExponentialOptions) => Schedule
+      (initial: DurationInput, options?: ExponentialOptions) => Schedule
     >()
     expectTypeOf(fibonacci).toEqualTypeOf<
-      (initial: Duration, options?: BackoffOptions) => Schedule
+      (initial: DurationInput, options?: BackoffOptions) => Schedule
     >()
   })
 })
@@ -148,5 +156,12 @@ describe('Jitter type contract', () => {
     expectTypeOf(fullJitter).toEqualTypeOf<() => Jitter>()
     expectTypeOf(equalJitter).toEqualTypeOf<() => Jitter>()
     expectTypeOf(proportionalJitter).toEqualTypeOf<(proportion: number) => Jitter>()
+    expectTypeOf<DecorrelatedOptions['maximum']>().toEqualTypeOf<DurationInput>()
+    expectTypeOf(decorrelated).toEqualTypeOf<
+      (base: DurationInput, options: DecorrelatedOptions) => Schedule
+    >()
+    expectTypeOf(decorrelatedJitter).toEqualTypeOf<
+      (base: DurationInput, options: DecorrelatedOptions) => Jitter
+    >()
   })
 })

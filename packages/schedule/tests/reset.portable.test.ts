@@ -238,8 +238,10 @@ describe('resetAfter', () => {
   })
 
   it('rejects a threshold that is not a Duration before any traversal', () => {
-    // @ts-expect-error thresholds are explicit Durations
-    expect(() => fixed(ms(1)).resetAfter(10)).toThrow('Expected a Duration, received number')
+    // @ts-expect-error thresholds are Durations or duration strings
+    expect(() => fixed(ms(1)).resetAfter(10)).toThrow(
+      'Expected a Duration or string, received number',
+    )
   })
 })
 

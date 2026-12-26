@@ -52,8 +52,8 @@ describe('fixed and immediate schedules', () => {
   })
 
   it('rejects a delay that is not a Duration before any traversal', () => {
-    // @ts-expect-error delays are explicit Durations
-    expect(() => fixed(100)).toThrow('Expected a Duration, received number')
+    // @ts-expect-error delays are Durations or duration strings
+    expect(() => fixed(100)).toThrow('Expected a Duration or string, received number')
   })
 })
 

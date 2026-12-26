@@ -84,7 +84,7 @@ describe('backoff validation', () => {
     )
     const unitless: unknown = 100
     expect(() => create(unitless as Duration)).toThrow(
-      new TypeError('Expected a Duration, received number'),
+      new TypeError('Expected a Duration or string, received number'),
     )
   })
 
@@ -92,9 +92,9 @@ describe('backoff validation', () => {
     expect(() => linear({ initial: ms(100), increment: Duration.zero })).toThrow(
       new RangeError('Increment must be positive, received PT0S'),
     )
-    // @ts-expect-error increments are explicit Durations
+    // @ts-expect-error increments are Durations or duration strings
     expect(() => linear({ initial: ms(100), increment: 100 })).toThrow(
-      new TypeError('Expected a Duration, received number'),
+      new TypeError('Expected a Duration or string, received number'),
     )
   })
 
@@ -167,7 +167,7 @@ describe('backoff maximum', () => {
         ),
       )
       expect(() => create(unitless as Duration)).toThrow(
-        new TypeError('Expected a Duration, received number'),
+        new TypeError('Expected a Duration or string, received number'),
       )
     }
   })

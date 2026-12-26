@@ -1,4 +1,4 @@
-import { Duration, type Clock } from '@resilience/time'
+import { Duration, type Clock, type DurationInput } from '@resilience/time'
 import { systemClock } from '@resilience/time/system'
 import { describeType } from './describe-type.js'
 import type { Jitter } from './jitter-contract.js'
@@ -67,18 +67,18 @@ export interface Schedule<Input = unknown> {
   /** Permit at most this many recurrences, excluding the initial operation. */
   readonly limit: (count: number) => Schedule<Input>
   /** Stop when elapsed time plus the proposed delay reaches or exceeds the budget. */
-  readonly limitElapsed: (budget: Duration) => Schedule<Input>
+  readonly limitElapsed: (budget: DurationInput) => Schedule<Input>
   /**
    * Permit a recurrence only when both schedules do, after the longer delay.
    * The other schedule is evaluated second, and not at all once this one stops.
    */
   readonly intersect: <Other>(other: Schedule<Other>) => Schedule<Input & Other>
   /** Add a fixed duration to each permitted delay. */
-  readonly delay: (extra: Duration) => Schedule<Input>
+  readonly delay: (extra: DurationInput) => Schedule<Input>
   /** Transform each permitted delay synchronously. */
   readonly mapDelay: (transform: (delay: Duration) => Duration) => Schedule<Input>
   /** Bound each delay at this point in the chain. */
-  readonly cap: (maximum: Duration) => Schedule<Input>
+  readonly cap: (maximum: DurationInput) => Schedule<Input>
   /** Check the context before advancing, stopping when the predicate is false. */
   readonly while: <T extends Input = Input>(
     predicate: (context: ScheduleContext<T>) => boolean,
@@ -100,7 +100,7 @@ export interface Schedule<Input = unknown> {
    * at least the threshold. The gap includes the wait that the caller made.
    * Otherwise behaves as {@link Schedule.resetWhen}.
    */
-  readonly resetAfter: (threshold: Duration) => Schedule<Input>
+  readonly resetAfter: (threshold: DurationInput) => Schedule<Input>
   /** Vary each permitted delay with the driver's random source. */
   readonly jittered: (jitter: Jitter) => Schedule<Input>
   /** Begins an independent traversal, from which elapsed time is measured. */
@@ -137,10 +137,10 @@ export function createSchedule<State, Input = unknown>(
           recurrences < count ? driver.next(input) : STOP,
       )
     },
-    limitElapsed(budget: Duration) {
-      requireDuration(budget)
+    limitElapsed(budget: DurationInput) {
+      const limit = requireDuration(budget)
       return onDelay(schedule, (delay, { elapsed }) =>
-        Duration.compare(elapsed.add(delay), budget) < 0 ? { type: 'continue', delay } : STOP,
+        Duration.compare(elapsed.add(delay), limit) < 0 ? { type: 'continue', delay } : STOP,
       )
     },
     intersect<Other>(other: Schedule<Other>) {
@@ -159,16 +159,16 @@ export function createSchedule<State, Input = unknown>(
         },
       )
     },
-    delay(extra: Duration) {
-      requireDuration(extra)
-      return schedule.mapDelay((delay) => delay.add(extra))
+    delay(extra: DurationInput) {
+      const added = requireDuration(extra)
+      return schedule.mapDelay((delay) => delay.add(added))
     },
     mapDelay(transform: (delay: Duration) => Duration) {
       return onDelay(schedule, (delay) => ({ type: 'continue', delay: transform(delay) }))
     },
-    cap(maximum: Duration) {
-      requireDuration(maximum)
-      return schedule.mapDelay((delay) => (Duration.compare(delay, maximum) > 0 ? maximum : delay))
+    cap(maximum: DurationInput) {
+      const limit = requireDuration(maximum)
+      return schedule.mapDelay((delay) => (Duration.compare(delay, limit) > 0 ? limit : delay))
     },
     while<T extends Input>(predicate: (context: ScheduleContext<T>) => boolean) {
       return createSchedule(
@@ -183,13 +183,13 @@ export function createSchedule<State, Input = unknown>(
     resetWhen<T extends Input>(predicate: (context: ScheduleContext<T>) => boolean) {
       return resetting<T>(schedule, () => predicate)
     },
-    resetAfter(threshold: Duration) {
-      requireDuration(threshold)
+    resetAfter(threshold: DurationInput) {
+      const gap = requireDuration(threshold)
       return resetting(schedule, () => {
         let previous: Duration | undefined
         return ({ elapsed }) => {
           const idle =
-            previous !== undefined && Duration.compare(elapsed.subtract(previous), threshold) >= 0
+            previous !== undefined && Duration.compare(elapsed.subtract(previous), gap) >= 0
           previous = elapsed
           return idle
         }
