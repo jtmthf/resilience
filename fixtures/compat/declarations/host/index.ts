@@ -1,4 +1,3 @@
-import { createResource } from '@fixture/alpha/compat'
 import { createCancellationScope } from '@resilience/cancellation'
 import { execute } from '@resilience/execution'
 import { Duration, MonotonicInstant, WallClockInstant, type TimeSource } from '@resilience/time'
@@ -10,10 +9,9 @@ const duration = Duration.seconds(1).add(Duration.milliseconds(500))
 const wall = systemTimeSource.wallNow().add(duration)
 
 export async function consumeWithUsing(signal: AbortSignal): Promise<void> {
-  using resource = createResource([], 'resource')
   using scope = createCancellationScope({ signal })
   const child: AbortSignal = scope.signal
-  if (!resource.disposed) await systemTimeSource.sleep(duration, child)
+  await systemTimeSource.sleep(duration, child)
 }
 
 // The built declarations accept native disposables and preserve their type.

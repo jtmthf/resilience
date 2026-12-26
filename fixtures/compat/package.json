@@ -11,8 +11,6 @@
     "portable:native": "node hosts/native.ts"
   },
   "dependencies": {
-    "@fixture/alpha": "workspace:^",
-    "@fixture/beta": "workspace:^",
     "@resilience/cancellation": "workspace:^",
     "@resilience/execution": "workspace:^",
     "@resilience/schedule": "workspace:^",
