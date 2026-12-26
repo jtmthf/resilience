@@ -27,7 +27,7 @@ interface Rejected extends OutcomeSource {
 }
 
 /** Cancellation or an enforced deadline ended the wait, for the original reason. */
-interface Interrupted extends OutcomeSource {
+export interface Interrupted extends OutcomeSource {
   readonly kind: 'cancelled' | 'timeout'
   readonly error: unknown
 }

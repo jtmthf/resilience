@@ -1,6 +1,6 @@
 import type { Classification, ClassifiedOutcome, CompletionCertainty } from './classification.js'
 import { UnsafeRepetitionError } from './errors.js'
-import type { AttemptOutcome, Outcome } from './outcome.js'
+import type { AttemptOutcome } from './outcome.js'
 import {
   checkRepetition,
   type AttemptEvidence,
@@ -30,10 +30,8 @@ export class AttemptRecord<T> {
   readonly finished: Promise<void> = new Promise((resolve) => {
     this.#finish = resolve
   })
-  /** Whether a call or wait that is still current delivered the actual result. */
-  received = false
-  /** Whether the work began, after which it may have had an effect. */
-  invoked = false
+  #isReceived = false
+  #isInvoked = false
   readonly #isAwaited: () => boolean
 
   /** `isAwaited` reports whether the call that made the reservation is still waiting. */
@@ -43,7 +41,17 @@ export class AttemptRecord<T> {
 
   /** Whether no call received the actual result or is still waiting to. */
   get isAbandoned(): boolean {
-    return !this.received && (this.#outcome !== undefined || !this.#isAwaited())
+    return !this.#isReceived && (this.#outcome !== undefined || !this.#isAwaited())
+  }
+
+  /** Whether a call or wait that is still current delivered the actual result. */
+  get isReceived(): boolean {
+    return this.#isReceived
+  }
+
+  /** Whether the work began, after which it may have had an effect. */
+  get isInvoked(): boolean {
+    return this.#isInvoked
   }
 
   /** The actual result of the work, even if its caller stopped waiting. */
@@ -57,6 +65,19 @@ export class AttemptRecord<T> {
     return { status: 'settled', completionCertainty }
   }
 
+  /** Call immediately before the work runs. The attempt is then outstanding until it settles. */
+  invoke(): void {
+    this.#isInvoked = true
+  }
+
+  receive(): void {
+    this.#isReceived = true
+  }
+
+  disown(): void {
+    this.#isReceived = false
+  }
+
   settle(outcome: AttemptOutcome<T>, classification: Classification): void {
     this.#outcome = { ...outcome, classification }
     this.#finish()
@@ -67,10 +88,42 @@ export class AttemptRecord<T> {
   }
 }
 
+/**
+ * The results that one call delivered, which it gives up if it is interrupted.
+ * Results also count as delivered by every call that encloses it.
+ */
+export class AttemptDelivery<T> {
+  readonly #enclosing: AttemptDelivery<T> | undefined
+  readonly #records = new Set<AttemptRecord<T>>()
+
+  constructor(enclosing?: AttemptDelivery<T>) {
+    this.#enclosing = enclosing
+  }
+
+  receive(record: AttemptRecord<T>): void {
+    record.receive()
+    this.#records.add(record)
+    this.#enclosing?.receive(record)
+  }
+
+  /** The caller never saw these results, so a later wait can still report them. */
+  revoke(): void {
+    for (const record of this.#records) record.disown()
+  }
+}
+
+/** The actual result of attempts that their calls abandoned. */
+export interface LateResult<T> {
+  readonly outcome: ClassifiedOutcome<T>
+  /** Delivers this result and every other unreceived one that it supersedes. */
+  readonly deliverTo: (delivery: AttemptDelivery<T>) => void
+}
+
 /** Every attempt of one logical operation, and the only authority to start another. */
 export class AttemptHistory<T> {
   readonly #semantics: OperationSemantics
   readonly #records = new Set<AttemptRecord<T>>()
+  #announced = 0
 
   constructor(semantics: OperationSemantics) {
     this.#semantics = semantics
@@ -81,6 +134,16 @@ export class AttemptHistory<T> {
       semantics: this.#semantics,
       attempts: Array.from(this.#records, (record) => record.evidence),
     })
+  }
+
+  /** The number that the next attempt to be announced would have. */
+  get nextNumber(): number {
+    return this.#announced + 1
+  }
+
+  /** Assigns the next number, which is never reused even if the work does not run. */
+  announce(): number {
+    return ++this.#announced
   }
 
   /** Checks and reserves in one synchronous step, so racing callers cannot both pass. */
@@ -105,16 +168,30 @@ export class AttemptHistory<T> {
     record.settle(result.outcome, result.classification)
   }
 
+  /** Number of invoked attempts that have yet to settle. */
+  get outstandingWork(): number {
+    let count = 0
+    for (const { isInvoked, outcome } of this.#records) {
+      if (isInvoked && outcome === undefined) count++
+    }
+    return count
+  }
+
+  get hasInvokedWork(): boolean {
+    return Array.from(this.#records).some(({ isInvoked }) => isInvoked)
+  }
+
   /** Whether invoked work, finished or not, may have had the operation's intended effect. */
   get mayHaveHadEffect(): boolean {
     return Array.from(this.#records).some(
-      ({ invoked, outcome }) =>
-        invoked && outcome?.classification.completionCertainty !== 'not-completed',
+      ({ isInvoked, outcome }) =>
+        isInvoked && outcome?.classification.completionCertainty !== 'not-completed',
     )
   }
 
-  /** Withdraws a reservation whose work was never invoked. */
+  /** Withdraws a reservation unless its work was invoked. */
   release(record: AttemptRecord<T>): void {
+    if (record.isInvoked) return
     this.#records.delete(record)
     record.withdraw()
   }
@@ -123,7 +200,7 @@ export class AttemptHistory<T> {
    * Resolves to the first success among abandoned attempts or, once all have
    * finished, the last of their results. Undefined if there are none.
    */
-  async abandonedOutcome(): Promise<ClassifiedOutcome<T> | undefined> {
+  async lateResult(): Promise<LateResult<T> | undefined> {
     const abandoned = Array.from(this.#records).filter((record) => record.isAbandoned)
     if (abandoned.length === 0) return undefined
     return new Promise((resolve) => {
@@ -135,20 +212,21 @@ export class AttemptHistory<T> {
           last = record.outcome ?? last
           const succeeded =
             last?.kind === 'success' && last.classification.failureCategory === undefined
-          if (succeeded || remaining === 0) resolve(last)
+          if (succeeded || remaining === 0) resolve(last && this.#late(last))
         })
       }
     })
   }
 
-  /**
-   * The records that a wait accounts for by delivering `outcome`: its own and
-   * any other unreceived result it supersedes. None if the wait was interrupted.
-   */
-  coveredBy(outcome: Outcome<T>): readonly AttemptRecord<T>[] {
-    const settled = Array.from(this.#records).filter((record) => record.outcome !== undefined)
-    if (!settled.some((record) => record.outcome === outcome)) return []
-    return settled.filter((record) => !record.received)
+  #late(outcome: ClassifiedOutcome<T>): LateResult<T> {
+    return {
+      outcome,
+      deliverTo: (delivery): void => {
+        for (const record of this.#records) {
+          if (record.outcome !== undefined && !record.isReceived) delivery.receive(record)
+        }
+      },
+    }
   }
 
   /** The latest settled outcome that caused the denial. An unsettled attempt has none. */

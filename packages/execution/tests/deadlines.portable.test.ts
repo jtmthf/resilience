@@ -7,6 +7,7 @@ import {
   AttributeKey,
   type Outcome,
   compose,
+  definePolicy,
   execute,
   executeOutcome,
   start,
@@ -281,4 +282,34 @@ it('expires a quiescence wait even if its timer is delayed', async () => {
   await handle.quiescence
   expect(await waiting).toBe(false)
   expect(timers.pendingTimerCount).toBe(0)
+})
+
+it('never settles with another outcome once the operation is interrupted', async () => {
+  const forwarding = definePolicy({ name: 'forwarding', wrap: (_context, next) => next() })
+  const kinds = new Set<string>()
+  for (const pipeline of [compose(), compose(forwarding)]) {
+    for (const expected of ['timeout', 'cancelled'] as const) {
+      // Interrupt at every point from before the work returns until after settlement.
+      for (let turn = 0; turn < 20; turn++) {
+        const { clock, time } = delayedTimers()
+        const controller = new AbortController()
+        const recorder = createRecordingObserver()
+        const handle = pipeline.start(() => 'value', {
+          runtime: { time },
+          deadline: Deadline.after(budget, time),
+          signal: controller.signal,
+          observers: [recorder],
+        })
+        for (let elapsed = 0; elapsed < turn; elapsed++) await Promise.resolve()
+        const wasSettled = recorder.events.some(({ type }) => type === 'operation.settled')
+        if (expected === 'timeout') clock.advanceBy(budget)
+        else controller.abort('stop')
+        const { kind } = await handle.outcome
+        await handle.quiescence
+        expect(kind).toBe(wasSettled ? 'success' : expected)
+        kinds.add(kind)
+      }
+    }
+  }
+  expect(kinds).toEqual(new Set(['cancelled', 'success', 'timeout']))
 })
