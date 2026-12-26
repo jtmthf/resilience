@@ -5,8 +5,8 @@ import {
   type CancellationScope,
   type CancellationSource,
 } from '@resilience/cancellation'
-import type { ExecutionResources } from './context.js'
-import type { ExecutionHandle } from './index.js'
+import type { ExecutionHandle } from './handle.js'
+import type { ExecutionResources } from './resources.js'
 
 type Tracked = Pick<ExecutionHandle<unknown>, 'outstandingWork' | 'quiescence'>
 

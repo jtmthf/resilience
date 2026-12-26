@@ -15,9 +15,8 @@ export {
   equalJitter,
   fullJitter,
   proportionalJitter,
-  type Jitter,
-  type JitterContext,
 } from './jitter.js'
+export type { Jitter, JitterContext } from './jitter-contract.js'
 export {
   createSchedule,
   jittered,

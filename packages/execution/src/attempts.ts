@@ -5,10 +5,10 @@ import {
   checkRepetition,
   hadNoEffect,
   type AttemptEvidence,
-  type OperationSemantics,
   type RepetitionDenialReason,
   type RepetitionEligibility,
 } from './repetition.js'
+import type { OperationSemantics } from './semantics.js'
 
 const OUTSTANDING: AttemptEvidence = Object.freeze({ status: 'outstanding' })
 
