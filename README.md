@@ -1,6 +1,10 @@
 # Resilience
 
 A TypeScript workspace for resilience primitives, policies and optional platform adapters.
+Start with [`@resilience/core`](packages/core/README.md), a single import for execution, composition,
+durations and schedules. It re-exports selected APIs from the packages below, which also work on
+their own. It stays private until publishing is enabled.
+
 `@resilience/time` provides exact elapsed [Durations](packages/time/src/duration.ts), immutable
 wall-clock and monotonic instants, and structural `Clock`, `Timer`, `Sleeper` and `TimeSource`
 contracts. It stays private until publishing is enabled. Import `systemClock`, `systemTimer`

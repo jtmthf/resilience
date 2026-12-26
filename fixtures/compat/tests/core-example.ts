@@ -1,0 +1,27 @@
+// The example in packages/core/README.md, run on every supported host.
+import { compose, definePolicy, Duration, exponential, fullJitter } from '@resilience/core'
+
+const backoff = exponential(Duration.milliseconds(1)).jittered(fullJitter()).limit(2)
+
+const retrying = definePolicy({
+  name: 'retrying',
+  async wrap({ runtime, signal }, next) {
+    const driver = backoff.driver(runtime)
+    let outcome = await next()
+    while (next.shouldRepeat(outcome, { retryUnknown: true })) {
+      const decision = driver.next(undefined)
+      if (decision.type === 'stop') break
+      await runtime.time.sleep(decision.delay, signal)
+      outcome = await next({ attemptType: 'retry' })
+    }
+    return outcome
+  },
+})
+
+const pipeline = compose(retrying)
+
+export function fetchGreeting(request: (attempt: number) => string): Promise<string> {
+  return pipeline.execute(({ attempt }) => request(attempt.number), {
+    semantics: { kind: 'read-only' },
+  })
+}
