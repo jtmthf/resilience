@@ -1,4 +1,6 @@
 import { describe, expect, it } from '@fixture/test-runner'
+import { Deadline, Duration } from '@resilience/time'
+import { createVirtualClock } from '@resilience/time/testing'
 import {
   classifyOutcome,
   AttributeKey,
@@ -11,7 +13,7 @@ import {
   rejected,
   RejectionError,
 } from '../src/index.js'
-import type { Classification, ExecutionDiagnostic } from '../src/index.js'
+import type { Classification, ExecutionDiagnostic, OutcomeClassifier } from '../src/index.js'
 import { createRecordingObserver } from '../src/testing.js'
 
 describe('execution classification', () => {
@@ -355,4 +357,93 @@ it('reclassifies a forwarded result when branch attributes change', async () => 
   })
   expect(seen).toEqual([true, true, false])
   expect(result.classification.healthImpact).toBe('neutral')
+})
+
+describe('uncertainty from earlier attempts', () => {
+  const refused = new Error('connection refused')
+  const lost = new Error('response lost')
+  const noEffectWhenRefused: OutcomeClassifier = (outcome) =>
+    outcome.kind === 'failure' && outcome.error === refused
+      ? { completionCertainty: 'not-completed' }
+      : {}
+  const twice = definePolicy({
+    name: 'twice',
+    async wrap(_context, next) {
+      await next()
+      return next()
+    },
+  })
+
+  it('survives a later attempt that had no effect', async () => {
+    for (const { errors, expected } of [
+      { errors: [lost, refused], expected: 'unknown' },
+      { errors: [refused, lost], expected: 'unknown' },
+      { errors: [refused, refused], expected: 'not-completed' },
+    ]) {
+      const recorder = createRecordingObserver()
+      let calls = 0
+      const outcome = await compose(twice).executeOutcome(
+        () => {
+          throw errors[calls++]
+        },
+        {
+          semantics: { kind: 'keyed-idempotent', key: 'payment-1' },
+          classifiers: [noEffectWhenRefused],
+          observers: [recorder],
+        },
+      )
+      expect(outcome.classification.completionCertainty).toBe(expected)
+      // Each attempt still reports only its own evidence.
+      expect(
+        recorder.events.flatMap((event) =>
+          event.type === 'attempt.settled' ? [event.classification.completionCertainty] : [],
+        ),
+      ).toEqual(errors.map((error) => (error === refused ? 'not-completed' : 'unknown')))
+    }
+  })
+
+  it('lasts while an attempt is outstanding, then follows its actual result', async () => {
+    for (const { waits, expected } of [
+      { waits: false, expected: 'unknown' },
+      { waits: true, expected: 'not-completed' },
+    ]) {
+      const time = createVirtualClock()
+      const seen: string[] = []
+      let answers = 0
+      const policy = definePolicy({
+        name: 'repeat after timeout',
+        async wrap(_context, next) {
+          await next({ deadline: Deadline.after(Duration.seconds(1), time) })
+          const second = await next()
+          seen.push(second.classification.completionCertainty)
+          if (waits) await next.waitForOutstanding()
+          return second
+        },
+      })
+      const handle = compose(policy).start(
+        async ({ attempt }) => {
+          if (attempt.number === 1) await time.sleep(Duration.seconds(3))
+          throw refused
+        },
+        {
+          runtime: { time },
+          semantics: { kind: 'read-only' },
+          classifiers: [
+            noEffectWhenRefused,
+            (outcome, context) => {
+              if (outcome.kind === 'failure' && !('attempt' in context)) answers++
+            },
+          ],
+        },
+      )
+      await time.advanceByAsync(Duration.seconds(3))
+      const outcome = await handle.outcome
+      expect(seen).toEqual(['unknown'])
+      expect(outcome.classification.completionCertainty).toBe(expected)
+      // New evidence updates the certainty without consulting the classifiers again,
+      // apart from the late result that the wait itself delivers.
+      expect(answers).toBe(waits ? 2 : 1)
+      await handle.quiescence
+    }
+  })
 })

@@ -1,4 +1,4 @@
-import { ExecutionScope } from './scope.js'
+import { ExecutionScope, whenCancelled } from './scope.js'
 import {
   CancellationError,
   createCancellationScope,
@@ -11,6 +11,7 @@ import { AttemptHistory, type AttemptRecord } from './attempts.js'
 import { Attributes } from './attributes.js'
 import {
   classifyExecutionOutcome,
+  type Classification,
   type ClassifiedOutcome,
   type OutcomeClassifier,
 } from './classification.js'
@@ -102,6 +103,7 @@ export type {
   OperationSettledEvent,
   OperationStartedEvent,
   RepetitionDeniedEvent,
+  ScopeCancelledEvent,
 } from './observation.js'
 export { ContinuationClosedError, RejectionError, UnsafeRepetitionError } from './errors.js'
 export { failure, rejected, success } from './outcome.js'
@@ -226,19 +228,11 @@ function interruption(scope: CancellationScope): AttemptOutcome<never> | undefin
 
 /** Resolves once the scope is cancelled, however long its work continues. */
 function untilInterrupted(scope: CancellationScope): Promise<AttemptOutcome<never>> {
-  // Only the listener contract is needed with ECMAScript-only declarations.
-  const signal: {
-    addEventListener(type: 'abort', listener: () => void, options: { once: true }): void
-  } = scope.signal
   return new Promise((resolve) => {
-    signal.addEventListener(
-      'abort',
-      () => {
-        const outcome = interruption(scope)
-        if (outcome) resolve(outcome)
-      },
-      { once: true },
-    )
+    whenCancelled(scope, () => {
+      const outcome = interruption(scope)
+      if (outcome) resolve(outcome)
+    })
   })
 }
 
@@ -322,9 +316,14 @@ function launch({
     { owner: enclosing, cancellation }: Pick<LayerInput, 'owner' | 'cancellation'>,
     source: AttemptInfo | PolicyInfo,
   ): ExecutionScope {
-    const owner = new ExecutionScope(cancellation, (error) => {
-      publisher?.cleanupFailed(source)
-      reportCleanupFailure(source, { options, error, operationId: operation.id })
+    const owner = new ExecutionScope(cancellation, {
+      onFailure(error): void {
+        publisher?.cleanupFailed(source)
+        reportCleanupFailure(source, { options, error, operationId: operation.id })
+      },
+      onCancelled(reached): void {
+        publisher?.scopeCancelled(reached, source)
+      },
     })
     operationContext ??= createContext(
       { fields: { operation, runtime }, scope: owner },
@@ -373,29 +372,44 @@ function launch({
     {
       attributes: Attributes
       invoked: boolean
+      answer: Classification
       result: ClassifiedOutcome<unknown>
     }
   >()
+  /** An answer about the latest outcome cannot establish that an earlier attempt had no effect. */
+  function retainUncertainty(answer: Classification): Classification {
+    return answer.completionCertainty === 'not-completed' && history.mayHaveHadEffect
+      ? Object.freeze({ ...answer, completionCertainty: 'unknown' })
+      : answer
+  }
   function classifyOperation(
     outcome: Outcome<unknown>,
     attributes: Attributes,
   ): ClassifiedOutcome<unknown> {
     const cached = classifiedContexts.get(outcome)
-    if (cached?.attributes === attributes && cached.invoked === workInvoked) return cached.result
-    const context =
-      attributes === rootAttributes || !root
-        ? operationContext
-        : createContext({ fields: { operation, runtime }, scope: root }, attributes)
-    const classification = classifyExecutionOutcome({
-      outcome,
-      context,
-      classifiers,
-      invoked: workInvoked,
-      subject: 'operation',
-      onDiagnostic,
-    })
+    const reusable = cached?.attributes === attributes && cached.invoked === workInvoked
+    const answer = reusable
+      ? cached.answer
+      : classifyExecutionOutcome({
+          outcome,
+          context:
+            attributes === rootAttributes || !root
+              ? operationContext
+              : createContext({ fields: { operation, runtime }, scope: root }, attributes),
+          classifiers,
+          invoked: workInvoked,
+          subject: 'operation',
+          onDiagnostic,
+        })
+    // Other attempts can start or settle after the classifiers answered.
+    const classification = retainUncertainty(answer)
+    if (
+      reusable &&
+      cached.result.classification.completionCertainty === classification.completionCertainty
+    )
+      return cached.result
     const result = Object.freeze({ ...outcome, classification })
-    const entry = { attributes, invoked: workInvoked, result }
+    const entry = { attributes, invoked: workInvoked, answer, result }
     classifiedContexts.set(outcome, entry)
     classifiedContexts.set(result, entry)
     return result
@@ -462,6 +476,7 @@ function launch({
         attributes,
       )
       invoked = true
+      record.invoked = true
       workInvoked = true
       outstanding++
       const outcome = await captureOutcome(work, { context, scope: attemptScope })
@@ -660,7 +675,12 @@ function launch({
 
   async function settle(): Promise<ClassifiedOutcome<unknown>> {
     try {
-      publisher?.operationStarted()
+      if (publisher) {
+        whenCancelled(scope, ({ source }) => {
+          if (!settled) publisher.scopeCancelled(source)
+        })
+        publisher.operationStarted()
+      }
       const outcome =
         interruption(scope) ?? (await Promise.race([untilInterrupted(scope), runPipeline()]))
       settled = true

@@ -348,6 +348,9 @@ importers:
       '@resilience/time':
         specifier: workspace:^
         version: link:../time
+      fast-check:
+        specifier: 'catalog:'
+        version: 5.0.1
       tsdown:
         specifier: 'catalog:'
         version: 0.23.11(typescript@7.1.2)

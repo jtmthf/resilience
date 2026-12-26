@@ -32,6 +32,8 @@ export class AttemptRecord<T> {
   })
   /** Whether a call or wait that is still current delivered the actual result. */
   received = false
+  /** Whether the work began, after which it may have had an effect. */
+  invoked = false
   readonly #isAwaited: () => boolean
 
   /** `isAwaited` reports whether the call that made the reservation is still waiting. */
@@ -101,6 +103,14 @@ export class AttemptHistory<T> {
     this.#records.delete(record)
     this.#records.add(record)
     record.settle(result.outcome, result.classification)
+  }
+
+  /** Whether invoked work, finished or not, may have had the operation's intended effect. */
+  get mayHaveHadEffect(): boolean {
+    return Array.from(this.#records).some(
+      ({ invoked, outcome }) =>
+        invoked && outcome?.classification.completionCertainty !== 'not-completed',
+    )
   }
 
   /** Withdraws a reservation whose work was never invoked. */

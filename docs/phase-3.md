@@ -1,6 +1,6 @@
 # Phase 3 — Execution kernel
 
-**Design approved for tasks 19–29.** Implementation remains open. Phase 3 is complete when arbitrary asynchronous work runs through a composable pipeline with correct context, cancellation, outcomes and lifecycle events.
+**[Phase 3](https://github.com/jtmthf/resilience/issues/30) is complete.** Tasks 19–29 delivered an execution kernel in which arbitrary asynchronous work runs through a composable pipeline with correct context, cancellation, outcomes and lifecycle events.
 
 ## Execution and composition
 
@@ -130,6 +130,8 @@ Use a discriminated union of immutable events. Reserve the following names for k
 Include operation ID, monotonic timestamp and a strictly increasing sequence number per logical operation, even when timestamps tie. Include parent operation ID, operation name, dependency and attempt or policy identities when applicable. Capture a wall-clock anchor at observed operation start. Additional wall-clock readings are opt-in. Avoid retaining mutable contexts.
 
 Settlement events summarize outcome kind, classification and duration. Omit application values, messages, stacks, attributes and idempotency keys unless explicitly selected. Emit `attempt.settled` exactly once for every started attempt, when its physical work settles or when cancellation during `attempt.started` prevents that work. Mark it late if the logical operation has already settled. Ending a wait alone never settles a physical attempt.
+
+Emit `scope.cancelled` once for each operation, policy or attempt scope that is cancelled while still running, descendants first, with the scope's identity and the cancellation source. Scopes that end normally or never opened emit nothing. Omit the reason, which is application data.
 
 Combine runtime, pipeline and execution observers deterministically. Support synchronous `onEvent` delivery and optional event filters that narrow the callback type. Check interest before constructing payloads. Without observers, skip event allocation, event-only clock reads and projections. Avoid unused diagnostic payloads.
 

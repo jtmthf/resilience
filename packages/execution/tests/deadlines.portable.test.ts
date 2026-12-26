@@ -239,10 +239,11 @@ it('records only the logical operation when an observer cancels at submission', 
   expect(calls).toBe(0)
   expect(recorder.events.map((event) => event.type)).toEqual([
     'operation.started',
+    'scope.cancelled',
     'operation.settled',
     'operation.quiescent',
   ])
-  const settled = recorder.events[1]
+  const settled = recorder.events[2]
   if (settled?.type === 'operation.settled') expect(settled.outcome).toBe('cancelled')
 })
 
@@ -259,6 +260,8 @@ it('records a late physical success separately from the logical timeout', async 
   expect(recorder.events.map((event) => event.type)).toEqual([
     'operation.started',
     'attempt.started',
+    'scope.cancelled',
+    'scope.cancelled',
     'operation.settled',
   ])
   await time.advanceByAsync(budget)
