@@ -391,7 +391,7 @@ function launch({
       record.invoke()
       const outcome = await captureOutcome(work, { context, scope: attemptScope })
       const classification = classifications.ofAttempt(outcome, context)
-      history.settle(record, { outcome, classification })
+      const settledAttempt = history.settle(record, { outcome, classification })
       publisher?.attemptSettled(attempt, {
         outcome,
         late: settled,
@@ -403,7 +403,7 @@ function launch({
       // Reading cancellation enforces overdue deadlines even before timer delivery.
       const ended = interruption(cancellation)
       if (ended) return ended
-      input.delivery.receive(record)
+      input.delivery.receive(settledAttempt)
       return outcome
     } finally {
       history.release(record)

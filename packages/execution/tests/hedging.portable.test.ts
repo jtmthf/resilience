@@ -419,6 +419,44 @@ describe('cancelling one call', () => {
     submissions[0]?.resolve('late')
     expect(await result).toBe('late')
   })
+  it('ends a wait for a reservation that is withdrawn before its work runs', async () => {
+    const time = createVirtualClock()
+    const { submissions, work } = controlledWork()
+    const controller = new AbortController()
+    const seen: unknown[] = []
+    let callFromObserver = () => {}
+    const withdrawing = definePolicy({
+      name: 'withdrawing',
+      async wrap(context, next) {
+        // Work waits for a running observer to return, so its call holds only a reservation.
+        let wait: ReturnType<typeof next.waitForOutstanding> | undefined
+        callFromObserver = () => {
+          void next({ signal: controller.signal })
+          seen.push(next.checkRepetition())
+          controller.abort()
+          wait = next.waitForOutstanding()
+        }
+        context.emitEvent('policy.custom.test.reserving', () => null)
+        seen.push(await wait, next.checkRepetition())
+        return next()
+      },
+    })
+    const handle = compose(withdrawing).start(work, {
+      runtime: { time },
+      observers: [{ types: ['policy.custom.test.reserving'], onEvent: () => callFromObserver() }],
+    })
+    expect(handle.outstandingWork).toBe(0)
+    await time.advanceByAsync(ms(1))
+    expect(seen).toEqual([
+      { eligible: false, reason: 'unsafe-overlap' },
+      undefined,
+      { eligible: true },
+    ])
+    expect(submissions.length).toBe(1)
+    submissions[0]?.resolve('second')
+    const outcome = await handle.outcome
+    expect(outcome.kind === 'success' && outcome.value).toBe('second')
+  })
   it('waits only for abandoned attempts, not one that another call still awaits', async () => {
     const time = createVirtualClock()
     const { submissions, work } = controlledWork()
