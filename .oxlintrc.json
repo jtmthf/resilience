@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "unicorn", "oxc", "import"],
+  "jsPlugins": [{ "name": "eslint-js", "specifier": "oxlint-plugin-eslint" }],
   "categories": {
     "correctness": "error"
   },
@@ -89,6 +90,18 @@
           "error",
           {
             "patterns": ["*", "!./**", "!@resilience/*", "!@resilience/time/system"]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/*/src/{index,system,testing}.ts"],
+      "rules": {
+        "eslint-js/no-restricted-syntax": [
+          "error",
+          {
+            "selector": "Program > :not(ExportAllDeclaration, ExportNamedDeclaration[source])",
+            "message": "Package entry points only re-export. Move the implementation to its own module."
           }
         ]
       }
