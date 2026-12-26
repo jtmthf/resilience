@@ -1,3 +1,4 @@
+import { describeType } from './describe-type.js'
 import { Duration } from './duration.js'
 import { createMonotonicTimeline, MonotonicInstant, WallClockInstant } from './instants.js'
 import { createSleep } from './sleep.js'
@@ -116,8 +117,7 @@ export function createVirtualClock(options: VirtualClockOptions = {}): VirtualCl
 
   function setWallClock(instant: unknown): void {
     if (!(instant instanceof WallClockInstant)) {
-      const received = instant === null ? 'null' : typeof instant
-      throw new TypeError(`Expected a WallClockInstant, received ${received}`)
+      throw new TypeError(`Expected a WallClockInstant, received ${describeType(instant)}`)
     }
     wallOffset = instant.epochNanoseconds - now.nanoseconds
   }

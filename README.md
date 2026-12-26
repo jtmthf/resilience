@@ -158,7 +158,7 @@ runs on the same host. These examples have no performance thresholds.
 
 ## Project scope
 
-[Phase 2](docs/phase-2.md) is complete. Its time, cancellation and scheduling primitives support deterministic tests through virtual time and reproducible randomness. The [compatibility baseline](docs/compatibility.md) records the minimum runtime and TypeScript versions and the launch decisions for Temporal and explicit resource management.
+[Phase 2](docs/phase-2.md) is complete. Its time, cancellation and scheduling primitives support deterministic tests through virtual time and reproducible randomness. The [compatibility baseline](docs/compatibility.md) records the minimum runtime and TypeScript versions and the launch decisions for Temporal, explicit resource management and `Promise.withResolvers`.
 
 [Phase 1](docs/phase-1.md) records the original tooling exercises. Publishing is
 disabled. Revisit native pnpm change records, versioning and publication when

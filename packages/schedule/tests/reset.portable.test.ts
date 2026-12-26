@@ -7,16 +7,9 @@ import {
   exponential,
   fixed,
   type ScheduleContext,
-  type ScheduleDriver,
 } from '../src/index.js'
 import { createScriptedRandom } from '../src/testing.js'
-
-const ms = (quantity: number) => Duration.milliseconds(quantity)
-
-function outcome<Input>(driver: ScheduleDriver<Input>, input: Input) {
-  const decision = driver.next(input)
-  return decision.type === 'stop' ? 'stop' : decision.delay.toString()
-}
+import { formatDecision, ms } from './helpers.js'
 
 const describeContext = ({ input, recurrences, elapsed, previousDelay }: ScheduleContext<string>) =>
   `${input} #${recurrences} at ${elapsed.toString()} after ${previousDelay?.toString()}`
@@ -48,9 +41,9 @@ describe('resetWhen', () => {
       .driver({ time, random: createScriptedRandom([0.25]) })
 
     time.advanceBy(ms(5))
-    expect(outcome(driver, 'first')).toBe('PT0.001S')
+    expect(formatDecision(driver.next('first'))).toBe('PT0.001S')
     time.advanceBy(ms(7))
-    expect(outcome(driver, 'reset')).toBe('stop')
+    expect(formatDecision(driver.next('reset'))).toBe('stop')
     expect(log).toEqual([
       'first #0 at PT0.005S after undefined',
       'start 0.25',
@@ -64,11 +57,11 @@ describe('resetWhen', () => {
       .limit(2)
       .resetWhen<string>(({ input }) => input === 'success')
       .driver({ time: createVirtualClock() })
-    expect(outcome(driver, 'failure')).toBe('PT0.1S')
-    expect(outcome(driver, 'failure')).toBe('PT0.2S')
-    expect(outcome(driver, 'success')).toBe('PT0.1S')
-    expect(outcome(driver, 'failure')).toBe('PT0.2S')
-    expect(outcome(driver, 'failure')).toBe('stop')
+    expect(formatDecision(driver.next('failure'))).toBe('PT0.1S')
+    expect(formatDecision(driver.next('failure'))).toBe('PT0.2S')
+    expect(formatDecision(driver.next('success'))).toBe('PT0.1S')
+    expect(formatDecision(driver.next('failure'))).toBe('PT0.2S')
+    expect(formatDecision(driver.next('failure'))).toBe('stop')
   })
 
   it('gives the wrapped schedule fresh history while the enclosing history continues', () => {
@@ -115,9 +108,9 @@ describe('resetWhen', () => {
     const driver = decorrelated(ms(100), { maximum: ms(400) })
       .resetWhen<string>(({ input }) => input === 'reset')
       .driver({ time: createVirtualClock(), random: createScriptedRandom([0.5, 0.5, 0.25]) })
-    expect(outcome(driver, 'a')).toBe('PT0.2S')
-    expect(outcome(driver, 'b')).toBe('PT0.35S')
-    expect(outcome(driver, 'reset')).toBe('PT0.15S')
+    expect(formatDecision(driver.next('a'))).toBe('PT0.2S')
+    expect(formatDecision(driver.next('b'))).toBe('PT0.35S')
+    expect(formatDecision(driver.next('reset'))).toBe('PT0.15S')
   })
 
   it('never revives a stopped driver, nor checks its input', () => {
@@ -129,9 +122,9 @@ describe('resetWhen', () => {
         return input === 'reset'
       })
       .driver({ time: createVirtualClock() })
-    expect(outcome(driver, 'a')).toBe('PT0.001S')
-    expect(outcome(driver, 'b')).toBe('stop')
-    expect(outcome(driver, 'reset')).toBe('stop')
+    expect(formatDecision(driver.next('a'))).toBe('PT0.001S')
+    expect(formatDecision(driver.next('b'))).toBe('stop')
+    expect(formatDecision(driver.next('reset'))).toBe('stop')
     expect(checked).toEqual(['a', 'b'])
   })
 
@@ -141,9 +134,9 @@ describe('resetWhen', () => {
       .resetWhen(() => true)
       .limit(2)
       .driver({ time: createVirtualClock() })
-    expect(outcome(driver, 0)).toBe('PT0.001S')
-    expect(outcome(driver, 0)).toBe('PT0.001S')
-    expect(outcome(driver, 0)).toBe('stop')
+    expect(formatDecision(driver.next(0))).toBe('PT0.001S')
+    expect(formatDecision(driver.next(0))).toBe('PT0.001S')
+    expect(formatDecision(driver.next(0))).toBe('stop')
   })
 
   it('propagates a predicate failure without evaluating the wrapped schedule', () => {
@@ -164,7 +157,7 @@ describe('resetWhen', () => {
     expect(caught).toBe(error)
     expect(() => driver.next('good')).toThrow('This schedule driver has failed')
     expect(log).toEqual([])
-    expect(outcome(schedule.driver(options), 'good')).toBe('PT0.001S')
+    expect(formatDecision(schedule.driver(options).next('good'))).toBe('PT0.001S')
   })
 
   it('resets one side of an intersection without disturbing the other', () => {
@@ -172,11 +165,11 @@ describe('resetWhen', () => {
       .resetWhen<string>(({ input }) => input === 'reset')
       .intersect(exponential(ms(50)).limit(4))
       .driver({ time: createVirtualClock() })
-    expect(outcome(driver, 'a')).toBe('PT0.1S')
-    expect(outcome(driver, 'a')).toBe('PT0.2S')
-    expect(outcome(driver, 'reset')).toBe('PT0.2S')
-    expect(outcome(driver, 'a')).toBe('PT0.4S')
-    expect(outcome(driver, 'reset')).toBe('stop')
+    expect(formatDecision(driver.next('a'))).toBe('PT0.1S')
+    expect(formatDecision(driver.next('a'))).toBe('PT0.2S')
+    expect(formatDecision(driver.next('reset'))).toBe('PT0.2S')
+    expect(formatDecision(driver.next('a'))).toBe('PT0.4S')
+    expect(formatDecision(driver.next('reset'))).toBe('stop')
   })
 })
 
@@ -185,32 +178,32 @@ describe('resetAfter', () => {
     const time = createVirtualClock()
     const driver = exponential(ms(1)).resetAfter(ms(10)).driver({ time })
     const nanosecond = Duration.nanoseconds(1)
-    expect(outcome(driver, 0)).toBe('PT0.001S')
+    expect(formatDecision(driver.next(0))).toBe('PT0.001S')
     time.advanceBy(ms(10).subtract(nanosecond))
-    expect(outcome(driver, 0)).toBe('PT0.002S')
+    expect(formatDecision(driver.next(0))).toBe('PT0.002S')
     time.advanceBy(ms(10))
-    expect(outcome(driver, 0)).toBe('PT0.001S')
+    expect(formatDecision(driver.next(0))).toBe('PT0.001S')
     time.advanceBy(ms(9))
-    expect(outcome(driver, 0)).toBe('PT0.002S')
+    expect(formatDecision(driver.next(0))).toBe('PT0.002S')
     time.advanceBy(ms(9))
-    expect(outcome(driver, 0)).toBe('PT0.004S')
+    expect(formatDecision(driver.next(0))).toBe('PT0.004S')
     time.advanceBy(ms(10).add(nanosecond))
-    expect(outcome(driver, 0)).toBe('PT0.001S')
+    expect(formatDecision(driver.next(0))).toBe('PT0.001S')
   })
 
   it('has no gap to measure before the first evaluation', () => {
     const time = createVirtualClock()
     const driver = fixed(ms(1)).limitElapsed(ms(10)).resetAfter(ms(5)).driver({ time })
     time.advanceBy(ms(9))
-    expect(outcome(driver, 0)).toBe('stop')
+    expect(formatDecision(driver.next(0))).toBe('stop')
   })
 
   it('ignores wall-clock corrections', () => {
     const time = createVirtualClock()
     const driver = exponential(ms(1)).resetAfter(ms(10)).driver({ time })
-    expect(outcome(driver, 0)).toBe('PT0.001S')
+    expect(formatDecision(driver.next(0))).toBe('PT0.001S')
     time.setWallClock(time.wallNow().add(Duration.hours(1)))
-    expect(outcome(driver, 0)).toBe('PT0.002S')
+    expect(formatDecision(driver.next(0))).toBe('PT0.002S')
   })
 
   it('tracks inactivity separately in each driver and continues its random stream', () => {
@@ -239,9 +232,9 @@ describe('resetAfter', () => {
   it('never revives a stopped driver', () => {
     const time = createVirtualClock()
     const driver = fixed(ms(1)).limit(0).resetAfter(ms(10)).driver({ time })
-    expect(outcome(driver, 0)).toBe('stop')
+    expect(formatDecision(driver.next(0))).toBe('stop')
     time.advanceBy(ms(10))
-    expect(outcome(driver, 0)).toBe('stop')
+    expect(formatDecision(driver.next(0))).toBe('stop')
   })
 
   it('rejects a threshold that is not a Duration before any traversal', () => {
@@ -292,12 +285,12 @@ describe('nested resets', () => {
       .resetWhen<string>(({ input }) => input === 'reset')
     const idle = schedule.driver({ time })
     const matched = schedule.driver({ time })
-    for (const driver of [idle, matched]) expect(outcome(driver, 'a')).toBe('PT0.001S')
+    for (const driver of [idle, matched]) expect(formatDecision(driver.next('a'))).toBe('PT0.001S')
     time.advanceBy(ms(10))
-    for (const driver of [idle, matched]) expect(outcome(driver, 'a')).toBe('PT0.001S')
-    expect(outcome(idle, 'a')).toBe('stop')
-    expect(outcome(matched, 'reset')).toBe('PT0.001S')
-    expect(outcome(matched, 'a')).toBe('PT0.002S')
-    expect(outcome(matched, 'a')).toBe('stop')
+    for (const driver of [idle, matched]) expect(formatDecision(driver.next('a'))).toBe('PT0.001S')
+    expect(formatDecision(idle.next('a'))).toBe('stop')
+    expect(formatDecision(matched.next('reset'))).toBe('PT0.001S')
+    expect(formatDecision(matched.next('a'))).toBe('PT0.002S')
+    expect(formatDecision(matched.next('a'))).toBe('stop')
   })
 })

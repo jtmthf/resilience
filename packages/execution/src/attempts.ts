@@ -23,16 +23,27 @@ const BLOCKING_CERTAINTY: Readonly<
   'key-mismatch': undefined,
 }
 
-/** One reservation to invoke the work, which stays outstanding until it settles. */
+/** An attempt whose invoked work finished. */
+export interface SettledAttempt<T> {
+  readonly status: 'settled'
+  /** The actual result of the work, even if its caller stopped waiting. */
+  readonly outcome: ClassifiedOutcome<T>
+  /** Whether a call or wait that is still current delivered the actual result. */
+  isReceived: boolean
+}
+
+type AttemptState<T> =
+  | { readonly status: 'reserved' }
+  /** The work began, so it may have had an effect. */
+  | { readonly status: 'invoked' }
+  | SettledAttempt<T>
+  /** The work never ran, even if the attempt was announced. */
+  | { readonly status: 'withdrawn' }
+
+/** One reservation to invoke the work, which stays outstanding until it settles or is withdrawn. */
 export class AttemptRecord<T> {
-  #outcome: ClassifiedOutcome<T> | undefined
-  #finish!: () => void
-  /** Resolves once the attempt settles or its reservation is withdrawn. */
-  readonly finished: Promise<void> = new Promise((resolve) => {
-    this.#finish = resolve
-  })
-  #isReceived = false
-  #isInvoked = false
+  #state: AttemptState<T> = { status: 'reserved' }
+  readonly #finished: PromiseWithResolvers<void> = Promise.withResolvers()
   readonly #isAwaited: () => boolean
 
   /** `isAwaited` reports whether the call that made the reservation is still waiting. */
@@ -40,52 +51,46 @@ export class AttemptRecord<T> {
     this.#isAwaited = isAwaited
   }
 
-  /** Whether no call received the actual result or is still waiting to. */
-  get isAbandoned(): boolean {
-    return !this.#isReceived && (this.#outcome !== undefined || !this.#isAwaited())
+  get state(): AttemptState<T> {
+    return this.#state
   }
 
-  /** Whether a call or wait that is still current delivered the actual result. */
-  get isReceived(): boolean {
-    return this.#isReceived
+  /** Resolves once the attempt settles or its reservation is withdrawn. */
+  get finished(): Promise<void> {
+    return this.#finished.promise
+  }
+
+  /** Whether no call received the actual result or is still waiting to. */
+  get isAbandoned(): boolean {
+    return this.#state.status === 'settled' ? !this.#state.isReceived : !this.#isAwaited()
   }
 
   /** Whether the work began, after which it may have had an effect. */
-  get isInvoked(): boolean {
-    return this.#isInvoked
-  }
-
-  /** The actual result of the work, even if its caller stopped waiting. */
-  get outcome(): ClassifiedOutcome<T> | undefined {
-    return this.#outcome
+  get wasInvoked(): boolean {
+    return this.#state.status === 'invoked' || this.#state.status === 'settled'
   }
 
   get evidence(): AttemptEvidence {
-    if (this.#outcome === undefined) return OUTSTANDING
-    const { completionCertainty } = this.#outcome.classification
+    if (this.#state.status !== 'settled') return OUTSTANDING
+    const { completionCertainty } = this.#state.outcome.classification
     return { status: 'settled', completionCertainty }
   }
 
   /** Call immediately before the work runs. The attempt is then outstanding until it settles. */
   invoke(): void {
-    this.#isInvoked = true
+    this.#state = { status: 'invoked' }
   }
 
-  receive(): void {
-    this.#isReceived = true
-  }
-
-  disown(): void {
-    this.#isReceived = false
-  }
-
-  settle(outcome: AttemptOutcome<T>, classification: Classification): void {
-    this.#outcome = { ...outcome, classification }
-    this.#finish()
+  settle(outcome: ClassifiedOutcome<T>): SettledAttempt<T> {
+    const settled: SettledAttempt<T> = { status: 'settled', outcome, isReceived: false }
+    this.#state = settled
+    this.#finished.resolve()
+    return settled
   }
 
   withdraw(): void {
-    this.#finish()
+    this.#state = { status: 'withdrawn' }
+    this.#finished.resolve()
   }
 }
 
@@ -95,21 +100,21 @@ export class AttemptRecord<T> {
  */
 export class AttemptDelivery<T> {
   readonly #enclosing: AttemptDelivery<T> | undefined
-  readonly #records = new Set<AttemptRecord<T>>()
+  readonly #attempts = new Set<SettledAttempt<T>>()
 
   constructor(enclosing?: AttemptDelivery<T>) {
     this.#enclosing = enclosing
   }
 
-  receive(record: AttemptRecord<T>): void {
-    record.receive()
-    this.#records.add(record)
-    this.#enclosing?.receive(record)
+  receive(attempt: SettledAttempt<T>): void {
+    attempt.isReceived = true
+    this.#attempts.add(attempt)
+    this.#enclosing?.receive(attempt)
   }
 
   /** The caller never saw these results, so a later wait can still report them. */
   revoke(): void {
-    for (const record of this.#records) record.disown()
+    for (const attempt of this.#attempts) attempt.isReceived = false
   }
 }
 
@@ -162,36 +167,43 @@ export class AttemptHistory<T> {
   settle(
     record: AttemptRecord<T>,
     result: { readonly outcome: AttemptOutcome<T>; readonly classification: Classification },
-  ): void {
+  ): SettledAttempt<T> {
     // Settled records follow the order in which they finished.
     this.#records.delete(record)
     this.#records.add(record)
-    record.settle(result.outcome, result.classification)
+    return record.settle({ ...result.outcome, classification: result.classification })
+  }
+
+  /** Settled attempts in the order in which they finished. */
+  get #settled(): SettledAttempt<T>[] {
+    return Array.from(this.#records, ({ state }) => state).filter(
+      (state) => state.status === 'settled',
+    )
   }
 
   /** Number of invoked attempts that have yet to settle. */
   get outstandingWork(): number {
     let count = 0
-    for (const { isInvoked, outcome } of this.#records) {
-      if (isInvoked && outcome === undefined) count++
+    for (const { state } of this.#records) {
+      if (state.status === 'invoked') count++
     }
     return count
   }
 
   get hasInvokedWork(): boolean {
-    return Array.from(this.#records).some(({ isInvoked }) => isInvoked)
+    return Array.from(this.#records).some(({ wasInvoked }) => wasInvoked)
   }
 
   /** Whether invoked work, finished or not, may have had the operation's intended effect. */
   get mayHaveHadEffect(): boolean {
     return Array.from(this.#records).some(
-      ({ isInvoked, evidence }) => isInvoked && !hadNoEffect(evidence),
+      ({ wasInvoked, evidence }) => wasInvoked && !hadNoEffect(evidence),
     )
   }
 
   /** Withdraws a reservation unless its work was invoked. */
   release(record: AttemptRecord<T>): void {
-    if (record.isInvoked) return
+    if (record.state.status !== 'reserved') return
     this.#records.delete(record)
     record.withdraw()
   }
@@ -209,7 +221,7 @@ export class AttemptHistory<T> {
       for (const record of abandoned) {
         void record.finished.then(() => {
           remaining--
-          last = record.outcome ?? last
+          if (record.state.status === 'settled') last = record.state.outcome
           const succeeded =
             last?.kind === 'success' && last.classification.failureCategory === undefined
           if (succeeded || remaining === 0) resolve(last && this.#late(last))
@@ -222,8 +234,8 @@ export class AttemptHistory<T> {
     return {
       outcome,
       deliverTo: (delivery): void => {
-        for (const record of this.#records) {
-          if (record.outcome !== undefined && !record.isReceived) delivery.receive(record)
+        for (const attempt of this.#settled) {
+          if (!attempt.isReceived) delivery.receive(attempt)
         }
       },
     }
@@ -233,8 +245,8 @@ export class AttemptHistory<T> {
   #outcomeBehind(reason: RepetitionDenialReason): ClassifiedOutcome<T> | undefined {
     const certainty = BLOCKING_CERTAINTY[reason]
     if (certainty === undefined) return undefined
-    return Array.from(this.#records)
+    return this.#settled
       .reverse()
-      .find(({ outcome }) => outcome?.classification.completionCertainty === certainty)?.outcome
+      .find(({ outcome }) => outcome.classification.completionCertainty === certainty)?.outcome
   }
 }

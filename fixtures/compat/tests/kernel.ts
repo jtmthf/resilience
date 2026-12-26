@@ -153,11 +153,14 @@ async function pay(time: VirtualClock, { semantics, budget, cancelAt }: Payment)
   const reason = { source: 'caller' }
   if (cancelAt !== undefined) time.schedule(ns(cancelAt), () => handle.cancel(reason))
   const outcome = await handle.outcome
-  let settledOutcome: string
-  if (outcome.kind === 'success') settledOutcome = outcome.value
-  else if (outcome.error === reason) settledOutcome = 'caller'
-  else settledOutcome = codeOf(outcome)
-  const settled = [nowOn(time), settledOutcome, handle.outstandingWork]
+  const settledAt = nowOn(time)
+  let result: string
+  if (outcome.kind === 'success') {
+    result = outcome.value
+  } else {
+    result = outcome.error === reason ? 'caller' : codeOf(outcome)
+  }
+  const settled = [settledAt, result, handle.outstandingWork]
   await handle.quiescence
   return {
     settled,
