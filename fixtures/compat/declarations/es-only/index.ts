@@ -16,6 +16,7 @@ import {
 } from '@resilience/execution'
 import { createRecordingObserver } from '@resilience/execution/testing'
 import { createCancellationScope, withCancellationScope } from '@resilience/cancellation'
+import * as core from '@resilience/core'
 import {
   fixed,
   fullJitter,
@@ -65,6 +66,25 @@ export const inferred: true[] = [true, true, true, true] satisfies [
   Equal<typeof preserved, Promise<User>>,
   // Without the optional disposable declarations, no resource type is accepted.
   Equal<Parameters<ExecutionContext['use']>[0], never>,
+]
+
+// Values from core and direct imports mix freely.
+export const sharedTypes: true[] = [true, true, true, true] satisfies [
+  Equal<core.Duration, Duration>,
+  Equal<core.Deadline, Deadline>,
+  Equal<core.Schedule<string>, Schedule<string>>,
+  Equal<core.ExecutionContext, ExecutionContext>,
+]
+export const mixed: Promise<User | null> = core
+  .compose(passThrough, recovering, core.definePolicy({ name: 'core', wrap: (_, next) => next() }))
+  .execute(user)
+// Core names the types of the values its callbacks and errors supply.
+export type CoreNames = [
+  core.AttemptInfo,
+  core.OperationInfo,
+  core.PolicyInfo,
+  core.RepetitionDenialReason,
+  core.RepetitionEligibility,
 ]
 
 export const sources: RandomSource[] = [
