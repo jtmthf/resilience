@@ -37,10 +37,10 @@ type AttemptState<T> =
   /** The work began, so it may have had an effect. */
   | { readonly status: 'invoked' }
   | SettledAttempt<T>
-  /** The reservation ended without invoking the work. */
+  /** The work never ran, even if the attempt was announced. */
   | { readonly status: 'withdrawn' }
 
-/** One reservation to invoke the work, which stays outstanding until it settles. */
+/** One reservation to invoke the work, which stays outstanding until it settles or is withdrawn. */
 export class AttemptRecord<T> {
   #state: AttemptState<T> = { status: 'reserved' }
   readonly #finished: PromiseWithResolvers<void> = Promise.withResolvers()
@@ -66,7 +66,7 @@ export class AttemptRecord<T> {
   }
 
   /** Whether the work began, after which it may have had an effect. */
-  get isInvoked(): boolean {
+  get wasInvoked(): boolean {
     return this.#state.status === 'invoked' || this.#state.status === 'settled'
   }
 
@@ -191,13 +191,13 @@ export class AttemptHistory<T> {
   }
 
   get hasInvokedWork(): boolean {
-    return Array.from(this.#records).some(({ isInvoked }) => isInvoked)
+    return Array.from(this.#records).some(({ wasInvoked }) => wasInvoked)
   }
 
   /** Whether invoked work, finished or not, may have had the operation's intended effect. */
   get mayHaveHadEffect(): boolean {
     return Array.from(this.#records).some(
-      ({ isInvoked, evidence }) => isInvoked && !hadNoEffect(evidence),
+      ({ wasInvoked, evidence }) => wasInvoked && !hadNoEffect(evidence),
     )
   }
 
