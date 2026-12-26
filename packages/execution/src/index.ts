@@ -19,7 +19,6 @@ import {
   createContext,
   scopeOf,
   type AttemptContext,
-  type AttemptInfo,
   type AttemptType,
   type ExecutionContext,
   type ExecutionRuntime,
@@ -36,6 +35,7 @@ import {
   type LifecycleObserver,
   type ObservationOptions,
   type PolicyInvocation,
+  type ScopeSubject,
 } from './observation.js'
 import { failure, rejected, success, type AttemptOutcome, type Outcome } from './outcome.js'
 import type {
@@ -281,15 +281,15 @@ function launch({
   let root: ExecutionScope | undefined
   function openScope(
     { owner: enclosing, cancellation }: Pick<LayerInput, 'owner' | 'cancellation'>,
-    source: AttemptInfo | PolicyInfo,
+    subject: ScopeSubject,
   ): ExecutionScope {
     const owner = new ExecutionScope(cancellation, {
       onFailure(error): void {
-        publisher?.cleanupFailed(source)
-        reportCleanupFailure(source, { options, error, operationId: operation.id })
+        publisher?.cleanupFailed(subject)
+        reportCleanupFailure(subject, { options, error, operationId: operation.id })
       },
       onCancelled(reached): void {
-        publisher?.scopeCancelled(reached, source)
+        publisher?.scopeCancelled(reached, subject)
       },
     })
     operationContext ??= createContext(
@@ -383,7 +383,7 @@ function launch({
         })
         return cancelled
       }
-      const attemptScope = openScope(input, attempt)
+      const attemptScope = openScope(input, { kind: 'attempt', info: attempt })
       const context = createContext(
         { fields: { operation, attempt, runtime }, scope: attemptScope },
         attributes,
@@ -418,7 +418,7 @@ function launch({
         name: policy.name,
         instance: policy.instance,
       })
-      const policyScope = openScope(input, info)
+      const policyScope = openScope(input, { kind: 'policy', info })
       let returned = false
       const isStillOpen = (): boolean => !returned && isOpen()
       const received = new Set<Outcome<unknown>>()

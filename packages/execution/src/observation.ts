@@ -248,9 +248,25 @@ export interface ObservationOptions {
   readonly settlement?: SettlementProjectionOptions | undefined
 }
 
+type EventByType = { readonly [Event in LifecycleEvent as Event['type']]: Event }
+
+/**
+ * Accepts only the event that belongs to the given type. Every custom policy type
+ * maps to the same event, so the exact type is also required of the event itself.
+ */
+export type PublishEvent = <Type extends keyof EventByType>(
+  type: Type,
+  createEvent: () => (EventByType[Type] & { readonly type: NoInfer<Type> }) | undefined,
+) => void
+
+/** What owns a scope below the operation. Tagged here so the public infos stay unmarked. */
+export type ScopeSubject =
+  | { readonly kind: 'attempt'; readonly info: AttemptInfo }
+  | { readonly kind: 'policy'; readonly info: PolicyInfo }
+
 /** Publishes the transitions of one operation. Call each method after committing its transition. */
 export interface LifecyclePublisher {
-  cleanupFailed(attempt: AttemptInfo | PolicyInfo): void
+  cleanupFailed(subject: ScopeSubject): void
   operationStarted(): void
   /** Whether an observer is running, so a new event waits until the current stack unwinds. */
   readonly isDelivering: boolean
@@ -266,7 +282,7 @@ export interface LifecyclePublisher {
     denial: Pick<RepetitionDeniedEvent, 'reason' | 'attemptType' | 'parentPolicyId'>,
   ): void
   /** Omit the subject for the scope of the operation itself. */
-  scopeCancelled(source: CancellationSource, subject?: AttemptInfo | PolicyInfo): void
+  scopeCancelled(source: CancellationSource, subject?: ScopeSubject): void
   operationQuiescent(): void
   operationSettled(summary: SettlementSource): void
 }
@@ -341,15 +357,12 @@ export function createLifecyclePublisher(
     })
   }
 
-  function publish(
-    type: LifecycleEvent['type'],
-    createEvent: () => LifecycleEvent | undefined,
-  ): void {
+  const publish: PublishEvent = (type, createEvent) => {
     const interested = interestedObservers(type)
     if (interested.length === 0) return
     let event: LifecycleEvent
     try {
-      const created = createEvent()
+      const created: LifecycleEvent | undefined = createEvent()
       if (created === undefined) return
       event = Object.freeze(created)
     } catch {
@@ -382,11 +395,11 @@ export function createLifecyclePublisher(
     get isDelivering(): boolean {
       return delivering
     },
-    cleanupFailed: (attempt) =>
+    cleanupFailed: (subject) =>
       publish('cleanup.failed', () => ({
         type: 'cleanup.failed',
         ...nextMetadataWithOptionalWallTime(clock.monotonicNow()),
-        ...identify(attempt),
+        ...identifyCleanup(subject),
       })),
     operationStarted: () =>
       publish('operation.started', () => ({
@@ -465,7 +478,7 @@ export function createLifecyclePublisher(
       publish('attempt.started', () => ({
         type: 'attempt.started',
         ...nextMetadataWithOptionalWallTime(attempt.startedAt),
-        ...identify(attempt),
+        ...identifyAttempt(attempt),
         ...identifyCaller(parentPolicyId),
       })),
     attemptSettled: (attempt, { outcome, late, classification, attributes, parentPolicyId }) =>
@@ -473,7 +486,7 @@ export function createLifecyclePublisher(
         type: 'attempt.settled',
         late,
         ...settlement({ startedAt: attempt.startedAt, outcome, attributes }),
-        ...identify(attempt),
+        ...identifyAttempt(attempt),
         ...identifyCaller(parentPolicyId),
         classification,
       })),
@@ -588,7 +601,7 @@ export function reportPolicyFailure(
 }
 
 export function reportCleanupFailure(
-  attempt: AttemptInfo | PolicyInfo,
+  subject: ScopeSubject,
   {
     options,
     error,
@@ -599,7 +612,7 @@ export function reportCleanupFailure(
     options.onDiagnostic?.({
       type: 'cleanup.failed',
       operationId,
-      ...identify(attempt),
+      ...identifyCleanup(subject),
       error,
     }),
   )
@@ -659,16 +672,17 @@ function identifyPolicy(policy: PolicyInfo): PolicyIdentity {
   }
 }
 
-function identifyScope(subject: AttemptInfo | PolicyInfo | undefined): ScopeIdentity {
-  if (subject === undefined) return { scope: 'operation' }
-  return 'number' in subject
-    ? { scope: 'attempt', ...identify(subject) }
-    : { scope: 'policy', ...identifyPolicy(subject) }
+function identifyAttempt(attempt: AttemptInfo): AttemptIdentity {
+  return { attemptId: attempt.id, attemptNumber: attempt.number, attemptType: attempt.type }
 }
 
-function identify(attempt: AttemptInfo): AttemptIdentity
-function identify(attempt: AttemptInfo | PolicyInfo): CleanupIdentity
-function identify(attempt: AttemptInfo | PolicyInfo): CleanupIdentity {
-  if (!('number' in attempt)) return { policyId: attempt.id }
-  return { attemptId: attempt.id, attemptNumber: attempt.number, attemptType: attempt.type }
+function identifyScope(subject: ScopeSubject | undefined): ScopeIdentity {
+  if (subject === undefined) return { scope: 'operation' }
+  return subject.kind === 'attempt'
+    ? { scope: 'attempt', ...identifyAttempt(subject.info) }
+    : { scope: 'policy', ...identifyPolicy(subject.info) }
+}
+
+function identifyCleanup(subject: ScopeSubject): CleanupIdentity {
+  return subject.kind === 'attempt' ? identifyAttempt(subject.info) : { policyId: subject.info.id }
 }
