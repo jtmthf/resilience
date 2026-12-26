@@ -19,7 +19,7 @@ import {
 import { expectedReplay, replayKernel, type Outcomes } from './kernel.ts'
 
 const ns = (value: number) => Duration.nanoseconds(value)
-const schedule = exponential(ns(1000)).jittered(fullJitter()).limit(2)
+const schedule = exponential('1us').jittered(fullJitter()).limit(2)
 
 interface Traversal {
   readonly time: VirtualClock

@@ -8,6 +8,9 @@ import { formatDuration, parseDuration } from './duration-text.js'
 /** A fixed unit of elapsed time. */
 export type DurationUnit = keyof typeof NANOSECONDS_PER
 
+/** A Duration, or text parsed with `Duration.parse` when constructed. */
+export type DurationInput = Duration | string
+
 const CONSTRUCT = Symbol('Duration.construct')
 const MAX_TEMPORAL_DURATION_NANOSECONDS = 2n ** 53n * NANOSECONDS_PER.second
 

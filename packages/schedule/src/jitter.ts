@@ -1,37 +1,39 @@
 import { decimalValue } from '@resilience/decimal'
-import { Duration } from '@resilience/time'
+import { Duration, type DurationInput } from '@resilience/time'
 import { requireBackoffBounds } from './backoff.js'
 import { describeType } from './describe-type.js'
 import { immediate } from './fixed.js'
 import type { Jitter, JitterContext } from './jitter-contract.js'
-import { requireDuration } from './require-duration.js'
+import { normalizeDuration, requireDuration } from './require-duration.js'
 import { requireSample } from './require-sample.js'
 import { jittered, type Schedule } from './schedule.js'
 
 export interface DecorrelatedOptions {
   /** Cap applied after sampling, at least as long as the base. */
-  readonly maximum: Duration
+  readonly maximum: DurationInput
 }
 
 /** Replaces each permitted delay with a sample based on this driver's previous output. */
-export function decorrelatedJitter(base: Duration, { maximum }: DecorrelatedOptions): Jitter {
-  requireBackoffBounds({ initial: base, maximum })
+export function decorrelatedJitter(base: DurationInput, options: DecorrelatedOptions): Jitter {
+  const from = normalizeDuration(base)
+  const limit = normalizeDuration(options.maximum)
+  requireBackoffBounds({ initial: from, maximum: limit })
   return Object.freeze({
-    vary({ random, previousDelay = base }: JitterContext): Duration {
+    vary({ random, previousDelay = from }: JitterContext): Duration {
       const previous = requireDuration(previousDelay).nanoseconds
-      if (previous < base.nanoseconds || previous > maximum.nanoseconds) {
+      if (previous < from.nanoseconds || previous > limit.nanoseconds) {
         throw new RangeError('Previous delay must be between the base and maximum')
       }
       const sample = decimalValue(requireSample(random.next(), 'random sample'))
-      const width = 3n * previous - base.nanoseconds
-      const delay = base.nanoseconds + (width * sample.numerator) / sample.denominator
-      return delay >= maximum.nanoseconds ? maximum : Duration.nanoseconds(delay)
+      const width = 3n * previous - from.nanoseconds
+      const delay = from.nanoseconds + (width * sample.numerator) / sample.denominator
+      return delay >= limit.nanoseconds ? limit : Duration.nanoseconds(delay)
     },
   })
 }
 
 /** Permits unlimited recurrences with decorrelated jitter. */
-export function decorrelated(base: Duration, options: DecorrelatedOptions): Schedule {
+export function decorrelated(base: DurationInput, options: DecorrelatedOptions): Schedule {
   return jittered(immediate(), decorrelatedJitter(base, options))
 }
 

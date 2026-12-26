@@ -59,7 +59,7 @@ describe('decorrelated jitter and backoff', () => {
       expect(() => define(base, { maximum: Duration.nanoseconds(1) })).toThrow(RangeError)
       // @ts-expect-error a maximum is required
       expect(() => define(base, {})).toThrow(TypeError)
-      // @ts-expect-error the base must be a Duration
+      // @ts-expect-error the base must be a Duration or duration string
       expect(() => define(1, { maximum: base })).toThrow(TypeError)
     }
   })
@@ -110,6 +110,8 @@ describe('decorrelated jitter and backoff', () => {
     expect(() =>
       jitter.vary({ delay: base, random, previousDelay: Duration.nanoseconds(8) }),
     ).toThrow(RangeError)
+    // @ts-expect-error a string is not an emitted Duration
+    expect(() => jitter.vary({ delay: base, random, previousDelay: '3ns' })).toThrow(TypeError)
     expect(random.next()).toBe(0.5)
   })
 })

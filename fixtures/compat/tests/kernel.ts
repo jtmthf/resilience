@@ -96,7 +96,7 @@ const attemptBudget = definePolicy({
   wrap: ({ runtime }, next) => next({ deadline: Deadline.after(ns(2000), runtime.time) }),
 })
 
-const backoff = exponential(ns(1000)).jittered(fullJitter()).limit(2)
+const backoff = exponential('1us').jittered(fullJitter()).limit(2)
 const retrying = definePolicy({
   name: 'retrying',
   async wrap(context, next) {
