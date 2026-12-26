@@ -1,0 +1,46 @@
+import type { CancellationScope } from '@resilience/cancellation'
+import type { AttemptDelivery, AttemptHistory } from './attempts.js'
+import type { Attributes } from './attributes.js'
+import type { OperationClassification } from './classifier.js'
+import type { ExecutionRuntime } from './context.js'
+import type { AttemptType, OperationInfo } from './identity.js'
+import type { LifecyclePublisher } from './observation.js'
+import type { OpenScope, OperationScopes } from './operation-scopes.js'
+import type { Outcome } from './outcome.js'
+
+/** What every layer of one operation shares. */
+export interface OperationServices {
+  readonly operation: OperationInfo
+  readonly runtime: ExecutionRuntime
+  readonly publisher: LifecyclePublisher | undefined
+  readonly scopes: OperationScopes
+  readonly history: AttemptHistory<unknown>
+  readonly classifications: OperationClassification
+}
+
+/** A policy invocation, as the layers below it see it. */
+export interface ParentPolicy {
+  readonly id: symbol
+  readonly openScope: OpenScope
+}
+
+/** One call from a policy, or from the operation itself, to the layer below it. */
+export interface LayerCall {
+  /** The policy invocation that made this call, if any. */
+  readonly parentPolicy?: ParentPolicy | undefined
+  /** Bounds this call. It can end before that policy's scope does. */
+  readonly cancellation: CancellationScope
+  readonly attributes: Attributes
+  readonly attemptType?: AttemptType | undefined
+  /** Collects each result delivered under this call, so that an interrupted call can revoke it. */
+  readonly delivery: AttemptDelivery<unknown>
+  /** Whether every enclosing policy invocation is still running. */
+  readonly isOpen: () => boolean
+}
+
+/** The policies and work downstream of one position in a pipeline. */
+export interface Layer {
+  readonly run: (call: LayerCall) => Promise<Outcome<unknown>>
+  /** Whether its values can differ in type from those of the work. */
+  readonly isTransformed: boolean
+}

@@ -9,6 +9,7 @@ import type {
 } from './classification.js'
 import type { AttemptContext, ExecutionContext } from './context.js'
 import type { AttemptInfo } from './identity.js'
+import type { OperationContexts } from './operation-scopes.js'
 import type { AttemptOutcome, Interrupted, Outcome } from './outcome.js'
 
 type ResolvedClassification = { -readonly [K in keyof Classification]?: Classification[K] }
@@ -35,8 +36,11 @@ interface DiagnosticOptions {
 }
 
 interface ExecutionClassificationOptions<T> extends Omit<DiagnosticOptions, 'context'> {
-  /** Called only to consult classifiers. An operation that never began has no context. */
-  readonly context: () => ExecutionContext
+  /**
+   * Called only to consult classifiers. Absent if the operation never
+   * began. Only an interruption can end it then, and its classification is fixed.
+   */
+  readonly context: (() => ExecutionContext) | undefined
   readonly outcome: Outcome<T>
   readonly classifiers: readonly OutcomeClassifier<T>[]
   readonly invoked: boolean
@@ -73,9 +77,14 @@ export function classifyUnrun(outcome: Interrupted): Classification {
 interface OperationSources {
   readonly classifiers: readonly OutcomeClassifier[]
   readonly history: AttemptHistory<unknown>
-  /** The operation's context with these attributes. */
-  readonly contextWith: (attributes: Attributes) => ExecutionContext
   readonly onDiagnostic: ClassifierDiagnosticHandler | undefined
+}
+
+/** The branch of an operation that an outcome answers. */
+interface OperationBranch {
+  readonly attributes: Attributes
+  /** Absent if the operation never began. */
+  readonly contextWith: OperationContexts | undefined
 }
 
 /** An answer from the classifiers and the circumstances in which they gave it. */
@@ -112,8 +121,11 @@ export class OperationClassification {
   }
 
   /** Classifies an outcome as an answer from the operation, reusing any answer that still holds. */
-  ofOperation(outcome: Outcome<unknown>, attributes: Attributes): ClassifiedOutcome<unknown> {
-    const { classifiers, history, contextWith, onDiagnostic } = this.#sources
+  ofOperation(
+    outcome: Outcome<unknown>,
+    { attributes, contextWith }: OperationBranch,
+  ): ClassifiedOutcome<unknown> {
+    const { classifiers, history, onDiagnostic } = this.#sources
     const invoked = history.hasInvokedWork
     const previous = this.#answers.get(outcome)
     const reusable =
@@ -122,7 +134,7 @@ export class OperationClassification {
       reusable?.classification ??
       classifyExecutionOutcome({
         outcome,
-        context: () => contextWith(attributes),
+        context: contextWith && ((): ExecutionContext => contextWith(attributes)),
         classifiers,
         invoked,
         subject: 'operation',
@@ -157,7 +169,7 @@ function classifyExecutionOutcome<T>(options: ExecutionClassificationOptions<T>)
     return classifyUnrun(outcome)
   }
   const resolved: ResolvedClassification = {}
-  if (classifiers.length !== 0) {
+  if (options.context && classifiers.length !== 0) {
     const context = options.context()
     for (const classifier of classifiers) {
       try {
