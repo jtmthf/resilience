@@ -1,12 +1,6 @@
-import { defineConfig } from 'tsdown'
+import { packageConfig } from '../../scripts/tsdown-config.ts'
 
-export default defineConfig({
+export default packageConfig({
   entry: ['src/index.ts', 'src/testing.ts'],
-  format: ['esm'],
-  dts: true,
-  hash: false,
-  clean: true,
-  outDir: 'dist',
-  platform: 'neutral',
-  fixedExtension: false,
+  imports: ['@resilience/time'],
 })
