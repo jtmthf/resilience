@@ -22,9 +22,6 @@ export function timeout(
   { instance }: TimeoutOptions = {},
 ): ExecutablePolicy {
   const budget = duration instanceof Duration ? duration : Duration.parse(duration)
-  if (instance !== undefined && typeof instance !== 'string') {
-    throw new TypeError('Expected the policy instance to be a string')
-  }
   return executable(
     definePolicy({
       name: 'timeout',

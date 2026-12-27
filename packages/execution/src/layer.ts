@@ -41,6 +41,6 @@ export interface LayerCall {
 /** The policies and work downstream of one position in a pipeline. */
 export interface Layer {
   readonly run: (call: LayerCall) => Promise<Outcome<unknown>>
-  /** Whether its values can differ in type from those of the work. */
-  readonly isTransformed: boolean
+  /** Whether a policy within it can change or replace the values of the work. */
+  readonly canReplaceValues: boolean
 }

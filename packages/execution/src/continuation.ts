@@ -87,7 +87,7 @@ export function createContinuation(
     const { result } = late
     if (result === undefined) return undefined
     // The raw value never passed through the transformation this policy sits outside.
-    if (downstream.isTransformed && result.kind === 'success') return undefined
+    if (downstream.canReplaceValues && result.kind === 'success') return undefined
     history.deliverLate(call.delivery)
     return deliver(result)
   }

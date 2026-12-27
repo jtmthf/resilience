@@ -70,9 +70,9 @@ export interface Continuation<T> {
    * Resolves to undefined when there is nothing to wait for, and to a timeout or
    * cancellation when the wait ends first. The attempts continue regardless.
    *
-   * Outside a {@link TransformPolicy}, the wait resolves to undefined for a
-   * success, because its value never passed through the transformation. The
-   * attempt still counts in `checkRepetition()`.
+   * Outside a {@link TransformPolicy} or a policy that supplies values, the wait
+   * resolves to undefined for a success, because its value never passed through
+   * that policy. The attempt still counts in `checkRepetition()`.
    */
   waitForOutstanding(limits?: WaitLimits): Promise<ClassifiedOutcome<T> | undefined>
 }
@@ -85,9 +85,23 @@ export interface RepeatOptions {
 /** Ends a wait sooner than the policy's own cancellation and deadline would. */
 export type WaitLimits = Pick<CancellationScopeOptions, 'signal' | 'deadline'>
 
-/** A named rule that wraps the execution of any operation. */
-export interface Policy {
+/**
+ * A named rule that wraps the execution of any operation. `Added` is the type of any
+ * value it supplies in place of a downstream result, such as a fallback.
+ */
+export interface Policy<Added = never> {
   readonly transform?: never
+  /**
+   * Whether the policy can supply a value of its own. {@link definePolicy} requires it
+   * alongside `Added`. Without it, an enclosing policy's `waitForOutstanding` can return
+   * a late success that this policy never saw.
+   */
+  readonly suppliesValue?: boolean | undefined
+  /**
+   * Never present. TypeScript cannot infer `Added` from the generic `wrap` of a type
+   * that extends this one, so pipelines infer it from here.
+   */
+  readonly supplied?: { readonly value: Added }
   /** Require an operation declaration or explicit execution semantics before starting. */
   readonly requiresSemantics?: boolean | undefined
   /** Describes the rule. Several policies can share a name. */
@@ -100,7 +114,7 @@ export interface Policy {
    * receives the cancellation or timeout instead. An interrupted wait can throw
    * its reason through `wrap` without counting as a failure.
    */
-  wrap<T>(context: PolicyContext, next: Continuation<T>): Promise<Outcome<T>>
+  wrap<T>(context: PolicyContext, next: Continuation<T>): Promise<Outcome<T | Added>>
 }
 
 type OptionalSemantics = {
@@ -111,13 +125,26 @@ type RequiresSemantics = {
   readonly requiresSemantics: true
 }
 
-/** Creates an immutable policy, inferring the parameters of `wrap`. */
+type SuppliesValue = {
+  readonly suppliesValue: true
+}
+
+/**
+ * Creates an immutable policy, inferring the parameters of `wrap`. A policy that supplies
+ * values of its own states their type, as in `definePolicy<null>({ suppliesValue: true, ... })`.
+ */
+export function definePolicy<Added>(
+  definition: Policy<Added> & SuppliesValue & RequiresSemantics,
+): Policy<Added> & RequiresSemantics
+export function definePolicy<Added>(definition: Policy<Added> & SuppliesValue): Policy<Added>
 export function definePolicy(definition: Policy & RequiresSemantics): Policy & RequiresSemantics
 export function definePolicy(definition: Policy & OptionalSemantics): Policy & OptionalSemantics
 export function definePolicy(definition: Policy): Policy
-export function definePolicy(definition: Policy): Policy {
+export function definePolicy(definition: Policy<unknown>): Policy<unknown> {
+  // Copies the definition without changing what wrap returns, so each overload holds.
   return Object.freeze({
     name: definition.name,
+    suppliesValue: definition.suppliesValue,
     requiresSemantics: definition.requiresSemantics,
     instance: definition.instance,
     wrap: definition.wrap.bind(definition),

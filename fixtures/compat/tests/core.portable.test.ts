@@ -6,6 +6,7 @@ import * as schedule from '@resilience/schedule'
 import * as time from '@resilience/time'
 import { expect, it } from '@fixture/test-runner'
 import { fetchGreeting } from './core-example.ts'
+import { readPlan } from './fallback-example.ts'
 
 it('composes a policy, schedules its waits and runs work with one import', async () => {
   const attempts: number[] = []
@@ -28,6 +29,17 @@ it('stops when the schedule does and preserves the original error', async () => 
   const caught = await result.catch((error: unknown) => error)
   expect(errors.length).toBe(3)
   expect(caught).toBe(errors[2])
+})
+
+it('recovers with a cached value once the downstream policies fail', async () => {
+  const offline = new Error('offline')
+  const load = (): never => {
+    throw offline
+  }
+  expect(await readPlan({ load, cache: () => Promise.resolve('team') })).toBe('team')
+  expect(await readPlan({ load: () => 'enterprise', cache: load })).toBe('enterprise')
+  // The provider's own failure reaches the outer constant.
+  expect(await readPlan({ load, cache: load })).toBe('free')
 })
 
 it('shares every runtime value with the package that defines it', () => {

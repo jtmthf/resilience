@@ -47,8 +47,14 @@ export type {
   TransformPolicy,
   WaitLimits,
 } from '@resilience/execution'
-export { timeout } from '@resilience/policies'
-export type { ExecutablePolicy, TimeoutOptions } from '@resilience/policies'
+export { fallback, fallbackValue, timeout } from '@resilience/policies'
+export type {
+  ExecutablePolicy,
+  FallbackEvent,
+  FallbackOptions,
+  FallbackProvider,
+  TimeoutOptions,
+} from '@resilience/policies'
 export {
   createSchedule,
   decorrelated,

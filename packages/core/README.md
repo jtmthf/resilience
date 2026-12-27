@@ -1,6 +1,7 @@
 # @resilience/core
 
-One import for running work, composing policies and spacing repetitions. It depends only on other
+One import for running work, composing policies, recovering with a
+[fallback](../policies/README.md#fallback) and spacing repetitions. It depends only on other
 `@resilience` packages and type-checks with ECMAScript declarations alone.
 
 This pipeline retries a read-only operation at most twice, backing off between calls and limiting

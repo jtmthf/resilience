@@ -33,6 +33,7 @@ import {
   type Policy,
   type PolicyContext,
   type PolicyEvent,
+  type Pipeline,
 } from '../src/index.js'
 import type { PublishEvent } from '../src/observation.js'
 
@@ -256,6 +257,77 @@ it('checks transforms from the work out through nested pipelines', () => {
   compose(length, maybeFallback(true))
 })
 
+it('adds the values that policies supply to whatever the work returns', async () => {
+  const orNull = definePolicy<null>({
+    name: 'or null',
+    suppliesValue: true,
+    async wrap(_context, next) {
+      const result = await next()
+      return result.kind === 'failure' ? success(null) : result
+    },
+  })
+  const orFalse = definePolicy<false>({
+    name: 'or false',
+    suppliesValue: true,
+    wrap: (_context, next) => next(),
+  })
+  const length = defineTransform<string, number>({
+    name: 'length',
+    async wrap(_context, next) {
+      const result = await next()
+      return result.kind === 'success' ? success(result.value.length) : result
+    },
+  })
+  const text = () => Promise.resolve('value')
+
+  const pipeline = compose(passThrough, compose(orNull), passThrough, orFalse).observe()
+  expectTypeOf(pipeline).toEqualTypeOf<Pipeline<null | false>>()
+  expectTypeOf(pipeline.execute(text)).toEqualTypeOf<Promise<string | null | false>>()
+  expectTypeOf(pipeline.start(() => 1)).toEqualTypeOf<ExecutionHandle<number | null | false>>()
+  await pipeline.executeOutcome(text, {
+    classifiers: [
+      (outcome) => {
+        if (outcome.kind === 'success') {
+          expectTypeOf(outcome.value).toEqualTypeOf<string | null | false>()
+        }
+      },
+    ],
+  })
+
+  const outside = compose(orNull, length)
+  expectTypeOf(outside.execute(text)).toEqualTypeOf<Promise<number | null>>()
+  // @ts-expect-error The transform still expects a string from the work.
+  void outside.execute(() => 1)
+
+  const describeValue = defineTransform<string | null, number>({
+    name: 'describe',
+    wrap: () => Promise.resolve(success(0)),
+  })
+  expectTypeOf(compose(describeValue, orNull).execute(text)).toEqualTypeOf<Promise<number>>()
+  // @ts-expect-error The enclosing transform does not accept null.
+  compose(length, orNull)
+
+  // A transform that accepts anything replaces its value instead of adding to it.
+  const replace = defineTransform<unknown, number>({
+    name: 'replace',
+    wrap: () => Promise.resolve(success(0)),
+  })
+  expectTypeOf(compose(compose(replace)).execute(text)).toEqualTypeOf<Promise<number>>()
+
+  // @ts-expect-error A policy can only supply the type it declares.
+  definePolicy<null>({ name: 'x', suppliesValue: true, wrap: async () => success('cached') })
+  // @ts-expect-error A policy that supplies a value has to say so at runtime too.
+  definePolicy<null>({ name: 'x', wrap: async () => success(null) })
+  // @ts-expect-error A supplied value cannot be hidden behind a policy that supplies none.
+  const hidden: Policy = orNull
+  expectTypeOf(hidden).toExtend<Policy>()
+  // @ts-expect-error Nor can it be mistaken for another type.
+  const mistaken: Pipeline<string> = compose(orNull)
+  expectTypeOf(mistaken).toExtend<Pipeline<string>>()
+  expectTypeOf(compose(orNull)).toExtend<Pipeline<null | string>>()
+  expectTypeOf(compose()).toExtend<Pipeline<null>>()
+})
+
 it('unwraps work before transformation and awaits the final execute value', () => {
   const promised = defineTransform<number, Promise<string>>({
     name: 'promised',
@@ -371,4 +443,74 @@ it('requires semantics when either alternative can repeat, preserving transforme
     void transformed.executeOutcome(work)
   }
   expectTypeOf(invalid).returns.toEqualTypeOf<void>()
+})
+
+it('keeps supplied types through extended policies, classes and required semantics', () => {
+  interface Extended<Added> extends Policy<Added> {
+    readonly extra: string
+  }
+  class Plain {
+    readonly name = 'plain'
+    wrap<T>(_context: PolicyContext, next: Continuation<T>) {
+      return next()
+    }
+  }
+  const work = () => 'value'
+  const run = (extended: Extended<null>) =>
+    compose(extended, new Plain(), passThrough).execute(work)
+  expectTypeOf(run).returns.toEqualTypeOf<Promise<string | null>>()
+
+  const repeating = definePolicy<null>({
+    name: 'repeating',
+    suppliesValue: true,
+    requiresSemantics: true,
+    wrap: (_context, next) => next(),
+  })
+  const length = defineTransform<string, number>({
+    name: 'length',
+    wrap: () => Promise.resolve(success(0)),
+  })
+  const options = { semantics: readOnly() }
+  const pipeline = compose(passThrough, compose(repeating)).observe()
+  expectTypeOf(pipeline.execute(work, options)).toEqualTypeOf<Promise<string | null>>()
+  expectTypeOf(compose(pipeline, length).execute(work, options)).toEqualTypeOf<
+    Promise<number | null>
+  >()
+  const choose = (enabled: boolean) => (enabled ? pipeline : compose(length, compose(passThrough)))
+  expectTypeOf(compose(choose(true)).execute(work, options)).toEqualTypeOf<
+    Promise<string | number | null>
+  >()
+  const invalid = () => {
+    // @ts-expect-error Supplying a value does not lift the need for semantics.
+    void pipeline.execute(work)
+    // @ts-expect-error The enclosing transform does not accept null.
+    compose(length, pipeline)
+  }
+  expectTypeOf(invalid).returns.toEqualTypeOf<void>()
+})
+
+it('composes arrays of policies, including those of another pipeline', () => {
+  const orNull = definePolicy<null>({
+    name: 'or null',
+    suppliesValue: true,
+    wrap: (_context, next) => next(),
+  })
+  const length = defineTransform<string, number>({
+    name: 'length',
+    wrap: () => Promise.resolve(success(0)),
+  })
+  const work = () => 'value'
+  const plain: readonly Policy[] = compose(passThrough).policies
+  expectTypeOf(compose(...plain)).toEqualTypeOf<Pipeline>()
+  expectTypeOf(compose(...compose(orNull).policies).execute(work)).toEqualTypeOf<
+    Promise<string | null>
+  >()
+  const supplying = [orNull, passThrough]
+  expectTypeOf(compose(passThrough, ...supplying).execute(work)).toEqualTypeOf<
+    Promise<string | null>
+  >()
+  const pipelines = [compose(orNull)]
+  expectTypeOf(compose(...pipelines).execute(work)).toEqualTypeOf<Promise<string | null>>()
+  // @ts-expect-error The enclosing transform does not accept null.
+  compose(length, ...supplying)
 })

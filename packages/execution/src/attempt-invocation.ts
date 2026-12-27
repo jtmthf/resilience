@@ -9,7 +9,7 @@ import { captureOutcome, type Work } from './work.js'
 
 /** The innermost layer, where each call makes at most one physical attempt. */
 export function createAttemptLayer(work: Work<unknown>, services: OperationServices): Layer {
-  return { run: (call) => invokeAttempt({ work, call }, services), isTransformed: false }
+  return { run: (call) => invokeAttempt({ work, call }, services), canReplaceValues: false }
 }
 
 async function invokeAttempt(

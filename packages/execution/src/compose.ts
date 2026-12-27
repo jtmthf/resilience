@@ -34,20 +34,35 @@ export function execute<T>(
   return compose().execute(work, options)
 }
 
-export interface Pipeline {
+/** Runs any work. The result is the work's value or an `Added` one that a policy supplied. */
+export interface Pipeline<Added = never> {
   /** Every policy, including those from nested pipelines, outermost first. */
-  readonly policies: readonly Policy[]
+  readonly policies: readonly Policy<Added>[]
+  /**
+   * Never present. TypeScript ignores `Added` when it compares the generic methods below,
+   * so without this it would accept one pipeline as another that supplies something else.
+   */
+  readonly supplied?: { readonly value: Added }
   /** Pipeline observers, after runtime observers and before execution observers. */
   readonly observers: readonly LifecycleObserver[]
   /** Returns a pipeline with additional observers, leaving this pipeline unchanged. */
-  observe(...observers: readonly LifecycleObserver[]): Pipeline
-  readonly start: typeof start
-  readonly execute: typeof execute
-  readonly executeOutcome: typeof executeOutcome
+  observe(...observers: readonly LifecycleObserver[]): Pipeline<Added>
+  readonly start: <T>(
+    work: Work<T> | Operation<T>,
+    options?: ExecutionOptions<Awaited<T> | Added>,
+  ) => ExecutionHandle<Awaited<T> | Added>
+  readonly execute: <T>(
+    work: Work<T> | Operation<T>,
+    options?: ExecutionOptions<Awaited<T> | Added>,
+  ) => Promise<Awaited<T> | Awaited<Added>>
+  readonly executeOutcome: <T>(
+    work: Work<T> | Operation<T>,
+    options?: ExecutionOptions<Awaited<T> | Added>,
+  ) => Promise<ClassifiedOutcome<Awaited<T> | Added>>
 }
 
-type AnyPolicy = Policy | TransformPolicy<never, unknown>
-type AnyPipeline = Pipeline | TransformPipeline<never, unknown, unknown>
+type AnyPolicy = Policy<unknown> | TransformPolicy<never, unknown>
+type AnyPipeline = Pipeline<unknown> | TransformPipeline<never, unknown, unknown>
 type Composable = AnyPolicy | AnyPipeline | ExplicitPipeline<AnyPipeline>
 
 type CompatibleWork<T, Input> = (Work<T> | Operation<T>) &
@@ -78,11 +93,12 @@ export interface TransformPipeline<Input, Output, Values = Input | Output> {
 
 // Distribute over alternatives before forming the call signatures. A union of
 // overloaded methods would prevent even valid calls on a mixed pipeline.
-type Branch<P, T> = P extends Pipeline
-  ? { result: Awaited<T>; values: Awaited<T>; accepts: true }
-  : P extends TransformPipeline<infer Input, infer Output, infer Values>
-    ? { result: Output; values: Values; accepts: [Awaited<T>] extends [Input] ? true : false }
-    : never
+type Branch<P, T> =
+  P extends Pipeline<infer Added>
+    ? { result: Awaited<T> | Added; values: Awaited<T> | Added; accepts: true }
+    : P extends TransformPipeline<infer Input, infer Output, infer Values>
+      ? { result: Output; values: Values; accepts: [Awaited<T>] extends [Input] ? true : false }
+      : never
 
 type Checked<P, T> = false extends Branch<P, T>['accepts'] ? never : unknown
 
@@ -121,27 +137,49 @@ export interface ExplicitPipeline<P extends AnyPipeline> {
 // Fold from outside in. Each new output must fit the previous input.
 // Keep invalid branches visible when a layer is a union. Using never would
 // discard the incompatible alternative and accept the remaining pipeline.
-type Connect<Outer, Input, Output, Values> = Outer extends Pipeline
-  ? TransformPipeline<Input, Output, Values>
-  : Outer extends TransformPipeline<infer Required, infer Result, infer Seen>
-    ? [Output] extends [Required]
-      ? TransformPipeline<Input, Result, Seen | Values>
+type Connect<Outer, Input, Output, Values> =
+  Outer extends Pipeline<infer Added>
+    ? TransformPipeline<Input, Output | Added, Values | Added>
+    : Outer extends TransformPipeline<infer Required, infer Result, infer Seen>
+      ? [Output] extends [Required]
+        ? TransformPipeline<Input, Result, Seen | Values>
+        : false
       : false
-    : false
 
+// An enclosing transform must accept a supplied value just as it accepts the work's.
+type Supply<Outer, Added> =
+  Outer extends Pipeline<infer Existing>
+    ? Pipeline<Existing | Added>
+    : Outer extends TransformPipeline<infer Required, infer _Result, infer _Seen>
+      ? [Added] extends [Required]
+        ? Outer
+        : false
+      : false
+
+// Match a policy that supplies nothing first. A class or object literal can omit
+// the member that Added is inferred from, which would leave it unknown.
 type Composed<Layers, Outer = Pipeline> = Layers extends readonly [infer Head, ...infer Tail]
   ? Head extends ExplicitPipeline<infer Inner>
     ? Composed<[Inner, ...Tail], Outer>
-    : Head extends Pipeline
+    : Head extends Pipeline | Policy
       ? Composed<Tail, Outer>
-      : Head extends TransformPolicy<infer Input, infer Output>
-        ? Composed<Tail, Connect<Outer, Input, Output, Input | Output>>
-        : Head extends TransformPipeline<infer Input, infer Output, infer Values>
-          ? Composed<Tail, Connect<Outer, Input, Output, Values>>
-          : Composed<Tail, Outer>
+      : Head extends Pipeline<infer Added> | Policy<infer Added>
+        ? Composed<Tail, Supply<Outer, Added>>
+        : Head extends TransformPolicy<infer Input, infer Output>
+          ? Composed<Tail, Connect<Outer, Input, Output, Input | Output>>
+          : Head extends TransformPipeline<infer Input, infer Output, infer Values>
+            ? Composed<Tail, Connect<Outer, Input, Output, Values>>
+            : Composed<Tail, Outer>
   : Layers extends readonly (Policy | Pipeline | ExplicitPipeline<Pipeline>)[]
     ? Outer
-    : false
+    : // Any order of policies that only supply values gives the same result type.
+      Layers extends readonly (
+          | Policy<infer Added>
+          | Pipeline<infer Added>
+          | ExplicitPipeline<Pipeline<infer Added>>
+        )[]
+      ? Supply<Outer, Added>
+      : false
 
 type WithRequirements<Layers extends readonly Composable[], P = Composed<Layers>> =
   Extract<

@@ -776,6 +776,33 @@ describe('waiting for outstanding attempts', () => {
     }
   })
 
+  it('keeps a raw late success from policies outside one that could have replaced it', async () => {
+    const time = createVirtualClock()
+    const { submissions, work } = payment()
+    const reviewing = definePolicy<null>({
+      name: 'reviewing',
+      suppliesValue: true,
+      async wrap(_context, next) {
+        const outcome = await next()
+        return outcome.kind === 'success' ? success(null) : outcome
+      },
+    })
+    const late: unknown[] = []
+    const waiting = definePolicy({
+      name: 'waiting',
+      async wrap(_context, next) {
+        const outcome = await next({ deadline: Deadline.after(second, time) })
+        late.push(await next.waitForOutstanding())
+        return outcome
+      },
+    })
+    const result = compose(waiting, reviewing).executeOutcome(work, { runtime: { time } })
+    await time.advanceByAsync(second)
+    submissions[0]?.({ value: 'paid' })
+    expect((await result).kind).toBe('timeout')
+    expect(late).toEqual([undefined])
+  })
+
   it('refuses to wait once the policy has returned', async () => {
     let saved: Continuation<unknown> | undefined
     const leaking = definePolicy({
