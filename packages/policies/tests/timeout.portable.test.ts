@@ -10,12 +10,23 @@ import {
   type LifecycleEvent,
 } from '@resilience/execution'
 import { createRecordingObserver } from '@resilience/execution/testing'
-import { Deadline, Duration, MonotonicInstant } from '@resilience/time'
+import { Deadline, Duration, MonotonicInstant, type TimeSource } from '@resilience/time'
 import { systemTimeSource } from '@resilience/time/system'
 import { createVirtualClock, type VirtualClock } from '@resilience/time/testing'
 import { fallbackValue, timeout } from '../src/index.js'
 
 const second = Duration.seconds(1)
+
+/** A time source on the same timeline as the clock, some of whose methods are replaced. */
+function withOverrides(clock: VirtualClock, overrides: Partial<TimeSource>): TimeSource {
+  return {
+    wallNow: () => clock.wallNow(),
+    monotonicNow: () => clock.monotonicNow(),
+    sleep: (duration, options) => clock.sleep(duration, options),
+    schedule: (delay, callback) => clock.schedule(delay, callback),
+    ...overrides,
+  }
+}
 
 describe('a timeout around uncooperative work', () => {
   it('settles at expiry and stays outstanding until the work finishes', async () => {
@@ -105,9 +116,14 @@ describe('an attempt that finishes in time', () => {
     expect((await running).kind).not.toBe('success')
   })
 
-  it.each(['operation', 'call'])(
-    'keeps a cancellation of its %s that came before the deadline',
-    async (target) => {
+  it.each([
+    ['operation', 'cancelled'],
+    ['operation', 'timeout'],
+    ['call', 'cancelled'],
+    ['call', 'timeout'],
+  ])(
+    'keeps the first of a cancellation of its %s and the deadline when it is %s',
+    async (target, first) => {
       const time = createVirtualClock()
       const controller = new AbortController()
       const { signal } = controller
@@ -130,17 +146,108 @@ describe('an attempt that finishes in time', () => {
         signal: target === 'operation' ? signal : undefined,
         classifiers: [
           () => {
-            controller.abort()
+            if (first === 'cancelled') controller.abort()
             time.advanceBy(second)
+            controller.abort()
             return {}
           },
         ],
       })
-      expect(received).toEqual(['cancelled'])
-      expect(outcome.kind).toBe('cancelled')
+      expect(received).toEqual([first])
+      // The operation has no deadline of its own, so only its cancellation can interrupt it.
+      expect(outcome.kind).toBe(target === 'operation' ? 'cancelled' : first)
       expect(time.pendingTimerCount).toBe(0)
     },
   )
+
+  const unavailable = new Error('unavailable')
+  it.each([
+    ['returns', () => 'value'],
+    ['resolves', () => Promise.resolve('value')],
+    [
+      'throws',
+      () => {
+        throw unavailable
+      },
+    ],
+  ])('keeps its result if no timer can be scheduled once it %s', async (ending, work) => {
+    const kind = ending === 'throws' ? 'failure' : 'success'
+    const clock = createVirtualClock()
+    let timers = 0
+    const time = withOverrides(clock, {
+      schedule(delay, callback) {
+        if (++timers > 1) throw new Error('No more timers')
+        return clock.schedule(delay, callback)
+      },
+    })
+    const recorder = createRecordingObserver()
+    for (const observers of [[], [recorder]]) {
+      timers = 0
+      const handle = compose(timeout('1s')).start(
+        ({ signal }) => {
+          expect(signal.aborted).toBe(false)
+          return work()
+        },
+        { runtime: { time }, observers },
+      )
+      const outcome = await handle.outcome
+      expect(outcome.kind).toBe(kind)
+      if (outcome.kind === 'success') expect(outcome.value).toBe('value')
+      else expect(outcome.error).toBe(unavailable)
+      await handle.quiescence
+      expect(handle.outstandingWork).toBe(0)
+      expect(clock.pendingTimerCount).toBe(0)
+    }
+    expect(
+      recorder.events.flatMap((event) => (event.type === 'attempt.settled' ? [event.outcome] : [])),
+    ).toEqual([kind])
+  })
+
+  it.each([
+    ['returns', () => 'value'],
+    ['resolves', () => Promise.resolve('value')],
+  ])('is released even if the clock fails once its work %s', async (_, work) => {
+    const clock = createVirtualClock()
+    let failures = 0
+    const time = withOverrides(clock, {
+      monotonicNow() {
+        if (failures-- > 0) throw new Error('No clock')
+        return clock.monotonicNow()
+      },
+    })
+    let signal: AbortSignal | undefined
+    const aborted: unknown[] = []
+    const classifiers = [
+      () => {
+        aborted.push(signal?.aborted)
+        return {}
+      },
+    ]
+    const start = (count: number, readsSignal: boolean) => {
+      failures = 0
+      signal = undefined
+      return compose(timeout('1s')).start(
+        (context) => {
+          if (readsSignal) signal = context.signal
+          const result = work()
+          failures = count
+          return result
+        },
+        { runtime: { time }, classifiers },
+      )
+    }
+    for (const readsSignal of [true, false]) {
+      const recovering = start(1, readsSignal)
+      expect((await recovering.outcome).kind).toBe('success')
+      await recovering.quiescence
+      expect(aborted[0]).toBe(readsSignal ? true : undefined)
+      aborted.length = 0
+      const broken = start(Infinity, readsSignal)
+      await expect(broken.outcome).rejects.toThrow('No clock')
+      expect(broken.outstandingWork).toBe(0)
+      aborted.length = 0
+    }
+  })
 
   it('still times out if classifying its outcome takes longer than the budget', async () => {
     const time = createVirtualClock()
@@ -164,14 +271,16 @@ describe('an attempt that finishes in time', () => {
 })
 
 it('classifies a timeout once as it passes through fallbacks', async () => {
+  const time = createVirtualClock()
   const classified: string[] = []
   const layers = [fallbackValue('a'), fallbackValue('b'), fallbackValue('c')]
-  await compose(timeout('5ms'), ...layers).executeOutcome(
+  const running = compose(timeout('1s'), ...layers).executeOutcome(
     ({ signal }) =>
       new Promise((_, reject) => {
         signal.addEventListener('abort', () => reject(signal.reason))
       }),
     {
+      runtime: { time },
       classifiers: [
         ({ kind }) => {
           classified.push(kind)
@@ -180,6 +289,8 @@ it('classifies a timeout once as it passes through fallbacks', async () => {
       ],
     },
   )
+  await time.advanceByAsync(second)
+  await running
   // The attempt, the timeout shared by the fallbacks, then the caller's.
   expect(classified).toEqual(['failure', 'timeout', 'timeout'])
 })

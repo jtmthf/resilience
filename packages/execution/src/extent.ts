@@ -141,8 +141,10 @@ export class Extent {
       return
     }
     if (scope === undefined) {
+      // Looking for an earlier interruption reads the clock, which can throw.
+      this.#closed = createReason
       const earlier = this.#enclosing?.interrupted
-      this.#closed = earlier ? (): unknown => earlier.error : createReason
+      if (earlier) this.#closed = (): unknown => earlier.error
       return
     }
     this.#closed = createReason
@@ -159,11 +161,16 @@ export class Extent {
   protected endLoan(): void {
     const scope = this.#cancellation
     if (scope === undefined) return
-    // An interruption stands, but the scope still has to refuse children.
-    if (scope.cancellation === undefined) {
-      const renewed = this.#loan?.renew?.()
-      this.#afterLoan = renewed ? 'renewed' : 'in-time'
-      if (renewed) this.#cancellation = renewed
+    try {
+      // An interruption stands, but the scope still has to refuse children.
+      if (scope.cancellation === undefined) {
+        const renewed = this.#loan?.renew?.()
+        this.#afterLoan = renewed ? 'renewed' : 'in-time'
+        if (renewed) this.#cancellation = renewed
+      }
+    } catch {
+      // The clock failed. Ending the scope must still not look like an interruption.
+      this.#afterLoan = 'in-time'
     }
     scope.dispose()
   }
