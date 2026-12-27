@@ -1,4 +1,5 @@
-export type { ExecutablePolicy } from './executable.js'
+export type { ExecutablePolicy, ExplicitExecutablePolicy } from './executable.js'
 export { fallback, fallbackValue } from './fallback.js'
 export type { FallbackEvent, FallbackOptions, FallbackProvider } from './fallback.js'
 export { timeout, type TimeoutOptions } from './timeout.js'
+export { retry, type RetryEvent, type RetryOptions } from './retry.js'
