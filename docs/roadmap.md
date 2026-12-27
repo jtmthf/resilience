@@ -21,8 +21,10 @@ Start with a workload and specify the smallest useful, testable increment. For e
 
 After the kernel, first policies, synchronization and health measurement can progress independently. Synchronization supports both admission and budgets. Health observations feed circuit breakers.
 
-5. **Synchronization and resource ownership (38–48)** — Permits, locks, task groups, pools and singleflight with explicit cancellation and cleanup.
+5. **[Synchronization and resource ownership](phase-5.md) (38–48)** — Permits, locks, task groups, pools and singleflight with explicit cancellation and cleanup.
 6. **Queues and admission control (49–60)** — Bounded waiting, fairness, backpressure, concurrency limits, bulkheads, load shedding and draining.
+   - **Follow-up to task 44** — Revisit dynamic barrier membership when designing draining for changing worker populations. Cover registration, deregistration and participant replacement across generations, including cancellation during a membership change. Evaluate a separate phaser alongside the fixed-size barrier.
+   - **Follow-up to task 48** — Define active-key limits and admission rejection without evicting live keys. Evaluate atomic multi-key acquisition, including ordering, duplicate keys, rollback on interruption and starvation.
 7. **Budgets and rate limiting (61–74)** — Reserve and settle shared allowances across attempts and child operations. Bound retry amplification.
 8. **Statistics and failure detection (75–87)** — Rolling observations, latency distributions, thresholds, health checks and watchdogs.
 9. **Circuit breaking and isolation (88–96)** — Isolate failure domains, probe recovery and gradually restore traffic.
@@ -30,6 +32,7 @@ After the kernel, first policies, synchronization and health measurement can pro
 ## M3 · Production SDK
 
 10. **Named resilient resources (97–107)** — Combine policies, admission, budgets and health state per dependency. Resolve overrides, validate ordering and manage resource lifetimes.
+    - **Follow-up to task 48** — Define per-resource capacity overrides, resizing and the lifetime of configuration after an idle key is reclaimed.
 11. **Production observability (108–116)** — Build metrics, traces, logs and decision explanations on kernel events. Distinguish caller demand from downstream attempts.
 
 Validate against production workloads before considering a stable major release.
