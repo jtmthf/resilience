@@ -18,7 +18,13 @@ import type { ObservedInvocation } from './observation.js'
 import type { ClassifiedOutcome } from './classification.js'
 import { success, type Outcome } from './outcome.js'
 import type { Continuation } from './policy.js'
-import { reactionOf, type Reaction, type ReactionCall, type Repetition } from './reaction.js'
+import {
+  answerOf,
+  reactionOf,
+  type Reaction,
+  type ReactionCall,
+  type Repetition,
+} from './reaction.js'
 import { instantOf, readClock } from './reading.js'
 import { ExecutionScope } from './scope.js'
 import type { Settling } from './settling.js'
@@ -281,11 +287,13 @@ class PolicyInvocation
 
   #decide(
     received: ClassifiedOutcome<unknown>,
-    { answer, respond }: Reaction<unknown>,
+    reaction: Reaction<unknown>,
   ): Settling<Outcome<unknown>> {
     // An observer would miss the events that only a full response reports.
-    const answered = this.services.publisher === undefined ? answer?.(received) : undefined
-    if (answered === undefined) return respond ? respond(received, this) : received
+    const answered =
+      this.services.publisher === undefined ? answerOf(reaction, received) : undefined
+    if (answered === undefined)
+      return reaction.respond ? reaction.respond(received, this) : received
     // An interruption would replace anything supplied, so there is nothing to answer.
     return answered !== received && this.interrupted ? received : answered
   }

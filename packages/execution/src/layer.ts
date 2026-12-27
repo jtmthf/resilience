@@ -5,7 +5,7 @@ import type { ExecutionRuntime, PolicyContext } from './context.js'
 import type { Extent } from './extent.js'
 import type { AttemptInfo, AttemptType, OperationInfo, PolicyInfo } from './identity.js'
 import type { LifecyclePublisher } from './observation.js'
-import type { AttemptOutcome, Outcome } from './outcome.js'
+import type { Outcome, WorkOutcome } from './outcome.js'
 import type { Continuation, Policy } from './policy.js'
 import type { Repetition } from './reaction.js'
 import type { ExecutionScope, ScopeServices } from './scope.js'
@@ -82,7 +82,7 @@ export type Complete<Result> = (outcome: Outcome<unknown>) => Settling<Result>
 export interface JoinedAttempt<Result> {
   readonly attempt: AttemptScope
   /** Records how the work finished and continues with the layers around it. */
-  readonly settle: (outcome: AttemptOutcome<unknown>) => Settling<Result>
+  readonly settle: (outcome: WorkOutcome) => Settling<Result>
 }
 
 /** The policies and work downstream of one position in a pipeline. */

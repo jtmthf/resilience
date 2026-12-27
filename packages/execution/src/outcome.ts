@@ -59,6 +59,9 @@ export type OutcomeKind = Outcome<unknown>['kind']
 /** How a physical attempt can end. A rejected call never becomes an attempt. */
 export type AttemptOutcome<T> = Success<T> | ApplicationFailure | Interrupted
 
+/** How work that was called can end. A success of its own names no policy. */
+export type WorkOutcome = Success<unknown> | ApplicationFailure
+
 /** Supplies a value in place of a downstream result, such as a cache hit. */
 export function success<T>(value: T): Success<T> {
   return { kind: 'success', value }
@@ -67,6 +70,11 @@ export function success<T>(value: T): Success<T> {
 /** Supplies a failure, preserving the original error. */
 export function failure(error: unknown): PolicyFailure {
   return { kind: 'failure', failureSource: 'policy', error }
+}
+
+/** Records what the work itself threw or rejected with. */
+export function applicationFailure(error: unknown): ApplicationFailure {
+  return { kind: 'failure', failureSource: 'application', error }
 }
 
 /** Refuses the operation for the reason the error gives. */

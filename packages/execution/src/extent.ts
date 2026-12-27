@@ -36,7 +36,8 @@ export class Extent {
   /** The scope of the enclosing extent, once this one has handed it out as its own. */
   #borrowed: CancellationScope | undefined
   /**
-   * Set once the borrower has ended the scope. A `renewed` scope then reports interruptions.
+   * Set once the borrower has ended a scope that nothing had interrupted. A `renewed` scope then
+   * reports interruptions.
    * Otherwise only the deadline can still cause one, which replaces `in-time` once found.
    */
   #afterLoan: 'renewed' | 'in-time' | Interrupted | undefined
@@ -152,7 +153,10 @@ export class Extent {
     scope.dispose()
   }
 
-  /** Whether the borrower ended the scope, so that the call it made is about to end too. */
+  /**
+   * Whether the borrower ended the scope before anything interrupted it, so that the call it
+   * made is about to end too.
+   */
   get hasLoanEnded(): boolean {
     return this.#afterLoan !== undefined
   }

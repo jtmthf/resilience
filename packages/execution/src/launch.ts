@@ -37,6 +37,7 @@ import { resolveRuntime } from './runtime.js'
 import type { OperationSemantics } from './semantics.js'
 import { promised, type Settling } from './settling.js'
 import { OperationStorage } from './storage.js'
+import { settleWithFirst } from './turns.js'
 import type { Work } from './work.js'
 
 export const EMPTY_ATTRIBUTES: Attributes = new Attributes()
@@ -155,7 +156,7 @@ function createLimits(
 }
 
 /** One logical operation, from its start until its scopes are released. */
-export class OperationRun extends Extent implements OperationServices, LayerCall {
+export class OperationRun extends Extent implements OperationServices {
   readonly runtime: ExecutionRuntime
   readonly publisher: LifecyclePublisher | undefined
   readonly history: AttemptHistory<unknown>
@@ -270,25 +271,17 @@ export class OperationRun extends Extent implements OperationServices, LayerCall
     return total
   }
 
-  // The operation is itself the call that enters its outermost layer.
-  get services(): OperationServices {
-    return this
-  }
-
-  get caller(): undefined {
-    return undefined
-  }
-
-  get extent(): Extent {
-    return this
-  }
-
-  get attemptType(): undefined {
-    return undefined
-  }
-
-  get delivery(): undefined {
-    return undefined
+  /** The call that enters the outermost layer, which no policy made. */
+  #createCall(): LayerCall {
+    return {
+      services: this,
+      caller: undefined,
+      attributes: this.attributes,
+      attemptType: undefined,
+      extent: this,
+      delivery: undefined,
+      isActive: false,
+    }
   }
 
   get priorRepetition(): Repetition | undefined {
@@ -361,7 +354,7 @@ export class OperationRun extends Extent implements OperationServices, LayerCall
 
   /** Like `settle`, for work that is already running. */
   join<Result>(project: Project<Result>): JoinedAttempt<Result> {
-    return this.#plan.layer.join(this, (outcome) => project(this.#conclude(outcome)))
+    return this.#plan.layer.join(this.#createCall(), (outcome) => project(this.#conclude(outcome)))
   }
 
   #conclude(outcome: Outcome<unknown>): ClassifiedOutcome<unknown> {
@@ -371,37 +364,24 @@ export class OperationRun extends Extent implements OperationServices, LayerCall
   }
 
   #runLayers<Result>(complete: (outcome: Outcome<unknown>) => Settling<Result>): Settling<Result> {
-    return this.#plan.layer.run(this, complete)
+    return this.#plan.layer.run(this.#createCall(), complete)
   }
 
-  /** Settles with the first of an answer from the layers and an interruption. */
-  async #race(): Promise<ClassifiedOutcome<unknown>> {
+  /** Settles with an answer from the layers unless an interruption comes first. */
+  #race(): Promise<ClassifiedOutcome<unknown>> {
     const { publisher } = this
-    try {
-      if (publisher) {
+    return settleWithFirst(this, {
+      begin: () => {
+        if (!publisher) return
         whenCancelled(this.cancellation, (source) => {
           if (!this.#isSettled) publisher.scopeCancelled(source)
         })
         publisher.operationStarted()
-      }
-      const outcome = this.interrupted ?? (await this.#untilAnswered())
-      // The scope can be interrupted after the layers answer but before this resumes.
-      return Object.freeze(this.#classify(this.interrupted ?? outcome))
-    } finally {
-      this.#settlementEnded()
-    }
-  }
-
-  #untilAnswered(): Promise<Outcome<unknown>> {
-    const { cancellation } = this
-    const interruption = new Promise<Outcome<unknown>>((resolve) => {
-      whenCancelled(cancellation, () => {
-        const { interrupted } = this
-        if (interrupted) resolve(interrupted)
-      })
+      },
+      answer: () => this.#runLayers((outcome) => outcome),
+      settle: (outcome) => Object.freeze(this.#classify(outcome)),
+      end: () => this.#settlementEnded(),
     })
-    // The race gives policies that stop at once the turns to report how they ended first.
-    return Promise.race([interruption, promised(() => this.#runLayers((outcome) => outcome))])
   }
 
   #classify(outcome: Outcome<unknown>): ClassifiedOutcome<unknown> {
