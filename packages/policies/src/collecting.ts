@@ -1,14 +1,13 @@
-import {
-  compose,
-  type AttemptContext,
-  type ClassifiedOutcome,
-  type ExecutionHandle,
-  type ExecutionOptions,
-  type Operation,
-  type OperationSemantics,
-  type TransformPolicy,
+import type {
+  AttemptContext,
+  ClassifiedOutcome,
+  ExecutionHandle,
+  ExecutionOptions,
+  Operation,
+  OperationSemantics,
+  TransformPolicy,
 } from '@resilience/execution'
-import { requireInstance } from './executable.js'
+import { executableTransform } from './executable.js'
 
 interface CollectedResults<T> {
   start: ExecutionHandle<T[]>
@@ -55,9 +54,7 @@ export function collecting(
 export function collecting(
   policy: TransformPolicy<unknown, unknown[]> & { readonly requiresSemantics: true },
 ): unknown {
-  requireInstance(policy.instance)
   // The methods return unknown[] because composing loses the link to the work. The array holds
   // only values that the work returned, so its elements have the type that each call infers.
-  const { start, execute, executeOutcome } = compose(policy)
-  return Object.freeze({ ...policy, start, execute, executeOutcome })
+  return executableTransform(policy)
 }

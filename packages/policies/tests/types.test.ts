@@ -431,3 +431,19 @@ it('types the payload of poll events', () => {
   }
   expectTypeOf(observer).toExtend<LifecycleObserver<PollEvent>>()
 })
+
+it('passes and returns the resolved accumulator even with an explicit promise type', () => {
+  const policy = repeat<number, Promise<number>>({
+    times: 2,
+    reduce: {
+      initial: () => Promise.resolve(0),
+      step(total, value) {
+        expectTypeOf(total).toEqualTypeOf<number>()
+        return Promise.resolve(total + value)
+      },
+    },
+  })
+  expectTypeOf(policy.start(operation(() => 1, readOnly()))).toEqualTypeOf<
+    ExecutionHandle<number>
+  >()
+})

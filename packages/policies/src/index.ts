@@ -1,7 +1,11 @@
 export { when } from './conditional.js'
 export type { Conditional, ConditionalEvent, ConditionalOptions } from './conditional.js'
 export { deadline, type DeadlineOptions } from './deadline.js'
-export type { ExecutablePolicy, ExplicitExecutablePolicy } from './executable.js'
+export type {
+  ExecutablePolicy,
+  ExplicitExecutableTransform,
+  ExplicitExecutablePolicy,
+} from './executable.js'
 export { fallback, fallbackValue } from './fallback.js'
 export type { FallbackEvent, FallbackOptions, FallbackProvider } from './fallback.js'
 export { timeout, type TimeoutOptions } from './timeout.js'
@@ -9,7 +13,6 @@ export { aggregateErrors, retry, type RetryEvent, type RetryOptions } from './re
 export type { CollectingPolicy } from './collecting.js'
 export { repeat } from './repeat.js'
 export type {
-  ReducingPolicy,
   RepeatReduceOptions,
   RepeatCollectOptions,
   RepeatEvent,

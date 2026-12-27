@@ -1,10 +1,6 @@
 import {
-  compose,
   definePolicy,
   type ExecutionContext,
-  type ExplicitPipeline,
-  type TransformPipeline,
-  type TransformPolicy,
   defineTransform,
   rejected,
   success,
@@ -23,7 +19,12 @@ import {
   type ResultPredicate,
 } from './callback.js'
 import { collecting, type CollectingPolicy } from './collecting.js'
-import { executable, requireInstance, type ExplicitExecutablePolicy } from './executable.js'
+import {
+  executable,
+  executableTransform,
+  type ExplicitExecutablePolicy,
+  type ExplicitExecutableTransform,
+} from './executable.js'
 import { Pace, requireCallLimit, resolveSchedule } from './pace.js'
 
 /** Counts completed continuation calls within this invocation, including the initial call. */
@@ -87,21 +88,11 @@ export type RepeatReduceOptions<Input, Accumulator> = RepeatSettings &
       readonly initial: (context: ExecutionContext) => Accumulator | PromiseLike<Accumulator>
       /** Updates the accumulator before deciding whether to repeat. */
       readonly step: (
-        accumulator: Accumulator,
+        accumulator: Awaited<Accumulator>,
         value: Input,
       ) => Accumulator | PromiseLike<Accumulator>
     }
   }
-
-export interface ReducingPolicy<Input, Accumulator>
-  extends
-    TransformPolicy<Input, Accumulator>,
-    Pick<
-      ExplicitPipeline<TransformPipeline<Input, Accumulator>>,
-      'start' | 'execute' | 'executeOutcome'
-    > {
-  readonly requiresSemantics: true
-}
 
 /**
  * Repeats successful work and returns the last result, including the one that stopped it.
@@ -123,10 +114,13 @@ export function repeat(options: RepeatOptions): ExplicitExecutablePolicy
 export function repeat<Input = unknown>(options: RepeatCollectOptions): CollectingPolicy<Input>
 export function repeat<Input, Accumulator>(
   options: RepeatReduceOptions<Input, Accumulator>,
-): ReducingPolicy<Input, Accumulator>
+): ExplicitExecutableTransform<Input, Awaited<Accumulator>>
 export function repeat<Input, Accumulator>(
   options: RepeatOptions | RepeatCollectOptions | RepeatReduceOptions<Input, Accumulator>,
-): ExplicitExecutablePolicy | CollectingPolicy | ReducingPolicy<Input, Accumulator> {
+):
+  | ExplicitExecutablePolicy
+  | CollectingPolicy
+  | ExplicitExecutableTransform<Input, Awaited<Accumulator>> {
   if (typeof options !== 'object' || Array.isArray(options))
     throw new TypeError('Expected repeat options')
   const { instance, times = Infinity, collect } = options
@@ -144,13 +138,13 @@ export function repeat<Input, Accumulator>(
     const { initial, step } = reduce
     if (typeof initial !== 'function' || typeof step !== 'function')
       throw new TypeError('Expected reduce.initial and reduce.step to be functions')
-    requireInstance(instance)
-    const policy = defineTransform<Input, Accumulator>({
+    const policy = defineTransform<Input, Awaited<Accumulator>>({
       ...definition,
       async wrap(context, next) {
         const cancellation = serialCancellation(context)
         const seed = inspectCallback(initial(context), cancellation)
-        let accumulator: Accumulator = seed.kind === 'ready' ? seed.value : await seed.promise
+        let accumulator: Awaited<Accumulator> =
+          seed.kind === 'ready' ? seed.value : await seed.promise
         const outcome = await run(rule, {
           context,
           next,
@@ -167,8 +161,7 @@ export function repeat<Input, Accumulator>(
         return outcome.kind === 'success' ? success(accumulator) : outcome
       },
     })
-    const { start, execute, executeOutcome } = compose(policy)
-    return Object.freeze({ ...policy, start, execute, executeOutcome })
+    return executableTransform(policy)
   }
   if (collect === undefined)
     return executable(
