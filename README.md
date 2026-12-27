@@ -6,7 +6,7 @@ Resilience is a TypeScript library for retrying failed operations, limiting how 
 
 Start with `@resiliencejs/core`. It includes all built-in policies and ships as ESM with TypeScript declarations. See the [runtime and compiler versions](docs/compatibility.md#support-matrix).
 
-**Pre-release.** The packages are still unpublished. To try the examples now, follow the [workspace setup](CONTRIBUTING.md#getting-started) and [run the examples](docs/developer-guide.md). After publication, install with `npm install @resiliencejs/core`.
+Install with `npm install @resiliencejs/core`. To work on the examples from a checkout, follow the [workspace setup](CONTRIBUTING.md#getting-started) and [run the examples](docs/developer-guide.md).
 
 ## Retry a read
 
