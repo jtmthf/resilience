@@ -11,13 +11,14 @@ const second = Duration.seconds(1)
 describe('a timeout around uncooperative work', () => {
   it('settles at expiry and stays outstanding until the work finishes', async () => {
     const time = createVirtualClock()
+    const recorder = createRecordingObserver()
     let signal: AbortSignal | undefined
     const handle = compose(timeout('1s')).start(
       (context) => {
         signal = context.signal
         return time.sleep(Duration.seconds(3))
       },
-      { runtime: { time } },
+      { runtime: { time }, observers: [recorder] },
     )
     await time.advanceByAsync(second)
     expect(signal?.aborted).toBe(true)
@@ -28,6 +29,12 @@ describe('a timeout around uncooperative work', () => {
     await time.advanceByAsync(Duration.seconds(2))
     await handle.quiescence
     expect(handle.outstandingWork).toBe(0)
+    expect(await handle.outcome).toBe(outcome)
+    expect(
+      recorder.events.flatMap((event) =>
+        event.type === 'attempt.settled' ? [[event.outcome, event.late]] : [],
+      ),
+    ).toEqual([['success', true]])
     expect(time.pendingTimerCount).toBe(0)
   })
 })
@@ -88,6 +95,7 @@ describe('the time budget', () => {
     const pipeline = compose(timeout('0s', { instance: 'outer' }), timeout('1s'))
     const outcome = await pipeline.executeOutcome(() => ++calls, { observers: [recorder] })
     expect(outcome.kind).toBe('timeout')
+    expect((await timeout('0s').executeOutcome(() => ++calls)).kind).toBe('timeout')
     expect(calls).toBe(0)
     expect(recorder.events.map(({ type }) => type)).toEqual([
       'operation.started',
@@ -124,15 +132,19 @@ describe('results that beat the timeout', () => {
       const time = createVirtualClock()
       const controller = new AbortController()
       if (cancelledBeforeEntry) controller.abort(reason)
-      const result = timeout(duration).executeOutcome(() => time.sleep(Duration.seconds(5)), {
-        runtime: { time },
-        signal: controller.signal,
-      })
+      const limited = timeout(duration)
+      const results = [limited, compose(limited)].map((form) =>
+        form.executeOutcome(() => time.sleep(Duration.seconds(5)), {
+          runtime: { time },
+          signal: controller.signal,
+        }),
+      )
       controller.abort(reason)
       await time.advanceByAsync(second)
-      const outcome = await result
-      expect(outcome.kind).toBe('cancelled')
-      if (outcome.kind === 'cancelled') expect(outcome.error).toBe(reason)
+      for (const outcome of await Promise.all(results)) {
+        expect(outcome.kind).toBe('cancelled')
+        if (outcome.kind === 'cancelled') expect(outcome.error).toBe(reason)
+      }
     }
   })
 
@@ -182,5 +194,10 @@ describe('construction', () => {
     for (const text of ['', 'nonsense', '-1s', '100']) {
       expect(() => timeout(text)).toThrow(RangeError)
     }
+  })
+  it('rejects values of the wrong type', () => {
+    const invalid: unknown = 100
+    expect(() => timeout(invalid as string)).toThrow(TypeError)
+    expect(() => timeout('1s', { instance: invalid as string })).toThrow(TypeError)
   })
 })

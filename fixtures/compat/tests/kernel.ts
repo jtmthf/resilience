@@ -170,6 +170,31 @@ async function pay(time: VirtualClock, { semantics, budget, cancelAt }: Payment)
   }
 }
 
+// Run directly, the timeout answers at 2000 ns while its work ignores the signal until 5000 ns.
+async function abandon(time: VirtualClock) {
+  const recorder = createRecordingObserver()
+  const released: Cell[][] = []
+  const handle = attemptTimeout.start(
+    async (context) => {
+      context.defer(() => {
+        released.push([nowOn(time), context.signal.aborted])
+      })
+      await time.sleep(ns(5000))
+    },
+    { runtime: createRuntime(time, recorder) },
+  )
+  const outcome = await handle.outcome
+  const settled = [nowOn(time), codeOf(outcome), handle.outstandingWork]
+  await handle.quiescence
+  return {
+    settled,
+    quiescentAt: nowOn(time),
+    outstanding: handle.outstandingWork,
+    released,
+    trace: recorder.events.map(describeEvent),
+  }
+}
+
 const replicas = definePolicy({
   name: 'replicas',
   wrap: ({ attributes }, next) =>
@@ -292,7 +317,7 @@ async function recover(time: VirtualClock) {
 }
 
 async function runScenarios(time: VirtualClock) {
-  const [repeated, waited, expired, cancelled, recovered] = await Promise.all([
+  const [repeated, waited, expired, cancelled, abandoned, recovered] = await Promise.all([
     pay(time, {
       semantics: keyedIdempotent('order-1', { concurrencySafe: true }),
       budget: 9000,
@@ -300,12 +325,13 @@ async function runScenarios(time: VirtualClock) {
     pay(time, { budget: 9000 }),
     pay(time, { budget: 4000 }),
     pay(time, { budget: 9000, cancelAt: 1000 }),
+    abandon(time),
     recover(time),
   ])
-  return { repeated, waited, expired, cancelled, recovered }
+  return { repeated, waited, expired, cancelled, abandoned, recovered }
 }
 
-type Scenario = 'repeated' | 'waited' | 'expired' | 'cancelled' | 'recovered'
+type Scenario = 'repeated' | 'waited' | 'expired' | 'cancelled' | 'abandoned' | 'recovered'
 
 /** Runs independent replays concurrently on one virtual clock. */
 export async function replayKernel(count: number): Promise<Record<Scenario, Outcomes>[]> {
@@ -411,6 +437,22 @@ export const expectedReplay: Readonly<Record<Scenario, Outcomes>> = {
       [1000, 'policy.exited', 3, 'cancelled'],
       [1000, 'policy.exited', 2, 'cancelled'],
       [5000, 'attempt.settled', 4, 'success', 'late'],
+      [5000, 'operation.quiescent', 1],
+    ],
+  },
+  abandoned: {
+    settled: [2000, 'ERR_DEADLINE_EXCEEDED', 1],
+    quiescentAt: 5000,
+    outstanding: 0,
+    released: [[5000, true]],
+    trace: [
+      [0, 'operation.started', 1],
+      [0, 'policy.entered', 2, 'timeout'],
+      [0, 'attempt.started', 3, 1, 'initial'],
+      [2000, 'scope.cancelled', 3, 'attempt', 'deadline'],
+      [2000, 'policy.exited', 2, 'timeout'],
+      [2000, 'operation.settled', 1, 'timeout'],
+      [5000, 'attempt.settled', 3, 'success', 'late'],
       [5000, 'operation.quiescent', 1],
     ],
   },

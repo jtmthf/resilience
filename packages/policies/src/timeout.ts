@@ -3,7 +3,7 @@ import { Deadline, Duration, type DurationInput } from '@resilience/time'
 import { executable, type ExecutablePolicy } from './executable.js'
 
 export interface TimeoutOptions {
-  /** Distinguishes this timeout from others in lifecycle events and outcomes. */
+  /** Distinguishes this timeout from others in lifecycle events. */
   readonly instance?: string | undefined
 }
 

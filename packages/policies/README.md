@@ -15,7 +15,7 @@ const work = ({ signal }: { signal: AbortSignal }) => fetch('https://example.com
 // Run work directly.
 const response = await timeout('2s').execute(work)
 
-// Or name the policy and place it in a pipeline.
+// Or place it in a pipeline, with an identifier for lifecycle events.
 const pipeline = compose(timeout('10s'), timeout('2s', { instance: 'request-timeout' }))
 const outcome = await pipeline.executeOutcome(work)
 if (outcome.kind === 'timeout') console.log(outcome.error)

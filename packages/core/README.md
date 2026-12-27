@@ -31,10 +31,10 @@ const retrying = definePolicy({
 // Each attempt gets its own two seconds.
 const pipeline = compose(retrying, timeout('2s'))
 
-export function fetchGreeting(
-  request: (attempt: number) => string | Promise<string>,
-): Promise<string> {
-  return pipeline.execute(({ attempt }) => request(attempt.number), {
+type Request = (attempt: number, signal: AbortSignal) => string | Promise<string>
+
+export function fetchGreeting(request: Request): Promise<string> {
+  return pipeline.execute(({ attempt, signal }) => request(attempt.number, signal), {
     semantics: { kind: 'read-only' },
   })
 }
