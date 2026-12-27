@@ -1,5 +1,10 @@
 import { systemTimeSource } from '@resiliencejs/time/system'
-import { COMPLETED, defaultClassification, FAILED, withClassification } from './classifier.js'
+import {
+  classifyWork,
+  defaultClassification,
+  withClassification,
+  type ClassifiedWork,
+} from './classifier.js'
 import { AttemptContextView } from './context-view.js'
 import {
   canAsk,
@@ -11,19 +16,20 @@ import {
   type Execution,
   type ExecutionOptions,
 } from './launch.js'
-import type { Classification, ClassifiedOutcome } from './classification.js'
-import type { Repetition } from './reaction.js'
+import type { ClassifiedOutcome } from './classification.js'
+import { answerOf, type Repetition } from './reaction.js'
 import { denialReason, evidenceOfFailures } from './repetition.js'
 import type { Duration } from '@resiliencejs/time'
 import type { AttemptScope, JoinedAttempt, RuntimePolicy } from './layer.js'
 import { resolveOperation, type Operation } from './operation.js'
-import type { AttemptOutcome, Outcome } from './outcome.js'
+import { applicationFailure, success, type Outcome, type WorkOutcome } from './outcome.js'
 import type { Plan } from './plan.js'
 import { attribute } from './policy-invocation.js'
 import { readClock, type Reading } from './reading.js'
 import { DEFAULT_RUNTIME } from './runtime.js'
 import type { Settling } from './settling.js'
-import { pendingResult } from './work.js'
+import { followWork } from './turns.js'
+import { callWork } from './work.js'
 
 /** Runs one logical operation to the value of its work or of a policy, rejecting without one. */
 export function runToValue(execution: Execution): Promise<unknown> {
@@ -110,13 +116,10 @@ class DeferredRun {
   // frame of an async function.
   run(): Promise<unknown> {
     const attempt = new DeferredAttempt(this, FIRST)
-    return attempt.invoke().then(
-      (value) => this.#settle(attempt, completed(value)),
-      (error: unknown) => this.#settle(attempt, failed(error)),
-    )
+    return followWork(attempt.invoke(), (outcome) => this.#settle(attempt, classifyWork(outcome)))
   }
 
-  #settle(attempt: DeferredAttempt, outcome: WorkOutcome): Settling<unknown> {
+  #settle(attempt: DeferredAttempt, outcome: ClassifiedWork): Settling<unknown> {
     const answer = this.#conclude(attempt, outcome)
     if (answer) return unwrap(answer)
     const repetition = attempt.joinedWhileRunning ? undefined : this.#startRepeating(outcome)
@@ -128,7 +131,7 @@ class DeferredRun {
   /** Repeats failed work until the outcome is final or the operation has to take over. */
   async #repeat(
     earlier: DeferredAttempt,
-    { outcome: first, repetition }: { outcome: WorkOutcome; repetition: Repetition },
+    { outcome: first, repetition }: { outcome: ClassifiedWork; repetition: Repetition },
   ): Promise<unknown> {
     let attempt = earlier
     let outcome = first
@@ -140,9 +143,13 @@ class DeferredRun {
       if (wait) await wait
       attempt = new DeferredAttempt(this, { number: attempt.number + 1, repetition })
       try {
-        outcome = completed(await attempt.invoke())
+        const called = attempt.invoke()
+        // Awaiting `followWork` instead would settle each repeated attempt a turn later (ADR 0020).
+        outcome = classifyWork(
+          called instanceof Promise ? success(await called) : await Promise.resolve(called),
+        )
       } catch (error) {
-        outcome = failed(error)
+        outcome = classifyWork(applicationFailure(error))
       }
       const answer = this.#conclude(attempt, outcome)
       if (answer) return unwrap(answer)
@@ -151,37 +158,42 @@ class DeferredRun {
   }
 
   /** Ends an attempt with the answer of the policies, unless something has to act on it. */
-  #conclude(attempt: DeferredAttempt, outcome: WorkOutcome): Outcome<unknown> | undefined {
+  #conclude(attempt: DeferredAttempt, outcome: ClassifiedWork): Outcome<unknown> | undefined {
     if (attempt.joinedWhileRunning) return undefined
     attempt.conclude()
     return this.#answer(outcome)
   }
 
   /** Lets the kernel repeat failed work if the policy next to it and its semantics allow that. */
-  #startRepeating(outcome: WorkOutcome): Repetition | undefined {
+  #startRepeating(outcome: ClassifiedWork): Repetition | undefined {
     if (!this.#canRepeat(outcome)) return undefined
     const denial = denialReason(this.operation.semantics, evidenceOfFailures(1))
     return denial === undefined ? this.plan.innermostReaction?.repeat?.(DEFAULT_RUNTIME) : undefined
   }
 
   /** Whether the work failed and the policy next to it has yet to decide what follows. */
-  #canRepeat(outcome: WorkOutcome): boolean {
+  #canRepeat(outcome: ClassifiedWork): boolean {
+    const { innermostReaction } = this.plan
     return (
-      outcome.kind === 'failure' && this.plan.innermostReaction?.answer?.(outcome) === undefined
+      outcome.kind === 'failure' &&
+      innermostReaction !== undefined &&
+      answerOf(innermostReaction, outcome) === undefined
     )
   }
 
   /** What the policies make of the outcome, or undefined if one of them has to act. */
-  #answer(first: WorkOutcome): Outcome<unknown> | undefined {
+  #answer(first: ClassifiedWork): Outcome<unknown> | undefined {
     let received: ClassifiedOutcome<unknown> = first
     /** What the last policy supplied, which only a policy around it needs classified. */
     let supplied: { readonly outcome: Outcome<unknown>; readonly policy: RuntimePolicy } | undefined
     for (const { policy, reaction } of this.plan.innermostFirst) {
-      if (reaction?.respond === undefined) continue
+      if (reaction === undefined) return undefined
       if (supplied) received = classifySupplied(supplied.outcome, supplied.policy)
       supplied = undefined
-      const outcome: Outcome<unknown> | undefined = reaction.answer?.(received)
+      const outcome = answerOf(reaction, received)
       if (outcome === undefined) return undefined
+      // The full path also recognizes earlier outcomes, which only a policy that acts can have
+      // (ADR 0020).
       if (outcome !== received) supplied = { outcome, policy }
     }
     return supplied ? supplied.outcome : received
@@ -196,18 +208,7 @@ function classifySupplied(
   return withClassification(attributed, defaultClassification(attributed, true))
 }
 
-/** The outcome of invoked work, classified as it is without classifiers. */
-type WorkOutcome = AttemptOutcome<unknown> & { readonly classification: Classification }
-
-function completed(value: unknown): WorkOutcome {
-  return { kind: 'success', value, classification: COMPLETED }
-}
-
-function failed(error: unknown): WorkOutcome {
-  return { kind: 'failure', failureSource: 'application', error, classification: FAILED }
-}
-
-function nextDelay(repetition: Repetition, outcome: WorkOutcome): Duration | undefined {
+function nextDelay(repetition: Repetition, outcome: ClassifiedWork): Duration | undefined {
   try {
     return repetition.next(outcome)
   } catch {
@@ -259,27 +260,20 @@ class DeferredAttempt {
     return attempt
   }
 
-  /** Calls the work and returns a native promise of its value. */
-  invoke(): Promise<unknown> {
+  /** Calls the work, closing the attempt if that finished it. */
+  invoke(): Promise<unknown> | WorkOutcome {
     const { operation, options } = this.#operation
-    const { work } = operation
-    let promise: Promise<unknown>
-    try {
-      const value = work(new AttemptContextView(this, options.attributes ?? EMPTY_ATTRIBUTES))
-      const pending = pendingResult(value)
-      if (pending) return pending
-      promise = Promise.resolve(value)
-    } catch (error) {
-      promise = Promise.reject(error)
+    const context = new AttemptContextView(this, options.attributes ?? EMPTY_ATTRIBUTES)
+    const called = callWork(operation.work, context)
+    if (!(called instanceof Promise)) {
+      this.#progress = 'returned'
+      this.#joined?.attempt.close()
     }
-    // It still settles in a turn of its own, as it would after a promise.
-    this.#progress = 'returned'
-    this.#joined?.attempt.close()
-    return promise
+    return called
   }
 
   /** Continues with the policies of the operation, creating it if nothing has yet. */
-  settle(outcome: AttemptOutcome<unknown>): Settling<unknown> {
+  settle(outcome: WorkOutcome): Settling<unknown> {
     this.#joined ??= this.#operation.join(this)
     return this.#joined.settle(outcome)
   }

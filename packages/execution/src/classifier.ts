@@ -9,7 +9,7 @@ import type {
 } from './classification.js'
 import type { AttemptContext, ExecutionContext } from './context.js'
 import type { AttemptInfo } from './identity.js'
-import type { AttemptOutcome, Interrupted, Outcome } from './outcome.js'
+import type { Interrupted, Outcome, WorkOutcome } from './outcome.js'
 
 type ResolvedClassification = { -readonly [K in keyof Classification]?: Classification[K] }
 
@@ -104,13 +104,13 @@ export class OperationClassification {
 
   /** Classifies the outcome of an attempt whose work was invoked. */
   ofAttempt(
-    outcome: AttemptOutcome<unknown>,
+    outcome: WorkOutcome,
     { context, attributes }: { readonly context: AttemptContext; readonly attributes: Attributes },
   ): ClassifiedOutcome<unknown> {
     const { classifiers, onDiagnostic } = this.#sources
     if (classifiers.length === 0) {
-      const classification = defaultClassification(outcome, true)
-      const result = withClassification(outcome, classification)
+      const result = classifyWork(outcome)
+      const { classification } = result
       // The operation has nothing to add, so the answer serves it too.
       this.#latest = { outcome, attributes, invoked: true, classification, result }
       return result
@@ -196,6 +196,23 @@ export function withClassification(
   return { ...outcome, classification }
 }
 
+export type ClassifiedWork = WorkOutcome & { readonly classification: Classification }
+
+/**
+ * Classifies the outcome of work that was called, as it is without classifiers. Every operation
+ * needs this, so it skips the checks that other outcomes need.
+ */
+export function classifyWork(outcome: WorkOutcome): ClassifiedWork {
+  return outcome.kind === 'success'
+    ? { kind: 'success', value: outcome.value, classification: COMPLETED }
+    : {
+        kind: 'failure',
+        failureSource: 'application',
+        error: outcome.error,
+        classification: FAILED,
+      }
+}
+
 function classifyExecutionOutcome<T>(options: ExecutionClassificationOptions<T>): Classification {
   const { outcome, invoked } = options
   // A rule for interrupted work would wrongly suggest a possible effect.
@@ -235,13 +252,13 @@ export function defaultClassification(outcome: Outcome<unknown>, invoked: boolea
   return Object.freeze(conservativeDefaults({ outcome, invoked, classifiedAsFailure: false }))
 }
 
-export const COMPLETED: Classification = Object.freeze({
+const COMPLETED: Classification = Object.freeze({
   retryability: 'non-retryable',
   healthImpact: 'healthy',
   completionCertainty: 'completed',
 })
 
-export const FAILED: Classification = Object.freeze({
+const FAILED: Classification = Object.freeze({
   retryability: 'unknown',
   healthImpact: 'unknown',
   failureCategory: 'unknown',

@@ -81,6 +81,18 @@ interface ActiveReaction<Added> extends FirstCall {
  */
 export type Reaction<Added = never> = PassiveReaction | ActiveReaction<Added>
 
+/**
+ * What a policy makes of an outcome without acting, or undefined if it has to respond. A
+ * reaction that never responds passes the outcome on. Any other outcome must be
+ * attributed to the policy that answered with it.
+ */
+export function answerOf(
+  reaction: Reaction<unknown>,
+  received: ClassifiedOutcome<unknown>,
+): Outcome<unknown> | undefined {
+  return reaction.respond === undefined ? received : reaction.answer?.(received)
+}
+
 type ReactionDefinition<Added> = Omit<Policy<Added>, 'transform' | 'wrap'> & Reaction<Added>
 
 /**

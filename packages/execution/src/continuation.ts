@@ -19,6 +19,7 @@ import type {
 } from './policy.js'
 import { ContinuationClosedError } from './rejection.js'
 import { promised, type Settling } from './settling.js'
+import { endInterruptedWait } from './turns.js'
 
 /** The policy invocation that receives a continuation. */
 interface Invocation extends CallingPolicy, LayerCall {
@@ -109,9 +110,6 @@ interface Bounded<T, Result> {
   readonly fail?: ((error: unknown) => Settling<Result>) | undefined
 }
 
-/** Microtasks between an interruption and the end of the wait that it interrupted. */
-const TURNS_TO_STOP = 3
-
 /**
  * Bounds a wait by a new extent, which ends with it. An interruption beats any
  * result. Whatever `run` started can outlive the wait.
@@ -121,11 +119,11 @@ function within<T, Result>(
   { run, complete, fail = rejectWith }: Bounded<T, Result>,
 ): Promise<Result> {
   // Without anything that could interrupt it, the policy has nothing to pass on.
-  const isInterruptible = enclosing.canStopCalls
+  const { canStopCalls } = enclosing
   const { time } = enclosing.services.runtime
   const createScope = (source: Pick<TimeSource, 'monotonicNow' | 'schedule'>): CancellationScope =>
     createCancellationScope({
-      parent: isInterruptible ? enclosing.cancellation : undefined,
+      parent: canStopCalls ? enclosing.cancellation : undefined,
       signal,
       deadline,
       time: source,
@@ -137,7 +135,7 @@ function within<T, Result>(
     return Promise.resolve(fail(error))
   }
   return new Promise<Result>((resolve, reject) => {
-    const canRenew = isInterruptible || signal !== undefined
+    const canRenew = canStopCalls || signal !== undefined
     const renew = canRenew ? (): CancellationScope => createScope(withoutTimers(time)) : undefined
     const loan = isShared ? undefined : { renew }
     const extent = new Extent(enclosing, { cancellation: scope, loan })
@@ -166,12 +164,7 @@ function within<T, Result>(
         extent.close()
         return fail(error)
       })
-    // Work that stops at once settles before the layers decide whether to repeat it, and an
-    // interrupted operation settles before the policies inside it report that they ended.
-    const stop = async (): Promise<void> => {
-      for (let turn = 0; turn < TURNS_TO_STOP; turn++) await Promise.resolve()
-      finish(undefined)
-    }
+    const stop = (): Promise<void> => endInterruptedWait(() => finish(undefined))
     const interrupt = (): void => {
       if (!isOver && !extent.hasLoanEnded) void stop()
     }

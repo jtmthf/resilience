@@ -10,11 +10,12 @@ import type {
   LayerCall,
   OperationServices,
 } from './layer.js'
-import { rejected, success, type AttemptOutcome, type Outcome } from './outcome.js'
+import { rejected, type Outcome, type WorkOutcome } from './outcome.js'
 import { instantOf, readClock, type Reading } from './reading.js'
 import { ExecutionScope } from './scope.js'
 import type { Settling } from './settling.js'
-import { pendingResult } from './work.js'
+import { followWork } from './turns.js'
+import { callWork } from './work.js'
 
 /** The innermost layer, where each call makes at most one physical attempt. */
 export const attemptLayer: Layer = {
@@ -134,24 +135,9 @@ class AttemptInvocation extends ExecutionScope<OperationServices> implements Att
     this.open()
     const context = new AttemptContextView(this, attributes)
     history.invoke(this)
-    let outcome: AttemptOutcome<unknown>
-    try {
-      const value: unknown = work(context)
-      const pending = pendingResult(value)
-      if (pending) {
-        return pending.then(
-          (result) => complete(this.#settle(success(result), context)),
-          (error: unknown) => complete(this.#settle(applicationFailure(error), context)),
-        )
-      }
-      outcome = success(value)
-    } catch (error) {
-      outcome = applicationFailure(error)
-    }
-    // Nothing may join the attempt now, but it settles in a turn of its own as it would
-    // after a promise, so that a caller can receive its handle first.
-    this.#closeSafely()
-    return Promise.resolve(outcome).then((settled) => complete(this.#settle(settled, context)))
+    const called = callWork(work, context)
+    if (!(called instanceof Promise)) this.#closeSafely()
+    return followWork(called, (outcome) => complete(this.#settle(outcome, context)))
   }
 
   /** Closes the attempt, which must still settle if a faulty time source makes that throw. */
@@ -164,7 +150,7 @@ class AttemptInvocation extends ExecutionScope<OperationServices> implements Att
   }
 
   /** Records how the work finished and returns what its caller receives. */
-  #settle(outcome: AttemptOutcome<unknown>, context: AttemptContextView): Outcome<unknown> {
+  #settle(outcome: WorkOutcome, context: AttemptContextView): Outcome<unknown> {
     const { services } = this
     const { history, publisher, classifications } = services
     const { attributes, extent, delivery } = this.#call
@@ -192,8 +178,4 @@ class AttemptInvocation extends ExecutionScope<OperationServices> implements Att
       history.release(this)
     }
   }
-}
-
-function applicationFailure(error: unknown): AttemptOutcome<never> {
-  return { kind: 'failure', failureSource: 'application', error }
 }
