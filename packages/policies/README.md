@@ -43,6 +43,56 @@ reports `policy.custom.retry.suppressed` with the reason. Reaching `maxAttempts`
 limit reports `policy.custom.retry.exhausted` if another retry would otherwise run. Both stops
 preserve the last outcome, including the original error.
 
+### Outstanding work
+
+An attempt that ignores its signal can outlive its timeout. Unless the semantics allow overlap, as
+`readOnly()` does by default, a retry then stops with the timeout and reports suppression with the
+reason `unsafe-overlap`. Pass `onOutstanding: 'wait'` to wait for the attempt instead. The compatibility
+suite runs [the same example](../../fixtures/compat/tests/outstanding-example.ts) on every supported host.
+
+```ts
+import {
+  compose,
+  deadline,
+  keyedIdempotent,
+  retry,
+  timeout,
+  type ExecutionOptions,
+} from '@resilience/core'
+
+// Thirty seconds in total. A payment that outlives its own five seconds might still
+// succeed, so wait for its result before deciding whether to submit again.
+const pipeline = compose(deadline('30s'), retry({ onOutstanding: 'wait' }), timeout('5s'))
+
+interface Payment {
+  readonly orderId: string
+  readonly submit: (key: string, signal: AbortSignal) => Promise<string>
+}
+
+export function pay(
+  { orderId, submit }: Payment,
+  { runtime }: Pick<ExecutionOptions, 'runtime'> = {},
+): Promise<string> {
+  return pipeline.execute(({ signal }) => submit(orderId, signal), {
+    semantics: keyedIdempotent(orderId),
+    runtime,
+  })
+}
+```
+
+Once the attempt finishes, `when` or the default decision applies to its actual result:
+
+- A late success that needs no retry is returned, and the work never runs again.
+- A late failure replaces the timeout. Eligibility is checked again before a retry, so a
+  non-idempotent operation still stops if the effect is uncertain.
+- A late success is withheld if a policy inside the retry can change or supply values, since the value
+  never passed through it. An idempotent operation then retries, while a non-idempotent one keeps the
+  timeout. Place the retry inside a transformation to receive late successes.
+
+The wait also follows the last permitted attempt. It ends early only on cancellation or an enclosing
+deadline, so put a `deadline` outside the retry in case the work never finishes. Semantics that allow
+overlap never wait.
+
 ## Timeout
 
 ```ts

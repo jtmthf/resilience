@@ -36,7 +36,7 @@ Pass the classified downstream outcome and execution context to an optional `whe
 
 If repetition is unsafe, preserve the downstream outcome and emit a suppression event with the reason. For unsafe overlap, stop immediately by default or opt into `onOutstanding: "wait"` subject to cancellation and the inherited deadline. The kernel can still refuse an invocation if eligibility changes after the policy checks it.
 
-While waiting, accept an available late success that satisfies classification and can safely pass through the continuation. Cancellation and enclosing deadlines retain precedence.
+While waiting, accept an available late success that satisfies classification and can safely pass through the continuation. Apply the retry decision to a late failure as well, and check eligibility again before another attempt. Cancellation and enclosing deadlines retain precedence.
 
 ### Exhaustion
 

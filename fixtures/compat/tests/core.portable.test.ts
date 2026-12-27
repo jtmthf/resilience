@@ -4,10 +4,12 @@ import * as execution from '@resilience/execution'
 import * as policies from '@resilience/policies'
 import * as schedule from '@resilience/schedule'
 import * as time from '@resilience/time'
+import { createVirtualClock } from '@resilience/time/testing'
 import { expect, it } from '@fixture/test-runner'
 import { readReport } from './conditional-example.ts'
 import { fetchGreeting } from './core-example.ts'
 import { readPlan } from './fallback-example.ts'
+import { pay } from './outstanding-example.ts'
 
 it('composes a policy, schedules its waits and runs work with one import', async () => {
   const attempts: number[] = []
@@ -51,6 +53,25 @@ it('runs only the branch chosen for each operation', async () => {
   expect(await readReport('export', () => 'rows')).toBe('rows')
   expect(await readReport('preview', fail)).toBe(null)
   expect(await readReport('export', fail).catch((error: unknown) => error)).toBe(offline)
+})
+
+it('accepts a payment that succeeds after its timeout without submitting it again', async () => {
+  const clock = createVirtualClock()
+  const keys: string[] = []
+  const receipt = pay(
+    {
+      orderId: 'order-1',
+      async submit(key) {
+        keys.push(key)
+        await clock.sleep(time.Duration.seconds(8))
+        return 'paid'
+      },
+    },
+    { runtime: { time: clock } },
+  )
+  await clock.advanceByAsync(time.Duration.seconds(8))
+  expect(await receipt).toBe('paid')
+  expect(keys).toEqual(['order-1'])
 })
 
 it('shares every runtime value with the package that defines it', () => {

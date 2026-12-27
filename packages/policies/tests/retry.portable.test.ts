@@ -1,18 +1,22 @@
-import { expect, it } from '@fixture/test-runner'
+import { describe, expect, it } from '@fixture/test-runner'
 import {
   compose,
   definePolicy,
+  defineTransform,
   failure,
+  idempotent,
+  keyedIdempotent,
   rejected,
   RejectionError,
   nonIdempotent,
   readOnly,
+  success,
 } from '@resilience/execution'
 import { createRecordingObserver, type RecordingObserver } from '@resilience/execution/testing'
 import { fixed, immediate } from '@resilience/schedule'
 import { Deadline, Duration } from '@resilience/time'
 import { createVirtualClock } from '@resilience/time/testing'
-import { retry } from '../src/index.js'
+import { deadline, retry, timeout } from '../src/index.js'
 
 const semantics = readOnly()
 
@@ -242,8 +246,310 @@ it('requires explicit semantics before starting work', () => {
 })
 
 it('rejects invalid options before running work', () => {
-  for (const options of [false, 1, [], { when: true }, { schedule: {} }, { instance: 2 }]) {
+  for (const options of [
+    false,
+    1,
+    [],
+    { when: true },
+    { schedule: {} },
+    { instance: 2 },
+    { onOutstanding: 'ignore' },
+  ]) {
     // @ts-expect-error JavaScript callers can supply invalid configuration.
     expect(() => retry(options)).toThrow(TypeError)
   }
+})
+
+describe('outstanding work', () => {
+  const second = Duration.seconds(1)
+  const waiting = retry({ onOutstanding: 'wait', schedule: immediate() })
+
+  /** Work that ignores cancellation until the test settles each submission. */
+  function payment() {
+    const submissions: PromiseWithResolvers<string>[] = []
+    const work = () => {
+      const submission = Promise.withResolvers<string>()
+      submissions.push(submission)
+      return submission.promise
+    }
+    return { submissions, work }
+  }
+
+  it('returns a late success without submitting again', async () => {
+    for (const declared of [idempotent(), keyedIdempotent('order-1'), nonIdempotent()]) {
+      const time = createVirtualClock()
+      const recorder = createRecordingObserver()
+      const { submissions, work } = payment()
+      const handle = compose(waiting, timeout('1s')).start(work, {
+        semantics: declared,
+        runtime: { time },
+        observers: [recorder],
+      })
+      await time.advanceByAsync(Duration.seconds(5))
+      expect(handle.outstandingWork).toBe(1)
+      submissions[0]?.resolve('paid')
+      expect(await handle.outcome).toMatchObject({ kind: 'success', value: 'paid' })
+      expect(submissions.length).toBe(1)
+      expect(retryEvents(recorder)).toEqual([])
+      await handle.quiescence
+    }
+  })
+
+  it('keeps the timeout by default and explains the suppression', async () => {
+    for (const options of [{}, { onOutstanding: 'suppress' }] as const) {
+      const time = createVirtualClock()
+      const recorder = createRecordingObserver()
+      const { submissions, work } = payment()
+      const handle = compose(retry(options), timeout('1s')).start(work, {
+        semantics: idempotent(),
+        runtime: { time },
+        observers: [recorder],
+      })
+      await time.advanceByAsync(second)
+      expect((await handle.outcome).kind).toBe('timeout')
+      expect(retryEvents(recorder)).toMatchObject([
+        {
+          type: 'policy.custom.retry.suppressed',
+          payload: { attempts: 1, reason: 'unsafe-overlap' },
+        },
+      ])
+      submissions[0]?.resolve('paid')
+      await handle.quiescence
+      expect((await handle.outcome).kind).toBe('timeout')
+      expect(submissions.length).toBe(1)
+    }
+  })
+
+  it('decides again from a late failure and its effect on eligibility', async () => {
+    const error = new Error('declined')
+    for (const { declared, classification, reports, calls } of [
+      { declared: idempotent(), classification: {}, reports: ['scheduled'], calls: 2 },
+      {
+        declared: idempotent(),
+        classification: { retryability: 'non-retryable' },
+        reports: [],
+        calls: 1,
+      },
+      {
+        declared: nonIdempotent(),
+        classification: { completionCertainty: 'not-completed' },
+        reports: ['scheduled'],
+        calls: 2,
+      },
+      { declared: nonIdempotent(), classification: {}, reports: ['suppressed'], calls: 1 },
+    ] as const) {
+      const time = createVirtualClock()
+      const recorder = createRecordingObserver()
+      const { submissions, work } = payment()
+      const handle = compose(waiting, timeout('1s')).start(work, {
+        semantics: declared,
+        runtime: { time },
+        observers: [recorder],
+        classifiers: [(outcome) => (outcome.kind === 'failure' ? classification : {})],
+      })
+      await time.advanceByAsync(second)
+      expect(submissions.length).toBe(1)
+      submissions[0]?.reject(error)
+      await time.advanceByAsync(Duration.zero)
+      expect(submissions.length).toBe(calls)
+      submissions[1]?.resolve('paid')
+      const outcome = await handle.outcome
+      expect(outcome.kind === 'failure' ? outcome.error : outcome.kind).toBe(
+        calls === 2 ? 'success' : error,
+      )
+      expect(retryEvents(recorder).map(({ type }) => type)).toEqual(
+        reports.map((report) => `policy.custom.retry.${report}`),
+      )
+      await handle.quiescence
+    }
+  })
+
+  it('retries a late value that the predicate rejects', async () => {
+    const time = createVirtualClock()
+    const { submissions, work } = payment()
+    const result = compose(
+      retry({
+        onOutstanding: 'wait',
+        schedule: immediate(),
+        when: (outcome) =>
+          outcome.kind === 'timeout' || (outcome.kind === 'success' && outcome.value === 'busy'),
+      }),
+      timeout('1s'),
+    ).execute(work, { semantics: idempotent(), runtime: { time } })
+    await time.advanceByAsync(second)
+    submissions[0]?.resolve('busy')
+    await time.advanceByAsync(Duration.zero)
+    submissions[1]?.resolve('paid')
+    expect(await result).toBe('paid')
+    expect(submissions.length).toBe(2)
+  })
+
+  it('uses a late result that arrives while the predicate is pending', async () => {
+    for (const declared of [idempotent(), nonIdempotent()]) {
+      const time = createVirtualClock()
+      const { submissions, work } = payment()
+      const selected = Promise.withResolvers<boolean>()
+      const result = compose(
+        retry({
+          onOutstanding: 'wait',
+          schedule: immediate(),
+          when: (outcome) => outcome.kind === 'timeout' && selected.promise,
+        }),
+        timeout('1s'),
+      ).execute(work, { semantics: declared, runtime: { time } })
+      await time.advanceByAsync(second)
+      submissions[0]?.resolve('paid')
+      await time.advanceByAsync(Duration.zero)
+      selected.resolve(true)
+      expect(await result).toBe('paid')
+      expect(submissions.length).toBe(1)
+    }
+  })
+
+  it('waits for the last permitted attempt without starting another', async () => {
+    const time = createVirtualClock()
+    const recorder = createRecordingObserver()
+    const { submissions, work } = payment()
+    const handle = compose(retry({ onOutstanding: 'wait', maxAttempts: 1 }), timeout('1s')).start(
+      work,
+      { semantics: idempotent(), runtime: { time }, observers: [recorder] },
+    )
+    await time.advanceByAsync(second)
+    submissions[0]?.reject(fail)
+    expect(await handle.outcome).toMatchObject({ kind: 'failure', error: fail })
+    expect(retryEvents(recorder)).toMatchObject([
+      { type: 'policy.custom.retry.exhausted', payload: { attempts: 1 } },
+    ])
+  })
+
+  it('stops waiting on cancellation or an enclosing deadline', async () => {
+    for (const kind of ['cancelled', 'timeout'] as const) {
+      const time = createVirtualClock()
+      const recorder = createRecordingObserver()
+      const { submissions, work } = payment()
+      const handle = compose(deadline('5s'), waiting, timeout('1s')).start(work, {
+        semantics: idempotent(),
+        runtime: { time },
+        observers: [recorder],
+      })
+      await time.advanceByAsync(Duration.seconds(2))
+      const reason = new Error('stop')
+      if (kind === 'cancelled') handle.cancel(reason)
+      else await time.advanceByAsync(Duration.seconds(3))
+      const outcome = await handle.outcome
+      expect(outcome.kind).toBe(kind)
+      if (outcome.kind === 'cancelled') expect(outcome.error).toBe(reason)
+      expect(handle.outstandingWork).toBe(1)
+      submissions[0]?.resolve('paid')
+      await handle.quiescence
+      expect((await handle.outcome).kind).toBe(kind)
+      expect(submissions.length).toBe(1)
+      expect(retryEvents(recorder)).toEqual([])
+      expect(time.pendingTimerCount).toBe(0)
+    }
+  })
+
+  it('ends the wait quietly after a policy translated the timeout into a failure', async () => {
+    const translating = definePolicy({
+      name: 'translating',
+      async wrap(_context, next) {
+        const outcome = await next()
+        return outcome.kind === 'timeout' ? failure(fail) : outcome
+      },
+    })
+    const persistent = retry({ onOutstanding: 'wait', when: ({ kind }) => kind === 'failure' })
+    const time = createVirtualClock()
+    const recorder = createRecordingObserver()
+    const { submissions, work } = payment()
+    const handle = compose(deadline('5s'), persistent, translating, timeout('1s')).start(work, {
+      semantics: idempotent(),
+      runtime: { time },
+      observers: [recorder],
+    })
+    await time.advanceByAsync(Duration.seconds(5))
+    expect((await handle.outcome).kind).toBe('timeout')
+    expect(retryEvents(recorder)).toEqual([])
+    submissions[0]?.resolve('paid')
+    await handle.quiescence
+    expect(submissions.length).toBe(1)
+  })
+
+  it('never returns a late success that skipped a transformation', async () => {
+    const measuring = defineTransform<string, number>({
+      name: 'measuring',
+      async wrap(_context, next) {
+        const outcome = await next()
+        return outcome.kind === 'success' ? success(outcome.value.length) : outcome
+      },
+    })
+    for (const { declared, position, expected, calls } of [
+      { declared: idempotent(), position: 'outside', expected: 8, calls: 2 },
+      { declared: nonIdempotent(), position: 'outside', expected: 'timeout', calls: 1 },
+      { declared: nonIdempotent(), position: 'inside', expected: 4, calls: 1 },
+    ] as const) {
+      const time = createVirtualClock()
+      const recorder = createRecordingObserver()
+      const { submissions, work } = payment()
+      const pipeline =
+        position === 'outside'
+          ? compose(waiting, measuring, timeout('1s'))
+          : compose(measuring, waiting, timeout('1s'))
+      const result = pipeline.executeOutcome(work, {
+        semantics: declared,
+        runtime: { time },
+        observers: [recorder],
+      })
+      await time.advanceByAsync(second)
+      submissions[0]?.resolve('paid')
+      await time.advanceByAsync(Duration.zero)
+      submissions[1]?.resolve('repeated')
+      const outcome = await result
+      expect(outcome.kind === 'success' ? outcome.value : outcome.kind).toBe(expected)
+      expect(submissions.length).toBe(calls)
+      if (expected === 'timeout') {
+        expect(retryEvents(recorder)).toMatchObject([
+          {
+            type: 'policy.custom.retry.suppressed',
+            payload: { attempts: 1, reason: 'prior-completion' },
+          },
+        ])
+      }
+    }
+  })
+
+  it('keeps a newer failure instead of an older late one', async () => {
+    const time = createVirtualClock()
+    const { submissions, work } = payment()
+    // Repeats after the timed-out attempt finishes, leaving its result unreported.
+    const patient = definePolicy({
+      name: 'patient',
+      async wrap(_context, next) {
+        await next({ deadline: Deadline.after(second, time) })
+        await time.sleep(second)
+        return next()
+      },
+    })
+    const newer = new Error('newer')
+    const result = compose(
+      retry({ onOutstanding: 'wait', maxAttempts: 1 }),
+      patient,
+    ).executeOutcome(work, { semantics: idempotent(), runtime: { time } })
+    await time.advanceByAsync(second)
+    submissions[0]?.reject(new Error('older'))
+    await time.advanceByAsync(second)
+    submissions[1]?.reject(newer)
+    expect(await result).toMatchObject({ kind: 'failure', error: newer })
+  })
+
+  it('retries at once when attempts can safely overlap', async () => {
+    const time = createVirtualClock()
+    const { submissions, work } = payment()
+    const handle = compose(waiting, timeout('1s')).start(work, { semantics, runtime: { time } })
+    await time.advanceByAsync(second)
+    expect(submissions.length).toBe(2)
+    submissions[1]?.resolve('paid')
+    expect(await handle.outcome).toMatchObject({ kind: 'success', value: 'paid' })
+    submissions[0]?.resolve('late')
+    await handle.quiescence
+  })
 })
