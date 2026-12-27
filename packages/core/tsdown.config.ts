@@ -6,6 +6,7 @@ export default packageConfig({
   imports: [
     '@resilience/cancellation',
     '@resilience/execution',
+    '@resilience/policies',
     '@resilience/schedule',
     '@resilience/time',
   ],

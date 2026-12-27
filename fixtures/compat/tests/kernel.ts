@@ -21,6 +21,7 @@ import {
   type ScopeCancelledEvent,
 } from '@resilience/execution'
 import { createRecordingObserver } from '@resilience/execution/testing'
+import { timeout } from '@resilience/policies'
 import { exponential, fullJitter } from '@resilience/schedule'
 import { createSeededRandom } from '@resilience/schedule/testing'
 import { Deadline, Duration } from '@resilience/time'
@@ -91,10 +92,7 @@ function describeEvent(event: LifecycleEvent): Cell[] {
   }
 }
 
-const attemptBudget = definePolicy({
-  name: 'attempt budget',
-  wrap: ({ runtime }, next) => next({ deadline: Deadline.after(ns(2000), runtime.time) }),
-})
+const attemptTimeout = timeout(ns(2000))
 
 const backoff = exponential('1us').jittered(fullJitter()).limit(2)
 const retrying = definePolicy({
@@ -145,7 +143,7 @@ async function pay(time: VirtualClock, { semantics, budget, cancelAt }: Payment)
     await time.sleep(ns(number === 1 ? 5000 : 1000))
     return 'receipt ' + number
   }, semantics ?? nonIdempotent())
-  const handle = compose(retrying, compose(attemptBudget)).start(charge, {
+  const handle = compose(retrying, compose(attemptTimeout)).start(charge, {
     name: 'charge',
     deadline: Deadline.after(ns(budget), time),
     runtime: createRuntime(time, recorder),
@@ -325,7 +323,7 @@ export async function replayKernel(count: number): Promise<Record<Scenario, Outc
 const firstAttempt = [
   [0, 'operation.started', 1],
   [0, 'policy.entered', 2, 'retrying'],
-  [0, 'policy.entered', 3, 'attempt budget'],
+  [0, 'policy.entered', 3, 'timeout'],
   [0, 'attempt.started', 4, 1, 'initial'],
 ]
 const delayedRetry = [
@@ -333,7 +331,7 @@ const delayedRetry = [
   [2000, 'scope.cancelled', 4, 'attempt', 'deadline'],
   [2000, 'policy.exited', 3, 'timeout'],
   [2000, 'policy.custom.retrying.delayed', 2, 883],
-  [2883, 'policy.entered', 5, 'attempt budget'],
+  [2883, 'policy.entered', 5, 'timeout'],
 ]
 const refusedRetry = [
   ...delayedRetry,

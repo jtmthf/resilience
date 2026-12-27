@@ -17,6 +17,7 @@ import {
 import { createRecordingObserver } from '@resilience/execution/testing'
 import { createCancellationScope, withCancellationScope } from '@resilience/cancellation'
 import * as core from '@resilience/core'
+import { timeout } from '@resilience/policies'
 import {
   fixed,
   fullJitter,
@@ -77,6 +78,11 @@ export const sharedTypes: true[] = [true, true, true, true] satisfies [
 ]
 export const mixed: Promise<User | null> = core
   .compose(passThrough, recovering, core.definePolicy({ name: 'core', wrap: (_, next) => next() }))
+  .execute(user)
+const limited: core.ExecutablePolicy = timeout('2s', { instance: 'request' })
+export const direct: Promise<User> = limited.execute(user)
+export const limitedPipeline: Promise<User | null> = core
+  .compose(core.timeout('5s'), recovering, limited)
   .execute(user)
 // Core names the types of the values its callbacks and errors supply.
 export type CoreNames = [
