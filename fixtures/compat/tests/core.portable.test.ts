@@ -10,6 +10,7 @@ import { readReport } from './conditional-example.ts'
 import { fetchGreeting } from './core-example.ts'
 import { readPlan } from './fallback-example.ts'
 import { pay } from './outstanding-example.ts'
+import { purgeExpired, reportHealth } from './repeat-example.ts'
 import { loadConfig, readReplica } from './retry-example.ts'
 
 it('stops unlimited configuration retries on worker shutdown', async () => {
@@ -175,4 +176,37 @@ it('collects errors from each replica through the core entry point', async () =>
   }).catch((error: unknown) => error)
   if (!(caught instanceof AggregateError)) throw new Error('Expected an aggregate')
   expect(caught.errors.length).toBe(3)
+})
+
+it('deletes batches until one is empty, waiting after each', async () => {
+  const clock = createVirtualClock()
+  const remaining = [500, 120, 0]
+  const starts: number[] = []
+  const last = purgeExpired(
+    async () => {
+      starts.push(Number(clock.monotonicNow().nanoseconds) / 1e6)
+      await clock.sleep(time.Duration.milliseconds(50))
+      return remaining.shift() ?? 0
+    },
+    { runtime: { time: clock } },
+  )
+  await clock.advanceByAsync(time.Duration.seconds(1))
+  expect(await last).toBe(0)
+  expect(starts).toEqual([0, 150, 300])
+})
+
+it('stops unlimited health checks on shutdown', async () => {
+  const controller = new AbortController()
+  const reason = new Error('shutdown')
+  let checks = 0
+  const result = reportHealth(() => {
+    checks++
+    return Promise.resolve()
+  }, controller.signal)
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 0)
+  })
+  controller.abort(reason)
+  expect(await result.catch((error: unknown) => error)).toBe(reason)
+  expect(checks).toBe(1)
 })

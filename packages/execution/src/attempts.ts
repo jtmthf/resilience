@@ -2,12 +2,8 @@ import type { CancellationScope } from '@resilience/cancellation'
 import type { Classification, ClassifiedOutcome, CompletionCertainty } from './classification.js'
 import { UnsafeRepetitionError } from './errors.js'
 import type { AttemptOutcome } from './outcome.js'
-import {
-  checkRepetition,
-  hadNoEffect,
-  type AttemptEvidence,
-  type RepetitionEligibility,
-} from './repetition.js'
+import type { ContinuationEligibility } from './policy.js'
+import { checkRepetition, hadNoEffect, type AttemptEvidence } from './repetition.js'
 import { whenCancelled } from './scope.js'
 import type { OperationSemantics } from './semantics.js'
 
@@ -120,10 +116,13 @@ export class AttemptHistory<T> {
     this.#semantics = semantics
   }
 
-  check(): RepetitionEligibility {
+  check(): ContinuationEligibility {
     const attempts = [...this.#certainties.values()]
     if (this.#unfinished.size !== 0) attempts.push(OUTSTANDING)
-    return checkRepetition({ semantics: this.#semantics, attempts })
+    const eligibility = checkRepetition({ semantics: this.#semantics, attempts })
+    return eligibility.eligible
+      ? eligibility
+      : Object.freeze({ ...eligibility, priorOutcome: this.#blocking })
   }
 
   /** The number that the next attempt to be announced would have. */
@@ -140,7 +139,7 @@ export class AttemptHistory<T> {
   reserve(isAwaited: () => boolean): AttemptRecord | UnsafeRepetitionError {
     const eligibility = this.check()
     if (!eligibility.eligible) {
-      return new UnsafeRepetitionError(eligibility.reason, { priorOutcome: this.#blocking })
+      return new UnsafeRepetitionError(eligibility.reason, eligibility)
     }
     const record = new AttemptRecord(isAwaited)
     this.#unfinished.add(record)

@@ -12,6 +12,7 @@ import { exponential, fullJitter, type Schedule } from '@resilience/schedule'
 import type { Duration } from '@resilience/time'
 import { inspectCallback, isInterrupted, serialCancellation } from './callback.js'
 import { executable, type ExplicitExecutablePolicy } from './executable.js'
+import { Pace, requireCallLimit, requireSchedule } from './pace.js'
 
 /** Counts completed continuation calls within this invocation, including the initial call. */
 interface RetryProgress {
@@ -26,7 +27,6 @@ export type RetryEvent =
     >
   | PolicyEvent<'policy.custom.retry.exhausted', RetryProgress>
 
-const YIELD_INTERVAL = 64
 const backoff = exponential('100ms').jittered(fullJitter())
 
 const aggregate = 'aggregateErrors'
@@ -87,9 +87,8 @@ export function retry(options: RetryOptions = {}): ExplicitExecutablePolicy {
   } = options
   requireExhaustion(exhaustion)
   if (typeof when !== 'function') throw new TypeError('Expected when to be a function')
-  if (maxAttempts !== Infinity && (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1))
-    throw new RangeError('Expected maxAttempts to be a positive safe integer or Infinity')
-  if (typeof schedule.driver !== 'function') throw new TypeError('Expected a schedule')
+  requireCallLimit('maxAttempts', maxAttempts)
+  requireSchedule(schedule)
   if (!['suppress', 'wait'].includes(onOutstanding))
     throw new TypeError("Expected onOutstanding to be 'suppress' or 'wait'")
   return executable(
@@ -98,11 +97,10 @@ export function retry(options: RetryOptions = {}): ExplicitExecutablePolicy {
       instance,
       requiresSemantics: true,
       async wrap(context, next) {
-        const driver = schedule.driver(context.runtime)
+        const pace = new Pace(context, { limit: maxAttempts, schedule })
         const cancellation = serialCancellation(context)
         const waits = shouldWait(onOutstanding, context)
         const strategy = createStrategy(exhaustion)
-        let attempts = 1
         let outcome = await next()
         while (!isInterrupted(context)) {
           const result = inspectCallback(when(outcome, context), cancellation)
@@ -116,6 +114,7 @@ export function retry(options: RetryOptions = {}): ExplicitExecutablePolicy {
             outcome = late
             continue
           }
+          const { calls: attempts } = pace
           const eligibility = next.checkRepetition()
           if (!eligibility.eligible) {
             context.emitEvent('policy.custom.retry.suppressed', () =>
@@ -124,30 +123,24 @@ export function retry(options: RetryOptions = {}): ExplicitExecutablePolicy {
             break
           }
           collectError(strategy, outcome)
-          const decision = attempts < maxAttempts ? driver.next(outcome) : undefined
+          const delay = pace.next(outcome)
           if (isInterrupted(context)) break
-          if (decision === undefined || decision.type === 'stop') {
+          if (delay === undefined) {
             context.emitEvent('policy.custom.retry.exhausted', () => Object.freeze({ attempts }))
             return exhaust({ outcome, attempts }, { context, strategy })
           }
           context.emitEvent('policy.custom.retry.scheduled', () =>
-            Object.freeze({ attempts, delay: decision.delay }),
+            Object.freeze({ attempts, delay }),
           )
           if (isInterrupted(context)) break
-          if (shouldSleep({ attempts, delay: decision.delay }))
-            await context.runtime.time.sleep(decision.delay, context.signal)
+          const wait = pace.advance(delay)
+          if (wait) await wait
           outcome = await next({ attemptType: 'retry' })
-          attempts++
         }
         return outcome
       },
     }),
   )
-}
-
-/** A zero-duration sleep gives host timers a turn even if every call is synchronous. */
-function shouldSleep({ attempts, delay }: RetryProgress & { readonly delay: Duration }): boolean {
-  return delay.nanoseconds > 0n || attempts % YIELD_INTERVAL === 0
 }
 
 /** Waiting only helps when the operation does not let attempts run at the same time. */

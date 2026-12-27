@@ -153,6 +153,71 @@ Retry keeps no history of delivered errors by default. With `aggregateErrors()` 
 predicate or observer that collects every error, memory can grow without bound.
 Keep only the latest few errors or use a finite limit when you need the full history.
 
+## Repeat
+
+`repeat()` calls successful work again and returns the last result, including the one that stopped it.
+It never recovers a failure: the first unsuccessful outcome ends the repetition and reaches the caller
+unchanged. Place a [retry](#retry) inside it to recover each call separately. The compatibility suite
+runs [the same examples](../../fixtures/compat/tests/repeat-example.ts) on every supported host.
+
+```ts
+import { idempotent, repeat, type ExecutionOptions } from '@resilience/core'
+
+// Each call deletes one batch and reports how many rows it removed.
+const untilEmpty = repeat({ until: (deleted) => deleted === 0, interval: '100ms' })
+
+export function purgeExpired(
+  deleteBatch: (signal: AbortSignal) => Promise<number>,
+  { runtime }: Pick<ExecutionOptions, 'runtime'> = {},
+): Promise<number> {
+  return untilEmpty.execute(({ signal }) => deleteBatch(signal), {
+    semantics: idempotent(),
+    runtime,
+  })
+}
+```
+
+Say when to stop with at least one of these. The first to apply wins.
+
+| Option                  | Stops                                                               |
+| ----------------------- | ------------------------------------------------------------------- |
+| `times`                 | After that many calls, including the first. `Infinity` is no limit. |
+| `until(value, context)` | Once it accepts a result                                            |
+| `while(value, context)` | Once it no longer accepts a result                                  |
+| `schedule`              | When the schedule does, given each result as its input              |
+
+- Use either `until` or `while`. Both can be asynchronous. Neither is consulted after the last call
+  that `times` permits, and an exception from one is a policy exception.
+- Calls follow each other immediately unless you pass either an `interval` or a `schedule`. The delay
+  starts when the previous call finishes. An interval alone never stops, so it needs another option.
+- A fulfilled HTTP error is a successful result, so check the value in the predicate or throw from
+  the work.
+
+Declare semantics as for a retry. If another call is due but would be unsafe, the outcome is a rejection
+with `UnsafeRepetitionError`, so unfinished repetition never looks like success. A successful
+`nonIdempotent()` call has taken effect, so work declared that way cannot repeat after it.
+
+Unlimited repetition needs neither a deadline nor a signal, and yields to timers just as
+[unlimited retries](#unlimited-retries) do. This worker runs until it is told to shut down:
+
+```ts
+import { readOnly, repeat } from '@resilience/core'
+
+export function reportHealth(
+  check: (signal: AbortSignal) => Promise<void>,
+  shutdown: AbortSignal,
+): Promise<void> {
+  return repeat({ times: Infinity, interval: '30s' }).execute(({ signal }) => check(signal), {
+    semantics: readOnly(),
+    signal: shutdown,
+  })
+}
+```
+
+`policy.custom.repeat.scheduled` reports `{ calls, delay }` before each wait, and
+`policy.custom.repeat.completed` reports `{ calls }` once the repetition stops successfully. Both count
+the calls of this policy invocation, including the first.
+
 ## Timeout
 
 ```ts

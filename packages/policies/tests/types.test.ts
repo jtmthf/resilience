@@ -13,17 +13,21 @@ import {
   type Pipeline,
   type TransformPipeline,
 } from '@resilience/execution'
-import { Deadline, WallClockInstant } from '@resilience/time'
+import { immediate } from '@resilience/schedule'
+import { Deadline, WallClockInstant, type Duration } from '@resilience/time'
 import { expect, expectTypeOf, it } from 'vitest'
 import {
   deadline,
   fallback,
   fallbackValue,
+  repeat,
   retry,
   timeout,
   when,
   type ExecutablePolicy,
+  type ExplicitExecutablePolicy,
   type FallbackEvent,
+  type RepeatEvent,
 } from '../src/index.js'
 
 const guestOf = (name: string) => fallback({ name })
@@ -246,4 +250,59 @@ it('requires semantics for a conditional if either branch does', () => {
 it('requires exhaustion handlers to supply an error', () => {
   // @ts-expect-error Exhaustion handlers must supply an Error.
   retry({ exhaustion: () => 'unavailable' })
+})
+
+it('preserves the result type of repeated work and requires semantics', () => {
+  const policy = repeat({
+    until(value, context) {
+      expectTypeOf(value).toEqualTypeOf<unknown>()
+      expectTypeOf(context).toEqualTypeOf<ExecutionContext>()
+      return Promise.resolve(true)
+    },
+  })
+  expectTypeOf(policy).toEqualTypeOf<ExplicitExecutablePolicy>()
+  const options = { semantics: readOnly() }
+  expectTypeOf(policy.execute(user, options)).toEqualTypeOf<Promise<User>>()
+  expectTypeOf(policy.start(operation(user, readOnly()))).toEqualTypeOf<ExecutionHandle<User>>()
+  expectTypeOf(compose(fallback(null), policy).execute(user, options)).toEqualTypeOf<
+    Promise<User | null>
+  >()
+  const invalid = () => {
+    // @ts-expect-error Repetition needs explicit semantics.
+    void policy.execute(user)
+    // @ts-expect-error Composition keeps the requirement.
+    void compose(timeout('1s'), policy).start(user)
+  }
+  expectTypeOf(invalid).returns.toEqualTypeOf<void>()
+})
+
+it('requires one way to stop repeating and rejects conflicting options', () => {
+  const predicate = () => true
+  repeat({ times: Infinity, until: predicate, interval: '1s' })
+  repeat({ while: predicate, schedule: immediate() })
+  repeat({ schedule: immediate().limit(2), instance: 'heartbeat' })
+  // @ts-expect-error Nothing says when to stop.
+  expect(() => repeat({})).toThrow(TypeError)
+  // @ts-expect-error An interval never stops.
+  expect(() => repeat({ interval: '1s' })).toThrow(TypeError)
+  // @ts-expect-error The predicates are exclusive.
+  expect(() => repeat({ while: predicate, until: predicate })).toThrow(TypeError)
+  // @ts-expect-error A schedule already decides the delays.
+  expect(() => repeat({ interval: '1s', schedule: immediate() })).toThrow(TypeError)
+  // @ts-expect-error A predicate answers with a boolean.
+  repeat({ until: () => 'yes' })
+  // @ts-expect-error A misspelled option is not ignored.
+  repeat({ times: 2, untl: predicate })
+})
+
+it('types the payload of repeat events', () => {
+  const observer: LifecycleObserver<RepeatEvent> = {
+    types: ['policy.custom.repeat.scheduled'],
+    onEvent(event) {
+      if (event.type === 'policy.custom.repeat.scheduled')
+        expectTypeOf(event.payload.delay).toEqualTypeOf<Duration>()
+      expectTypeOf(event.payload.calls).toEqualTypeOf<number>()
+    },
+  }
+  expectTypeOf(observer).toExtend<LifecycleObserver<RepeatEvent>>()
 })

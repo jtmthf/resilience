@@ -195,3 +195,10 @@ export const mappedRetry: Promise<User> = core
     },
   })
   .execute(core.operation(user, core.readOnly()))
+
+const repeating = core.repeat({ times: 2, until: (value) => value === null, interval: '1s' })
+export const repeatedUser: Promise<User> = repeating.execute(core.operation(user, core.readOnly()))
+// @ts-expect-error Repeat needs explicit semantics for ordinary work.
+void repeating.execute(user)
+// @ts-expect-error An interval does not say when to stop.
+core.repeat({ interval: '1s' })
