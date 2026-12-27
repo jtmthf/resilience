@@ -1,5 +1,11 @@
 import type { ExecutionContext } from '@resilience/execution'
 
+/** Judges a successful result. The value is unknown because a policy can run any work. */
+export type ResultPredicate = (
+  value: unknown,
+  context: ExecutionContext,
+) => boolean | PromiseLike<boolean>
+
 type CallbackResult<T> =
   | { readonly kind: 'ready'; readonly value: Awaited<T> }
   | { readonly kind: 'pending'; readonly promise: Promise<Awaited<T>> }
