@@ -62,8 +62,10 @@ with jitter to spread real traffic.
 The custom policy between the layers calls `next()` once, emits the outcome kind with
 `context.emitEvent` and returns the outcome unchanged. Its observer sees three
 `attempt.started` events followed by one `policy.custom.catalog.finished`, then the same
-sequence again. Count starts to measure load and completions to measure client calls.
-An observer cannot change the result. Settlement events omit application data by default.
+sequence again. In this example all six attempts invoke the dependency. Measure actual
+traffic where you send requests. Cancellation at `attempt.started` can still prevent the
+work from running. The SDK ignores observer return values, but an observer can abort an
+external controller. Settlement events omit application data by default.
 Keep custom payloads small and avoid emitting sensitive values.
 
 ## Choose what happens next
