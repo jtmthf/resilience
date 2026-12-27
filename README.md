@@ -5,6 +5,8 @@ Start with [`@resilience/core`](packages/core/README.md), a single import for ex
 built-in policies, durations and schedules. It re-exports selected APIs from the packages below, which also work on
 their own. It stays private until publishing is enabled.
 
+Follow the [developer guide](docs/developer-guide.md) to run the examples and choose policies.
+
 `@resilience/time` provides exact elapsed [Durations](packages/time/src/duration.ts), immutable
 wall-clock and monotonic instants, and structural `Clock`, `Timer`, `Sleeper` and `TimeSource`
 contracts. It stays private until publishing is enabled. Import `systemClock`, `systemTimer`

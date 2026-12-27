@@ -6,6 +6,7 @@ import * as schedule from '@resilience/schedule'
 import * as time from '@resilience/time'
 import { createVirtualClock, type VirtualClock } from '@resilience/time/testing'
 import { expect, it } from '@fixture/test-runner'
+import { readCatalog } from './catalog-example.ts'
 import { readReport } from './conditional-example.ts'
 import { fetchGreeting } from './core-example.ts'
 import { readPlan } from './fallback-example.ts'
@@ -269,4 +270,34 @@ it('ends polling at the deadline when each check is slow', async () => {
   ).catch((error: unknown) => error)
   await clock.advanceByAsync(time.Duration.minutes(3))
   expect(core.DeadlineExceededError.is(await result)).toBe(true)
+})
+
+it('shows how two layers of retry multiply calls to an unavailable dependency', async () => {
+  const offline = new Error('offline')
+  let calls = 0
+  const events: string[] = []
+  const result = readCatalog(
+    () => {
+      calls++
+      throw offline
+    },
+    {
+      onEvent({ type }) {
+        if (type === 'attempt.started' || type === 'policy.custom.catalog.finished')
+          events.push(type)
+      },
+    },
+  )
+  expect(await result.catch((error: unknown) => error)).toBe(offline)
+  expect(calls).toBe(6)
+  expect(events).toEqual([
+    'attempt.started',
+    'attempt.started',
+    'attempt.started',
+    'policy.custom.catalog.finished',
+    'attempt.started',
+    'attempt.started',
+    'attempt.started',
+    'policy.custom.catalog.finished',
+  ])
 })
