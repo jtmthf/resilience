@@ -2,6 +2,8 @@ import {
   compose,
   definePolicy,
   defineTransform,
+  operation,
+  readOnly,
   success,
   type ClassifiedOutcome,
   type ExecutionContext,
@@ -17,7 +19,9 @@ import {
   deadline,
   fallback,
   fallbackValue,
+  retry,
   timeout,
+  when,
   type ExecutablePolicy,
   type FallbackEvent,
 } from '../src/index.js'
@@ -139,4 +143,100 @@ it('rejects invalid configuration', () => {
   expect(() => deadline(WallClockInstant.fromEpochNanoseconds(0n))).toThrow(TypeError)
   // @ts-expect-error an instance is a string
   expect(() => deadline('1s', { instance: 1 })).toThrow(TypeError)
+})
+
+it('infers the union of what either branch of a conditional returns', () => {
+  const length = defineTransform<string, number>({
+    name: 'length',
+    wrap: () => Promise.resolve(success(0)),
+  })
+  const parse = defineTransform<string, Date>({
+    name: 'parse',
+    wrap: () => Promise.resolve(success(new Date(0))),
+  })
+  const text = () => Promise.resolve('value')
+  const chosen = () => true
+
+  const plain = when(chosen, { use: timeout('1s') })
+  expectTypeOf(plain).toEqualTypeOf<Pipeline>()
+  expectTypeOf(plain.execute(user)).toEqualTypeOf<Promise<User>>()
+  expectTypeOf(
+    when(chosen, { use: fallback(null), otherwise: compose(fallback(false)) }),
+  ).toEqualTypeOf<Pipeline<null | false>>()
+  expectTypeOf(when(chosen, { use: fallback(null) }).start(user)).toEqualTypeOf<
+    ExecutionHandle<User | null>
+  >()
+
+  expectTypeOf(when(chosen, { use: length, otherwise: parse })).toEqualTypeOf<
+    TransformPipeline<string, number | Date>
+  >()
+  expectTypeOf(
+    when(chosen, { use: length, otherwise: fallback(null) }).executeOutcome(text),
+  ).toEqualTypeOf<Promise<ClassifiedOutcome<number | string | null>>>()
+  expectTypeOf(when(chosen, { use: length }).execute(text)).toEqualTypeOf<
+    Promise<number | string>
+  >()
+  expectTypeOf(when(chosen, { use: timeout('1s'), otherwise: length }).execute(text)).toEqualTypeOf<
+    Promise<number | string>
+  >()
+  expectTypeOf(
+    when(chosen, { use: when(chosen, { use: length }), otherwise: parse }).execute(text),
+  ).toEqualTypeOf<Promise<number | string | Date>>()
+  // An alternative that might be missing can pass the work's value through.
+  const maybe = (enabled: boolean) => (enabled ? parse : undefined)
+  const partial = (enabled: boolean) => (enabled ? { otherwise: parse } : {})
+  expectTypeOf(when(chosen, { use: length, otherwise: maybe(false) }).execute(text)).toEqualTypeOf<
+    Promise<number | string | Date>
+  >()
+  expectTypeOf(when(chosen, { use: length, ...partial(false) }).execute(text)).toEqualTypeOf<
+    Promise<number | string | Date>
+  >()
+  // Classifiers can see values that only exist inside a branch.
+  const describeLength = defineTransform<number, boolean>({
+    name: 'describe',
+    wrap: () => Promise.resolve(success(true)),
+  })
+  expectTypeOf(
+    when(chosen, { use: compose(describeLength, length), otherwise: parse }),
+  ).toEqualTypeOf<TransformPipeline<string, boolean | Date, string | number | boolean | Date>>()
+  // @ts-expect-error A branch transforms strings.
+  void when(chosen, { use: length }).execute(() => 1)
+  // @ts-expect-error The transform around it accepts neither branch's number nor null.
+  compose(length, when(chosen, { use: length, otherwise: fallback(null) }))
+  // @ts-expect-error The predicate answers with a boolean.
+  when(() => 'yes', { use: length })
+  // @ts-expect-error The branches are named, so a bare policy is not accepted.
+  expect(() => when(chosen, length)).toThrow(TypeError)
+  // @ts-expect-error A misspelled branch is not ignored.
+  when(chosen, { use: length, otherwse: parse })
+})
+
+it('requires semantics for a conditional if either branch does', () => {
+  const length = defineTransform<string, number>({
+    name: 'length',
+    wrap: () => Promise.resolve(success(0)),
+  })
+  const text = () => 'value'
+  const options = { semantics: readOnly() }
+  const first = when(() => true, { use: retry() })
+  const second = when(() => true, { use: length, otherwise: compose(retry(), fallback(null)) })
+  const nested = compose(
+    timeout('1s'),
+    when(() => true, { use: timeout('1s'), otherwise: first }),
+  )
+  expectTypeOf(first.execute(text, options)).toEqualTypeOf<Promise<string>>()
+  expectTypeOf(second.execute(text, options)).toEqualTypeOf<Promise<number | string | null>>()
+  expectTypeOf(second.start(operation(text, readOnly()))).toEqualTypeOf<
+    ExecutionHandle<number | string | null>
+  >()
+  expectTypeOf(nested.execute(text, options)).toEqualTypeOf<Promise<string>>()
+  const invalid = () => {
+    // @ts-expect-error The selected branch can repeat.
+    void first.execute(text)
+    // @ts-expect-error The alternative can repeat.
+    void second.execute(text)
+    // @ts-expect-error A nested conditional keeps the requirement.
+    void nested.execute(text)
+  }
+  expectTypeOf(invalid).returns.toEqualTypeOf<void>()
 })

@@ -514,3 +514,51 @@ it('composes arrays of policies, including those of another pipeline', () => {
   // @ts-expect-error The enclosing transform does not accept null.
   compose(length, ...supplying)
 })
+
+it('infers what continuing through a chosen pipeline returns', () => {
+  const orNull = definePolicy<null>({
+    name: 'or null',
+    suppliesValue: true,
+    wrap: (_context, next) => next(),
+  })
+  const length = defineTransform<string, number>({
+    name: 'length',
+    wrap: () => Promise.resolve(success(0)),
+  })
+  const repeating = definePolicy({
+    name: 'repeating',
+    requiresSemantics: true,
+    wrap: (_context, next) => next(),
+  })
+  const inspect = (next: Continuation<string>) => {
+    expectTypeOf(next.through(passThrough)).toEqualTypeOf<Promise<ClassifiedOutcome<string>>>()
+    expectTypeOf(next.through(compose(repeating))).toEqualTypeOf<
+      Promise<ClassifiedOutcome<string>>
+    >()
+    expectTypeOf(next.through(compose(orNull))).toEqualTypeOf<
+      Promise<ClassifiedOutcome<string | null>>
+    >()
+    expectTypeOf(next.through(length)).toEqualTypeOf<Promise<ClassifiedOutcome<number>>>()
+    expectTypeOf(next.through(compose(length, repeating))).toEqualTypeOf<
+      Promise<ClassifiedOutcome<number>>
+    >()
+  }
+  expectTypeOf(inspect).returns.toEqualTypeOf<void>()
+  const invalid = (next: Continuation<number>) => {
+    // @ts-expect-error The transform expects a string from the rest of the pipeline.
+    void next.through(length)
+  }
+  expectTypeOf(invalid).returns.toEqualTypeOf<void>()
+  const choose = (enabled: boolean) => (enabled ? compose(length) : compose(orNull))
+  const chooseRepeating = (enabled: boolean) =>
+    enabled ? compose(length, repeating) : compose(passThrough, repeating)
+  const mixed = (next: Continuation<string>) => {
+    // @ts-expect-error A choice that may not transform cannot return only the transformed type.
+    void next.through(choose(true))
+    // @ts-expect-error Nor can one whose choices require semantics.
+    void next.through(chooseRepeating(true))
+  }
+  expectTypeOf(mixed).returns.toEqualTypeOf<void>()
+  // @ts-expect-error The policy has to declare that it can supply null.
+  definePolicy({ name: 'hiding', wrap: (_context, next) => next.through(orNull) })
+})

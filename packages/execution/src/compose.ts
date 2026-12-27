@@ -3,7 +3,7 @@ import type { LifecycleObserver } from './events.js'
 import type { ExecutionHandle } from './handle.js'
 import { launch, type ExecutionOptions } from './launch.js'
 import type { Outcome } from './outcome.js'
-import type { Policy, TransformPolicy } from './policy.js'
+import type { Conversion, Policy, TransformPolicy } from './policy.js'
 import type { Operation } from './operation.js'
 import type { OperationSemantics } from './semantics.js'
 import type { Work } from './work.js'
@@ -43,6 +43,11 @@ export interface Pipeline<Added = never> {
    * so without this it would accept one pipeline as another that supplies something else.
    */
   readonly supplied?: { readonly value: Added }
+  /**
+   * Never present. Tells this pipeline from one that transforms values, so that
+   * `Continuation.through` cannot mistake a choice between them for a transformation.
+   */
+  readonly conversion?: 'none'
   /** Pipeline observers, after runtime observers and before execution observers. */
   readonly observers: readonly LifecycleObserver[]
   /** Returns a pipeline with additional observers, leaving this pipeline unchanged. */
@@ -63,7 +68,8 @@ export interface Pipeline<Added = never> {
 
 type AnyPolicy = Policy<unknown> | TransformPolicy<never, unknown>
 type AnyPipeline = Pipeline<unknown> | TransformPipeline<never, unknown, unknown>
-type Composable = AnyPolicy | AnyPipeline | ExplicitPipeline<AnyPipeline>
+/** Anything that {@link compose} accepts as a layer. */
+export type Composable = AnyPolicy | AnyPipeline | ExplicitPipeline<AnyPipeline>
 
 type CompatibleWork<T, Input> = (Work<T> | Operation<T>) &
   ([Awaited<T>] extends [Input] ? unknown : never)
@@ -71,6 +77,11 @@ type CompatibleWork<T, Input> = (Work<T> | Operation<T>) &
 /** Classifiers may see work, intermediate values and the final answer. */
 export interface TransformPipeline<Input, Output, Values = Input | Output> {
   readonly policies: readonly AnyPolicy[]
+  /**
+   * Never present. TypeScript cannot infer both sides from the generic methods below,
+   * so `Continuation.through` infers them from here.
+   */
+  readonly conversion?: Conversion<Input, Output>
   /** Pipeline observers, after runtime observers and before execution observers. */
   readonly observers: readonly LifecycleObserver[]
   /** Returns a pipeline with additional observers, leaving this pipeline unchanged. */
@@ -127,6 +138,10 @@ type ExplicitMethod<P, Method extends keyof ExecutionResults<unknown>> = <
 export interface ExplicitPipeline<P extends AnyPipeline> {
   readonly requiresSemantics: boolean
   readonly policies: P['policies']
+  /** Never present. Carries the conversion of the pipeline, if it transforms values. */
+  readonly conversion?: P extends TransformPipeline<infer Input, infer Output, infer _Values>
+    ? Conversion<Input, Output>
+    : 'none'
   readonly observers: readonly LifecycleObserver[]
   observe(...observers: readonly LifecycleObserver[]): ExplicitPipeline<P>
   readonly start: ExplicitMethod<P, 'start'>
@@ -181,7 +196,8 @@ type Composed<Layers, Outer = Pipeline> = Layers extends readonly [infer Head, .
       ? Supply<Outer, Added>
       : false
 
-type WithRequirements<Layers extends readonly Composable[], P = Composed<Layers>> =
+/** The pipeline that {@link compose} returns for these layers. */
+export type ComposedPipeline<Layers extends readonly Composable[], P = Composed<Layers>> =
   Extract<
     Layers[number],
     | { readonly policies: readonly AnyPolicy[]; readonly requiresSemantics: boolean }
@@ -198,7 +214,7 @@ type WithRequirements<Layers extends readonly Composable[], P = Composed<Layers>
  */
 export function compose<const Layers extends readonly Composable[]>(
   ...layers: Layers & (false extends Composed<Layers> ? never : unknown)
-): WithRequirements<Layers>
+): ComposedPipeline<Layers>
 export function compose(...layers: readonly Composable[]): unknown {
   // Composed checks that the flattened policies connect and describes their results.
   // The getter and launch both inspect those same policies, preserved by observe.

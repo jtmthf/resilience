@@ -31,6 +31,17 @@ export interface ContinuationOverrides {
   readonly signal?: CancellationScopeOptions['signal']
 }
 
+/** The part of a pipeline that a continuation needs. */
+interface PolicySequence<P> {
+  readonly policies: readonly P[]
+}
+
+/** The values that a pipeline accepts from the work and returns to its caller. */
+export interface Conversion<Input, Output> {
+  readonly accept: (value: Input) => void
+  readonly result: Output
+}
+
 /**
  * Runs the rest of the pipeline. A context derived with `withAttribute` can be
  * passed directly as the overrides, because its signal and deadline already
@@ -46,6 +57,31 @@ export interface ContinuationOverrides {
  */
 export interface Continuation<T> {
   (overrides?: ContinuationOverrides): Promise<ClassifiedOutcome<T>>
+  /**
+   * Continues through a policy or pipeline chosen during this call, as if it were
+   * composed between this policy and the rest of the pipeline. Its policies join the
+   * same operation, so attempts keep counting and every limit still applies.
+   *
+   * Declare `requiresSemantics` on the calling policy if any choice needs it, or the
+   * call throws a `TypeError`. The observers of a chosen pipeline are not added to the
+   * operation. Pass them to the `observe` method of the enclosing pipeline.
+   */
+  through(
+    layer: Policy | PolicySequence<Policy>,
+    overrides?: ContinuationOverrides,
+  ): Promise<ClassifiedOutcome<T>>
+  through<Added>(
+    layer: Policy<Added> | PolicySequence<Policy<Added>>,
+    overrides?: ContinuationOverrides,
+  ): Promise<ClassifiedOutcome<T | Added>>
+  through<Output>(
+    layer:
+      | TransformPolicy<T, Output>
+      | (PolicySequence<Policy<unknown> | TransformPolicy<never, unknown>> & {
+          readonly conversion?: Conversion<T, Output>
+        }),
+    overrides?: ContinuationOverrides,
+  ): Promise<ClassifiedOutcome<Output>>
   /**
    * Whether another attempt would be safe right now, without waiting. Check it
    * to return the original outcome instead of a denial. The kernel checks again
@@ -72,7 +108,8 @@ export interface Continuation<T> {
    *
    * Outside a {@link TransformPolicy} or a policy that supplies values, the wait
    * resolves to undefined for a success, because its value never passed through
-   * that policy. The attempt still counts in `checkRepetition()`.
+   * that policy. The same applies once this policy has continued `through` a policy
+   * that can change values. The attempt still counts in `checkRepetition()`.
    */
   waitForOutstanding(limits?: WaitLimits): Promise<ClassifiedOutcome<T> | undefined>
 }

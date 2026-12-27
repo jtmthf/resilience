@@ -119,6 +119,20 @@ export const supplied: true[] = [true, true, true] satisfies [
   Equal<typeof widened, Promise<ClassifiedOutcome<User | { guest: boolean } | null>>>,
   Equal<typeof repeatedOrNull, ExecutionHandle<User | { guest: boolean }>>,
 ]
+const chosen = core.when(() => true, { use: nullable, otherwise: guest })
+const chosenResult = chosen.execute(user)
+const chosenRepeat = core.when(({ operation: { name } }) => name === 'read', { use: twice })
+const chosenBound = chosenRepeat.start(operation(user, readOnly()))
+export const conditional: true[] = [true, true] satisfies [
+  Equal<typeof chosenResult, Promise<User | { guest: boolean } | null>>,
+  Equal<typeof chosenBound, ExecutionHandle<User>>,
+]
+// @ts-expect-error The selected branch can repeat, so semantics are required.
+void chosenRepeat.execute(user)
+export const selecting: core.Policy = definePolicy({
+  name: 'selecting',
+  wrap: (context, next) => next.through(context.operation.name === 'read' ? limited : passThrough),
+})
 // @ts-expect-error the transform reads a user, which null is not
 core.compose(nullable, fallback(null))
 

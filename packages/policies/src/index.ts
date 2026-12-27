@@ -1,3 +1,5 @@
+export { when } from './conditional.js'
+export type { Conditional, ConditionalEvent, ConditionalOptions } from './conditional.js'
 export { deadline, type DeadlineOptions } from './deadline.js'
 export type { ExecutablePolicy, ExplicitExecutablePolicy } from './executable.js'
 export { fallback, fallbackValue } from './fallback.js'

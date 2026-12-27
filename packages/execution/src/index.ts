@@ -13,7 +13,13 @@ export type {
 export { classifyOutcome } from './classifier.js'
 export type { ClassifyOutcomeOptions, OutcomeClassifier } from './classifier.js'
 export { compose, execute, executeOutcome, start } from './compose.js'
-export type { ExplicitPipeline, Pipeline, TransformPipeline } from './compose.js'
+export type {
+  Composable,
+  ComposedPipeline,
+  ExplicitPipeline,
+  Pipeline,
+  TransformPipeline,
+} from './compose.js'
 export type {
   AttemptContext,
   ExecutionContext,

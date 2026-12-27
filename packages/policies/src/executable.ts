@@ -20,12 +20,16 @@ export function executable<Added>(policy: Policy<Added>): ExecutablePolicy<Added
 export function executable(
   policy: Policy<unknown>,
 ): ExecutablePolicy<unknown> | ExplicitExecutablePolicy {
-  const { instance }: { readonly instance?: unknown } = policy
-  if (instance !== undefined && typeof instance !== 'string') {
-    throw new TypeError('Expected the policy instance to be a string')
-  }
+  requireInstance(policy.instance)
   // Composing one policy adds exactly the values it supplies, but TypeScript cannot
   // resolve the result of compose() while Added is generic.
   const { start, execute, executeOutcome } = compose(policy)
   return Object.freeze({ ...policy, start, execute, executeOutcome })
+}
+
+/** @throws {TypeError} if the instance is present but not a string. */
+export function requireInstance(instance: unknown): void {
+  if (instance !== undefined && typeof instance !== 'string') {
+    throw new TypeError('Expected the policy instance to be a string')
+  }
 }

@@ -5,6 +5,7 @@ import * as policies from '@resilience/policies'
 import * as schedule from '@resilience/schedule'
 import * as time from '@resilience/time'
 import { expect, it } from '@fixture/test-runner'
+import { readReport } from './conditional-example.ts'
 import { fetchGreeting } from './core-example.ts'
 import { readPlan } from './fallback-example.ts'
 
@@ -40,6 +41,16 @@ it('recovers with a cached value once the downstream policies fail', async () =>
   expect(await readPlan({ load: () => 'enterprise', cache: load })).toBe('enterprise')
   // The provider's own failure reaches the outer constant.
   expect(await readPlan({ load, cache: load })).toBe('free')
+})
+
+it('runs only the branch chosen for each operation', async () => {
+  const offline = new Error('offline')
+  const fail = (): never => {
+    throw offline
+  }
+  expect(await readReport('export', () => 'rows')).toBe('rows')
+  expect(await readReport('preview', fail)).toBe(null)
+  expect(await readReport('export', fail).catch((error: unknown) => error)).toBe(offline)
 })
 
 it('shares every runtime value with the package that defines it', () => {

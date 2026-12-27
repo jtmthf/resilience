@@ -39,7 +39,9 @@ calling `next({ attemptType: 'retry' })` and can give each call its own shorter 
 kernel checks safety whenever a call is about to invoke the work and rejects an unsafe one with an
 `UnsafeRepetitionError` carrying the reason and any prior outcome. To decide first,
 `next.checkRepetition()` reports safety and `next.shouldRepeat(outcome)` also requires a retryable
-outcome, or an unknown one if you pass `{ retryUnknown: true }`. After a call times out or
+outcome, or an unknown one if you pass `{ retryUnknown: true }`. To choose the policies downstream
+at run time, call `next.through(pipeline)`, which runs that pipeline around the rest within the same
+operation. After a call times out or
 is cancelled, `next.waitForOutstanding({ deadline })` can still return that attempt's actual result
 instead of submitting the work again.
 A policy can keep repeating for as long as it is safe. An operation releases each result once it is
@@ -99,8 +101,8 @@ work directly or joins other policies in `compose()`. `timeout('2s')` limits eac
 work, while `deadline('10s')` limits it to one budget measured from the start of the operation,
 however often it is entered. `retry()` makes up to three calls with jittered backoff and requires
 explicit operation semantics. `fallback(value)` recovers from an unsuccessful outcome with a constant
-or a provider's result, and the result type widens to match. It stays private until publishing is
-enabled.
+or a provider's result, and the result type widens to match. `when(predicate, { use, otherwise })`
+chooses between two branches from the execution context. It stays private until publishing is enabled.
 
 Bind repetition guarantees to reusable work with `operation(work, semantics)`. The constructors
 `readOnly()`, `idempotent()`, `keyedIdempotent(key)` and `nonIdempotent()` are available from
