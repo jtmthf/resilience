@@ -193,6 +193,7 @@ export function createContinuation({
     select: () => Layer,
     overrides?: ContinuationOverrides,
   ): Promise<ClassifiedOutcome<unknown>> {
+    invocation.services.continuedAgain()
     return promised(() => {
       const receive = (outcome: Outcome<unknown>): ClassifiedOutcome<unknown> =>
         Object.freeze(invocation.receive(outcome, overrides?.attributes))

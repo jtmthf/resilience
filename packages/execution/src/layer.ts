@@ -24,6 +24,8 @@ export interface OperationServices extends ScopeServices {
   readonly storage: OperationStorage
   /** What a policy did before the operation was created around a later attempt. */
   readonly repetition: Repetition | undefined
+  /** Call before a policy continues again, after which time may have passed since the start. */
+  continuedAgain(): void
   /** When an attempt that starts now did so, or undefined if nothing should ask. */
   readStart(): Reading | undefined
   rootOpened(scope: OperationScope): void

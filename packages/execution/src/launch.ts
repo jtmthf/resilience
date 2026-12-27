@@ -212,6 +212,8 @@ export class OperationRun extends Extent implements OperationServices, LayerCall
   #rootContext: ExecutionContext | undefined
   #rootHasReturned = false
   #isSettled = false
+  /** Whether no policy has continued again. A call can end before it makes any attempt. */
+  #isFirstEntry = true
 
   constructor({ plan, work: input, options = NO_OPTIONS, prior }: Execution) {
     const { parent } = options
@@ -316,13 +318,17 @@ export class OperationRun extends Extent implements OperationServices, LayerCall
     return this.#prior?.repetition
   }
 
+  continuedAgain(): void {
+    this.#isFirstEntry = false
+  }
+
   readStart(): Reading | undefined {
     if (this.#prior && this.history.nextNumber === this.#prior.failures + 1) {
       return this.#prior.attemptStartedAt
     }
     if (this.#startedAt === undefined) return undefined
     // Nothing but the kernel runs before the first attempt, so one reading serves both.
-    const isFirst = this.history.nextNumber === 1 && this.#plan.isPrivate
+    const isFirst = this.#isFirstEntry && this.history.nextNumber === 1 && this.#plan.isPrivate
     return isFirst && typeof this.#startedAt === 'number'
       ? this.#startedAt
       : readClock(this.runtime.time)

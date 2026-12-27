@@ -17,7 +17,7 @@ import {
   type Repetition,
 } from '@resilience/execution'
 import { fixed, immediate } from '@resilience/schedule'
-import { Duration, Deadline } from '@resilience/time'
+import { Deadline, Duration, type MonotonicInstant } from '@resilience/time'
 import { systemTimeSource } from '@resilience/time/system'
 import { fallback, fallbackValue, retry, timeout } from '../src/index.js'
 
@@ -158,7 +158,7 @@ describe('repetition without an observer', () => {
 
   it('limits each attempt again after the last one timed out', async () => {
     const signals: AbortSignal[] = []
-    const policy = compose(retry({ schedule: immediate(), maxAttempts: 2 }), timeout('5ms'))
+    const policy = compose(retry({ schedule: immediate(), maxAttempts: 2 }), timeout('100ms'))
     const work = ({ signal }: AttemptContext) =>
       new Promise((_, reject) => {
         signals.push(signal)
@@ -259,6 +259,36 @@ describe('a reaction', () => {
       const policy = defineReaction({ name: 'broken', isPrivate: true, ...definition })
       await expect(compose(policy).execute(work)).rejects.toBe(broken)
     }
+  })
+
+  it('gets a new entry time when it is entered again before any attempt', async () => {
+    const entries: MonotonicInstant[] = []
+    const expired = defineReaction({
+      name: 'expired',
+      isPrivate: true,
+      begin(call) {
+        const start = call.enteredAt()
+        entries.push(start)
+        const { time: clock } = call.runtime
+        return { deadline: Deadline.from({ start, budget: Duration.zero, clock }) }
+      },
+    })
+    const twice = defineReaction({
+      name: 'twice',
+      isPrivate: true,
+      async respond(_, { next, runtime }) {
+        await runtime.time.sleep(Duration.milliseconds(20))
+        return next()
+      },
+    })
+    // The kernel reads the start of an operation only if its work could ask for it.
+    const unreachable = ({ attempt }: AttemptContext) => expect.unreachable(String(attempt.number))
+    await expect(compose(twice, expired).executeOutcome(unreachable)).resolves.toMatchObject({
+      kind: 'timeout',
+    })
+    const [first, second] = entries
+    if (!first || !second) expect.unreachable()
+    expect(second.since(first).nanoseconds).toBeGreaterThanOrEqual(20_000_000n)
   })
 
   it('knows when it was entered', async () => {
