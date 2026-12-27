@@ -447,3 +447,36 @@ it('passes and returns the resolved accumulator even with an explicit promise ty
     ExecutionHandle<number>
   >()
 })
+
+it('infers results and requires semantics through every kind of policy', () => {
+  const summarize = repeat<User, string>({
+    times: 2,
+    reduce: { initial: () => '', step: (names, { name }) => names + name },
+  })
+  const pipeline = compose(
+    deadline('10s'),
+    fallback(null),
+    when(() => true, {
+      use: compose(summarize, retry(), timeout('2s')),
+      otherwise: compose(fallback(false), poll({ until: () => true })),
+    }),
+  ).observe()
+  type Result = string | User | false | null
+  const options = { semantics: readOnly() }
+  expectTypeOf(pipeline.execute(user, options)).toEqualTypeOf<Promise<Result>>()
+  expectTypeOf(pipeline.executeOutcome(user, options)).toEqualTypeOf<
+    Promise<ClassifiedOutcome<Result>>
+  >()
+  expectTypeOf(pipeline.start(operation(user, readOnly()))).toEqualTypeOf<ExecutionHandle<Result>>()
+  const invalid = () => {
+    // @ts-expect-error Both branches can repeat.
+    void pipeline.execute(user)
+    // @ts-expect-error Outcome execution has the same requirement.
+    void pipeline.executeOutcome(user, { name: 'read' })
+    // @ts-expect-error So does starting work.
+    void pipeline.start(user)
+    // @ts-expect-error The reducer reads users.
+    void pipeline.execute(() => 1, options)
+  }
+  expectTypeOf(invalid).returns.toEqualTypeOf<void>()
+})
