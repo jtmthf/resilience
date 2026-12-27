@@ -156,6 +156,7 @@ Keep only the latest few errors or use a finite limit when you need the full his
 ## Repeat
 
 `repeat()` calls successful work again and returns the last result, including the one that stopped it.
+It can also [collect results](#collect-results) into an array.
 It never recovers a failure: the first unsuccessful outcome ends the repetition and reaches the caller
 unchanged. Place a [retry](#retry) inside it to recover each call separately. The compatibility suite
 runs [the same examples](../../fixtures/compat/tests/repeat-example.ts) on every supported host.
@@ -218,6 +219,61 @@ export function reportHealth(
 `policy.custom.repeat.scheduled` reports `{ calls, delay }` before each wait, and
 `policy.custom.repeat.completed` reports `{ calls }` once the repetition stops successfully. Both count
 the calls of this policy invocation, including the first.
+
+### Collect results
+
+`collect` returns an array of the results instead, in the order of their calls and including the one that
+stopped the repetition.
+
+```ts
+import { readOnly, repeat, type ExecutionOptions } from '@resilience/core'
+
+const semantics = readOnly()
+const sampling = repeat({ times: 5, interval: '1s', collect: true })
+const following = repeat({
+  until: (line) => line === 'done',
+  interval: '1s',
+  collect: { limit: 3 },
+})
+
+/** Measures the latency five times, a second apart. */
+export function sampleLatency(
+  measure: (signal: AbortSignal) => Promise<number>,
+  { runtime }: Pick<ExecutionOptions, 'runtime'> = {},
+): Promise<number[]> {
+  return sampling.execute(({ signal }) => measure(signal), { semantics, runtime })
+}
+
+/** Follows a job for as long as it takes, then returns its last three lines. */
+export function lastLines(
+  readLine: (signal: AbortSignal) => Promise<string>,
+  { runtime }: Pick<ExecutionOptions, 'runtime'> = {},
+): Promise<string[]> {
+  return following.execute(({ signal }) => readLine(signal), { semantics, runtime })
+}
+```
+
+| Option                  | Keeps                   | Requires                                |
+| ----------------------- | ----------------------- | --------------------------------------- |
+| `collect: true`         | Every result            | A finite `times`, which bounds the size |
+| `collect: { limit: n }` | The latest `n` or fewer | Any way to stop, even `times: Infinity` |
+
+- A failure, cancellation, expired deadline or refusal to repeat unsafely discards the collected results.
+  The caller receives that outcome unchanged. Place a retry inside to recover each call.
+- Predicates and schedules still receive one result at a time. A classifier can receive a single result
+  or the array.
+
+Running work directly infers the type of the array. A pipeline is built before its work is known, so
+state the type of each result there. Work or inner policies that return anything else are then type
+errors. Without it, the pipeline returns `unknown[]`.
+
+```ts
+import { compose, fallback, readOnly, repeat } from '@resilience/core'
+
+const samples = compose(fallback(null), repeat<number>({ times: 5, collect: true }))
+// number[] | null
+const latencies = await samples.execute(({ signal }) => measure(signal), { semantics: readOnly() })
+```
 
 ## Poll
 

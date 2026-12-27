@@ -8,7 +8,7 @@ A policy that supplies values also sets `suppliesValue`, because the kernel cann
 
 - **A separate widening policy** with its own definer and pipeline type. We built this first and dropped it. It added three public names and another case to every composition rule for what is only a type parameter.
 - **`defineTransform`** fixes the input type when the policy is created, which a fallback cannot know.
-- **A type-level map from input to result**, which could also express `T` to `T[]` for collected results. A prototype passed the existing type tests. Custom maps could still give a wrong result type without an error, and a policy with a narrower type could no longer stand in for a wider one. Collection can revisit it.
+- **A type-level map from input to result**, which could also express `T` to `T[]` for collected results. A prototype passed the existing type tests. Custom maps could still give a wrong result type without an error, and a policy with a narrower type could no longer stand in for a wider one. Collected results [use a transform instead](0018-state-the-type-of-collected-results.md).
 
 ## Consequences
 

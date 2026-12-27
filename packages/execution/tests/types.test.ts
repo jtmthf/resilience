@@ -562,3 +562,32 @@ it('infers what continuing through a chosen pipeline returns', () => {
   // @ts-expect-error The policy has to declare that it can supply null.
   definePolicy({ name: 'hiding', wrap: (_context, next) => next.through(orNull) })
 })
+
+it('types the context of inline work in a transforming pipeline that requires semantics', () => {
+  const repeating = definePolicy({
+    name: 'repeating',
+    requiresSemantics: true,
+    wrap: (_context, next) => next(),
+  })
+  const length = defineTransform<string, number>({
+    name: 'length',
+    wrap: () => Promise.resolve(success(0)),
+  })
+  const pipeline = compose(length, repeating)
+  const options = { semantics: readOnly() }
+  expectTypeOf(pipeline.execute(({ attempt }) => `call ${attempt.number}`, options)).toEqualTypeOf<
+    Promise<number>
+  >()
+  expectTypeOf(
+    pipeline.start(async ({ signal }) => `aborted: ${signal.aborted}`, options).outcome,
+  ).toEqualTypeOf<Promise<ClassifiedOutcome<number>>>()
+  const invalid = () => {
+    // @ts-expect-error The transform reads a string.
+    void pipeline.execute(({ attempt }) => attempt.number, options)
+    // @ts-expect-error Nor does it accept a promise for a number.
+    void pipeline.execute(({ attempt }) => Promise.resolve(attempt.number), options)
+    // @ts-expect-error Nor an operation that returns one.
+    void pipeline.execute(operation(() => 1, readOnly()))
+  }
+  expectTypeOf(invalid).returns.toEqualTypeOf<void>()
+})

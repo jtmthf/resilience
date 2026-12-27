@@ -23,3 +23,27 @@ export function reportHealth(
     signal: shutdown,
   })
 }
+
+const semantics = readOnly()
+const sampling = repeat({ times: 5, interval: '1s', collect: true })
+const following = repeat({
+  until: (line) => line === 'done',
+  interval: '1s',
+  collect: { limit: 3 },
+})
+
+/** Measures the latency five times, a second apart. */
+export function sampleLatency(
+  measure: (signal: AbortSignal) => Promise<number>,
+  { runtime }: Pick<ExecutionOptions, 'runtime'> = {},
+): Promise<number[]> {
+  return sampling.execute(({ signal }) => measure(signal), { semantics, runtime })
+}
+
+/** Follows a job for as long as it takes, then returns its last three lines. */
+export function lastLines(
+  readLine: (signal: AbortSignal) => Promise<string>,
+  { runtime }: Pick<ExecutionOptions, 'runtime'> = {},
+): Promise<string[]> {
+  return following.execute(({ signal }) => readLine(signal), { semantics, runtime })
+}

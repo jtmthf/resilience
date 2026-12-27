@@ -68,6 +68,7 @@ export {
   when,
 } from '@resilience/policies'
 export type {
+  CollectingPolicy,
   Conditional,
   ConditionalEvent,
   ConditionalOptions,
@@ -76,6 +77,7 @@ export type {
   ExplicitExecutablePolicy,
   PollEvent,
   PollOptions,
+  RepeatCollectOptions,
   RepeatEvent,
   RepeatOptions,
   RetryEvent,
