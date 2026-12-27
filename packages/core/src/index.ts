@@ -77,6 +77,8 @@ export type {
   ExplicitExecutablePolicy,
   PollEvent,
   PollOptions,
+  ReducingPolicy,
+  RepeatReduceOptions,
   RepeatCollectOptions,
   RepeatEvent,
   RepeatOptions,

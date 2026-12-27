@@ -275,6 +275,35 @@ const samples = compose(fallback(null), repeat<number>({ times: 5, collect: true
 const latencies = await samples.execute(({ signal }) => measure(signal), { semantics: readOnly() })
 ```
 
+### Reduce repeated results
+
+Use `reduce` to keep a running summary. Here the last batch deletes zero rows, so the caller gets
+the total across all batches instead of the final zero.
+
+```ts
+import { idempotent, repeat } from '@resilience/core'
+
+const counting = repeat({
+  until: (deleted) => deleted === 0,
+  reduce: {
+    initial: () => 0,
+    step: (total, deleted: number) => total + deleted,
+  },
+})
+
+export function countDeleted(
+  deleteBatch: (signal: AbortSignal) => Promise<number>,
+): Promise<number> {
+  return counting.execute(({ signal }) => deleteBatch(signal), { semantics: idempotent() })
+}
+```
+
+`initial(context)` creates an accumulator for each invocation. The type of `deleted` tells
+`repeat` what the work must return. Each success goes through `step(accumulator, value)`
+before the predicate or schedule sees the original value. Both callbacks can return plain values
+or promises. A thrown error or rejection is a policy failure. Any unsuccessful outcome discards
+the summary. Choose either `reduce` or `collect`.
+
 ## Poll
 
 `poll()` observes at once, then again after each delay until `until` accepts a value, which it returns.

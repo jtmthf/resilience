@@ -225,3 +225,23 @@ const polling = core.poll({ until: (value) => value !== null, maxObservations: 2
 export const polledUser: Promise<User> = polling.execute(core.operation(user, core.readOnly()))
 export const lastPolled = (error: unknown): unknown =>
   core.PollingExhaustedError.is(error) ? error.lastValue : undefined
+
+const reduce = {
+  initial: () => 0,
+  step: (total: number, value: User) => Promise.resolve(total + value.name.length),
+}
+const counting = core.repeat({ times: 2, reduce })
+const length = counting.execute(core.operation(user, core.readOnly()))
+const lengthOrNull = core
+  .compose(core.fallback(null), counting)
+  .start(user, { semantics: core.readOnly() })
+export const reductions: true[] = [true, true] satisfies [
+  Equal<typeof length, Promise<number>>,
+  Equal<typeof lengthOrNull, ExecutionHandle<number | null>>,
+]
+// @ts-expect-error Reduction needs explicit semantics for ordinary work.
+void counting.execute(user)
+// @ts-expect-error The reducer requires User results.
+void counting.execute(() => 1, { semantics: core.readOnly() })
+// @ts-expect-error A repeat cannot both collect and reduce.
+core.repeat({ times: 2, collect: true, reduce })

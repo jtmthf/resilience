@@ -8,6 +8,12 @@ export { timeout, type TimeoutOptions } from './timeout.js'
 export { aggregateErrors, retry, type RetryEvent, type RetryOptions } from './retry.js'
 export type { CollectingPolicy } from './collecting.js'
 export { repeat } from './repeat.js'
-export type { RepeatCollectOptions, RepeatEvent, RepeatOptions } from './repeat.js'
+export type {
+  ReducingPolicy,
+  RepeatReduceOptions,
+  RepeatCollectOptions,
+  RepeatEvent,
+  RepeatOptions,
+} from './repeat.js'
 export { poll, type PollEvent, type PollOptions } from './poll.js'
 export { PollingExhaustedError } from './polling-exhausted-error.js'
