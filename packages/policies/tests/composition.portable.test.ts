@@ -3,29 +3,69 @@ import {
   compose,
   idempotent,
   nonIdempotent,
+  operation,
   readOnly,
   type AttemptContext,
+  type ClassifiedOutcome,
   type ExecutionOptions,
   type ExplicitPipeline,
   type Pipeline,
+  type Policy,
 } from '@resilience/execution'
 import { createRecordingObserver } from '@resilience/execution/testing'
-import { fixed } from '@resilience/schedule'
+import { fixed, immediate } from '@resilience/schedule'
+import { createSeededRandom } from '@resilience/schedule/testing'
 import { Duration } from '@resilience/time'
 import { createVirtualClock, type VirtualClock } from '@resilience/time/testing'
-import { deadline, retry, timeout } from '../src/index.js'
+import {
+  aggregateErrors,
+  deadline,
+  fallback,
+  poll,
+  repeat,
+  retry,
+  timeout,
+  when,
+  type RetryOptions,
+} from '../src/index.js'
 
-interface Scenario extends Pick<ExecutionOptions, 'semantics' | 'classifiers'> {
+interface Scenario extends Pick<ExecutionOptions, 'semantics' | 'classifiers' | 'name'> {
   readonly work: (context: AttemptContext, clock: VirtualClock) => unknown
   readonly cancelAt?: { readonly seconds: number; readonly reason: unknown }
+  readonly seed?: number
 }
 
+type Startable = Pick<ExplicitPipeline<Pipeline<unknown>>, 'start'>
+
 /** Runs one operation to quiescence on virtual time. All times are in seconds from its start. */
-async function run(
-  pipeline: ExplicitPipeline<Pipeline>,
-  { work, cancelAt, semantics = readOnly(), classifiers }: Scenario,
-) {
+async function run(pipeline: Startable, scenario: Scenario) {
+  const [result] = await runTogether(pipeline, [scenario])
+  if (!result) throw new Error('Expected a result')
+  return result
+}
+
+/** Starts an operation for each scenario at the same instant on one clock. */
+async function runTogether(pipeline: Startable, scenarios: readonly Scenario[]) {
   const clock = createVirtualClock()
+  const results = Promise.all(
+    scenarios.map((scenario) => observe(pipeline, { ...scenario, clock })),
+  )
+  await clock.advanceByAsync(Duration.hours(1))
+  return results
+}
+
+async function observe(
+  pipeline: Startable,
+  {
+    clock,
+    work,
+    cancelAt,
+    semantics = readOnly(),
+    classifiers,
+    name,
+    seed = 0,
+  }: Scenario & { readonly clock: VirtualClock },
+) {
   const now = () => Number(clock.monotonicNow().nanoseconds) / 1e9
   const recorder = createRecordingObserver()
   const starts: number[] = []
@@ -34,7 +74,13 @@ async function run(
       starts.push(now())
       return work(context, clock)
     },
-    { semantics, classifiers, runtime: { time: clock }, observers: [recorder] },
+    {
+      name,
+      semantics,
+      classifiers,
+      runtime: { time: clock, random: createSeededRandom(seed) },
+      observers: [recorder],
+    },
   )
   const settling = handle.outcome.then((outcome) => ({
     outcome,
@@ -46,17 +92,22 @@ async function run(
     pendingTimers: clock.pendingTimerCount,
   }))
   if (cancelAt) {
-    await clock.advanceByAsync(Duration.seconds(cancelAt.seconds))
+    await clock.sleep(Duration.seconds(cancelAt.seconds))
     handle.cancel(cancelAt.reason)
   }
-  await clock.advanceByAsync(Duration.minutes(1))
   const { outcome, settledAt, outstanding } = await settling
+  const quiescent = await quiescing
+  const { events } = recorder
   return {
     outcome,
     /** What the caller saw, and the work still running at that moment. */
     observed: { kind: outcome.kind, starts, settledAt, outstanding },
-    ...(await quiescing),
-    suppressions: recorder.events.flatMap((event) =>
+    ...quiescent,
+    entered: events.flatMap((event) => (event.type === 'policy.entered' ? [event.policyName] : [])),
+    decisions: events.flatMap(({ type }) =>
+      type.startsWith('policy.custom.') ? [type.slice('policy.custom.'.length)] : [],
+    ),
+    suppressions: events.flatMap((event) =>
       event.type === 'policy.custom.retry.suppressed' ? [event.payload] : [],
     ),
   }
@@ -233,4 +284,294 @@ describe('repetition safety after a failure or timeout', () => {
     expect(running.observed).toMatchObject({ kind: 'timeout', starts: [0], settledAt: 2 })
     expect(running.suppressions).toEqual([{ attempts: 1, reason: 'unsafe-overlap' }])
   })
+})
+
+describe('a fallback around retry and timeout', () => {
+  /** The provider takes a second and records each outcome it is asked to replace. */
+  function recovering(options: RetryOptions = {}) {
+    const replaced: ClassifiedOutcome<unknown>[] = []
+    const provider = fallback(async (outcome, { runtime }) => {
+      replaced.push(outcome)
+      await runtime.time.sleep(Duration.seconds(1))
+      return 'cached'
+    })
+    const pipeline = compose(
+      deadline('10s'),
+      provider,
+      retry({ schedule: fixed('1s'), ...options }),
+      timeout('2s'),
+    )
+    return { replaced, pipeline }
+  }
+
+  it('recovers once from the final error, a domain error or an aggregate', async () => {
+    const domain = new Error('catalog unavailable')
+    for (const { exhaustion, failureSource } of [
+      { exhaustion: undefined, failureSource: 'application' },
+      { exhaustion: () => domain, failureSource: 'policy' },
+      { exhaustion: aggregateErrors(), failureSource: 'policy' },
+    ]) {
+      const errors = [new Error('first'), new Error('second'), new Error('third')]
+      const { pipeline, replaced } = recovering({ exhaustion })
+      const result = await run(pipeline, {
+        work({ attempt }) {
+          throw errors[attempt.number - 1]
+        },
+      })
+      expect(result.outcome).toMatchObject({ kind: 'success', value: 'cached' })
+      expect(result.observed).toEqual({
+        kind: 'success',
+        starts: [0, 1, 2],
+        settledAt: 3,
+        outstanding: 0,
+      })
+      expect(result.decisions).toEqual([
+        'retry.scheduled',
+        'retry.scheduled',
+        'retry.exhausted',
+        'fallback.selected',
+        'fallback.succeeded',
+      ])
+      expect(replaced).toMatchObject([{ kind: 'failure', failureSource }])
+      const error = replaced[0]?.kind === 'failure' ? replaced[0].error : undefined
+      if (exhaustion === aggregateErrors()) {
+        if (!(error instanceof AggregateError)) throw new Error('Expected an aggregate')
+        expect(error.errors.length).toBe(3)
+        for (const [index, original] of errors.entries()) expect(error.errors[index]).toBe(original)
+      } else {
+        expect(error).toBe(exhaustion ? domain : errors[2])
+      }
+    }
+  })
+
+  it('answers the caller while timed-out calls are still running', async () => {
+    const { pipeline, replaced } = recovering()
+    const result = await run(pipeline, { work: ignoringSignal(5.5) })
+    expect(replaced).toMatchObject([{ kind: 'timeout' }])
+    // The calls finish at 5.5, 8.5 and 11.5 seconds.
+    expect(result.observed).toEqual({
+      kind: 'success',
+      starts: [0, 3, 6],
+      settledAt: 9,
+      outstanding: 1,
+    })
+    expect(result.quiescentAt).toBe(11.5)
+  })
+
+  it('recovers the original failure when retry stops before exhaustion', async () => {
+    let exhaustions = 0
+    const exhaustion = () => new Error(`exhausted ${++exhaustions}`)
+    for (const { decisions, ...scenario } of [
+      {
+        classifiers: [() => ({ retryability: 'non-retryable' }) as const],
+        decisions: ['fallback.selected', 'fallback.succeeded'],
+      },
+      {
+        semantics: nonIdempotent(),
+        decisions: ['retry.suppressed', 'fallback.selected', 'fallback.succeeded'],
+      },
+    ]) {
+      const { pipeline, replaced } = recovering({ exhaustion })
+      const result = await run(pipeline, { ...scenario, work: failingAfter(1, unavailable) })
+      expect(result.observed).toMatchObject({ kind: 'success', starts: [0], settledAt: 2 })
+      expect(result.decisions).toEqual(decisions)
+      expect(replaced).toMatchObject([{ kind: 'failure', error: unavailable }])
+    }
+    expect(exhaustions).toBe(0)
+  })
+
+  it('leaves cancellation and the enclosing deadline to the caller', async () => {
+    const work = ignoringSignal(20)
+    const schedule = fixed('4s')
+    const expired = recovering({ schedule })
+    const late = await run(expired.pipeline, { work })
+    expect(late.observed).toEqual({
+      kind: 'timeout',
+      starts: [0, 6],
+      settledAt: 10,
+      outstanding: 2,
+    })
+    expect(late.quiescentAt).toBe(26)
+    expect(late.decisions).toEqual(['retry.scheduled', 'retry.scheduled'])
+
+    const reason = { stop: true }
+    const cancelled = recovering({ schedule })
+    const stopped = await run(cancelled.pipeline, { work, cancelAt: { seconds: 3, reason } })
+    expect(stopped.observed).toEqual({
+      kind: 'cancelled',
+      starts: [0],
+      settledAt: 3,
+      outstanding: 1,
+    })
+    expect(stopped.outcome.kind === 'cancelled' && stopped.outcome.error).toBe(reason)
+    expect(stopped.quiescentAt).toBe(20)
+    expect(stopped.decisions).toEqual(['retry.scheduled'])
+    expect([...expired.replaced, ...cancelled.replaced]).toEqual([])
+  })
+})
+
+describe('a conditional between two recovery strategies', () => {
+  const pipeline = compose(
+    deadline('30s'),
+    when(({ operation: { name } }) => name === 'interactive', {
+      use: compose(
+        fallback('cached'),
+        retry({ maxAttempts: 2, schedule: fixed('1s') }),
+        timeout('1s'),
+      ),
+      otherwise: poll({ until: (value) => value === 'done', interval: '5s' }),
+    }),
+  )
+
+  it('applies only the policies of the selected branch', async () => {
+    const interactive = await run(pipeline, { name: 'interactive', work: ignoringSignal(2.5) })
+    expect(interactive.outcome).toMatchObject({ kind: 'success', value: 'cached' })
+    expect(interactive.observed).toEqual({
+      kind: 'success',
+      starts: [0, 2],
+      settledAt: 3,
+      outstanding: 1,
+    })
+    expect(interactive.quiescentAt).toBe(4.5)
+    expect(interactive.entered).toEqual([
+      'deadline',
+      'conditional',
+      'fallback',
+      'retry',
+      'timeout',
+      'timeout',
+    ])
+
+    // Two seconds would exceed the timeout in the other branch.
+    const batch = await run(pipeline, {
+      name: 'batch',
+      async work({ attempt }, clock) {
+        await clock.sleep(Duration.seconds(2))
+        return attempt.number === 3 ? 'done' : 'pending'
+      },
+    })
+    expect(batch.outcome).toMatchObject({ kind: 'success', value: 'done' })
+    expect(batch.observed).toEqual({
+      kind: 'success',
+      starts: [0, 7, 14],
+      settledAt: 16,
+      outstanding: 0,
+    })
+    expect(batch.entered).toEqual(['deadline', 'conditional', 'poll'])
+  })
+
+  it('leaves a failure alone when the fallback is in the other branch', async () => {
+    const result = await run(pipeline, { name: 'batch', work: failingAfter(1, unavailable) })
+    expect(result.outcome).toMatchObject({ kind: 'failure', error: unavailable })
+    expect(result.observed).toMatchObject({ starts: [0], settledAt: 1 })
+    expect(result.decisions).toEqual(['conditional.selected'])
+  })
+})
+
+it('gives simultaneous operations the results they would have alone', async () => {
+  const shared = compose(
+    deadline('30s'),
+    fallback((outcome) =>
+      outcome.kind === 'failure' && outcome.error instanceof AggregateError
+        ? `${outcome.error.errors.length} errors`
+        : 'cached',
+    ),
+    repeat({ times: 2, interval: '1s', collect: true }),
+    retry({ exhaustion: aggregateErrors() }),
+    timeout('2s'),
+  )
+  const numbered: Scenario['work'] = async ({ attempt }, clock) => {
+    await clock.sleep(Duration.seconds(0.3))
+    return attempt.number
+  }
+  const flaky: Scenario['work'] = (context, clock) => {
+    if (context.attempt.number % 2 === 1) throw unavailable
+    return numbered(context, clock)
+  }
+  const scenarios: Scenario[] = [
+    { work: numbered },
+    { work: flaky, seed: 1 },
+    { work: flaky, seed: 2 },
+    { work: failingAfter(0.3, unavailable), seed: 3 },
+    { work: ignoringSignal(5), seed: 4 },
+    { work: numbered, semantics: nonIdempotent() },
+    { work: numbered, cancelAt: { seconds: 0.5, reason: 'stop' } },
+  ]
+  const together = await runTogether(shared, scenarios)
+  expect(
+    together.map(({ outcome }) => (outcome.kind === 'success' ? outcome.value : outcome.kind)),
+  ).toEqual([[1, 2], [2, 4], [2, 4], '3 errors', '3 errors', 'rejected', 'cancelled'])
+  expect(together.map(({ observed }) => observed.starts.length)).toEqual([2, 4, 4, 3, 3, 1, 1])
+  // Different seeds give the two flaky operations different delays.
+  expect(together[1]?.observed.starts).not.toEqual(together[2]?.observed.starts)
+
+  for (const [index, scenario] of scenarios.entries()) {
+    const { observed, quiescentAt, decisions } = await run(shared, scenario)
+    expect(together[index]).toMatchObject({ observed, quiescentAt, decisions })
+  }
+})
+
+describe('sustained repetition', () => {
+  it('retries timeouts until cancelled, leaving only the last call to finish', async () => {
+    const reason = { stop: true }
+    const unlimited = retry({ maxAttempts: Infinity, schedule: fixed('1s') })
+    const result = await run(compose(unlimited, timeout('2s')), {
+      work: ignoringSignal(5),
+      // The last call started at 297 seconds and timed out at 299.
+      cancelAt: { seconds: 299.5, reason },
+    })
+    expect(result.observed).toEqual({
+      kind: 'cancelled',
+      starts: Array.from({ length: 100 }, (_, index) => index * 3),
+      settledAt: 299.5,
+      outstanding: 1,
+    })
+    expect(result.outcome.kind === 'cancelled' && result.outcome.error).toBe(reason)
+    expect(result.quiescentAt).toBe(302)
+    expect(result.pendingTimers).toBe(0)
+  })
+
+  it('keeps recent results of unlimited repetition as retry recovers failures', async () => {
+    const pipeline = compose(
+      repeat<number>({
+        times: Infinity,
+        until: (value) => value === 130,
+        collect: { limit: 3 },
+      }),
+      retry({ schedule: immediate() }),
+      timeout('2s'),
+    )
+    const result = await run(pipeline, {
+      async work({ attempt }, clock): Promise<number> {
+        await clock.sleep(Duration.seconds(1))
+        if (attempt.number % 3 === 0) throw unavailable
+        return attempt.number
+      },
+    })
+    expect(result.outcome).toMatchObject({ kind: 'success', value: [127, 128, 130] })
+    expect(result.observed).toMatchObject({ settledAt: 130, outstanding: 0 })
+    expect(result.observed.starts.length).toBe(130)
+    expect(result.quiescentAt).toBe(130)
+    expect(result.pendingTimers).toBe(0)
+  })
+})
+
+it('requires a dynamically assembled pipeline to declare semantics before work starts', async () => {
+  for (const [name, repeating] of [
+    ['retry', retry()],
+    ['repeat', repeat({ times: 1 })],
+    ['poll', poll({ until: () => true })],
+  ] as const) {
+    const policies: Policy[] = [deadline('10s'), repeating, timeout('2s')]
+    const pipeline = compose(...policies)
+    let calls = 0
+    const work = () => ++calls
+    const message = new RegExp(`${name}.*operation.*semantics`, 'i')
+    expect(() => pipeline.start(work)).toThrow(message)
+    await expect(pipeline.execute(work)).rejects.toThrow(message)
+    await expect(pipeline.executeOutcome(work)).rejects.toThrow(message)
+    expect(calls).toBe(0)
+    expect(await pipeline.execute(work, { semantics: readOnly() })).toBe(1)
+    expect(await pipeline.execute(operation(work, readOnly()))).toBe(2)
+  }
 })
