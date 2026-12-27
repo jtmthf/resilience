@@ -1,11 +1,10 @@
 import {
-  cancelLazily,
   CancellationError,
   createCancellationScope,
-  whenCancelled,
   type CancellationScope,
   type CancellationScopeOptions,
 } from '@resilience/cancellation'
+import { cancelLazily, whenCancelled } from '@resilience/cancellation/internal'
 import { systemTimeSource } from '@resilience/time/system'
 import { AttemptHistory } from './attempts.js'
 import { Attributes } from './attributes.js'
@@ -29,11 +28,12 @@ import {
   type ObservationOptions,
 } from './observation.js'
 import type { Outcome } from './outcome.js'
-import type { Repetition } from './policy.js'
 import type { Plan } from './plan.js'
 import { createQuiescence } from './quiescence.js'
 import { resolveOperation, type Operation } from './operation.js'
+import type { Repetition } from './reaction.js'
 import { instantOf, readClock, type Reading } from './reading.js'
+import { resolveRuntime } from './runtime.js'
 import type { OperationSemantics } from './semantics.js'
 import { promised, type Settling } from './settling.js'
 import { OperationStorage } from './storage.js'
@@ -42,8 +42,6 @@ import type { Work } from './work.js'
 export const EMPTY_ATTRIBUTES: Attributes = new Attributes()
 export const NO_OPTIONS: ExecutionOptions = Object.freeze({})
 const NO_CLASSIFIERS: readonly OutcomeClassifier[] = []
-
-const systemRandom = Object.freeze({ next: () => Math.random() })
 
 export function readDiagnosticHandler(options: {
   readonly onDiagnostic?: ExecutionDiagnosticHandler | undefined
@@ -95,27 +93,6 @@ export interface PriorRun {
   readonly operation: OperationInfo | undefined
 }
 
-export const DEFAULT_RUNTIME: ExecutionRuntime = Object.freeze({
-  time: systemTimeSource,
-  random: systemRandom,
-  generateId: Symbol,
-  observers: undefined,
-})
-
-function resolveRuntime(
-  services: Partial<ExecutionRuntime> | undefined,
-  inherited: ExecutionRuntime | undefined,
-): ExecutionRuntime {
-  const parent = inherited ?? DEFAULT_RUNTIME
-  if (services === undefined) return parent
-  return Object.freeze({
-    time: services.time ?? parent.time,
-    random: services.random ?? parent.random,
-    generateId: services.generateId?.bind(services) ?? parent.generateId,
-    observers: services.observers ?? parent.observers,
-  })
-}
-
 type Project<Result> = (outcome: ClassifiedOutcome<unknown>) => Settling<Result>
 
 /** Starts one logical operation and returns the means to follow and cancel it. */
@@ -153,7 +130,7 @@ function count(observers: readonly LifecycleObserver[] | undefined): number {
  * The clock costs as much as the rest of a short operation, so skip it when nothing could ask
  * for the reading. A supplied clock can tell when it is read.
  */
-function readStart(time: ExecutionRuntime['time'], canRead: boolean): Reading | undefined {
+function readOperationStart(time: ExecutionRuntime['time'], canRead: boolean): Reading | undefined {
   return canRead || time !== systemTimeSource ? readClock(time) : undefined
 }
 
@@ -228,7 +205,7 @@ export class OperationRun extends Extent implements OperationServices, LayerCall
     const classifiers = options.classifiers ?? NO_CLASSIFIERS
     const isObserved = onDiagnostic !== undefined || hasObservers({ runtime, plan, options })
     const canReadStart = isObserved || classifiers.length !== 0 || canAsk(plan, work)
-    const startedAt = prior ? prior.startedAt : readStart(time, canReadStart)
+    const startedAt = prior ? prior.startedAt : readOperationStart(time, canReadStart)
     const cancellation = createLimits(options, time)
     super(undefined, { cancellation })
     this.work = work
@@ -314,7 +291,7 @@ export class OperationRun extends Extent implements OperationServices, LayerCall
     return undefined
   }
 
-  get repetition(): Repetition | undefined {
+  get priorRepetition(): Repetition | undefined {
     return this.#prior?.repetition
   }
 
@@ -327,11 +304,20 @@ export class OperationRun extends Extent implements OperationServices, LayerCall
       return this.#prior.attemptStartedAt
     }
     if (this.#startedAt === undefined) return undefined
-    // Nothing but the kernel runs before the first attempt, so one reading serves both.
-    const isFirst = this.#isFirstEntry && this.history.nextNumber === 1 && this.#plan.isPrivate
-    return isFirst && typeof this.#startedAt === 'number'
+    return this.#hasOnlyRunKernel && typeof this.#startedAt === 'number'
       ? this.#startedAt
       : readClock(this.runtime.time)
+  }
+
+  /** Whether no code outside the kernel can have taken time since the operation started. */
+  get #hasOnlyRunKernel(): boolean {
+    return (
+      this.#isFirstEntry &&
+      this.history.nextNumber === 1 &&
+      this.#plan.isPrivate &&
+      this.publisher === undefined &&
+      this.runtime.generateId === Symbol
+    )
   }
 
   contextWith(attributes: Attributes): ExecutionContext | undefined {

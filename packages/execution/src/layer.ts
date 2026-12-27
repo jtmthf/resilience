@@ -6,7 +6,8 @@ import type { Extent } from './extent.js'
 import type { AttemptInfo, AttemptType, OperationInfo, PolicyInfo } from './identity.js'
 import type { LifecyclePublisher } from './observation.js'
 import type { AttemptOutcome, Outcome } from './outcome.js'
-import type { Continuation, Policy, Reaction, Repetition } from './policy.js'
+import type { Continuation, Policy } from './policy.js'
+import type { Repetition } from './reaction.js'
 import type { ExecutionScope, ScopeServices } from './scope.js'
 import type { Settling } from './settling.js'
 import type { OperationStorage } from './storage.js'
@@ -22,8 +23,8 @@ export interface OperationServices extends ScopeServices {
   readonly history: AttemptHistory<unknown>
   readonly classifications: OperationClassification
   readonly storage: OperationStorage
-  /** What a policy did before the operation was created around a later attempt. */
-  readonly repetition: Repetition | undefined
+  /** The calls that the policy next to the work made before the operation existed. */
+  readonly priorRepetition: Repetition | undefined
   /** Call before a policy continues again, after which time may have passed since the start. */
   continuedAgain(): void
   /** When an attempt that starts now did so, or undefined if nothing should ask. */
@@ -38,8 +39,8 @@ export interface AttemptScope extends OperationScope {
   readonly attempt: AttemptInfo
 }
 
-/** A policy invocation, as the layers below it see it. */
-export interface Caller extends OperationScope {
+/** The policy invocation that made a call, as the layers below it see it. */
+export interface CallingPolicy extends OperationScope {
   readonly policy: PolicyInfo
   /** Whether this and every enclosing policy invocation is still running. */
   readonly isOpen: boolean
@@ -49,7 +50,7 @@ export interface Caller extends OperationScope {
 export interface LayerCall {
   readonly services: OperationServices
   /** The policy invocation that made this call, if any. */
-  readonly caller: Caller | undefined
+  readonly caller: CallingPolicy | undefined
   /** Bounds this call. It can end before the caller's scope does. */
   readonly extent: Extent
   /** Whether the kernel just found the extent active, so that its clock need not be read again. */
@@ -67,7 +68,6 @@ export interface RuntimePolicy extends Pick<
   'name' | 'instance' | 'requiresSemantics' | 'suppliesValue'
 > {
   readonly transform?: boolean
-  readonly reaction?: Reaction<unknown> | undefined
   wrap(context: PolicyContext, next: Continuation<unknown>): Promise<Outcome<unknown>>
 }
 

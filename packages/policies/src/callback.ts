@@ -1,4 +1,5 @@
-import { isInterrupted, type ExecutionContext } from '@resilience/execution'
+import type { ExecutionContext } from '@resilience/execution'
+import { isInterrupted } from '@resilience/execution/internal'
 
 /** Judges a successful result. The value is unknown because a policy can run any work. */
 export type ResultPredicate = (

@@ -1,6 +1,4 @@
 import {
-  isInterrupted,
-  defineReaction,
   failure,
   success,
   UnsafeRepetitionError,
@@ -11,6 +9,7 @@ import {
   type PolicyContext,
   type PolicyEvent,
 } from '@resilience/execution'
+import { isInterrupted, defineReaction } from '@resilience/execution/internal'
 import { inspectCallback } from './callback.js'
 import { executable, type ExecutablePolicy } from './executable.js'
 

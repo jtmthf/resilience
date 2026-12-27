@@ -6,7 +6,7 @@ import { createContinuation, runDownstream } from './continuation.js'
 import type { Extent } from './extent.js'
 import { createId, type AttemptType, type PolicyInfo, type ScopeSubject } from './identity.js'
 import type {
-  Caller,
+  CallingPolicy,
   Complete,
   JoinedAttempt,
   Layer,
@@ -14,10 +14,11 @@ import type {
   OperationServices,
   RuntimePolicy,
 } from './layer.js'
-import type { PolicyInvocation as ObservedInvocation } from './observation.js'
+import type { ObservedInvocation } from './observation.js'
 import type { ClassifiedOutcome } from './classification.js'
 import { success, type Outcome } from './outcome.js'
-import type { Continuation, Reaction, ReactionCall, Repetition } from './policy.js'
+import type { Continuation } from './policy.js'
+import { reactionOf, type Reaction, type ReactionCall, type Repetition } from './reaction.js'
 import { instantOf, readClock } from './reading.js'
 import { ExecutionScope } from './scope.js'
 import type { Settling } from './settling.js'
@@ -27,6 +28,13 @@ interface Response<Result> {
   readonly complete: Complete<Result>
   /** The attributes that the call received, if they differ from the policy's own. */
   readonly attributes?: Attributes | undefined
+}
+
+interface Ending {
+  /** What the policy itself supplied, passed on or failed with. */
+  readonly supplied: Outcome<unknown>
+  /** The interruption that takes precedence over it. */
+  readonly replacement?: Outcome<unknown> | undefined
 }
 
 const createReturnReason = (): unknown =>
@@ -43,18 +51,20 @@ export function nestPolicies(policies: readonly RuntimePolicy[], innermost: Laye
 /** Wraps a policy around the layers below it. */
 class PolicyLayer implements Layer {
   readonly policy: RuntimePolicy
+  readonly reaction: Reaction<unknown> | undefined
   readonly downstream: Layer
   readonly canReplaceValues: boolean
 
   constructor(policy: RuntimePolicy, downstream: Layer) {
     this.policy = policy
+    this.reaction = reactionOf(policy)
     this.downstream = downstream
     this.canReplaceValues =
       downstream.canReplaceValues || policy.transform === true || policy.suppliesValue === true
   }
 
   run<Result>(call: LayerCall, complete: Complete<Result>): Settling<Result> {
-    const { reaction } = this.policy
+    const { reaction } = this
     const invocation = new PolicyInvocation(this, call)
     invocation.begin()
     if (call.services.publisher?.isDelivering === true) {
@@ -66,9 +76,12 @@ class PolicyLayer implements Layer {
   }
 
   join<Result>(call: LayerCall, complete: Complete<Result>): JoinedAttempt<Result> {
-    const { reaction } = this.policy
+    const { reaction } = this
     if (reaction === undefined) throw new Error('Expected a policy that has yet to act')
     const invocation = new PolicyInvocation(this, call)
+    // The kernel repeats only on behalf of the policy next to the work, and only this entry
+    // into that policy made those calls.
+    if (this.downstream.isAttempt === true) invocation.repetition = call.services.priorRepetition
     invocation.begin()
     return this.downstream.join(invocation, (outcome) =>
       invocation.respond(outcome, { reaction, complete }),
@@ -79,7 +92,7 @@ class PolicyLayer implements Layer {
 /** One entry into a policy, which owns the calls that it makes to the layers below. */
 class PolicyInvocation
   extends ExecutionScope<OperationServices>
-  implements PolicyScope, Caller, LayerCall, ObservedInvocation, ReactionCall
+  implements PolicyScope, CallingPolicy, LayerCall, ObservedInvocation, ReactionCall
 {
   readonly #layer: PolicyLayer
   readonly #call: LayerCall
@@ -87,6 +100,7 @@ class PolicyInvocation
   #info: PolicyInfo | undefined
   #context: PolicyContextView | undefined
   #next: Continuation<unknown> | undefined
+  repetition: Repetition | undefined
   /** The latest result that the continuation supplied. Earlier ones spill into a set. */
   #received: Outcome<unknown> | undefined
   #receivedEarlier: WeakSet<Outcome<unknown>> | undefined
@@ -106,7 +120,7 @@ class PolicyInvocation
   }
 
   // Without overrides, the invocation is itself the call to the layer below.
-  get caller(): Caller {
+  get caller(): CallingPolicy {
     return this
   }
 
@@ -139,9 +153,9 @@ class PolicyInvocation
     return !this.isClosed && (this.#call.caller?.isOpen ?? true)
   }
 
-  // A reaction returns only once its calls have, unless something interrupts it first.
+  // The first call of a reaction ends before it can return, but any other can be left running.
   protected override get canCloseEarly(): boolean {
-    return this.#layer.policy.reaction === undefined
+    return this.#layer.reaction === undefined || this.#next !== undefined
   }
 
   get runtime(): ReactionCall['runtime'] {
@@ -151,11 +165,6 @@ class PolicyInvocation
   // An arrow function would cost every invocation a field, so callers must use it as a method.
   enteredAt(): MonotonicInstant {
     return instantOf(this.services.readStart() ?? readClock(this.runtime.time))
-  }
-
-  get repetition(): Repetition | undefined {
-    // The kernel repeats only on behalf of the policy next to the work.
-    return this.#layer.downstream.isAttempt === true ? this.services.repetition : undefined
   }
 
   get context(): PolicyContextView {
@@ -215,7 +224,7 @@ class PolicyInvocation
   /** Runs a policy that decides for itself when to continue. */
   async wrap(): Promise<Outcome<unknown>> {
     const cancelled = this.interrupted
-    if (cancelled) return this.#end(cancelled, cancelled)
+    if (cancelled) return this.#end({ supplied: cancelled })
     try {
       return this.#succeed(await this.#layer.policy.wrap(this.context, this.next))
     } catch (error) {
@@ -226,7 +235,7 @@ class PolicyInvocation
   /** Runs a policy whose first call the kernel makes on its behalf. */
   react<Result>(reaction: Reaction<unknown>, complete: Complete<Result>): Settling<Result> {
     const cancelled = this.interrupted
-    if (cancelled) return complete(this.#end(cancelled, cancelled))
+    if (cancelled) return complete(this.#end({ supplied: cancelled }))
     let overrides
     try {
       overrides = reaction.begin?.(this)
@@ -286,16 +295,16 @@ class PolicyInvocation
       this.#receivedEarlier?.has(supplied) === true
     const outcome = isReceived ? supplied : attribute(supplied, this.policy)
     const ended = this.interrupted
-    if (!ended) return this.#end(outcome, outcome)
+    if (!ended) return this.#end({ supplied: outcome })
     // An interruption replaces any other result, but a policy can pass on the same one.
     const isPassedOn = outcome.kind === ended.kind && outcome.error === ended.error
-    return this.#end(outcome, isPassedOn ? outcome : ended)
+    return this.#end({ supplied: outcome, replacement: isPassedOn ? undefined : ended })
   }
 
   #fail(error: unknown): Outcome<unknown> {
     const ended = this.interrupted
     // Passing on the reason for its own interruption is not a defect.
-    if (ended && ended.error === error) return this.#end(ended, ended)
+    if (ended && ended.error === error) return this.#end({ supplied: ended })
     const { policy } = this
     this.services.policyFailed(policy, error)
     const outcome: Outcome<never> = {
@@ -304,14 +313,11 @@ class PolicyInvocation
       error,
       policy,
     }
-    return this.#end(outcome, ended ?? outcome)
+    return this.#end({ supplied: outcome, replacement: ended })
   }
 
-  /**
-   * Ends the invocation with what the policy itself supplied, passed on or failed with. Returns
-   * what the next outer layer receives, where an interruption takes precedence.
-   */
-  #end(outcome: Outcome<unknown>, answer: Outcome<unknown>): Outcome<unknown> {
+  /** Ends the invocation and returns what the next outer layer receives. */
+  #end({ supplied, replacement }: Ending): Outcome<unknown> {
     const { publisher, classifications } = this.services
     this.close(createReturnReason)
     if (publisher) {
@@ -319,12 +325,12 @@ class PolicyInvocation
       publisher.policyExited(this, () => {
         // The next outer layer reuses this answer, so observing only adds classifier
         // calls for an outcome that an interruption discards.
-        const { classification } = classifications.ofOperation(outcome, attributes)
-        return { outcome, classification, attributes }
+        const { classification } = classifications.ofOperation(supplied, attributes)
+        return { outcome: supplied, classification, attributes }
       })
     }
     this.returned()
-    return answer
+    return replacement ?? supplied
   }
 }
 

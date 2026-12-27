@@ -91,6 +91,11 @@ export interface EvidenceSummary {
   readonly outstanding: boolean
 }
 
+/** What is known after attempts that failed without saying whether they had an effect. */
+export function evidenceOfFailures(count: number): EvidenceSummary {
+  return { completed: false, uncertain: count !== 0, outstanding: false }
+}
+
 export function denialReason(
   semantics: OperationSemantics,
   { completed, uncertain, outstanding }: EvidenceSummary,

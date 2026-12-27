@@ -10,7 +10,7 @@ interface HostPerformance {
   now(): number
 }
 
-const NANOSECONDS_PER_MILLISECOND = 1_000_000
+export const NANOSECONDS_PER_MILLISECOND = 1_000_000
 
 /**
  * The production clock, reading the host's wall clock and `performance.now()`

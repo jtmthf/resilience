@@ -58,7 +58,7 @@ interface SettlementSource<Result extends Outcome<unknown> = Outcome<unknown>> {
 }
 
 interface PolicyEventEmission {
-  readonly invocation: PolicyInvocation
+  readonly invocation: ObservedInvocation
   /** Whether the invocation has returned, after which it can no longer emit. */
   readonly isClosed: boolean
   readonly type: string
@@ -66,7 +66,7 @@ interface PolicyEventEmission {
 }
 
 /** What the kernel knows about a policy invocation beyond its public identity. */
-export interface PolicyInvocation {
+export interface ObservedInvocation {
   readonly policy: PolicyInfo
   /** The policy invocation that called this one. */
   readonly parentPolicyId: symbol | undefined
@@ -90,8 +90,8 @@ export interface LifecyclePublisher {
   operationStarted(): void
   /** Whether an observer is running, so a new event waits until the current stack unwinds. */
   readonly isDelivering: boolean
-  policyEntered(invocation: PolicyInvocation): void
-  policyExited(invocation: PolicyInvocation, summary: () => SettlementSource): void
+  policyEntered(invocation: ObservedInvocation): void
+  policyExited(invocation: ObservedInvocation, summary: () => SettlementSource): void
   policyEvent(emission: PolicyEventEmission): void
   attemptStarted(attempt: AttemptInfo, caller: Caller): void
   attemptSettled(
@@ -125,7 +125,7 @@ export function createLifecyclePublisher(
   let delivering = false
   let deliveryIndex = 0
   const deliveries: { event: LifecycleEvent; observers: LifecycleObserver[] }[] = []
-  const policyStarts = new WeakMap<PolicyInvocation, MonotonicInstant>()
+  const policyStarts = new WeakMap<ObservedInvocation, MonotonicInstant>()
 
   function nextMetadata(at: MonotonicInstant): EventMetadata {
     sequence += 1
@@ -406,7 +406,7 @@ function correlatePolicy({
   policy,
   parentPolicyId,
   attemptType,
-}: PolicyInvocation): PolicyCorrelation {
+}: ObservedInvocation): PolicyCorrelation {
   return {
     ...identifyPolicy(policy),
     ...identifyCaller(parentPolicyId),

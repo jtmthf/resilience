@@ -84,7 +84,7 @@ function growing(
   return defineSchedule({
     initialize: () => (maximum === undefined ? progression() : saturating(progression(), maximum)),
     step: (terms) => ({ type: 'continue', delay: terms.next().value }),
-    ignoresElapsed: true,
+    isTimed: false,
   })
 }
 

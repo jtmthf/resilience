@@ -1,7 +1,13 @@
-import { whenCancelled, type CancellationScope } from '@resilience/cancellation'
+import type { CancellationScope } from '@resilience/cancellation'
+import { whenCancelled } from '@resilience/cancellation/internal'
 import type { ClassifiedOutcome } from './classification.js'
 import type { ContinuationEligibility } from './policy.js'
-import { denialReason, ELIGIBLE, type RepetitionDenialReason } from './repetition.js'
+import {
+  denialReason,
+  ELIGIBLE,
+  evidenceOfFailures,
+  type RepetitionDenialReason,
+} from './repetition.js'
 import type { OperationSemantics } from './semantics.js'
 
 /** One reservation to invoke the work, which stays unfinished until it settles or is withdrawn. */
@@ -75,7 +81,8 @@ interface LateWait<T> {
 }
 
 /**
- * The attempts of one logical operation, and the only authority to start another.
+ * The attempts of one logical operation, and the only authority to start another once the
+ * operation exists. Until then, a deferred run applies the same rule to its failed attempts.
  * Its size depends on unfinished attempts and current waits, not on how many
  * attempts have finished.
  */
@@ -107,7 +114,7 @@ export class AttemptHistory<T> {
   resume(failures: number): void {
     this.#announced = failures
     this.#settled = failures
-    this.#uncertain = failures !== 0
+    this.#uncertain = evidenceOfFailures(failures).uncertain
   }
 
   /** Why another attempt would be unsafe right now, if it would be. */

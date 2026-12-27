@@ -1,15 +1,21 @@
 import { attemptLayer } from './attempt-invocation.js'
 import type { LifecycleObserver } from './events.js'
 import type { Layer, RuntimePolicy } from './layer.js'
-import type { Reaction } from './policy.js'
 import { nestPolicies } from './policy-invocation.js'
+import { reactionOf, type Reaction } from './reaction.js'
+
+/** A policy with the reaction that the kernel runs in its place, if it has one. */
+interface PlannedPolicy {
+  readonly policy: RuntimePolicy
+  readonly reaction: Reaction<unknown> | undefined
+}
 
 /** What stays the same for every operation that a pipeline runs, worked out on first use. */
 export class Plan {
   readonly policies: readonly RuntimePolicy[]
   readonly observers: readonly LifecycleObserver[]
   #demanding: { readonly policy: RuntimePolicy | undefined } | undefined
-  #innermostFirst: readonly RuntimePolicy[] | undefined
+  #innermostFirst: readonly PlannedPolicy[] | undefined
   #isPrivate: boolean | undefined
   #isDeferrable: boolean | undefined
   #layer: Layer | undefined
@@ -27,14 +33,16 @@ export class Plan {
     return this.#demanding.policy
   }
 
-  get innermostFirst(): readonly RuntimePolicy[] {
-    this.#innermostFirst ??= [...this.policies].reverse()
+  get innermostFirst(): readonly PlannedPolicy[] {
+    this.#innermostFirst ??= this.policies
+      .map((policy) => ({ policy, reaction: reactionOf(policy) }))
+      .reverse()
     return this.#innermostFirst
   }
 
   /** Whether application code can see only the context of its own work, and no outcomes. */
   get isPrivate(): boolean {
-    this.#isPrivate ??= this.policies.every(({ reaction }) => reaction?.isPrivate === true)
+    this.#isPrivate ??= this.innermostFirst.every(({ reaction }) => reaction?.isPrivate === true)
     return this.#isPrivate
   }
 
@@ -43,13 +51,15 @@ export class Plan {
     this.#isDeferrable ??=
       this.isPrivate &&
       this.observers.length === 0 &&
-      this.policies.every(({ reaction }) => reaction !== undefined && reaction.begin === undefined)
+      this.innermostFirst.every(
+        ({ reaction }) => reaction !== undefined && reaction.begin === undefined,
+      )
     return this.#isDeferrable
   }
 
-  /** How the kernel can repeat the work itself, if the policy next to the work allows it. */
-  get repeat(): Reaction<unknown>['repeat'] {
-    return this.innermostFirst[0]?.reaction?.repeat
+  /** The reaction next to the work, which decides first whether the work is repeated. */
+  get innermostReaction(): Reaction<unknown> | undefined {
+    return this.innermostFirst[0]?.reaction
   }
 
   get layer(): Layer {

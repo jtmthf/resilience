@@ -1,7 +1,8 @@
 /// <reference types="node" />
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { expect, it } from 'vitest'
-import { compose, defineReaction, readOnly, type AttemptContext } from '../src/index.js'
+import { compose, readOnly, type AttemptContext } from '../src/index.js'
+import { defineReaction } from '../src/internal.js'
 
 it('repeats work in the async context of the caller, wherever the work reads its context', async () => {
   const storage = new AsyncLocalStorage<string>()

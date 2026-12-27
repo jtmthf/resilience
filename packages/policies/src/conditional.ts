@@ -1,5 +1,4 @@
 import {
-  isInterrupted,
   compose,
   type Composable,
   type ComposedPipeline,
@@ -13,6 +12,7 @@ import {
   type PolicyEvent,
   type TransformPipeline,
 } from '@resilience/execution'
+import { isInterrupted } from '@resilience/execution/internal'
 import { inspectCallback } from './callback.js'
 import { requireInstance } from './executable.js'
 

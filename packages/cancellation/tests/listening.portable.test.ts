@@ -1,7 +1,8 @@
 import { describe, expect, it } from '@fixture/test-runner'
 import { Deadline, Duration } from '@resilience/time'
 import { createVirtualClock } from '@resilience/time/testing'
-import { cancelLazily, createCancellationScope, whenCancelled } from '../src/index.js'
+import { createCancellationScope } from '../src/index.js'
+import { cancelLazily, whenCancelled } from '../src/internal.js'
 
 describe('whenCancelled', () => {
   it('tells children first, before the signal aborts, without creating a reason', () => {

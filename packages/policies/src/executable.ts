@@ -6,6 +6,7 @@ import {
   type TransformPolicy,
   type TransformPipeline,
 } from '@resilience/execution'
+import { withReactionOf } from '@resilience/execution/internal'
 
 /**
  * A policy that can also run work directly. Each of its methods behaves like
@@ -31,7 +32,7 @@ export function executable(
   // Composing one policy adds exactly the values it supplies, but TypeScript cannot
   // resolve the result of compose() while Added is generic.
   const { start, execute, executeOutcome } = compose(policy)
-  return Object.freeze({ ...policy, start, execute, executeOutcome })
+  return withReactionOf(policy, Object.freeze({ ...policy, start, execute, executeOutcome }))
 }
 
 /** @throws {TypeError} if the instance is present but not a string. */

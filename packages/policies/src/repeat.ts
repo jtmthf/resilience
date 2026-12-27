@@ -1,6 +1,4 @@
 import {
-  isInterrupted,
-  signalIfInterruptible,
   definePolicy,
   type ExecutionContext,
   defineTransform,
@@ -12,6 +10,7 @@ import {
   type PolicyContext,
   type PolicyEvent,
 } from '@resilience/execution'
+import { isInterrupted, signalIfInterruptible } from '@resilience/execution/internal'
 import { immediate, type Schedule } from '@resilience/schedule'
 import type { Duration, DurationInput } from '@resilience/time'
 import { inspectCallback, serialCancellation, type ResultPredicate } from './callback.js'

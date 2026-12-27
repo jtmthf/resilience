@@ -3,7 +3,6 @@ import { COMPLETED, defaultClassification, FAILED, withClassification } from './
 import { AttemptContextView } from './context-view.js'
 import {
   canAsk,
-  DEFAULT_RUNTIME,
   EMPTY_ATTRIBUTES,
   NO_OPTIONS,
   OperationRun,
@@ -13,8 +12,8 @@ import {
   type ExecutionOptions,
 } from './launch.js'
 import type { Classification, ClassifiedOutcome } from './classification.js'
-import type { Repetition } from './policy.js'
-import { denialReason } from './repetition.js'
+import type { Repetition } from './reaction.js'
+import { denialReason, evidenceOfFailures } from './repetition.js'
 import type { Duration } from '@resilience/time'
 import type { AttemptScope, JoinedAttempt, RuntimePolicy } from './layer.js'
 import { resolveOperation, type Operation } from './operation.js'
@@ -22,6 +21,7 @@ import type { AttemptOutcome, Outcome } from './outcome.js'
 import type { Plan } from './plan.js'
 import { attribute } from './policy-invocation.js'
 import { readClock, type Reading } from './reading.js'
+import { DEFAULT_RUNTIME } from './runtime.js'
 import type { Settling } from './settling.js'
 import { pendingResult } from './work.js'
 
@@ -119,7 +119,7 @@ class DeferredRun {
   #settle(attempt: DeferredAttempt, outcome: WorkOutcome): Settling<unknown> {
     const answer = this.#conclude(attempt, outcome)
     if (answer) return unwrap(answer)
-    const repetition = attempt.isJoined ? undefined : this.#startRepeating(outcome)
+    const repetition = attempt.joinedWhileRunning ? undefined : this.#startRepeating(outcome)
     if (repetition === undefined) return attempt.settle(outcome)
     attempt.repetition = repetition
     return this.#repeat(attempt, { outcome, repetition })
@@ -146,23 +146,29 @@ class DeferredRun {
       }
       const answer = this.#conclude(attempt, outcome)
       if (answer) return unwrap(answer)
-      if (attempt.isJoined || outcome.kind !== 'failure') return attempt.settle(outcome)
+      if (attempt.joinedWhileRunning || !this.#canRepeat(outcome)) return attempt.settle(outcome)
     }
   }
 
   /** Ends an attempt with the answer of the policies, unless something has to act on it. */
   #conclude(attempt: DeferredAttempt, outcome: WorkOutcome): Outcome<unknown> | undefined {
-    if (attempt.isJoined) return undefined
-    attempt.hasFinished = true
+    if (attempt.joinedWhileRunning) return undefined
+    attempt.conclude()
     return this.#answer(outcome)
   }
 
   /** Lets the kernel repeat failed work if the policy next to it and its semantics allow that. */
-  #startRepeating({ kind }: Outcome<unknown>): Repetition | undefined {
-    const evidence = { completed: false, uncertain: true, outstanding: false }
-    return kind === 'failure' && denialReason(this.operation.semantics, evidence) === undefined
-      ? this.plan.repeat?.(DEFAULT_RUNTIME)
-      : undefined
+  #startRepeating(outcome: WorkOutcome): Repetition | undefined {
+    if (!this.#canRepeat(outcome)) return undefined
+    const denial = denialReason(this.operation.semantics, evidenceOfFailures(1))
+    return denial === undefined ? this.plan.innermostReaction?.repeat?.(DEFAULT_RUNTIME) : undefined
+  }
+
+  /** Whether the work failed and the policy next to it has yet to decide what follows. */
+  #canRepeat(outcome: WorkOutcome): boolean {
+    return (
+      outcome.kind === 'failure' && this.plan.innermostReaction?.answer?.(outcome) === undefined
+    )
   }
 
   /** What the policies make of the outcome, or undefined if one of them has to act. */
@@ -170,8 +176,7 @@ class DeferredRun {
     let received: ClassifiedOutcome<unknown> = first
     /** What the last policy supplied, which only a policy around it needs classified. */
     let supplied: { readonly outcome: Outcome<unknown>; readonly policy: RuntimePolicy } | undefined
-    for (const policy of this.plan.innermostFirst) {
-      const { reaction } = policy
+    for (const { policy, reaction } of this.plan.innermostFirst) {
       if (reaction?.respond === undefined) continue
       if (supplied) received = classifySupplied(supplied.outcome, supplied.policy)
       supplied = undefined
@@ -219,10 +224,12 @@ class DeferredAttempt {
   readonly startedAt: Reading | undefined
   readonly number: number
   repetition: Repetition | undefined
-  hasFinished = false
   #joined: JoinedAttempt<unknown> | undefined
-  /** Whether the work returned a plain value or threw, after which nothing may join it. */
-  #hasReturned = false
+  /**
+   * How far the attempt has got. Its scope is closed once it has `returned`, by returning a
+   * plain value or throwing. Once `concluded`, an operation can only describe it.
+   */
+  #progress: 'running' | 'returned' | 'concluded' = 'running'
 
   constructor(
     operation: DeferredRun,
@@ -235,14 +242,20 @@ class DeferredAttempt {
     this.repetition = repetition
   }
 
-  get isJoined(): boolean {
-    return this.#joined !== undefined && !this.hasFinished
+  /** Whether an operation was created around the attempt in time to decide what follows it. */
+  get joinedWhileRunning(): boolean {
+    return this.#joined !== undefined && this.#progress !== 'concluded'
+  }
+
+  /** Call once the policies have received the outcome without an operation. */
+  conclude(): void {
+    this.#progress = 'concluded'
   }
 
   get scope(): AttemptScope {
     this.#joined ??= this.#operation.join(this)
     const { attempt } = this.#joined
-    if (this.hasFinished || this.#hasReturned) attempt.close()
+    if (this.#progress !== 'running') attempt.close()
     return attempt
   }
 
@@ -260,7 +273,7 @@ class DeferredAttempt {
       promise = Promise.reject(error)
     }
     // It still settles in a turn of its own, as it would after a promise.
-    this.#hasReturned = true
+    this.#progress = 'returned'
     this.#joined?.attempt.close()
     return promise
   }

@@ -35,6 +35,7 @@ import {
   type PolicyEvent,
   type Pipeline,
 } from '../src/index.js'
+import { defineReaction } from '../src/internal.js'
 import type { PublishEvent } from '../src/observation.js'
 
 const passThrough = definePolicy({ name: 'pass through', wrap: (_context, next) => next() })
@@ -588,6 +589,32 @@ it('types the context of inline work in a transforming pipeline that requires se
     void pipeline.execute(({ attempt }) => Promise.resolve(attempt.number), options)
     // @ts-expect-error Nor an operation that returns one.
     void pipeline.execute(operation(() => 1, readOnly()))
+  }
+  expectTypeOf(invalid).returns.toEqualTypeOf<void>()
+})
+
+it('holds a reaction to the same declarations as a policy', () => {
+  const respond = () => success(null)
+  expectTypeOf(defineReaction({ name: 'x' })).toEqualTypeOf<Policy>()
+  expectTypeOf(defineReaction<null>({ name: 'x', suppliesValue: true, respond })).toEqualTypeOf<
+    Policy<null>
+  >()
+  const demanding = defineReaction({ name: 'x', requiresSemantics: true })
+  const supplying = defineReaction<null>({
+    name: 'x',
+    suppliesValue: true,
+    requiresSemantics: true,
+    respond,
+  })
+  expectTypeOf(demanding.requiresSemantics).toEqualTypeOf<true>()
+  expectTypeOf(supplying.requiresSemantics).toEqualTypeOf<true>()
+  const invalid = () => {
+    // @ts-expect-error A policy that supplies values must say so at runtime.
+    defineReaction<null>({ name: 'x', respond })
+    // @ts-expect-error Only a policy that can respond can answer.
+    defineReaction({ name: 'x', answer: () => undefined })
+    // @ts-expect-error The pipeline needs semantics.
+    void compose(supplying).execute(() => 'value')
   }
   expectTypeOf(invalid).returns.toEqualTypeOf<void>()
 })

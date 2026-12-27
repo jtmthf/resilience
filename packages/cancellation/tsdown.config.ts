@@ -2,6 +2,6 @@ import type { UserConfig } from 'tsdown'
 import { packageConfig } from '../../scripts/tsdown-config.ts'
 
 export default packageConfig({
-  entry: ['src/index.ts'],
+  entry: ['src/index.ts', 'src/internal.ts'],
   imports: ['@resilience/time'],
 }) satisfies UserConfig

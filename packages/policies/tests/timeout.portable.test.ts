@@ -1,8 +1,16 @@
 import { describe, expect, it } from '@fixture/test-runner'
 import { DeadlineExceededError } from '@resilience/cancellation'
-import { compose, definePolicy, operation, readOnly } from '@resilience/execution'
+import {
+  compose,
+  definePolicy,
+  operation,
+  readOnly,
+  type AttemptContext,
+  type LifecycleEvent,
+} from '@resilience/execution'
 import { createRecordingObserver } from '@resilience/execution/testing'
-import { Deadline, Duration } from '@resilience/time'
+import { Deadline, Duration, MonotonicInstant } from '@resilience/time'
+import { systemTimeSource } from '@resilience/time/system'
 import { createVirtualClock } from '@resilience/time/testing'
 import { timeout } from '../src/index.js'
 
@@ -40,6 +48,43 @@ describe('a timeout around uncooperative work', () => {
 })
 
 describe('the time budget', () => {
+  // Only the system clock moves while these run, so they have to wait for it.
+  const pause = () => {
+    const end = systemTimeSource.monotonicNow().add(Duration.milliseconds(300))
+    while (MonotonicInstant.compare(systemTimeSource.monotonicNow(), end) < 0);
+  }
+
+  it.each([
+    [
+      'an observer',
+      {
+        observers: [
+          { onEvent: ({ type }: LifecycleEvent) => type === 'operation.started' && pause() },
+        ],
+      },
+    ],
+    [
+      'an ID generator',
+      {
+        runtime: {
+          generateId: (() => {
+            // The operation gets its ID before it starts, and the policy after.
+            let ids = 0
+            return () => {
+              if (++ids === 2) pause()
+              return Symbol()
+            }
+          })(),
+        },
+      },
+    ],
+  ])('excludes the time that %s takes before the policy is entered', async (_, options) => {
+    const work = ({ operation: { startedAt }, attempt }: AttemptContext) =>
+      attempt.startedAt.since(startedAt)
+    const waited = await timeout('200ms').execute(work, options)
+    expect(Duration.compare(waited, Duration.milliseconds(300))).toBeGreaterThanOrEqual(0)
+  })
+
   it('starts afresh at each entry and not at operation start', async () => {
     const time = createVirtualClock()
     const retrying = definePolicy({

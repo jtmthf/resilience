@@ -1,21 +1,24 @@
 import {
-  isInterrupted,
   checkRepetition,
   definePolicy,
-  defineReaction,
   failure,
   type ClassifiedOutcome,
   type Continuation,
-  signalIfInterruptible,
   type ExecutionContext,
   type ExecutionRuntime,
-  type Repetition,
   type Outcome,
   type RepetitionDenialReason,
   type PolicyContext,
   type PolicyEvent,
 } from '@resilience/execution'
+import {
+  isInterrupted,
+  defineReaction,
+  signalIfInterruptible,
+  type Repetition,
+} from '@resilience/execution/internal'
 import { exponential, fullJitter, type Schedule } from '@resilience/schedule'
+import { ignoresElapsed } from '@resilience/schedule/internal'
 import type { Duration } from '@resilience/time'
 import { inspectCallback, serialCancellation } from './callback.js'
 import { executable, type ExplicitExecutablePolicy } from './executable.js'
@@ -100,12 +103,13 @@ export function retry(options: RetryOptions = {}): ExplicitExecutablePolicy {
     throw new TypeError("Expected onOutstanding to be 'suppress' or 'wait'")
   const rule: RetryRule = { exhaustion, when, onOutstanding }
   const definition = { name: 'retry', instance, requiresSemantics: true } as const
-  const paceOptions = { limit: maxAttempts, schedule }
+  const startsLate = ignoresElapsed(schedule)
+  const paceOptions = { limit: maxAttempts, schedule, startsLate }
   const createPace = (runtime: ExecutionRuntime): Repetition => new Pace(runtime, paceOptions)
   // Without anything to report or collect, only the schedule decides about another call.
   const isAutomatic = when === isRetryable && exhaustion === undefined
   // The first call can run before anything is prepared unless the schedule measures from it.
-  if (schedule.ignoresElapsed === true)
+  if (startsLate)
     return executable(
       defineReaction({
         ...definition,

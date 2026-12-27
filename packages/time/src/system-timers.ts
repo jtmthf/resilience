@@ -1,7 +1,11 @@
 import { difference, sum, type Count } from './count.js'
 import { countOf, type Duration } from './duration.js'
 import { createSleep } from './sleep.js'
-import { systemClock, systemMonotonicNanoseconds } from './system-clock.js'
+import {
+  NANOSECONDS_PER_MILLISECOND,
+  systemClock,
+  systemMonotonicNanoseconds,
+} from './system-clock.js'
 import type { Sleeper, Timer, TimerHandle, TimeSource } from './timers.js'
 
 /** One-shot timers measured against systemClock. */
@@ -12,7 +16,6 @@ export const systemTimer: Timer = Object.freeze({
 })
 
 const MAX_HOST_MS = 2_147_483_647
-const NANOSECONDS_PER_MILLISECOND = 1_000_000
 
 /** Whole milliseconds that cover the wait, or as much of it as one host timer can. */
 function hostDelay(remaining: Count): number {

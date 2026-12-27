@@ -119,6 +119,8 @@ const errors: { stackTraceLimit?: number | undefined } = Error
  */
 function createDisposalReason(): ScopeDisposedError {
   const limit = errors.stackTraceLimit
+  // Only V8 and JavaScriptCore have the limit, and setting it elsewhere would leave it behind.
+  if (limit === undefined) return new ScopeDisposedError()
   try {
     errors.stackTraceLimit = 0
   } catch {

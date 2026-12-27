@@ -1,14 +1,14 @@
 import {
   createCancellationScope,
-  whenCancelled,
   type CancellationScope,
   type CancellationScopeOptions,
 } from '@resilience/cancellation'
+import { whenCancelled } from '@resilience/cancellation/internal'
 import { AttemptDelivery } from './attempts.js'
 import type { Attributes } from './attributes.js'
 import type { ClassifiedOutcome } from './classification.js'
 import { Extent } from './extent.js'
-import type { Caller, Complete, Layer, LayerCall, RuntimePolicy } from './layer.js'
+import type { CallingPolicy, Complete, Layer, LayerCall, RuntimePolicy } from './layer.js'
 import { rejected, type Interrupted, type Outcome } from './outcome.js'
 import type {
   Continuation,
@@ -20,7 +20,7 @@ import { ContinuationClosedError } from './rejection.js'
 import { promised, type Settling } from './settling.js'
 
 /** The policy invocation that receives a continuation. */
-interface Invocation extends Caller, LayerCall {
+interface Invocation extends CallingPolicy, LayerCall {
   receive(outcome: Outcome<unknown>, attributes?: Attributes): ClassifiedOutcome<unknown>
 }
 
@@ -123,7 +123,7 @@ function within<T, Result>(
   try {
     scope = createCancellationScope({
       // Without anything that could interrupt it, the policy has nothing to pass on.
-      parent: enclosing.isInterruptible ? enclosing.cancellation : undefined,
+      parent: enclosing.canStopCalls ? enclosing.cancellation : undefined,
       signal,
       deadline,
       time: enclosing.services.runtime.time,

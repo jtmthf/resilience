@@ -255,19 +255,17 @@ function resolveClassifierAnswers<T>(
   const context = classifiers.length === 0 ? undefined : options.context()
   if (context === undefined) return undefined
   const resolved: ResolvedClassification = {}
-  {
-    for (const classifier of classifiers) {
-      try {
-        const answer = classifier(outcome, context)
-        if (!answer) continue
-        resolveDimension({ resolved, answer, key: 'retryability' })
-        resolveDimension({ resolved, answer, key: 'healthImpact' })
-        resolveDimension({ resolved, answer, key: 'failureCategory' })
-        resolveDimension({ resolved, answer, key: 'completionCertainty' })
-      } catch (error) {
-        reportClassifierFailure({ ...options, context }, error)
-        break
-      }
+  for (const classifier of classifiers) {
+    try {
+      const answer = classifier(outcome, context)
+      if (!answer) continue
+      resolveDimension({ resolved, answer, key: 'retryability' })
+      resolveDimension({ resolved, answer, key: 'healthImpact' })
+      resolveDimension({ resolved, answer, key: 'failureCategory' })
+      resolveDimension({ resolved, answer, key: 'completionCertainty' })
+    } catch (error) {
+      reportClassifierFailure({ ...options, context }, error)
+      break
     }
   }
   return resolved

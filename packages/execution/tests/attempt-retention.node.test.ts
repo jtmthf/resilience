@@ -4,13 +4,8 @@ import { runInNewContext } from 'node:vm'
 import { expect, it } from 'vitest'
 import { Deadline, Duration } from '@resilience/time'
 import { createVirtualClock } from '@resilience/time/testing'
-import {
-  compose,
-  definePolicy,
-  defineReaction,
-  type OperationSemantics,
-  type Repetition,
-} from '../src/index.js'
+import { compose, definePolicy, type OperationSemantics } from '../src/index.js'
+import { defineReaction, type Repetition } from '../src/internal.js'
 
 setFlagsFromString('--expose-gc')
 // An optimizing compiler can hold on to values that it saw while it compiled.

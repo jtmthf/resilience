@@ -1,6 +1,7 @@
 import { expect, it } from '@fixture/test-runner'
 import { createVirtualClock } from '@resilience/time/testing'
 import { createSchedule, exponential, fixed, fullJitter, type Schedule } from '../src/index.js'
+import { ignoresElapsed } from '../src/internal.js'
 import { delays, ms } from './helpers.js'
 
 it('knows which schedules decide the same however much time passes', () => {
@@ -18,13 +19,8 @@ it('knows which schedules decide the same however much time passes', () => {
       () => ({ type: 'stop' }),
     ),
   ]
-  expect(ignoring.map(({ ignoresElapsed }) => ignoresElapsed)).toEqual([true, true, true])
-  expect(measuring.map(({ ignoresElapsed }) => ignoresElapsed)).toEqual([
-    false,
-    false,
-    false,
-    false,
-  ])
+  expect(ignoring.every(ignoresElapsed)).toBe(true)
+  expect(measuring.some(ignoresElapsed)).toBe(false)
 })
 
 it('never reads the clock of a schedule that ignores it', () => {

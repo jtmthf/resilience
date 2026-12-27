@@ -1,11 +1,14 @@
 // Without observers, limits or a custom runtime, the kernel calls the work before it creates the
 // operation. These check that nothing about the operation shows that.
 import { describe, expect, it } from '@fixture/test-runner'
-import { ScopeDisposedError } from '@resilience/cancellation'
+import {
+  CancellationError,
+  DeadlineExceededError,
+  ScopeDisposedError,
+} from '@resilience/cancellation'
 import {
   compose,
   definePolicy,
-  defineReaction,
   execute,
   failure,
   idempotent,
@@ -14,8 +17,9 @@ import {
   success,
   type AttemptContext,
   type ClassifiedOutcome,
-  type Repetition,
+  type Policy,
 } from '@resilience/execution'
+import { defineReaction, type Repetition } from '@resilience/execution/internal'
 import { fixed, immediate } from '@resilience/schedule'
 import { Deadline, Duration, type MonotonicInstant } from '@resilience/time'
 import { systemTimeSource } from '@resilience/time/system'
@@ -34,6 +38,17 @@ function failing(calls: number, inspect: (context: AttemptContext, call: number)
     inspect(context, current)
     if (current < calls) throw unavailable
     return 'value'
+  }
+}
+
+/** Copies every property of a policy except for how it wraps its continuation. */
+function definePolicyCopy(policy: Policy, onEnter: () => void): Policy {
+  return {
+    ...policy,
+    wrap(_, next) {
+      onEnter()
+      return next()
+    },
   }
 }
 
@@ -107,6 +122,44 @@ describe('an operation whose work reads its context late', () => {
     await expect(threw).rejects.toBe(unavailable)
   })
 
+  it('keeps one signal and reason after a limited attempt finishes', async () => {
+    let context: AttemptContext | undefined
+    let during: AbortSignal | undefined
+    await timeout('1s').execute(async (received: AttemptContext) => {
+      context = received
+      during = received.signal
+      await Promise.resolve()
+    })
+    const { signal } = context ?? expect.unreachable()
+    expect(signal).toBe(during)
+    expect(ScopeDisposedError.is(signal.reason)).toBe(true)
+  })
+
+  it('keeps the deadline of an attempt that outlived it', async () => {
+    const finished = Promise.withResolvers<AttemptContext>()
+    const work = async (context: AttemptContext) => {
+      await systemTimeSource.sleep(Duration.milliseconds(30))
+      finished.resolve(context)
+    }
+    await expect(timeout('5ms').execute(work)).rejects.toThrow('deadline')
+    const { deadline, signal } = await finished.promise
+    expect(deadline.isUnlimited).toBe(false)
+    expect(DeadlineExceededError.is(signal.reason)).toBe(true)
+    expect((await finished.promise).deadline.isUnlimited).toBe(false)
+  })
+
+  it('keeps the deadline of an attempt that finished in time', async () => {
+    let context: AttemptContext | undefined
+    await timeout('1s').execute(async (received: AttemptContext) => {
+      await Promise.resolve()
+      context = received
+    })
+    await systemTimeSource.sleep(Duration.milliseconds(1))
+    const finished = context ?? expect.unreachable()
+    expect(ScopeDisposedError.is(finished.signal.reason)).toBe(true)
+    expect(finished.deadline.isUnlimited).toBe(false)
+  })
+
   it('cleans up each attempt before the next begins', async () => {
     const log: string[] = []
     const work = failing(3, (context, call) => {
@@ -131,6 +184,18 @@ describe('repetition without an observer', () => {
     expect(calls).toBe(1)
     await expect(policy.execute(work, { semantics: idempotent() })).rejects.toBe(unavailable)
     expect(calls).toBe(4)
+  })
+
+  it('gives an inner retry all of its calls each time an outer one enters it', async () => {
+    let calls = 0
+    const work = () => {
+      calls++
+      return Promise.reject(unavailable)
+    }
+    const inner = retry({ schedule: immediate(), maxAttempts: 4 })
+    const outer = retry({ schedule: immediate(), maxAttempts: 3 })
+    await expect(compose(outer, inner).execute(work, { semantics })).rejects.toBe(unavailable)
+    expect(calls).toBe(12)
   })
 
   it('reports an error in the schedule instead of the failure', async () => {
@@ -207,7 +272,6 @@ describe('a reaction', () => {
       respond: (outcome) => (outcome.kind === 'failure' ? success('supplied') : outcome),
     })
     const policy = definePolicy({ ...reaction, suppliesValue: true })
-    expect(policy.reaction).toBeUndefined()
     await expect(compose(policy).execute(work)).resolves.toBe('supplied')
   })
 
@@ -244,6 +308,66 @@ describe('a reaction', () => {
       kind: 'failure',
       classification: { retryability: 'unknown' },
     })
+  })
+
+  it('repeats only a failure that it left undecided', async () => {
+    let calls = 0
+    const policy = defineReaction({
+      name: 'decided',
+      isPrivate: true,
+      answer: (outcome) => outcome,
+      repeat: () => ({
+        get calls() {
+          return calls
+        },
+        next: () => (calls < 3 ? Duration.zero : undefined),
+        advance: () => undefined,
+      }),
+      respond: (outcome) => outcome,
+    })
+    const count = () => {
+      calls++
+      return Promise.reject(unavailable)
+    }
+    const outer = fallbackValue(Promise.resolve('supplied'))
+    const pipeline = compose(outer, policy)
+    await expect(pipeline.execute(count, { semantics })).resolves.toBe('supplied')
+    expect(calls).toBe(1)
+  })
+
+  it('cancels a call that it left running behind a limit', async () => {
+    const reasons: unknown[] = []
+    const twice = defineReaction({
+      name: 'twice',
+      isPrivate: true,
+      respond(outcome, { next }) {
+        void next()
+        return outcome
+      },
+    })
+    let calls = 0
+    const run = (context: AttemptContext) => {
+      if (++calls === 1) return 'value'
+      context.onCancel((reason) => void reasons.push(reason))
+      return systemTimeSource.sleep(Duration.milliseconds(20)).then(() => 'late')
+    }
+    const pipeline = compose(twice, timeout('10s'))
+    await expect(pipeline.execute(run, { semantics })).resolves.toBe('value')
+    await systemTimeSource.sleep(Duration.milliseconds(1))
+    expect(reasons).toHaveLength(1)
+    expect(CancellationError.is(reasons[0])).toBe(true)
+  })
+
+  it('gives way to the wrap of a policy copied from it', async () => {
+    const entered: string[] = []
+    for (const policy of [timeout('1s'), retry({ schedule: immediate() })]) {
+      await expect(
+        compose(definePolicyCopy(policy, () => entered.push(policy.name))).execute(() => 'value', {
+          semantics,
+        }),
+      ).resolves.toBe('value')
+    }
+    expect(entered).toEqual(['timeout', 'retry'])
   })
 
   it('fails with an error from any of its functions', async () => {

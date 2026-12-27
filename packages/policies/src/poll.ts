@@ -1,12 +1,11 @@
 import {
-  isInterrupted,
-  signalIfInterruptible,
   definePolicy,
   failure,
   rejected,
   UnsafeRepetitionError,
   type PolicyEvent,
 } from '@resilience/execution'
+import { isInterrupted, signalIfInterruptible } from '@resilience/execution/internal'
 import { fixed, type Schedule } from '@resilience/schedule'
 import type { Duration, DurationInput } from '@resilience/time'
 import { inspectCallback, serialCancellation, type ResultPredicate } from './callback.js'

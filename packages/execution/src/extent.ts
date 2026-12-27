@@ -1,9 +1,9 @@
 import {
-  cancelLazily,
   createCancellationScope,
   ScopeDisposedError,
   type CancellationScope,
 } from '@resilience/cancellation'
+import { cancelLazily } from '@resilience/cancellation/internal'
 import { Deadline } from '@resilience/time'
 import { interruption } from './interruption.js'
 import type { Interrupted } from './outcome.js'
@@ -22,6 +22,10 @@ export class Extent {
   readonly #isShared: boolean
   /** Creates the reason for closing. Present once closed. */
   #closed: (() => unknown) | undefined
+  /** The scope of the enclosing extent, once this one has handed it out as its own. */
+  #borrowed: CancellationScope | undefined
+  /** Whether the scope was created after the extent ended, without the limits it once had. */
+  #isReplacement = false
 
   /** Supply a scope if this extent has limits of its own. */
   constructor(
@@ -45,12 +49,14 @@ export class Extent {
     return false
   }
 
-  /** Whether anything could still interrupt work here. If not, waits need no signal. */
+  /** Whether anything could interrupt this before it ends by itself. If not, its waits need no signal. */
   get isInterruptible(): boolean {
-    for (let extent: Extent | undefined = this.#self; extent; extent = extent.#enclosing) {
-      if (extent.#cancellation !== undefined || extent.canCloseEarly) return true
-    }
-    return false
+    return this.#cancellation !== undefined || this.#enclosing?.canStopCalls === true
+  }
+
+  /** Whether anything could stop the calls made from here, which includes ending before they do. */
+  get canStopCalls(): boolean {
+    return this.canCloseEarly || this.isInterruptible
   }
 
   /** How work here was interrupted, if it was, enforcing a deadline whose timer is late. */
@@ -64,7 +70,8 @@ export class Extent {
 
   get deadline(): Deadline {
     for (let extent: Extent | undefined = this.#self; extent; extent = extent.#enclosing) {
-      if (extent.#cancellation !== undefined) return extent.#cancellation.deadline
+      const scope = extent.#cancellation
+      if (scope !== undefined && !extent.#isReplacement) return scope.deadline
     }
     return Deadline.never
   }
@@ -74,8 +81,9 @@ export class Extent {
     if (this.#cancellation !== undefined) return this.#cancellation
     const enclosing = this.#enclosing
     if (enclosing && !enclosing.#isShared && !enclosing.isClosed && !this.isClosed) {
-      return enclosing.cancellation
+      this.#borrowed = enclosing.cancellation
     }
+    if (this.#borrowed !== undefined) return this.#borrowed
     this.#cancellation = this.#createCancellation()
     return this.#cancellation
   }
@@ -89,6 +97,7 @@ export class Extent {
       const existing = extent.#cancellation
       cancelLazily(scope, existing ? (): unknown => existing.cancellation?.reason : createReason)
       scope.dispose()
+      this.#isReplacement = true
       return scope
     }
     return createCancellationScope({ parent: this.#enclosing?.cancellation })

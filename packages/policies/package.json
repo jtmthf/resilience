@@ -25,6 +25,7 @@
     "@resilience/execution": "workspace:^",
     "@resilience/schedule": "workspace:^",
     "@resilience/time": "workspace:^",
+    "fast-check": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
