@@ -1,0 +1,242 @@
+import {
+  compose,
+  fallback,
+  fixed,
+  operation,
+  readOnly,
+  retry,
+  timeout,
+  type AttemptContext,
+} from '@resilience/core'
+import asyncRetry from 'async-retry'
+import * as cockatiel from 'cockatiel'
+import { Effect, Schedule } from 'effect'
+import { backOff } from 'exponential-backoff'
+import CircuitBreaker from 'opossum'
+import pRetry from 'p-retry'
+import pTimeout from 'p-timeout'
+
+type Run = () => Promise<string>
+
+export interface Scenario {
+  readonly description: string
+  /** What every library must return, checked before it is measured. */
+  readonly expected: string
+  /** How many times one run must call the work, which shows that each library did the same job. */
+  readonly calls: number
+  /** Operations started together in one run. Results are divided by this. */
+  readonly concurrency: number
+  readonly libraries: Readonly<Record<string, Run>>
+}
+
+const VALUE = 'value'
+const FALLBACK = 'fallback'
+const MAX_ATTEMPTS = 3
+const RETRIES = MAX_ATTEMPTS - 1
+const TIMEOUT_MS = 10_000
+const BACKOFF_MS = 1
+// Shared, so that capturing a stack trace is not part of the measurement.
+const error = new Error('unavailable')
+
+let workCalls = 0
+
+/** The number of times work has been called since the last reading. */
+export function takeWorkCalls(): number {
+  const calls = workCalls
+  workCalls = 0
+  return calls
+}
+
+function succeed(): Promise<string> {
+  workCalls++
+  return Promise.resolve(VALUE)
+}
+
+/** Reads the signal as fetch would, since some libraries create it only on demand. */
+function succeedWithSignal(signal?: AbortSignal): Promise<string> {
+  workCalls++
+  signal?.throwIfAborted()
+  return Promise.resolve(VALUE)
+}
+
+function fail(): Promise<string> {
+  workCalls++
+  return Promise.reject(error)
+}
+
+/** Work that succeeds on the last permitted attempt. */
+function recovering(): Run {
+  let attempts = 0
+  return () => {
+    workCalls++
+    attempts++
+    return attempts < MAX_ATTEMPTS ? Promise.reject(error) : Promise.resolve(VALUE)
+  }
+}
+
+function sleep(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, milliseconds)
+  })
+}
+
+async function handWrittenRetry(work: Run): Promise<string> {
+  for (let call = 1; ; call++) {
+    try {
+      return await work()
+    } catch (cause) {
+      if (call === MAX_ATTEMPTS) throw cause
+      await sleep(BACKOFF_MS)
+    }
+  }
+}
+
+async function handWrittenTimeout(work: (signal: AbortSignal) => Promise<string>): Promise<string> {
+  const controller = new AbortController()
+  let timer: NodeJS.Timeout | undefined
+  const expiry = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort()
+      reject(new Error('timed out'))
+    }, TIMEOUT_MS)
+  })
+  try {
+    return await Promise.race([work(controller.signal), expiry])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+const semantics = readOnly()
+const resilienceRetry = retry({ maxAttempts: MAX_ATTEMPTS, schedule: fixed(`${BACKOFF_MS}ms`) })
+const resilienceTimeout = timeout(`${TIMEOUT_MS}ms`)
+const resilienceFallback = fallback(FALLBACK)
+const resiliencePipeline = compose(resilienceFallback, resilienceRetry, resilienceTimeout)
+const succeedOperation = operation(succeed, semantics)
+function succeedInContext({ signal }: AttemptContext): Promise<string> {
+  return succeedWithSignal(signal)
+}
+const pipelineOperation = operation(succeedInContext, semantics)
+
+const cockatielRetry = cockatiel.retry(cockatiel.handleAll, {
+  // Cockatiel counts retries, not calls.
+  maxAttempts: RETRIES,
+  backoff: new cockatiel.ConstantBackoff(BACKOFF_MS),
+})
+// Aggressive rejects at expiry, as the other libraries do, instead of waiting for the work.
+const cockatielTimeout = cockatiel.timeout(TIMEOUT_MS, cockatiel.TimeoutStrategy.Aggressive)
+const cockatielFallback = cockatiel.fallback(cockatiel.handleAll, FALLBACK)
+const cockatielPipeline = cockatiel.wrap(cockatielFallback, cockatielRetry, cockatielTimeout)
+
+const pRetryOptions = { retries: RETRIES, minTimeout: BACKOFF_MS, factor: 1 }
+const asyncRetryOptions = { ...pRetryOptions, randomize: false }
+const backOffOptions = {
+  numOfAttempts: MAX_ATTEMPTS,
+  startingDelay: BACKOFF_MS,
+  timeMultiple: 1,
+}
+
+type Attempt = Effect.Effect<string, unknown>
+
+function attempt(work: (signal: AbortSignal) => Promise<string>): Attempt {
+  return Effect.tryPromise({ try: (signal) => work(signal), catch: (cause) => cause })
+}
+
+/** Without a parameter, Effect does not create an AbortController. */
+function attemptWithoutSignal(work: Run): Attempt {
+  return Effect.tryPromise({ try: () => work(), catch: (cause) => cause })
+}
+
+const effectRetry = { times: RETRIES, schedule: Schedule.spaced(BACKOFF_MS) }
+const effectRetrySuccess = attemptWithoutSignal(succeed).pipe(Effect.retry(effectRetry))
+const effectTimeout = attempt(succeedWithSignal).pipe(Effect.timeout(TIMEOUT_MS))
+const effectFallback = attemptWithoutSignal(fail).pipe(Effect.orElseSucceed(() => FALLBACK))
+const effectPipeline = attempt(succeedWithSignal).pipe(
+  Effect.timeout(TIMEOUT_MS),
+  Effect.retry(effectRetry),
+  Effect.orElseSucceed(() => FALLBACK),
+)
+
+// Opossum has no timeout on its own. This also pays for its circuit breaker and statistics.
+const breaker = new CircuitBreaker(() => succeedWithSignal(), { timeout: TIMEOUT_MS })
+
+export const scenarios: Readonly<Record<string, Scenario>> = {
+  retry: {
+    description: 'Retry, up to 3 calls. The first succeeds.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'hand-written': () => handWrittenRetry(succeed),
+      resilience: () => resilienceRetry.execute(succeedOperation),
+      cockatiel: () => cockatielRetry.execute(succeed),
+      'p-retry': () => pRetry(succeed, pRetryOptions),
+      'async-retry': () => asyncRetry(succeed, asyncRetryOptions),
+      'exponential-backoff': () => backOff(succeed, backOffOptions),
+      effect: () => Effect.runPromise(effectRetrySuccess),
+    },
+  },
+  timeout: {
+    description:
+      'Timeout of 10 s. The work reads its signal, if it gets one, and finishes in time.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'hand-written': () => handWrittenTimeout(succeedWithSignal),
+      resilience: () => resilienceTimeout.execute(succeedInContext),
+      cockatiel: () => cockatielTimeout.execute(({ signal }) => succeedWithSignal(signal)),
+      'p-timeout (no signal)': () => pTimeout(succeedWithSignal(), { milliseconds: TIMEOUT_MS }),
+      'opossum (no signal, with breaker)': () => breaker.fire(),
+      effect: () => Effect.runPromise(effectTimeout),
+    },
+  },
+  fallback: {
+    description: 'Fallback to a constant. The work fails.',
+    expected: FALLBACK,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'hand-written': () => fail().catch(() => FALLBACK),
+      resilience: () => resilienceFallback.execute(fail),
+      cockatiel: () => cockatielFallback.execute(fail),
+      effect: () => Effect.runPromise(effectFallback),
+    },
+  },
+  pipeline: {
+    description: 'Fallback around retry around a timeout for each call. The first call succeeds.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'hand-written': () =>
+        handWrittenRetry(() => handWrittenTimeout(succeedWithSignal)).catch(() => FALLBACK),
+      resilience: () => resiliencePipeline.execute(pipelineOperation),
+      cockatiel: () => cockatielPipeline.execute(({ signal }) => succeedWithSignal(signal)),
+      'p-retry + p-timeout (no signal)': () =>
+        pRetry(
+          () => pTimeout(succeedWithSignal(), { milliseconds: TIMEOUT_MS }),
+          pRetryOptions,
+        ).catch(() => FALLBACK),
+      effect: () => Effect.runPromise(effectPipeline),
+    },
+  },
+  recovery: {
+    description:
+      'Retry that recovers on the third call after two 1 ms delays, with 1,000 operations at once.',
+    expected: VALUE,
+    calls: MAX_ATTEMPTS,
+    // One operation alone would mostly measure its timers.
+    concurrency: 1_000,
+    libraries: {
+      'hand-written': () => handWrittenRetry(recovering()),
+      resilience: () => resilienceRetry.execute(recovering(), { semantics }),
+      cockatiel: () => cockatielRetry.execute(recovering()),
+      'p-retry': () => pRetry(recovering(), pRetryOptions),
+      'async-retry': () => asyncRetry(recovering(), asyncRetryOptions),
+      'exponential-backoff': () => backOff(recovering(), backOffOptions),
+      effect: () =>
+        Effect.runPromise(attemptWithoutSignal(recovering()).pipe(Effect.retry(effectRetry))),
+    },
+  },
+}
