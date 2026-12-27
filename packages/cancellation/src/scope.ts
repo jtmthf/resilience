@@ -109,7 +109,7 @@ class Scope implements CancellationScope {
   readonly #controller = new AbortController()
   readonly #parent: Scope | undefined
   readonly #external: AbortSignal | undefined
-  /** The nearest scope with an external signal, starting from this one. */
+  /** This scope if it has an external signal, otherwise its nearest ancestor that does. */
   readonly #follower: Follower | undefined
   readonly #children = new Set<Scope>()
   readonly #deadline: Deadline
@@ -149,7 +149,7 @@ class Scope implements CancellationScope {
   ): Cancellation | undefined {
     const inherited = parent?.cancellation
     // Checking expiry can run abort listeners that dispose the parent or an ancestor.
-    if (Scope.#isDisposed(parent)) throw new ScopeDisposedError()
+    if (Scope.isDisposed(parent)) throw new ScopeDisposedError()
     if (inherited !== undefined) return inherited
     return external?.aborted === true ? externalCancellation(external) : undefined
   }
@@ -207,7 +207,7 @@ class Scope implements CancellationScope {
   }
 
   /** Whether the scope or any of its ancestors was disposed. */
-  static #isDisposed(scope: Scope | undefined): boolean {
+  static isDisposed(scope: Scope | undefined): boolean {
     // Disposal reaches every attached descendant, so an active scope has no disposed ancestor.
     if (scope === undefined || scope.#cancellation === undefined) return false
     for (let current: Scope | undefined = scope; current; current = current.#parent) {
@@ -221,6 +221,7 @@ class Scope implements CancellationScope {
   }
 
   dispose(): void {
+    if (this.#disposed) return
     this.#disposed = true
     this.#request(cancellationFrom('disposal', new ScopeDisposedError()))
   }
@@ -257,6 +258,8 @@ class Scope implements CancellationScope {
 
   #deadlineFired(): void {
     this.#deadlineTimer = undefined
+    // A faulty timer can call back while released, before descendants are recorded.
+    if (this.#cancellation !== undefined) return
     // A timer can fire before monotonic time reaches the deadline.
     if (this.#catchUp() === undefined) this.#armDeadline()
   }
@@ -303,7 +306,11 @@ class Scope implements CancellationScope {
     return scope
   }
 
-  /** Records a cancellation for the subtree, except where an external signal aborted earlier. */
+  /**
+   * Records a cancellation for the subtree, except where an external signal
+   * aborted or a descendant's own deadline expired earlier. Callers check this
+   * scope's own deadline first.
+   */
   #record(cancellation: Cancellation, notifying?: AbortSignal): void {
     this.#cancellation = cancellation
     const recorded: Scope[] = [this]
@@ -361,6 +368,8 @@ export function createCancellationScope(options: CancellationScopeOptions = {}):
   if (parent !== undefined && !(parent instanceof Scope)) {
     throw new TypeError('Expected a parent created by createCancellationScope()')
   }
+  // Refuse before reading the parent, which could abort its signal early.
+  if (Scope.isDisposed(parent)) throw new ScopeDisposedError()
   return new Scope({ parent, signal, deadline, time })
 }
 

@@ -1,5 +1,10 @@
 import { describe, expect, it } from '@fixture/test-runner'
-import { CancellationError, createCancellationScope, ScopeDisposedError } from '../src/index.js'
+import {
+  CancellationError,
+  createCancellationScope,
+  ScopeDisposedError,
+  type CancellationScope,
+} from '../src/index.js'
 
 describe('explicit cancellation', () => {
   it('exposes a native signal that starts active', () => {
@@ -202,6 +207,27 @@ describe('disposal', () => {
     })
     scope.dispose()
     expect(events).toBe(1)
+  })
+
+  it.each([
+    ['disposing it again', (root: CancellationScope) => root.dispose()],
+    [
+      'trying to add a child to it',
+      (root: CancellationScope) =>
+        expect(() => createCancellationScope({ parent: root })).toThrow(ScopeDisposedError),
+    ],
+  ])('still notifies descendants before the root when a listener is %s', (_name, act) => {
+    const root = createCancellationScope()
+    const { signal } = root
+    const child = createCancellationScope({ parent: root })
+    const observed: boolean[] = []
+    child.signal.addEventListener('abort', () => {
+      act(root)
+      observed.push(signal.aborted)
+    })
+    root.dispose()
+    expect(observed).toEqual([false])
+    expect(signal.aborted).toBe(true)
   })
 
   it('ignores inputs that abort after disposal', () => {

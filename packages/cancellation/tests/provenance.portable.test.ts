@@ -16,6 +16,17 @@ function expiringScope() {
   return { clock, scope }
 }
 
+/** A time source whose timers never fire. */
+function createLateTime() {
+  let now = createVirtualClock().monotonicNow()
+  return {
+    late: { monotonicNow: () => now, schedule: () => ({ cancel() {} }) },
+    elapse: (duration: Duration) => {
+      now = now.add(duration)
+    },
+  }
+}
+
 describe('cancellation source', () => {
   it('is absent while the scope is active', () => {
     expect(createCancellationScope().cancellation).toBe(undefined)
@@ -62,12 +73,11 @@ describe('cancellation source', () => {
     expect(scope.cancellation?.source).toBe('deadline')
     expect(scope.cancellation?.reason).toBe(scope.signal.reason)
 
-    let now = clock.monotonicNow()
-    const late = { monotonicNow: () => now, schedule: () => ({ cancel() {} }) }
+    const { late, elapse } = createLateTime()
     const deadline = Deadline.after(second, late)
     const observed = createCancellationScope({ deadline, time: late })
     expect(observed.cancellation).toBe(undefined)
-    now = now.add(second)
+    elapse(second)
     expect(observed.cancellation?.source).toBe('deadline')
     expect(createCancellationScope({ deadline, time: late }).cancellation?.source).toBe('deadline')
   })
@@ -155,10 +165,9 @@ describe('source propagation', () => {
   )
 
   it.each(['cancel', 'dispose'] as const)('reports an unobserved expiry over a later %s', (end) => {
-    let now = createVirtualClock().monotonicNow()
-    const late = { monotonicNow: () => now, schedule: () => ({ cancel() {} }) }
+    const { late, elapse } = createLateTime()
     const scope = createCancellationScope({ deadline: Deadline.after(second, late), time: late })
-    now = now.add(second)
+    elapse(second)
     scope[end]()
     expect(scope.cancellation?.source).toBe('deadline')
   })
@@ -166,12 +175,11 @@ describe('source propagation', () => {
   it.each(['cancel', 'dispose'] as const)(
     'attributes a descendant to its own unobserved expiry over a later %s of its parent',
     (end) => {
-      let now = createVirtualClock().monotonicNow()
-      const late = { monotonicNow: () => now, schedule: () => ({ cancel() {} }) }
+      const { late, elapse } = createLateTime()
       const parent = createCancellationScope({ time: late })
       const child = createCancellationScope({ parent, deadline: Deadline.after(second, late) })
       const grandchild = createCancellationScope({ parent: child })
-      now = now.add(second)
+      elapse(second)
       parent[end]()
       expect(parent.cancellation?.source).toBe(end === 'cancel' ? 'explicit' : 'disposal')
       expect(child.cancellation?.source).toBe('deadline')
@@ -180,13 +188,12 @@ describe('source propagation', () => {
   )
 
   it('gives a descendant the reason of its own unobserved expiry when its parent also expires', () => {
-    let now = createVirtualClock().monotonicNow()
-    const late = { monotonicNow: () => now, schedule: () => ({ cancel() {} }) }
+    const { late, elapse } = createLateTime()
     const deadline = Deadline.after(Duration.seconds(2), late)
     const parent = createCancellationScope({ deadline, time: late })
     const child = createCancellationScope({ parent, deadline: Deadline.after(second, late) })
     const sibling = createCancellationScope({ parent })
-    now = now.add(Duration.seconds(2))
+    elapse(Duration.seconds(2))
     expect(parent.cancellation?.source).toBe('deadline')
     expect(sibling.cancellation).toBe(parent.cancellation)
     expect(child.cancellation?.source).toBe('deadline')

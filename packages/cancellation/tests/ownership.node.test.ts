@@ -53,27 +53,26 @@ it('releases deadline timers and external subscriptions on expiry', () => {
   expect(dependents(parent.signal)).toBe(0)
 })
 
-it.each(['cancelled', 'expired from the start'])(
-  'releases scopes that are %s while their parent and signal live on',
-  async (ending) => {
-    const time = createVirtualClock()
-    const external = new AbortController()
-    const parent = createCancellationScope({ time })
-    const references = Array.from({ length: 500 }, () => {
-      const isExpired = ending !== 'cancelled'
-      const deadline = Deadline.after(isExpired ? Duration.zero : Duration.seconds(5), time)
-      const scope = createCancellationScope({ parent, signal: external.signal, deadline })
-      if (!isExpired) scope.cancel()
-      expect(scope.signal.aborted).toBe(true)
-      return new WeakRef(scope)
-    })
-    // A WeakRef keeps its target alive until the current job ends.
-    await new Promise((resolve) => {
-      setImmediate(resolve)
-    })
-    collectGarbage()
-    const retained = references.filter((reference) => reference.deref() !== undefined).length
-    expect(retained).toBeLessThanOrEqual(2)
-    expect([parent.signal.aborted, external.signal.aborted]).toEqual([false, false])
-  },
-)
+it.each([
+  ['cancelled', Duration.seconds(5)],
+  ['expired from the start', Duration.zero],
+])('releases scopes that are %s while their parent and signal live on', async (_name, budget) => {
+  const time = createVirtualClock()
+  const external = new AbortController()
+  const parent = createCancellationScope({ time })
+  const references = Array.from({ length: 500 }, () => {
+    const deadline = Deadline.after(budget, time)
+    const scope = createCancellationScope({ parent, signal: external.signal, deadline })
+    scope.cancel()
+    expect(scope.signal.aborted).toBe(true)
+    return new WeakRef(scope)
+  })
+  // A WeakRef keeps its target alive until the current job ends.
+  await new Promise((resolve) => {
+    setImmediate(resolve)
+  })
+  collectGarbage()
+  const retained = references.filter((reference) => reference.deref() !== undefined).length
+  expect(retained).toBeLessThanOrEqual(2)
+  expect([parent.signal.aborted, external.signal.aborted]).toEqual([false, false])
+})

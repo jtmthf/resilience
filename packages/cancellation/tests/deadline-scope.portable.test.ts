@@ -297,6 +297,19 @@ describe('observed expiry and child deadlines', () => {
     expect(timers.pendingTimerCount).toBe(0)
   })
 
+  it('cancels every descendant when releasing a timer runs its callback', () => {
+    const clock = createVirtualClock()
+    const time = {
+      monotonicNow: () => clock.monotonicNow(),
+      schedule: (_delay: Duration, callback: () => void) => ({ cancel: callback }),
+    }
+    const root = createCancellationScope({ deadline: Deadline.after(seconds(5), time), time })
+    const child = createCancellationScope({ parent: root })
+    root.cancel('stop')
+    expect(child.cancellation).toEqual({ source: 'explicit', reason: 'stop' })
+    expect(child.signal.reason).toBe('stop')
+  })
+
   it('leaves the parent alone when reading a child that is already cancelled', () => {
     const { source } = manualTime()
     const deadline = Deadline.after(seconds(5), source)
