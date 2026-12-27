@@ -181,6 +181,62 @@ The lifetime within which work shares a **Cancellation** request and an effectiv
 **Interruption**:
 The end of a wait because its **Cancellation scope** was cancelled or its **Deadline** expired. The work being waited for can continue.
 
+## Synchronization and resource ownership
+
+**Waiter**:
+A pending request for a resource or a change in state. An **Interruption** ends that request even if the work it awaits continues.
+
+**Asynchronous signal**:
+A remembered indication of readiness. A manual reset signal stays set until cleared. An automatic reset signal retains at most one unconsumed indication.
+
+**Condition**:
+A source of notifications that shared state may have changed. Only current **Waiters** can receive a notification.
+
+**Weight**:
+The number of units of capacity requested together in one **Acquisition** and returned together on release.
+
+**Grant**:
+Capacity reserved for a **Waiter** until it takes **Ownership**. An **Interruption** during this interval returns the capacity.
+
+**Acquisition**:
+The process of obtaining a **Permit**. A successful acquisition transfers **Ownership** even if the new owner has yet to resume work.
+
+**Ownership**:
+The exclusive responsibility to release a resource or share of capacity. **Cancellation** alone leaves that responsibility with the owner.
+
+**Permit**:
+The right to use a share of capacity and the accompanying **Ownership** of that share until release.
+
+**Barrier generation**:
+One round of coordination at a reusable barrier. Participants succeed together when the required number arrive, or the generation breaks and its participants fail together.
+
+**Task group**:
+A lifetime that owns a set of **Child tasks** and tracks them through **Quiescence**.
+
+**Child task**:
+Work owned by a **Task group**. It can be a standalone activity or a tracked **Logical operation**.
+
+**Join**:
+Closing a **Task group** to new children and waiting for **Quiescence**. An **Interruption** can end an individual wait while the group continues tracking its children.
+
+**Resource pool**:
+An owner of reusable resources that lends each resource to at most one borrower at a time. The pool remains responsible for eventual destruction.
+
+**Lease**:
+The exclusive right to use one resource from a **Resource pool** and the responsibility to return it. The borrower owns the lease and the pool owns the resource.
+
+**Lease invalidation**:
+An irreversible decision to retire the borrowed resource when its **Lease** ends. The borrower retains access until release.
+
+**Quarantined slot**:
+A unit of **Resource pool** capacity withheld because destruction failed and the resource might still exist.
+
+**Singleflight**:
+Coordination that lets callers share one outstanding execution per key. Each **Waiter** can leave independently.
+
+**Flight**:
+One shared execution for a key under **Singleflight**. It remains outstanding until the work finishes, even if every **Waiter** has left.
+
 ## Scheduling
 
 **Schedule**:
