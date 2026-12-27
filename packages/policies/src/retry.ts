@@ -41,12 +41,10 @@ export interface RetryOptions {
 }
 
 /** Retries transient outcomes when the operation can safely run again. */
-export function retry({
-  instance,
-  when = isRetryable,
-  maxAttempts = 3,
-  schedule = backoff,
-}: RetryOptions = {}): ExplicitExecutablePolicy {
+export function retry(options: RetryOptions = {}): ExplicitExecutablePolicy {
+  if (typeof options !== 'object' || Array.isArray(options))
+    throw new TypeError('Expected retry options')
+  const { instance, when = isRetryable, maxAttempts = 3, schedule = backoff } = options
   if (typeof when !== 'function') throw new TypeError('Expected when to be a function')
   if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1)
     throw new RangeError('Expected maxAttempts to be a positive safe integer')

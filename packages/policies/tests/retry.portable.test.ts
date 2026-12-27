@@ -8,13 +8,17 @@ import {
   nonIdempotent,
   readOnly,
 } from '@resilience/execution'
-import { createRecordingObserver } from '@resilience/execution/testing'
+import { createRecordingObserver, type RecordingObserver } from '@resilience/execution/testing'
 import { fixed, immediate } from '@resilience/schedule'
 import { Deadline, Duration } from '@resilience/time'
 import { createVirtualClock } from '@resilience/time/testing'
 import { retry } from '../src/index.js'
 
 const semantics = readOnly()
+
+function retryEvents({ events }: RecordingObserver) {
+  return events.filter((event) => event.type.startsWith('policy.custom.retry.'))
+}
 
 it('gives concurrent calls independent jittered delays and three attempts each', async () => {
   const time = createVirtualClock()
@@ -72,7 +76,7 @@ it('preserves an uncertain effect and explains suppression before scheduling', a
     observers: [recorder],
   })
   expect(await result.catch((error: unknown) => error)).toBe(fail)
-  expect(recorder.events.filter((event) => event.type.startsWith('policy.custom.'))).toMatchObject([
+  expect(retryEvents(recorder)).toMatchObject([
     {
       type: 'policy.custom.retry.suppressed',
       payload: { attempts: 1, reason: 'unknown-completion' },
@@ -87,9 +91,7 @@ it('reports scheduled delays and exhaustion at either local limit', async () => 
   ]) {
     const recorder = createRecordingObserver()
     await retry(options).executeOutcome(offline, { semantics, observers: [recorder] })
-    expect(
-      recorder.events.filter((event) => event.type.startsWith('policy.custom.')),
-    ).toMatchObject([
+    expect(retryEvents(recorder)).toMatchObject([
       {
         type: 'policy.custom.retry.scheduled',
         payload: { attempts: 1, delay: Duration.nanoseconds(0) },
@@ -191,9 +193,7 @@ it('interrupts work, predicate evaluation or backoff with the original reason', 
     await handle.quiescence
     expect(time.pendingTimerCount).toBe(0)
     expect(calls).toBe(1)
-    expect(recorder.events.filter((event) => event.type.startsWith('policy.custom.')).length).toBe(
-      stage === 'backoff' ? 1 : 0,
-    )
+    expect(retryEvents(recorder).length).toBe(stage === 'backoff' ? 1 : 0)
   }
 })
 
@@ -239,4 +239,11 @@ it('passes through policy errors and rejections', async () => {
 it('requires explicit semantics before starting work', () => {
   // @ts-expect-error JavaScript callers can omit the declaration.
   expect(() => retry().start(offline)).toThrow(TypeError)
+})
+
+it('rejects invalid options before running work', () => {
+  for (const options of [false, 1, [], { when: true }, { schedule: {} }, { instance: 2 }]) {
+    // @ts-expect-error JavaScript callers can supply invalid configuration.
+    expect(() => retry(options)).toThrow(TypeError)
+  }
 })
