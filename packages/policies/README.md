@@ -36,7 +36,8 @@ const response = await request.execute(({ signal }) => fetch(url, { signal }), {
 
 By default, retry considers retryable values, application failures and downstream timeouts.
 For failures and timeouts it also accepts unknown retryability. A synchronous or asynchronous
-`when` replaces that decision. Cancellation interrupts work, predicate evaluation and backoff.
+`when` replaces that decision. To add retryable responses to the default instead, use a
+[classifier](../core/README.md#http-error-responses). Cancellation interrupts work, predicate evaluation and backoff.
 
 The `policy.custom.retry.scheduled` event reports the local call count and delay. Unsafe repetition
 reports `policy.custom.retry.suppressed` with the reason. Reaching `maxAttempts` or the schedule
