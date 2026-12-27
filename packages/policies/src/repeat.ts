@@ -92,14 +92,13 @@ export function repeat(
 ): ExplicitExecutablePolicy | CollectingPolicy {
   if (typeof options !== 'object' || Array.isArray(options))
     throw new TypeError('Expected repeat options')
-  const { instance, times = Infinity, while: whilst, until, collect } = options
+  const { instance, times = Infinity, collect } = options
   requireStopOptions(options)
   requireCallLimit('times', times)
   const rule: RepeatRule = {
     times,
     schedule: resolveSchedule(options, immediate()),
-    predicate: whilst ?? until,
-    repeatsWhen: until === undefined,
+    condition: resolveCondition(options),
   }
   const definition = { name: 'repeat', instance, requiresSemantics: true } as const
   if (collect === undefined)
@@ -133,12 +132,16 @@ export function repeat(
   )
 }
 
+interface RepeatCondition {
+  readonly predicate: ResultPredicate
+  /** The answer that asks for another call. */
+  readonly repeatsWhen: boolean
+}
+
 interface RepeatRule {
   readonly times: number
   readonly schedule: Schedule
-  readonly predicate: ResultPredicate | undefined
-  /** The answer of the predicate that asks for another call. */
-  readonly repeatsWhen: boolean
+  readonly condition: RepeatCondition | undefined
 }
 
 interface RepeatRun<T> {
@@ -149,7 +152,7 @@ interface RepeatRun<T> {
 }
 
 async function run<T>(
-  { times, schedule, predicate, repeatsWhen }: RepeatRule,
+  { times, schedule, condition }: RepeatRule,
   { context, next, onResult }: RepeatRun<T>,
 ): Promise<Outcome<T>> {
   const pace = new Pace(context, { limit: times, schedule })
@@ -159,10 +162,10 @@ async function run<T>(
     onResult?.(outcome.value)
     const { calls } = pace
     let repeats = !pace.isAtLimit
-    if (repeats && predicate) {
-      const result = inspectCallback(predicate(outcome.value, context), cancellation)
+    if (repeats && condition) {
+      const result = inspectCallback(condition.predicate(outcome.value, context), cancellation)
       const accepted = result.kind === 'ready' ? result.value : await result.promise
-      repeats = repeatsWhen ? accepted : !accepted
+      repeats = condition.repeatsWhen ? accepted : !accepted
     }
     const delay = repeats ? pace.next(outcome.value) : undefined
     if (isInterrupted(context)) break
@@ -180,6 +183,11 @@ async function run<T>(
     outcome = await next({ attemptType: 'repeat' })
   }
   return outcome
+}
+
+function resolveCondition({ while: whilst, until }: RepeatSettings): RepeatCondition | undefined {
+  if (whilst) return { predicate: whilst, repeatsWhen: true }
+  return until && { predicate: until, repeatsWhen: false }
 }
 
 /**

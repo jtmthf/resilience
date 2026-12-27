@@ -19,7 +19,7 @@ interface CollectedResults<T> {
 type InlineWork<T> = (context: AttemptContext) => T
 
 // Work that returns the wrong type never matches InlineWork<never>, which unlike never still
-// types the context of inline work while its result is being inferred.
+// types the context of inline work while its result is being inferred. Pipelines do the same.
 type Accepts<T, Input> = [Awaited<T>] extends [Input] ? unknown : InlineWork<never>
 
 /** Infers the element type from the work, and needs semantics unless an operation declares them. */
