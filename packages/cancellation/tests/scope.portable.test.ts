@@ -1,5 +1,10 @@
 import { describe, expect, it } from '@fixture/test-runner'
-import { CancellationError, createCancellationScope, ScopeDisposedError } from '../src/index.js'
+import {
+  CancellationError,
+  createCancellationScope,
+  ScopeDisposedError,
+  type CancellationScope,
+} from '../src/index.js'
 
 describe('explicit cancellation', () => {
   it('exposes a native signal that starts active', () => {
@@ -98,6 +103,17 @@ describe('hierarchy', () => {
     expect(right.signal.reason).toBe('root')
   })
 
+  it('keeps the first reason when a leaf listener cancels an ancestor during propagation', () => {
+    const root = createCancellationScope()
+    const child = createCancellationScope({ parent: root })
+    const grandchild = createCancellationScope({ parent: child })
+    grandchild.signal.addEventListener('abort', () => root.cancel('root'))
+    child.cancel('first')
+    expect(root.signal.reason).toBe('root')
+    expect(child.signal.reason).toBe('first')
+    expect(child.cancellation?.reason).toBe('first')
+  })
+
   it('keeps the first reason when a listener cancels a descendant during propagation', () => {
     const root = createCancellationScope()
     const child = createCancellationScope({ parent: root })
@@ -111,6 +127,21 @@ describe('hierarchy', () => {
     expect(child.signal.reason).toBe('first')
     expect(grandchild.signal.reason).toBe('first')
   })
+})
+
+it('rejects a parent from elsewhere', () => {
+  const { signal, cancellation, deadline } = createCancellationScope()
+  const copy = {
+    signal,
+    cancellation,
+    deadline,
+    cancel() {},
+    dispose() {},
+    [Symbol.dispose]() {},
+  }
+  const create = () => createCancellationScope({ parent: copy })
+  expect(create).toThrow(TypeError)
+  expect(create).toThrow('Expected a parent created by createCancellationScope()')
 })
 
 describe('disposal', () => {
@@ -176,6 +207,27 @@ describe('disposal', () => {
     })
     scope.dispose()
     expect(events).toBe(1)
+  })
+
+  it.each([
+    ['disposing it again', (root: CancellationScope) => root.dispose()],
+    [
+      'trying to add a child to it',
+      (root: CancellationScope) =>
+        expect(() => createCancellationScope({ parent: root })).toThrow(ScopeDisposedError),
+    ],
+  ])('still notifies descendants before the root when a listener is %s', (_name, act) => {
+    const root = createCancellationScope()
+    const { signal } = root
+    const child = createCancellationScope({ parent: root })
+    const observed: boolean[] = []
+    child.signal.addEventListener('abort', () => {
+      act(root)
+      observed.push(signal.aborted)
+    })
+    root.dispose()
+    expect(observed).toEqual([false])
+    expect(signal.aborted).toBe(true)
   })
 
   it('ignores inputs that abort after disposal', () => {

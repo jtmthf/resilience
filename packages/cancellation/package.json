@@ -23,6 +23,7 @@
     "@fixture/test-runner": "workspace:*",
     "@resilience/subscription": "workspace:*",
     "@resilience/time": "workspace:^",
+    "@types/node": "catalog:",
     "fast-check": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:",

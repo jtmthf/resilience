@@ -1,10 +1,15 @@
 import {
   createCancellationScope,
+  type Cancellation,
   type CancellationScope,
   type CancellationScopeOptions,
 } from '@resilience/cancellation'
 import type { Interrupted, Outcome } from './outcome.js'
 import { whenCancelled } from './scope.js'
+
+function interruptedBy({ source, reason }: Cancellation): Interrupted {
+  return { kind: source === 'deadline' ? 'timeout' : 'cancelled', error: reason }
+}
 
 /**
  * How the scope was interrupted, if it was. Reading it enforces an expired
@@ -12,9 +17,7 @@ import { whenCancelled } from './scope.js'
  */
 export function interruption(scope: CancellationScope): Interrupted | undefined {
   const cancellation = scope.cancellation
-  if (!cancellation) return undefined
-  const { source, reason } = cancellation
-  return { kind: source === 'deadline' ? 'timeout' : 'cancelled', error: reason }
+  return cancellation && interruptedBy(cancellation)
 }
 
 /** Replaces any other result of an interrupted scope, but keeps an interruption it passes on. */
@@ -24,18 +27,14 @@ export function preferInterruption(
 ): Outcome<unknown> {
   const ended = interruption(scope)
   if (!ended) return outcome
-  const isPassedOn =
-    outcome.kind !== 'success' && outcome.kind === ended.kind && outcome.error === ended.error
+  const isPassedOn = outcome.kind === ended.kind && outcome.error === ended.error
   return isPassedOn ? outcome : ended
 }
 
 /** Resolves once the scope is interrupted, however long its work continues. */
 export function untilInterrupted(scope: CancellationScope): Promise<Interrupted> {
   return new Promise((resolve) => {
-    whenCancelled(scope, () => {
-      const ended = interruption(scope)
-      if (ended) resolve(ended)
-    })
+    whenCancelled(scope, (cancellation) => resolve(interruptedBy(cancellation)))
   })
 }
 

@@ -633,6 +633,8 @@ describe('cancellation', () => {
     const responses = [
       { name: 'throws the reason', exits: 'interrupted', diagnostics: [] },
       { name: 'answers', exits: 'success', diagnostics: [] },
+      { name: 'fails with the reason', exits: 'failure', diagnostics: [] },
+      { name: 'reports another reason', exits: 'interrupted', diagnostics: [] },
       { name: 'throws a defect', exits: 'failure', diagnostics: ['policy.failed'] },
     ] as const
     for (const kind of ['timeout', 'cancelled'] as const) {
@@ -673,6 +675,8 @@ describe('cancellation', () => {
               reason = error
               if (response.name === 'throws the reason') throw error
               if (response.name === 'throws a defect') throw defect
+              if (response.name === 'fails with the reason') return failure(error)
+              if (response.name === 'reports another reason') return { kind, error: defect }
             }
             return answer
           },
