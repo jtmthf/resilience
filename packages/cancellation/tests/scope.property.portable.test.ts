@@ -139,8 +139,6 @@ describe('Cancellation scope properties', () => {
                 expect(create).toThrow(ScopeDisposedError)
                 break
               }
-              // An aborted signal outranks an expiry that nobody has observed on the parent.
-              if (parent && signal?.signal.aborted === true) expectMatches(parent)
               const preAborted: Expected | undefined =
                 signal?.signal.aborted === true
                   ? { source: 'external', reason: String(signal.signal.reason) }

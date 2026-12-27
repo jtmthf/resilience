@@ -49,13 +49,15 @@ Explicit resource management is required. Cancellation scopes support both `disp
 
 ## Cancellation
 
-- At construction, check an already-cancelled parent first, then an aborted external signal, then an expired deadline. After construction the first cancellation wins. A deadline that has expired wins over a later request from any source, even if its timer is late and nothing has read the scope.
+- At construction, [check the parent first](adr/0019-check-parent-expiry-before-child-signals.md), including whether its effective deadline has expired. If its timer is late, enforce expiry immediately throughout the affected subtree. If an abort listener disposes the parent or any ancestor during this check, construction throws `ScopeDisposedError`. Otherwise, if the parent is cancelled, the child inherits its source and the same reason object or primitive value.
+- If there is no parent cancellation, check the external signal next. An already-aborted signal wins without reading a clock for the child's own deadline or validating its timeline. Otherwise check the child's deadline for expiry.
+- After construction the first cancellation wins. A deadline that has expired wins over a later request from any source, even if its timer is late and nothing has read the scope.
 - Reuse parent enforcement for unchanged inherited deadlines. Allocate a child timer only for an earlier deadline. Expiry follows monotonic time even if the host has yet to deliver the timer callback. Policies must check the deadline when deciding whether to start work.
 - Release owned timers and subscriptions on completion, cancellation, expiry, disposal, exceptions, rejection and losing a race. Cleanup must not depend on garbage collection.
 - Callers compose signals with `AbortSignal.any()` directly. If several inputs are already aborted, iterable order determines the reason. Expose no public wrapper. Scopes and sleeps [own their subscriptions](adr/0007-own-scope-subscriptions.md) and release them on completion.
-- Accept and expose native `AbortSignal`. Cancellation is cooperative and irreversible. Preserve the first reason, including falsy values and object identity. Check pre-aborted inputs before allocating timers, subscribing or calling user code.
+- Accept and expose native `AbortSignal`. Cancellation is cooperative and irreversible. Preserve the first reason, including falsy values and object identity. Checking the parent can run existing abort listeners. Check pre-aborted inputs before allocating timers, subscribing or starting work.
 - Give library-generated `CancellationError`, `DeadlineExceededError` and `ScopeDisposedError` stable codes. Use `CancellationError` for reasonless explicit scope cancellation. Preserve native default reasons on incoming signals.
-- A scope owns its controller, external and parent subscriptions, deadline enforcement and attached children. Cancellation flows down only and releases cancellation resources. An expired deadline cancels the scope immediately without a timer, after checking pre-aborted inputs.
+- A scope owns its controller, external and parent subscriptions, deadline enforcement and attached children. Cancellation flows down only and releases cancellation resources. If the scope's own deadline wins at construction, cancel immediately without a timer.
 - Cancellation and disposal are idempotent. Disposal cancels active scopes, preserves prior reasons, recursively disposes attached children and ends further use. The `Symbol.dispose` hook delegates to `dispose()`.
 - `withCancellationScope` disposes on callback settlement, preserving the callback result or failure. Scope disposal does not join tasks. Independent background work requires a separate root.
 
