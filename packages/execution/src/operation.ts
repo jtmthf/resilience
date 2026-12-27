@@ -1,4 +1,4 @@
-import type { RuntimePolicy } from './policy-invocation.js'
+import type { RuntimePolicy } from './layer.js'
 import {
   allowsOverlap,
   nonIdempotent,

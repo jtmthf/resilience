@@ -124,3 +124,47 @@ Each event carries the usual operation and policy identifiers. Its payload is
 | `policy.custom.fallback.failed`    | The provider threw or rejected            |
 
 A fallback that is interrupted after selection reports neither of the last two.
+
+## Conditional policies
+
+`when(predicate, then, else?)` chooses between two branches, each a policy or a pipeline, from the
+execution context. The compatibility suite runs
+[the same example](../../fixtures/compat/tests/conditional-example.ts) on every supported host.
+
+```ts
+import { compose, fallback, timeout, when } from '@resilience/core'
+
+type Report = (signal: AbortSignal) => string | Promise<string>
+
+// Exports get longer. Anything else is quick and can settle for an empty report.
+const pipeline = when(
+  ({ operation }) => operation.name === 'export',
+  timeout('30s'),
+  compose(fallback(null), timeout('2s')),
+)
+
+export function readReport(name: string, report: Report): Promise<string | null> {
+  return pipeline.execute(({ signal }) => report(signal), { name })
+}
+```
+
+- The predicate runs once each time the policy is entered, so a retry outside it chooses again. It
+  can be asynchronous. An exception from it is a policy exception, and nothing downstream runs.
+- Without an alternative, a false predicate passes the call through unchanged.
+- The selected branch runs as if it were composed in that position. It shares the operation, its
+  attempt numbers and its limits, and its policies report their own events. The other branch never
+  runs.
+- The result type is the union of both branches. When only one branch transforms the value, the
+  union includes the type that the transform accepts, since the other branch returns it unchanged.
+- If either branch requires explicit semantics, so does every execution, whichever branch runs.
+- Observers attached to either branch with `observe()` receive the events of the whole operation, as
+  they do for any nested pipeline.
+- If either branch can change or supply values, a policy outside the conditional never receives a
+  late success from `waitForOutstanding()`.
+
+Each choice emits `policy.custom.conditional.selected` with the payload `{ branch }`, which is
+`then`, `else` or `none`. To label a conditional without an alternative, pass `undefined` first:
+`when(predicate, branch, undefined, { instance: 'by-tier' })`.
+
+A custom policy can choose from any number of pipelines with `next.through(pipeline)`. It declares
+`requiresSemantics` if one of them does, and `suppliesValue` if one of them supplies values.

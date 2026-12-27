@@ -19,11 +19,11 @@ import type { LifecycleObserver } from './events.js'
 import type { ExecutionHandle } from './handle.js'
 import type { PolicyInfo } from './identity.js'
 import { interruption, untilInterrupted } from './interruption.js'
-import type { OperationServices } from './layer.js'
+import type { OperationServices, RuntimePolicy } from './layer.js'
 import { createLifecyclePublisher, type ObservationOptions } from './observation.js'
 import { OperationScopes } from './operation-scopes.js'
 import type { Outcome } from './outcome.js'
-import { createPolicyLayer, type RuntimePolicy } from './policy-invocation.js'
+import { nestPolicies } from './policy-invocation.js'
 import { resolveOperation, type Operation } from './operation.js'
 import { whenCancelled } from './scope.js'
 import type { OperationSemantics } from './semantics.js'
@@ -149,10 +149,10 @@ export function launch({
   }
 
   function runPipeline(): Promise<Outcome<unknown>> {
-    const pipeline = policies.reduceRight(
-      (downstream, policy) => createPolicyLayer({ policy, downstream }, policyServices),
-      createAttemptLayer(work, services),
-    )
+    const pipeline = nestPolicies(policies, {
+      innermost: createAttemptLayer(work, services),
+      services: policyServices,
+    })
     return pipeline.run({
       attributes,
       isOpen: () => true,

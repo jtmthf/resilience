@@ -2,7 +2,7 @@ import { AttemptDelivery } from './attempts.js'
 import type { Attributes } from './attributes.js'
 import type { ClassifiedOutcome } from './classification.js'
 import { interruption, waitWithin } from './interruption.js'
-import type { Layer, LayerCall, OperationServices, ParentPolicy } from './layer.js'
+import type { Layer, LayerCall, OperationServices, ParentPolicy, RuntimePolicy } from './layer.js'
 import { rejected, type Outcome } from './outcome.js'
 import type { Continuation, ContinuationOverrides, RepeatOptions, WaitLimits } from './policy.js'
 import { ContinuationClosedError } from './rejection.js'
@@ -15,6 +15,8 @@ interface ContinuationOptions {
   readonly policy: ParentPolicy
   /** Whether this policy invocation, and every one enclosing it, is still running. */
   readonly isOpen: () => boolean
+  /** Nests policies around `downstream`. Throws if this policy cannot continue through them. */
+  readonly nest: (policies: readonly RuntimePolicy[]) => Layer
 }
 
 interface IssuedContinuation {
@@ -25,20 +27,22 @@ interface IssuedContinuation {
 
 /** Gives one policy invocation its access to the layers below it. */
 export function createContinuation(
-  { downstream, call, policy, isOpen }: ContinuationOptions,
+  { downstream, call, policy, isOpen, nest }: ContinuationOptions,
   { history, classifications }: Pick<OperationServices, 'history' | 'classifications'>,
 ): IssuedContinuation {
   const { attributes } = call
   const { cancellation: enclosing } = policy.openScope.scope
   const received = new WeakSet<Outcome<unknown>>()
+  let { canReplaceValues } = downstream
 
-  async function continueDownstream(
+  async function run(
+    layer: Layer,
     overrides: ContinuationOverrides = {},
   ): Promise<Outcome<unknown>> {
-    const proceed = (
+    const invoke = (
       limits: Pick<LayerCall, 'cancellation' | 'delivery'>,
     ): Promise<Outcome<unknown>> =>
-      downstream.run({
+      layer.run({
         attributes: overrides.attributes ?? attributes,
         attemptType: overrides.attemptType ?? call.attemptType,
         isOpen,
@@ -51,16 +55,28 @@ export function createContinuation(
     // A derived context passed as the overrides carries the signal that already applies.
     const signal = overrides.signal === enclosing.signal ? undefined : overrides.signal
     if (!narrowed && signal === undefined)
-      return proceed({ cancellation: enclosing, delivery: call.delivery })
+      return invoke({ cancellation: enclosing, delivery: call.delivery })
     const delivery = new AttemptDelivery(call.delivery)
     const result = await waitWithin(
       { parent: enclosing, signal, deadline },
-      async (cancellation) => ({ answer: await proceed({ cancellation, delivery }) }),
+      async (cancellation) => ({ answer: await invoke({ cancellation, delivery }) }),
     )
     if ('answer' in result) return result.answer
     // The interruption replaced any result that an inner policy already held.
     history.abandon(delivery.result)
     return result
+  }
+
+  async function proceed(
+    select: () => Layer,
+    overrides?: ContinuationOverrides,
+  ): Promise<ClassifiedOutcome<unknown>> {
+    return deliver(
+      isOpen()
+        ? (interruption(enclosing) ?? (await run(select(), overrides)))
+        : rejected(new ContinuationClosedError()),
+      overrides?.attributes ?? attributes,
+    )
   }
 
   function deliver(
@@ -87,33 +103,33 @@ export function createContinuation(
     const { result } = late
     if (result === undefined) return undefined
     // The raw value never passed through the transformation this policy sits outside.
-    if (downstream.canReplaceValues && result.kind === 'success') return undefined
+    if (canReplaceValues && result.kind === 'success') return undefined
     history.deliverLate(call.delivery)
     return deliver(result)
   }
 
   const next: Continuation<unknown> = Object.freeze(
-    Object.assign(
-      async (overrides?: ContinuationOverrides) =>
-        deliver(
-          isOpen()
-            ? (interruption(enclosing) ?? (await continueDownstream(overrides)))
-            : rejected(new ContinuationClosedError()),
-          overrides?.attributes ?? attributes,
-        ),
-      {
-        checkRepetition: () => history.check(),
-        shouldRepeat: (
-          { classification: { retryability } }: ClassifiedOutcome<unknown>,
-          { retryUnknown = false }: RepeatOptions = {},
-        ) =>
-          (retryability === 'retryable' || (retryUnknown && retryability === 'unknown')) &&
-          isOpen() &&
-          !interruption(enclosing) &&
-          history.check().eligible,
-        waitForOutstanding,
-      },
-    ),
+    Object.assign((overrides?: ContinuationOverrides) => proceed(() => downstream, overrides), {
+      through: (
+        layer: RuntimePolicy | { readonly policies: readonly RuntimePolicy[] },
+        overrides?: ContinuationOverrides,
+      ) =>
+        proceed(() => {
+          const branch = nest('wrap' in layer ? [layer] : layer.policies)
+          canReplaceValues ||= branch.canReplaceValues
+          return branch
+        }, overrides),
+      checkRepetition: () => history.check(),
+      shouldRepeat: (
+        { classification: { retryability } }: ClassifiedOutcome<unknown>,
+        { retryUnknown = false }: RepeatOptions = {},
+      ) =>
+        (retryability === 'retryable' || (retryUnknown && retryability === 'unknown')) &&
+        isOpen() &&
+        !interruption(enclosing) &&
+        history.check().eligible,
+      waitForOutstanding,
+    }),
   )
 
   return { next, isReceived: (outcome) => received.has(outcome) }

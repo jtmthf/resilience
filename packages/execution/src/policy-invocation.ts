@@ -3,21 +3,10 @@ import { createContext, type PolicyContext } from './context.js'
 import { createContinuation } from './continuation.js'
 import type { PolicyInfo } from './identity.js'
 import { interruption, preferInterruption } from './interruption.js'
-import type { Layer, LayerCall, OperationServices } from './layer.js'
+import type { Layer, LayerCall, OperationServices, RuntimePolicy } from './layer.js'
 import type { PolicyInvocation } from './observation.js'
 import { success, type Outcome } from './outcome.js'
-import type { Continuation, Policy } from './policy.js'
 import type { OperationStorage } from './storage.js'
-
-// The tuple check in compose establishes compatibility at each position.
-// Invoking a policy needs only the common calling convention.
-export interface RuntimePolicy extends Pick<
-  Policy,
-  'name' | 'instance' | 'requiresSemantics' | 'suppliesValue'
-> {
-  readonly transform?: boolean
-  wrap(context: PolicyContext, next: Continuation<unknown>): Promise<Outcome<unknown>>
-}
 
 interface PolicyServices extends OperationServices {
   readonly storage: OperationStorage
@@ -38,13 +27,24 @@ interface Ending {
 }
 
 /** Wraps a policy around the layers below it. */
-export function createPolicyLayer(position: PolicyPosition, services: PolicyServices): Layer {
+function createPolicyLayer(position: PolicyPosition, services: PolicyServices): Layer {
   const { policy, downstream } = position
   return {
     run: (call) => invokePolicy({ ...position, call }, services),
     canReplaceValues:
       downstream.canReplaceValues || policy.transform === true || policy.suppliesValue === true,
   }
+}
+
+/** Nests policies around a layer, outermost first. */
+export function nestPolicies(
+  policies: readonly RuntimePolicy[],
+  { innermost, services }: { readonly innermost: Layer; readonly services: PolicyServices },
+): Layer {
+  return policies.reduceRight(
+    (downstream, policy) => createPolicyLayer({ policy, downstream }, services),
+    innermost,
+  )
 }
 
 async function invokePolicy(
@@ -70,6 +70,15 @@ async function invokePolicy(
       call,
       policy: { id: info.id, openScope },
       isOpen: () => !returned && call.isOpen(),
+      nest(policies) {
+        const demanding = policies.find((candidate) => candidate.requiresSemantics === true)
+        if (demanding && policy.requiresSemantics !== true) {
+          throw new TypeError(
+            `Policy "${policy.name}" must declare requiresSemantics to continue through "${demanding.name}"`,
+          )
+        }
+        return nestPolicies(policies, { innermost: downstream, services })
+      },
     },
     services,
   )
