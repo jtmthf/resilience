@@ -9,6 +9,11 @@ export {
   execute,
   executeOutcome,
   failure,
+  operation,
+  idempotent,
+  keyedIdempotent,
+  nonIdempotent,
+  readOnly,
   rejected,
   RejectionError,
   start,
@@ -31,6 +36,8 @@ export type {
   ExecutionRuntime,
   LifecycleEvent,
   LifecycleObserver,
+  Operation,
+  ExplicitPipeline,
   OperationInfo,
   OperationSemantics,
   Outcome,
@@ -47,10 +54,13 @@ export type {
   TransformPolicy,
   WaitLimits,
 } from '@resilience/execution'
-export { deadline, fallback, fallbackValue, timeout } from '@resilience/policies'
+export { deadline, fallback, fallbackValue, retry, timeout } from '@resilience/policies'
 export type {
   DeadlineOptions,
   ExecutablePolicy,
+  ExplicitExecutablePolicy,
+  RetryEvent,
+  RetryOptions,
   FallbackEvent,
   FallbackOptions,
   FallbackProvider,

@@ -4,6 +4,45 @@ Built-in policies for [`@resilience/execution`](../execution/src/index.ts). Each
 directly or join a pipeline, and can be shared by concurrent operations.
 [`@resilience/core`](../core/README.md) re-exports them.
 
+## Retry
+
+`retry()` makes up to three calls, including the first. Each invocation has its own limit and
+schedule, so nesting two default retries can make nine attempts. Delays use full jitter with a
+ceiling that starts at 100 ms and doubles. A custom schedule replaces that backoff.
+
+Declare semantics with [`operation`](../core/README.md) or pass them at execution. A fulfilled Fetch
+response can still report overload. This predicate retries only those responses and application failures
+whose retryability is unknown or retryable.
+
+```ts
+import { readOnly, retry } from '@resilience/core'
+
+const request = retry({
+  when(outcome) {
+    if (outcome.kind === 'success') {
+      return outcome.value instanceof Response && outcome.value.status === 503
+    }
+    return (
+      outcome.kind === 'failure' &&
+      outcome.failureSource === 'application' &&
+      outcome.classification.retryability !== 'non-retryable'
+    )
+  },
+})
+const response = await request.execute(({ signal }) => fetch(url, { signal }), {
+  semantics: readOnly(),
+})
+```
+
+By default, retry considers retryable values, application failures and downstream timeouts.
+For failures and timeouts it also accepts unknown retryability. A synchronous or asynchronous
+`when` replaces that decision. Cancellation interrupts work, predicate evaluation and backoff.
+
+The `policy.custom.retry.scheduled` event reports the local call count and delay. Unsafe repetition
+reports `policy.custom.retry.suppressed` with the reason. Reaching `maxAttempts` or the schedule
+limit reports `policy.custom.retry.exhausted` if another retry would otherwise run. Both stops
+preserve the last outcome, including the original error.
+
 ## Timeout
 
 ```ts

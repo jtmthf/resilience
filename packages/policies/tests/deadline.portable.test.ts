@@ -2,9 +2,10 @@ import { describe, expect, it } from '@fixture/test-runner'
 import { DeadlineExceededError } from '@resilience/cancellation'
 import { compose, definePolicy, readOnly } from '@resilience/execution'
 import { createRecordingObserver } from '@resilience/execution/testing'
+import { fixed } from '@resilience/schedule'
 import { Deadline, Duration, type TimeSource } from '@resilience/time'
 import { createVirtualClock, type VirtualClock } from '@resilience/time/testing'
-import { deadline, timeout } from '../src/index.js'
+import { deadline, retry, timeout } from '../src/index.js'
 
 const seconds = (count: number) => Duration.seconds(count)
 const nowOn = (time: VirtualClock) => Number(time.monotonicNow().nanoseconds) / 1e9
@@ -232,19 +233,15 @@ describe('expiry', () => {
     }
   })
 
-  it('interrupts a wait between attempts and starts no other', async () => {
+  it('interrupts retry backoff and starts no further attempt', async () => {
     const time = createVirtualClock()
     let calls = 0
-    const waiting = definePolicy({
-      name: 'waiting',
-      async wrap({ signal }, next) {
-        await next()
-        await time.sleep(seconds(5), signal)
-        return next({ attemptType: 'retry' })
-      },
-    })
-    const settling = compose(deadline('2s'), waiting)
-      .executeOutcome(() => ++calls, { runtime: { time }, semantics: readOnly() })
+    const unavailable = () => {
+      calls++
+      throw new Error('unavailable')
+    }
+    const settling = compose(deadline('2s'), retry({ schedule: fixed('5s') }))
+      .executeOutcome(unavailable, { runtime: { time }, semantics: readOnly() })
       .then(({ kind }) => [kind, nowOn(time)])
     await time.advanceByAsync(seconds(10))
     expect(await settling).toEqual(['timeout', 2])
