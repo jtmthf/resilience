@@ -8,6 +8,7 @@ import { expect, it } from '@fixture/test-runner'
 import { readReport } from './conditional-example.ts'
 import { fetchGreeting } from './core-example.ts'
 import { readPlan } from './fallback-example.ts'
+import { readReplica } from './retry-example.ts'
 
 it('composes a policy, schedules its waits and runs work with one import', async () => {
   const attempts: number[] = []
@@ -60,4 +61,12 @@ it('shares every runtime value with the package that defines it', () => {
   const exported = Object.entries(core)
   expect(exported.length > 0).toBe(true)
   for (const [name, value] of exported) expect(value).toBe(direct.get(name))
+})
+
+it('collects errors from each replica through the core entry point', async () => {
+  const caught = await readReplica(() => {
+    throw new Error('offline')
+  }).catch((error: unknown) => error)
+  if (!(caught instanceof AggregateError)) throw new Error('Expected an aggregate')
+  expect(caught.errors.length).toBe(3)
 })
