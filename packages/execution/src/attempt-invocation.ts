@@ -150,12 +150,12 @@ class AttemptInvocation extends ExecutionScope<OperationServices> implements Att
     }
     // Nothing may join the attempt now, but it settles in a turn of its own as it would
     // after a promise, so that a caller can receive its handle first.
-    this.#workEnded()
+    this.#closeSafely()
     return Promise.resolve(outcome).then((settled) => complete(this.#settle(settled, context)))
   }
 
   /** Closes the attempt, which must still settle if a faulty time source makes that throw. */
-  #workEnded(): void {
+  #closeSafely(): void {
     try {
       this.close()
     } catch {
@@ -168,7 +168,7 @@ class AttemptInvocation extends ExecutionScope<OperationServices> implements Att
     const { services } = this
     const { history, publisher, classifications } = services
     const { attributes, extent, delivery } = this.#call
-    this.#workEnded()
+    this.#closeSafely()
     const classified = classifications.ofAttempt(outcome, { context, attributes })
     const settled = history.settle(this, classified)
     try {

@@ -116,9 +116,14 @@ describe('an attempt that finishes in time', () => {
     expect((await running).kind).not.toBe('success')
   })
 
-  it.each(['operation', 'call'])(
-    'keeps a cancellation of its %s that came before the deadline',
-    async (target) => {
+  it.each([
+    ['operation', 'cancelled'],
+    ['operation', 'timeout'],
+    ['call', 'cancelled'],
+    ['call', 'timeout'],
+  ])(
+    'keeps the first of a cancellation of its %s and the deadline when it is %s',
+    async (target, first) => {
       const time = createVirtualClock()
       const controller = new AbortController()
       const { signal } = controller
@@ -141,30 +146,32 @@ describe('an attempt that finishes in time', () => {
         signal: target === 'operation' ? signal : undefined,
         classifiers: [
           () => {
-            controller.abort()
+            if (first === 'cancelled') controller.abort()
             time.advanceBy(second)
+            controller.abort()
             return {}
           },
         ],
       })
-      expect(received).toEqual(['cancelled'])
-      expect(outcome.kind).toBe('cancelled')
+      expect(received).toEqual([first])
+      // The operation has no deadline of its own, so only its cancellation can interrupt it.
+      expect(outcome.kind).toBe(target === 'operation' ? 'cancelled' : first)
       expect(time.pendingTimerCount).toBe(0)
     },
   )
 
   const unavailable = new Error('unavailable')
   it.each([
-    { ending: 'returns', work: () => 'value', kind: 'success' },
-    { ending: 'resolves', work: () => Promise.resolve('value'), kind: 'success' },
-    {
-      ending: 'throws',
-      work: () => {
+    ['returns', () => 'value'],
+    ['resolves', () => Promise.resolve('value')],
+    [
+      'throws',
+      () => {
         throw unavailable
       },
-      kind: 'failure',
-    },
-  ])('keeps its result if no timer can be scheduled once it $ending', async ({ work, kind }) => {
+    ],
+  ])('keeps its result if no timer can be scheduled once it %s', async (ending, work) => {
+    const kind = ending === 'throws' ? 'failure' : 'success'
     const clock = createVirtualClock()
     let timers = 0
     const time = withOverrides(clock, {
@@ -208,25 +215,37 @@ describe('an attempt that finishes in time', () => {
         return clock.monotonicNow()
       },
     })
+    let signal: AbortSignal | undefined
+    const aborted: unknown[] = []
+    const classifiers = [
+      () => {
+        aborted.push(signal?.aborted)
+        return {}
+      },
+    ]
     const start = (count: number, readsSignal: boolean) => {
       failures = 0
+      signal = undefined
       return compose(timeout('1s')).start(
         (context) => {
-          if (readsSignal) expect(context.signal.aborted).toBe(false)
+          if (readsSignal) signal = context.signal
           const result = work()
           failures = count
           return result
         },
-        { runtime: { time } },
+        { runtime: { time }, classifiers },
       )
     }
     for (const readsSignal of [true, false]) {
       const recovering = start(1, readsSignal)
       expect((await recovering.outcome).kind).toBe('success')
       await recovering.quiescence
+      expect(aborted[0]).toBe(readsSignal ? true : undefined)
+      aborted.length = 0
       const broken = start(Infinity, readsSignal)
       await expect(broken.outcome).rejects.toThrow('No clock')
       expect(broken.outstandingWork).toBe(0)
+      aborted.length = 0
     }
   })
 

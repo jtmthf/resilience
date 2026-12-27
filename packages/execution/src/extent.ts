@@ -161,11 +161,16 @@ export class Extent {
   protected endLoan(): void {
     const scope = this.#cancellation
     if (scope === undefined) return
-    // An interruption stands, but the scope still has to refuse children.
-    if (scope.cancellation === undefined) {
-      const renewed = this.#loan?.renew?.()
-      this.#afterLoan = renewed ? 'renewed' : 'in-time'
-      if (renewed) this.#cancellation = renewed
+    try {
+      // An interruption stands, but the scope still has to refuse children.
+      if (scope.cancellation === undefined) {
+        const renewed = this.#loan?.renew?.()
+        this.#afterLoan = renewed ? 'renewed' : 'in-time'
+        if (renewed) this.#cancellation = renewed
+      }
+    } catch {
+      // The clock failed. Ending the scope must still not look like an interruption.
+      this.#afterLoan = 'in-time'
     }
     scope.dispose()
   }

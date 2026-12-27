@@ -123,12 +123,12 @@ function within<T, Result>(
   // Without anything that could interrupt it, the policy has nothing to pass on.
   const isInterruptible = enclosing.canStopCalls
   const { time } = enclosing.services.runtime
-  const createScope = (timer: Pick<TimeSource, 'monotonicNow' | 'schedule'>): CancellationScope =>
+  const createScope = (source: Pick<TimeSource, 'monotonicNow' | 'schedule'>): CancellationScope =>
     createCancellationScope({
       parent: isInterruptible ? enclosing.cancellation : undefined,
       signal,
       deadline,
-      time: timer,
+      time: source,
     })
   let scope: CancellationScope
   try {
@@ -142,31 +142,30 @@ function within<T, Result>(
     const loan = isShared ? undefined : { renew }
     const extent = new Extent(enclosing, { cancellation: scope, loan })
     let isOver = false
-    const finish = (answer: Waited<T> | undefined): void => {
+    const end = (answer: () => Settling<Result>): void => {
       if (isOver) return
       isOver = true
       try {
+        resolve(answer())
+      } catch (error) {
+        // A faulty clock can keep the extent from closing, and nothing else would end the wait.
+        reject(error)
+      }
+    }
+    const finish = (answer: Waited<T> | undefined): void =>
+      end(() => {
         // An expired deadline wins over an answer even if its timer has yet to fire.
         // An attempt alone in the extent checked that as it settled.
         const interrupted = isShared || answer === undefined ? extent.interrupted : undefined
         extent.close()
-        if (interrupted) resolve(complete({ interrupted }))
-        else resolve(answer ? complete(answer) : fail(new Error('Expected an interrupted scope')))
-      } catch (error) {
-        // Only a faulty time source throws here, and nothing else would end the wait.
-        reject(error)
-      }
-    }
-    const failed = (error: unknown): void => {
-      if (isOver) return
-      isOver = true
-      try {
+        if (interrupted) return complete({ interrupted })
+        return answer ? complete(answer) : fail(new Error('Expected an interrupted scope'))
+      })
+    const failed = (error: unknown): void =>
+      end(() => {
         extent.close()
-        resolve(fail(error))
-      } catch (closingError) {
-        reject(closingError)
-      }
-    }
+        return fail(error)
+      })
     // Work that stops at once settles before the layers decide whether to repeat it, and an
     // interrupted operation settles before the policies inside it report that they ended.
     const stop = async (): Promise<void> => {
