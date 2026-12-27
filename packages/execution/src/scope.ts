@@ -1,132 +1,185 @@
-import {
-  ScopeDisposedError,
-  createCancellationScope,
-  type Cancellation,
-  type CancellationScope,
-  type CancellationSource,
-} from '@resilience/cancellation'
+import { ScopeDisposedError, type CancellationSource } from '@resilience/cancellation'
+import { whenCancelled } from '@resilience/cancellation/internal'
+import { Extent } from './extent.js'
 import type { ExecutionHandle } from './handle.js'
+import type { ScopeSubject } from './identity.js'
+import type { LifecyclePublisher } from './observation.js'
 import type { ExecutionResources } from './resources.js'
 
-type Tracked = Pick<ExecutionHandle<unknown>, 'outstandingWork' | 'quiescence'>
+export type Tracked = Pick<ExecutionHandle<unknown>, 'outstandingWork' | 'quiescence'>
+type Cleanup = () => void | PromiseLike<void>
+type Interrupt = (reason: unknown) => void | PromiseLike<void>
 
-interface ExecutionScopeHooks {
-  /** Receives each cleanup or interrupt failure. */
-  readonly onFailure: (error: unknown) => void
-  /** Runs once if the scope is cancelled before it closes, ahead of its interrupts. */
-  readonly onCancelled: (source: CancellationSource) => void
+/** What a scope needs from the operation that it belongs to. */
+export interface ScopeServices {
+  readonly publisher: Pick<LifecyclePublisher, 'scopeCancelled'> | undefined
+  /** Child operations that have yet to finish. */
+  readonly children: Set<Tracked>
+  readonly isSettled: boolean
+  rootOpened(scope: ExecutionScope): void
+  rootReturned(): void
+  /** Called once the outermost scope has finished its cleanup. */
+  rootReleased(): void
+  cleanupFailed(subject: ScopeSubject, error: unknown): void
 }
 
-/** Calls back once a live scope is cancelled. A scope that starts cancelled never does. */
-export function whenCancelled(
-  scope: CancellationScope,
-  callback: (cancellation: Cancellation) => void,
-): void {
-  // Only the listener contract is needed with ECMAScript-only declarations.
-  const signal: {
-    addEventListener(type: 'abort', listener: () => void, options: { once: true }): void
-  } = scope.signal
-  signal.addEventListener(
-    'abort',
-    () => {
-      if (scope.cancellation) callback(scope.cancellation)
-    },
-    { once: true },
-  )
-}
+/** The lifetime of a policy invocation or an attempt, with the work and resources it owns. */
+export abstract class ExecutionScope<
+  Services extends ScopeServices = ScopeServices,
+> extends Extent {
+  readonly services: Services
+  /** The scope that waits for this one. Absent for the outermost. */
+  readonly #owner: ExecutionScope | undefined
+  #cleanup: Cleanup[] | undefined
+  #interrupts: Interrupt[] | undefined
+  #isWatching = false
+  /** Nested scopes, child operations and interrupts that have yet to finish. */
+  #unfinished = 0
+  #hasReturned = false
 
-export class ExecutionScope {
-  readonly #quiescence: PromiseWithResolvers<void> = Promise.withResolvers()
-  readonly quiescence: Promise<void> = this.#quiescence.promise
-  readonly cancellation: CancellationScope
-  readonly #children = new Set<Tracked>()
-
-  readonly #cleanup: (() => void | PromiseLike<void>)[] = []
-  readonly #interrupts: ((reason: unknown) => void | PromiseLike<void>)[] = []
-  #closed = false
-  readonly #failed: (error: unknown) => void
-  readonly #pending: Promise<void>[] = []
-
-  readonly resources: ExecutionResources = {
-    use: (resource) => {
-      const dispose: { iterator: symbol; asyncDispose?: symbol; dispose?: symbol } = Symbol
-      if (dispose.asyncDispose === undefined || dispose.dispose === undefined)
-        throw new TypeError('Missing disposal symbols')
-      const asyncMethod: unknown = Reflect.get(resource, dispose.asyncDispose)
-      const method: unknown = asyncMethod ?? Reflect.get(resource, dispose.dispose)
-      if (typeof method !== 'function') throw new TypeError('Expected a disposable resource')
-      this.resources.defer(async () => {
-        const result: unknown = Reflect.apply(method, resource, [])
-        if (typeof asyncMethod === 'function') await result
-      })
-      return resource
-    },
-    defer: (cleanup) => {
-      if (this.#closed) throw new ScopeDisposedError()
-      this.#cleanup.push(cleanup)
-    },
-    onCancel: (interrupt) => {
-      if (this.#closed) throw new ScopeDisposedError()
-      const request = this.cancellation.cancellation
-      if (request) this.#interrupt(interrupt, request.reason)
-      else this.#interrupts.push(interrupt)
-    },
+  constructor(
+    extent: Extent,
+    { services, owner }: { services: Services; owner: ExecutionScope | undefined },
+  ) {
+    super(extent)
+    this.services = services
+    this.#owner = owner
   }
 
-  #interrupt(callback: (reason: unknown) => void | PromiseLike<void>, reason: unknown): void {
+  /** A context reads its scope from a source, which is usually the scope itself. */
+  get scope(): this {
+    return this
+  }
+
+  abstract get subject(): ScopeSubject
+
+  /** Call once the invocation or attempt begins, from when the owner must wait for it. */
+  protected open(): void {
+    const { services } = this
+    if (this.#owner === undefined) services.rootOpened(this)
+    else this.#owner.#unfinished++
+    // Observers learn which scopes a cancellation reached, so each needs one from the start.
+    if (services.publisher !== undefined) this.#watch()
+  }
+
+  /** Call once the invocation or attempt returns. Cleanup follows everything that it owns. */
+  protected returned(): void {
+    this.#hasReturned = true
+    if (this.#owner === undefined) this.services.rootReturned()
+    else this.#releaseWhenDone()
+  }
+
+  /** Releases the outermost scope, which also waits for the operation to settle. */
+  release(): void {
+    this.#releaseWhenDone()
+  }
+
+  #releaseWhenDone(): void {
+    if (this.#unfinished !== 0 || !this.#hasReturned) return
+    if (this.#cleanup === undefined) this.#finish()
+    else void this.#runCleanup(this.#cleanup)
+  }
+
+  async #runCleanup(cleanup: Cleanup[]): Promise<void> {
+    // Finish reporting how the scope ended before application code runs.
+    await Promise.resolve()
+    while (cleanup.length) {
+      try {
+        await cleanup.pop()?.()
+      } catch (error) {
+        this.#failed(error)
+      }
+    }
+    this.#finish()
+  }
+
+  #finish(): void {
+    if (this.#owner === undefined) this.services.rootReleased()
+    else this.#owner.#oneFinished()
+  }
+
+  #oneFinished(): void {
+    this.#unfinished--
+    // The outermost scope is released only after settlement, which checks for itself.
+    if (this.#owner !== undefined || this.services.isSettled) this.#releaseWhenDone()
+  }
+
+  attach(child: Tracked): void {
+    const { children } = this.services
+    this.#unfinished++
+    children.add(child)
+    void child.quiescence.then(() => {
+      children.delete(child)
+      this.#oneFinished()
+    })
+  }
+
+  use<T extends Parameters<ExecutionResources['use']>[0]>(resource: T): T {
+    const dispose: { iterator: symbol; asyncDispose?: symbol; dispose?: symbol } = Symbol
+    if (dispose.asyncDispose === undefined || dispose.dispose === undefined)
+      throw new TypeError('Missing disposal symbols')
+    const asyncMethod: unknown = Reflect.get(resource, dispose.asyncDispose)
+    const method: unknown = asyncMethod ?? Reflect.get(resource, dispose.dispose)
+    if (typeof method !== 'function') throw new TypeError('Expected a disposable resource')
+    this.defer(async () => {
+      const result: unknown = Reflect.apply(method, resource, [])
+      if (typeof asyncMethod === 'function') await result
+    })
+    return resource
+  }
+
+  defer(cleanup: Cleanup): void {
+    if (this.isClosed) throw new ScopeDisposedError()
+    this.#cleanup ??= []
+    this.#cleanup.push(cleanup)
+  }
+
+  onCancel(interrupt: Interrupt): void {
+    if (this.isClosed) throw new ScopeDisposedError()
+    const request = this.cancellation.cancellation
+    if (request) {
+      this.#interrupt(interrupt, request.reason)
+      return
+    }
+    this.#interrupts ??= []
+    this.#interrupts.push(interrupt)
+    this.#watch()
+  }
+
+  #watch(): void {
+    if (this.#isWatching) return
+    this.#isWatching = true
+    whenCancelled(this.cancellation, (source) => this.#cancelled(source))
+  }
+
+  #cancelled(source: CancellationSource): void {
+    // Closing cancels the scope too, but nothing is left to interrupt or report.
+    if (this.isClosed) return
+    this.services.publisher?.scopeCancelled(source, this.subject)
+    const interrupts = this.#interrupts
+    if (interrupts === undefined) return
+    this.#interrupts = undefined
+    const reason = this.cancellation.cancellation?.reason
+    for (const callback of interrupts) this.#interrupt(callback, reason)
+  }
+
+  #interrupt(callback: Interrupt, reason: unknown): void {
     try {
       const result: unknown = callback(reason)
-      if (result !== undefined)
-        this.#pending.push(Promise.resolve(result).then(() => {}, this.#failed))
+      if (result === undefined) return
+      this.#unfinished++
+      void Promise.resolve(result)
+        .then(
+          () => {},
+          (error: unknown) => this.#failed(error),
+        )
+        .then(() => this.#oneFinished())
     } catch (error) {
       this.#failed(error)
     }
   }
 
-  constructor(parent: CancellationScope, { onFailure, onCancelled }: ExecutionScopeHooks) {
-    this.#failed = onFailure
-    this.cancellation = createCancellationScope({ parent })
-    whenCancelled(this.cancellation, ({ source, reason }) => {
-      if (!this.#closed) onCancelled(source)
-      for (const callback of this.#interrupts.splice(0)) this.#interrupt(callback, reason)
-    })
-  }
-
-  attach(child: Tracked): void {
-    this.#children.add(child)
-    void child.quiescence.then(() => this.#children.delete(child))
-  }
-
-  get outstandingWork(): number {
-    let count = 0
-    for (const child of this.#children) count += child.outstandingWork
-    return count
-  }
-
-  close(reason?: unknown): void {
-    this.#closed = true
-    this.#interrupts.length = 0
-    if (reason !== undefined) this.cancellation.cancel(reason)
-    this.cancellation.dispose()
-  }
-
-  drain(): void {
-    if (this.#pending.length || this.#children.size || this.#cleanup.length)
-      void this.#release().then(this.#quiescence.resolve)
-    else this.#quiescence.resolve()
-  }
-
-  async #release(): Promise<void> {
-    await Promise.all([
-      ...this.#pending,
-      ...Array.from(this.#children, (child) => child.quiescence),
-    ])
-    while (this.#cleanup.length) {
-      try {
-        await this.#cleanup.pop()?.()
-      } catch (error) {
-        this.#failed(error)
-      }
-    }
+  #failed(error: unknown): void {
+    this.services.cleanupFailed(this.subject, error)
   }
 }

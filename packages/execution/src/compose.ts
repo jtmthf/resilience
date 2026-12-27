@@ -1,37 +1,37 @@
 import type { ClassifiedOutcome } from './classification.js'
 import type { LifecycleObserver } from './events.js'
 import type { ExecutionHandle } from './handle.js'
-import { launch, type ExecutionOptions } from './launch.js'
-import type { Outcome } from './outcome.js'
+import { runToValue } from './deferred.js'
+import { run, start as launch, type ExecutionOptions } from './launch.js'
+import { Plan } from './plan.js'
 import type { Conversion, Policy, TransformPolicy } from './policy.js'
 import type { Operation } from './operation.js'
 import type { OperationSemantics } from './semantics.js'
 import type { Work } from './work.js'
 
-function unwrap<T>(outcome: Outcome<T>): T {
-  if (outcome.kind !== 'success') throw outcome.error
-  return outcome.value
-}
-
 export function start<T>(
   work: Work<T> | Operation<T>,
-  options: ExecutionOptions<Awaited<T>> = {},
+  options?: ExecutionOptions<Awaited<T>>,
 ): ExecutionHandle<Awaited<T>> {
-  return compose().start(work, options)
+  return EMPTY.start(work, options)
 }
 
 export function executeOutcome<T>(
   work: Work<T> | Operation<T>,
-  options: ExecutionOptions<Awaited<T>> = {},
+  options?: ExecutionOptions<Awaited<T>>,
 ): Promise<ClassifiedOutcome<Awaited<T>>> {
-  return compose().executeOutcome(work, options)
+  return EMPTY.executeOutcome(work, options)
 }
 
 export function execute<T>(
   work: Work<T> | Operation<T>,
-  options: ExecutionOptions<Awaited<T>> = {},
+  options?: ExecutionOptions<Awaited<T>>,
 ): Promise<Awaited<T>> {
-  return compose().execute(work, options)
+  return EMPTY.execute(work, options)
+}
+
+function frozen<T>(outcome: ClassifiedOutcome<T>): ClassifiedOutcome<T> {
+  return Object.freeze(outcome)
 }
 
 /** Runs any work. The result is the work's value or an `Added` one that a policy supplied. */
@@ -232,6 +232,7 @@ function createPipeline(
   policies: readonly AnyPolicy[],
   observers: readonly LifecycleObserver[],
 ): unknown {
+  const plan = new Plan(policies, observers)
   return Object.freeze({
     policies,
     observers,
@@ -241,20 +242,22 @@ function createPipeline(
     observe(...additional: readonly LifecycleObserver[]) {
       return createPipeline(policies, Object.freeze([...observers, ...additional]))
     },
-    start(work: Work<unknown> | Operation<unknown>, options: ExecutionOptions = {}) {
-      return launch({ policies, observers, work, options })
+    start(work: Work<unknown> | Operation<unknown>, options?: ExecutionOptions) {
+      return launch({ plan, work, options })
     },
-    async executeOutcome(
+    executeOutcome(
       work: Work<unknown> | Operation<unknown>,
-      options: ExecutionOptions = {},
+      options?: ExecutionOptions,
     ): Promise<ClassifiedOutcome<unknown>> {
-      return launch({ policies, observers, work, options }).outcome
+      return run({ plan, work, options }, frozen)
     },
-    async execute(
+    execute(
       work: Work<unknown> | Operation<unknown>,
-      options: ExecutionOptions = {},
+      options?: ExecutionOptions,
     ): Promise<unknown> {
-      return unwrap(await launch({ policies, observers, work, options }).outcome)
+      return runToValue({ plan, work, options })
     },
   })
 }
+
+const EMPTY = compose()

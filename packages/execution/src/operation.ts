@@ -15,22 +15,41 @@ export interface Operation<T> {
 
 export function operation<T>(work: Work<T>, semantics: OperationSemantics): Operation<T> {
   if (typeof work !== 'function') throw new TypeError('Expected operation work to be a function')
-  return Object.freeze({ work, semantics: resolveSemantics(semantics) })
+  return new DeclaredOperation(work, resolveSemantics(semantics))
+}
+
+/** Recognizes operations made by `operation`, which are already valid and cannot change. */
+class DeclaredOperation<T> implements Operation<T> {
+  readonly #isDeclared = true
+  readonly work: Work<T>
+  readonly semantics: OperationSemantics
+
+  constructor(work: Work<T>, semantics: OperationSemantics) {
+    this.work = work
+    this.semantics = semantics
+    Object.freeze(this)
+  }
+
+  static is(value: object): boolean {
+    return #isDeclared in value && value.#isDeclared
+  }
 }
 
 export function resolveOperation<T>(
   input: Work<T> | Operation<T>,
   {
     override,
-    policies,
-  }: { override: OperationSemantics | undefined; policies: readonly RuntimePolicy[] },
+    demanding,
+  }: {
+    readonly override: OperationSemantics | undefined
+    /** A policy that requires explicit semantics, if there is one. */
+    readonly demanding: Pick<RuntimePolicy, 'name'> | undefined
+  },
 ): Operation<T> {
-  if (typeof input === 'function' && override === undefined) {
-    const policy = policies.find((candidate) => candidate.requiresSemantics === true)
-    if (policy)
-      throw new TypeError(
-        `Policy "${policy.name}" requires explicit semantics. Use operation(work, semantics) or pass { semantics } in execution options.`,
-      )
+  if (typeof input === 'function' && override === undefined && demanding) {
+    throw new TypeError(
+      `Policy "${demanding.name}" requires explicit semantics. Use operation(work, semantics) or pass { semantics } in execution options.`,
+    )
   }
   if (typeof input === 'function')
     return {
@@ -38,7 +57,7 @@ export function resolveOperation<T>(
       semantics: override === undefined ? nonIdempotent() : resolveSemantics(override),
     }
 
-  const declaration = operation(input.work, input.semantics)
+  const declaration = DeclaredOperation.is(input) ? input : operation(input.work, input.semantics)
   if (override !== undefined) {
     const supplied = resolveSemantics(override)
     const { semantics } = declaration

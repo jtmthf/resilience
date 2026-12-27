@@ -121,26 +121,125 @@ export function createSchedule<State, Input = unknown>(
   initialize: (environment: ScheduleEnvironment) => State,
   step: (state: State, context: ScheduleContext<Input>) => ScheduleDecision,
 ): Schedule<Input> {
+  return defineSchedule({ initialize, step, isTimed: true })
+}
+
+interface ScheduleDefinition<State, Input> {
+  readonly initialize: (environment: ScheduleEnvironment) => State
+  readonly step: (state: State, context: ScheduleContext<Input>) => ScheduleDecision
+  /** False only if neither function reads the time, which drivers then never measure. */
+  readonly isTimed: boolean
+}
+
+/** Schedules whose decisions stay the same however much time passes between evaluations. */
+const untimed = new WeakSet()
+
+/** Whether a schedule ignores elapsed time, so that a driver can be created late. */
+export function ignoresElapsed(schedule: Schedule<never>): boolean {
+  return untimed.has(schedule)
+}
+
+const noTime: ScheduleEnvironment['time'] = Object.freeze({
+  monotonicNow(): never {
+    throw new Error('A schedule that ignores elapsed time cannot read it')
+  },
+})
+
+/** Defines a schedule that can also promise to ignore elapsed time. */
+export function defineSchedule<State, Input = unknown>({
+  initialize,
+  step,
+  isTimed,
+}: ScheduleDefinition<State, Input>): Schedule<Input> {
+  return scheduleFrom(
+    ({ time = systemClock, random = systemRandom }: ScheduleDriverOptions = {}) => {
+      const start = isTimed ? time.monotonicNow() : undefined
+      let now = start
+      const state = initialize(
+        Object.freeze({
+          time: start ? Object.freeze({ monotonicNow: () => now ?? start }) : noTime,
+          random,
+        }),
+      )
+      let status: 'ready' | 'evaluating' | 'stopped' | 'failed' = 'ready'
+      let failure: unknown
+      let recurrences = 0
+      let previousDelay: Duration | undefined
+
+      function evaluate(input: Input): ScheduleDecision {
+        now = start && time.monotonicNow()
+        const elapsed = start && now ? now.since(start) : Duration.zero
+        const decision = validDecision(
+          step(state, Object.freeze({ input, recurrences, elapsed, previousDelay })),
+        )
+        if (decision.type === 'continue') {
+          recurrences += 1
+          previousDelay = decision.delay
+        }
+        return decision
+      }
+
+      return Object.freeze({
+        next(input: Input): ScheduleDecision {
+          if (status === 'stopped') return STOP
+          if (status === 'failed') {
+            throw new Error('This schedule driver has failed; create a new one', { cause: failure })
+          }
+          if (status === 'evaluating') {
+            throw new Error('A schedule step cannot advance its own driver')
+          }
+          status = 'evaluating'
+          try {
+            const decision = evaluate(input)
+            status = decision.type === 'stop' ? 'stopped' : 'ready'
+            return decision
+          } catch (error) {
+            status = 'failed'
+            failure = error
+            throw error
+          }
+        },
+      })
+    },
+    { isTimed },
+  )
+}
+
+/** Repeats one decision, so that every traversal can share a driver without state. */
+export function constantSchedule(decision: ScheduleDecision): Schedule {
+  const constant = Object.freeze(decision)
+  const driver = Object.freeze({ next: (): ScheduleDecision => constant })
+  return scheduleFrom(() => driver, { isTimed: false })
+}
+
+/** Adds the combinators to a source of drivers. */
+function scheduleFrom<Input>(
+  createDriver: Schedule<Input>['driver'],
+  { isTimed }: Pick<ScheduleDefinition<never, never>, 'isTimed'>,
+): Schedule<Input> {
   const schedule: Schedule<Input> = Object.freeze({
+    driver: createDriver,
     limit(count: number) {
       if (!Number.isSafeInteger(count) || count < 0) {
         throw new RangeError('Recurrence limit must be a non-negative safe integer')
       }
-      if (count === 0)
-        return createSchedule(
-          () => undefined,
-          () => STOP,
-        )
-      return createSchedule(
-        schedule.driver,
-        (driver, { input, recurrences }: ScheduleContext<Input>) =>
+      if (count === 0) return constantSchedule(STOP)
+      return defineSchedule({
+        initialize: schedule.driver,
+        step: (driver, { input, recurrences }: ScheduleContext<Input>) =>
           recurrences < count ? driver.next(input) : STOP,
-      )
+        isTimed,
+      })
     },
     limitElapsed(budget: DurationInput) {
       const limit = normalizeDuration(budget)
-      return onDelay(schedule, (delay, { elapsed }) =>
-        Duration.compare(elapsed.add(delay), limit) < 0 ? { type: 'continue', delay } : STOP,
+      return createSchedule(
+        schedule.driver,
+        (driver, { input, elapsed }: ScheduleContext<Input>) => {
+          const decision = driver.next(input)
+          if (decision.type === 'stop') return decision
+          return Duration.compare(elapsed.add(decision.delay), limit) < 0 ? decision : STOP
+        },
       )
     },
     intersect<Other>(other: Schedule<Other>) {
@@ -198,56 +297,8 @@ export function createSchedule<State, Input = unknown>(
     jittered(jitter: Jitter) {
       return jittered(schedule, jitter)
     },
-    driver({
-      time = systemClock,
-      random = systemRandom,
-    }: ScheduleDriverOptions = {}): ScheduleDriver<Input> {
-      const start = time.monotonicNow()
-      let now = start
-      const state = initialize(
-        Object.freeze({ time: Object.freeze({ monotonicNow: () => now }), random }),
-      )
-      let status: 'ready' | 'evaluating' | 'stopped' | 'failed' = 'ready'
-      let failure: unknown
-      let recurrences = 0
-      let previousDelay: Duration | undefined
-
-      function evaluate(input: Input): ScheduleDecision {
-        now = time.monotonicNow()
-        const elapsed = now.since(start)
-        const decision = validDecision(
-          step(state, Object.freeze({ input, recurrences, elapsed, previousDelay })),
-        )
-        if (decision.type === 'continue') {
-          recurrences += 1
-          previousDelay = decision.delay
-        }
-        return decision
-      }
-
-      return Object.freeze({
-        next(input: Input): ScheduleDecision {
-          if (status === 'stopped') return STOP
-          if (status === 'failed') {
-            throw new Error('This schedule driver has failed; create a new one', { cause: failure })
-          }
-          if (status === 'evaluating') {
-            throw new Error('A schedule step cannot advance its own driver')
-          }
-          status = 'evaluating'
-          try {
-            const decision = evaluate(input)
-            status = decision.type === 'stop' ? 'stopped' : 'ready'
-            return decision
-          } catch (error) {
-            status = 'failed'
-            failure = error
-            throw error
-          }
-        },
-      })
-    },
   })
+  if (!isTimed) untimed.add(schedule)
   return schedule
 }
 
@@ -316,24 +367,23 @@ function onDelay<Input>(
   decide: (
     delay: Duration,
     context: {
-      readonly elapsed: Duration
       readonly previousDelay: Duration | undefined
       readonly random: RandomSource
     },
   ) => ScheduleDecision,
 ): Schedule<Input> {
-  return createSchedule(
-    (environment) => ({ driver: schedule.driver(environment), random: environment.random }),
-    ({ driver, random }, context: ScheduleContext<Input>) => {
+  return defineSchedule({
+    initialize: (environment) => ({
+      driver: schedule.driver(environment),
+      random: environment.random,
+    }),
+    step: ({ driver, random }, context: ScheduleContext<Input>) => {
       const decision = driver.next(context.input)
       if (decision.type === 'stop') return decision
-      return decide(decision.delay, {
-        elapsed: context.elapsed,
-        previousDelay: context.previousDelay,
-        random,
-      })
+      return decide(decision.delay, { previousDelay: context.previousDelay, random })
     },
-  )
+    isTimed: !ignoresElapsed(schedule),
+  })
 }
 
 /** Rejects other values at definition, notably a factory that was never called. */

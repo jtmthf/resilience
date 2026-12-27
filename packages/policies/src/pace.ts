@@ -1,6 +1,7 @@
-import type { ExecutionContext } from '@resilience/execution'
+import type { ExecutionContext, ExecutionRuntime } from '@resilience/execution'
 import { fixed, type Schedule } from '@resilience/schedule'
-import type { Duration, DurationInput } from '@resilience/time'
+import { ignoresElapsed } from '@resilience/schedule/internal'
+import { Duration, type DurationInput } from '@resilience/time'
 
 const YIELD_INTERVAL = 64
 
@@ -12,14 +13,19 @@ interface PaceOptions<Input> {
 
 /** Counts and spaces the continuation calls of one policy invocation, which makes the first at once. */
 export class Pace<Input> {
-  readonly #context: ExecutionContext
-  readonly #driver: ReturnType<Schedule<Input>['driver']>
+  readonly #runtime: ExecutionRuntime
+  readonly #schedule: Schedule<Input>
+  #driver: ReturnType<Schedule<Input>['driver']> | undefined
   readonly #limit: number
   #calls = 1
+  /** Kept because a failed driver reports a different error the next time. */
+  #failure: { readonly error: unknown } | undefined
 
-  constructor(context: ExecutionContext, { limit, schedule }: PaceOptions<Input>) {
-    this.#context = context
-    this.#driver = schedule.driver(context.runtime)
+  constructor(runtime: ExecutionRuntime, { limit, schedule }: PaceOptions<Input>) {
+    this.#runtime = runtime
+    this.#schedule = schedule
+    // Its elapsed time counts from the first call.
+    if (!ignoresElapsed(schedule)) this.#driver = schedule.driver(runtime)
     this.#limit = limit
   }
 
@@ -35,20 +41,28 @@ export class Pace<Input> {
   /** The delay before another call, or undefined if the limit or schedule permits none. */
   next(input: Input): Duration | undefined {
     if (this.isAtLimit) return undefined
-    const decision = this.#driver.next(input)
+    if (this.#failure) throw this.#failure.error
+    let decision
+    try {
+      this.#driver ??= this.#schedule.driver(this.#runtime)
+      decision = this.#driver.next(input)
+    } catch (error) {
+      this.#failure = { error }
+      throw error
+    }
     return decision.type === 'stop' ? undefined : decision.delay
   }
 
   /**
-   * Counts the next call and returns the wait before it, which rejects with the reason for an
-   * interruption. Returns undefined if the call can follow at once, so awaiting it would only
+   * Counts the next call and returns the wait before it, which rejects with the reason of the
+   * signal. Returns undefined if the call can follow at once, so awaiting it would only
    * add a microtask in which repetition could become unsafe.
    */
-  advance(delay: Duration): Promise<void> | undefined {
+  advance(delay: Duration, signal?: ExecutionContext['signal']): Promise<void> | undefined {
     // A zero-duration sleep gives host timers a turn even if every call is synchronous.
-    const sleeps = delay.nanoseconds > 0n || this.#calls % YIELD_INTERVAL === 0
+    const sleeps = !delay.equals(Duration.zero) || this.#calls % YIELD_INTERVAL === 0
     this.#calls++
-    return sleeps ? this.#context.runtime.time.sleep(delay, this.#context.signal) : undefined
+    return sleeps ? this.#runtime.time.sleep(delay, signal) : undefined
   }
 }
 

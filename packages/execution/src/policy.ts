@@ -169,11 +169,11 @@ type OptionalSemantics = {
   readonly requiresSemantics?: false
 }
 
-type RequiresSemantics = {
+export type RequiresSemantics = {
   readonly requiresSemantics: true
 }
 
-type SuppliesValue = {
+export type SuppliesValue = {
   readonly suppliesValue: true
 }
 

@@ -1,10 +1,19 @@
 import { describe, expect, it } from '@fixture/test-runner'
-import { DeadlineExceededError } from '@resilience/cancellation'
-import { compose, definePolicy, operation, readOnly } from '@resilience/execution'
+import { DeadlineExceededError, ScopeDisposedError } from '@resilience/cancellation'
+import {
+  compose,
+  definePolicy,
+  execute,
+  operation,
+  readOnly,
+  type AttemptContext,
+  type LifecycleEvent,
+} from '@resilience/execution'
 import { createRecordingObserver } from '@resilience/execution/testing'
-import { Deadline, Duration } from '@resilience/time'
-import { createVirtualClock } from '@resilience/time/testing'
-import { timeout } from '../src/index.js'
+import { Deadline, Duration, MonotonicInstant } from '@resilience/time'
+import { systemTimeSource } from '@resilience/time/system'
+import { createVirtualClock, type VirtualClock } from '@resilience/time/testing'
+import { fallbackValue, timeout } from '../src/index.js'
 
 const second = Duration.seconds(1)
 
@@ -39,7 +48,180 @@ describe('a timeout around uncooperative work', () => {
   })
 })
 
+describe('an attempt that finishes in time', () => {
+  it('aborts its signal before anything classifies or observes its outcome', async () => {
+    const seen: string[] = []
+    let signal: AbortSignal | undefined
+    const record = (source: string) => seen.push(`${source}: ${signal?.aborted}`)
+    await timeout('1s').execute(
+      async (context) => {
+        signal = context.signal
+        await Promise.resolve()
+      },
+      {
+        classifiers: [
+          () => {
+            record('classifier')
+            return {}
+          },
+        ],
+        observers: [{ onEvent: ({ type }) => type === 'attempt.settled' && record(type) }],
+      },
+    )
+    expect(seen.length).toBeGreaterThanOrEqual(2)
+    expect(seen.every((entry) => entry.endsWith('true'))).toBe(true)
+  })
+
+  it('accepts no child operation once its work returns, even if its signal was read', async () => {
+    let start: (() => unknown) | undefined
+    let children = 0
+    const running = timeout('1s').execute((context) => {
+      expect(context.signal.aborted).toBe(false)
+      start = () => execute(() => children++, { parent: context })
+      return 'value'
+    })
+    const child = start?.()
+    await expect(child).rejects.toThrow(ScopeDisposedError)
+    await expect(running).resolves.toBe('value')
+    expect(children).toBe(0)
+  })
+
+  it.each([
+    ['times out', (time: VirtualClock) => time.advanceBy(second)],
+    ['is cancelled', (_: VirtualClock, controller: AbortController) => controller.abort()],
+  ])('accepts no child operation if it %s before its work returns', async (_, interrupt) => {
+    const time = createVirtualClock()
+    const controller = new AbortController()
+    let start: (() => unknown) | undefined
+    const running = timeout('1s').executeOutcome(
+      (context) => {
+        expect(context.signal.aborted).toBe(false)
+        start = () => execute(() => 'child', { parent: context })
+        interrupt(time, controller)
+      },
+      { runtime: { time }, signal: controller.signal },
+    )
+    await expect(start?.()).rejects.toThrow(ScopeDisposedError)
+    expect((await running).kind).not.toBe('success')
+  })
+
+  it.each(['operation', 'call'])(
+    'keeps a cancellation of its %s that came before the deadline',
+    async (target) => {
+      const time = createVirtualClock()
+      const controller = new AbortController()
+      const { signal } = controller
+      const received: string[] = []
+      const limiting = definePolicy({
+        name: 'limiting',
+        async wrap(_context, next) {
+          const deadline = Deadline.after(second, time)
+          const outcome = await next({ deadline, signal: target === 'call' ? signal : undefined })
+          received.push(outcome.kind)
+          return outcome
+        },
+      })
+      const work = async (context: AttemptContext) => {
+        expect(context.signal.aborted).toBe(false)
+        await Promise.resolve()
+      }
+      const outcome = await compose(limiting).executeOutcome(work, {
+        runtime: { time },
+        signal: target === 'operation' ? signal : undefined,
+        classifiers: [
+          () => {
+            controller.abort()
+            time.advanceBy(second)
+            return {}
+          },
+        ],
+      })
+      expect(received).toEqual(['cancelled'])
+      expect(outcome.kind).toBe('cancelled')
+      expect(time.pendingTimerCount).toBe(0)
+    },
+  )
+
+  it('still times out if classifying its outcome takes longer than the budget', async () => {
+    const time = createVirtualClock()
+    const outcome = await timeout('1s').executeOutcome(
+      async ({ signal }) => {
+        await Promise.resolve()
+        return signal.aborted
+      },
+      {
+        runtime: { time },
+        classifiers: [
+          () => {
+            time.advanceBy(second)
+            return {}
+          },
+        ],
+      },
+    )
+    expect(outcome.kind).toBe('timeout')
+  })
+})
+
+it('classifies a timeout once as it passes through fallbacks', async () => {
+  const classified: string[] = []
+  const layers = [fallbackValue('a'), fallbackValue('b'), fallbackValue('c')]
+  await compose(timeout('5ms'), ...layers).executeOutcome(
+    ({ signal }) =>
+      new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason))
+      }),
+    {
+      classifiers: [
+        ({ kind }) => {
+          classified.push(kind)
+          return {}
+        },
+      ],
+    },
+  )
+  // The attempt, the timeout shared by the fallbacks, then the caller's.
+  expect(classified).toEqual(['failure', 'timeout', 'timeout'])
+})
+
 describe('the time budget', () => {
+  // Only the system clock moves while these run, so they have to wait for it.
+  const pause = () => {
+    const end = systemTimeSource.monotonicNow().add(Duration.milliseconds(300))
+    while (MonotonicInstant.compare(systemTimeSource.monotonicNow(), end) < 0);
+  }
+
+  it.each([
+    [
+      'an observer',
+      {
+        observers: [
+          { onEvent: ({ type }: LifecycleEvent) => type === 'operation.started' && pause() },
+        ],
+      },
+    ],
+    [
+      'an ID generator',
+      {
+        runtime: {
+          generateId: (() => {
+            // The operation gets its ID before it starts, and the policy after.
+            let ids = 0
+            return () => {
+              if (++ids === 2) pause()
+              return Symbol()
+            }
+          })(),
+        },
+      },
+    ],
+  ])('excludes the time that %s takes before the policy is entered', async (_, options) => {
+    const work = ({ operation: { startedAt }, attempt }: AttemptContext) =>
+      attempt.startedAt.since(startedAt)
+    const waited = await timeout('200ms').execute(work, options)
+    expect(Duration.compare(waited, Duration.milliseconds(300))).toBeGreaterThanOrEqual(0)
+  })
+
   it('starts afresh at each entry and not at operation start', async () => {
     const time = createVirtualClock()
     const retrying = definePolicy({

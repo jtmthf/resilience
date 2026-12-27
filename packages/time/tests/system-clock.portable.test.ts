@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@fixture/test-runner'
 import { Duration, WallClockInstant, type Clock } from '../src/index.js'
+import { systemInstant, systemMonotonicNanoseconds } from '../src/internal.js'
 import { systemClock, systemSleeper, systemTimeSource } from '../src/system.js'
 
 describe('systemClock', () => {
@@ -10,6 +11,21 @@ describe('systemClock', () => {
     expect(first.nanoseconds).toBeGreaterThanOrEqual(0n)
     expect(second.nanoseconds).toBeGreaterThanOrEqual(first.nanoseconds)
     expect(second.since(first).nanoseconds).toBe(second.nanoseconds - first.nanoseconds)
+  })
+
+  it('shares its timeline with readings kept as numbers', () => {
+    const before = systemClock.monotonicNow()
+    const reading = systemMonotonicNanoseconds()
+    const after = systemClock.monotonicNow()
+    expect(Number.isInteger(reading)).toBe(true)
+    const instant = systemInstant(reading)
+    expect(instant.nanoseconds).toBe(BigInt(reading))
+    expect(instant.since(before).nanoseconds).toBeGreaterThanOrEqual(0n)
+    expect(after.since(instant).nanoseconds).toBeGreaterThanOrEqual(0n)
+  })
+
+  it('keeps a reading exact beyond the safe integers', () => {
+    expect(systemInstant(2 ** 60).nanoseconds).toBe(2n ** 60n)
   })
 
   it('reads the host wall clock as exact epoch nanoseconds', () => {

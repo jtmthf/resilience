@@ -61,7 +61,6 @@ export function checkRepetition(options: CheckRepetitionOptions): RepetitionElig
   const { semantics: declared = nonIdempotent() } = options
   const semantics = resolveSemantics(declared)
   const { attempts } = options
-
   if (
     semantics.kind === 'keyed-idempotent' &&
     attempts.some(
@@ -71,18 +70,41 @@ export function checkRepetition(options: CheckRepetitionOptions): RepetitionElig
   ) {
     return denied('key-mismatch')
   }
+  const settled = attempts.filter((attempt) => attempt.status === 'settled')
+  const reason = denialReason(semantics, {
+    completed: settled.some((attempt) => attempt.completionCertainty === 'completed'),
+    uncertain: !settled.every(hadNoEffect),
+    // Anything not known to have settled counts as outstanding.
+    outstanding: settled.length !== attempts.length,
+  })
+  return reason === undefined ? ELIGIBLE : denied(reason)
+}
+
+export const ELIGIBLE: { readonly eligible: true } = Object.freeze({ eligible: true })
+
+/** What a set of attempts that all used the declared key establishes together. */
+export interface EvidenceSummary {
+  /** Whether a settled attempt had the intended effect. */
+  readonly completed: boolean
+  /** Whether a settled attempt had or may have had it. */
+  readonly uncertain: boolean
+  readonly outstanding: boolean
+}
+
+/** What is known after attempts that failed without saying whether they had an effect. */
+export function evidenceOfFailures(count: number): EvidenceSummary {
+  return { completed: false, uncertain: count !== 0, outstanding: false }
+}
+
+export function denialReason(
+  semantics: OperationSemantics,
+  { completed, uncertain, outstanding }: EvidenceSummary,
+): RepetitionDenialReason | undefined {
   if (semantics.kind === 'non-idempotent') {
-    const settled = attempts.filter((attempt) => attempt.status === 'settled')
-    if (settled.some((attempt) => attempt.completionCertainty === 'completed')) {
-      return denied('prior-completion')
-    }
-    if (!settled.every(hadNoEffect)) return denied('unknown-completion')
+    if (completed) return 'prior-completion'
+    if (uncertain) return 'unknown-completion'
   }
-  // Anything not known to have settled counts as outstanding.
-  if (!allowsOverlap(semantics) && attempts.some(({ status }) => status !== 'settled')) {
-    return denied('unsafe-overlap')
-  }
-  return Object.freeze({ eligible: true })
+  return outstanding && !allowsOverlap(semantics) ? 'unsafe-overlap' : undefined
 }
 
 function denied(reason: RepetitionDenialReason): RepetitionEligibility {
@@ -90,6 +112,6 @@ function denied(reason: RepetitionDenialReason): RepetitionEligibility {
 }
 
 /** Whether the evidence rules out an effect, which an outstanding attempt never does. */
-export function hadNoEffect(attempt: AttemptEvidence): boolean {
+function hadNoEffect(attempt: AttemptEvidence): boolean {
   return attempt.status === 'settled' && attempt.completionCertainty === 'not-completed'
 }

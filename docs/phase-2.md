@@ -27,7 +27,7 @@ Explicit resource management is required. Cancellation scopes support both `disp
 
 ## Time
 
-- Require [explicit durations](adr/0003-exact-elapsed-durations.md). Accept units from nanoseconds through fixed weeks. Accept fractional numbers that resolve to whole nanoseconds, reject unsafe integer numbers and support bigint quantities.
+- Require [explicit durations](adr/0021-represent-durations-as-exact-whole-nanoseconds.md). Accept units from nanoseconds through fixed weeks. Accept fractional numbers that resolve to whole nanoseconds, reject unsafe integer numbers and support bigint quantities.
 - Parse compact sums such as `1h 30m` and ISO 8601 elapsed durations. Consume the entire input. Use one lossless ISO representation for strings and JSON, including `PT0S` for zero.
 - Follow Temporal conventions for immutable arithmetic, equality, comparison and rejection of implicit numeric coercion. Underflow throws unless the caller explicitly requests saturating subtraction. Lossy unit conversions require a rounding choice.
 - Multiply by finite non-negative scalars and divide by finite positive scalars. Require explicit rounding for fractional nanoseconds. Support floor, ceiling, truncation and nearest with ties to even.

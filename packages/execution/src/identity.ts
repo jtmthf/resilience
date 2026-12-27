@@ -8,6 +8,12 @@ export interface OperationInfo {
   /** Shared by every attempt. Undeclared operations are non-idempotent. */
   readonly semantics: OperationSemantics
   readonly id: symbol
+  /**
+   * When the operation began. The kernel skips this reading of the system clock if nothing
+   * should ask for it: the work declares no parameters, and no observer, classifier or custom
+   * policy could. Work that reaches its context anyway, through `arguments` or a rest or
+   * default parameter, then gets the time at which it first reads this.
+   */
   readonly startedAt: MonotonicInstant
 }
 
@@ -23,6 +29,7 @@ export interface AttemptInfo {
   /** One-based position in start order. Never reused. */
   readonly number: number
   readonly type: AttemptType
+  /** When the attempt began, read under the same condition as that of its operation. */
   readonly startedAt: MonotonicInstant
 }
 
@@ -66,4 +73,16 @@ export function identifyPolicy(policy: PolicyInfo): PolicyIdentity {
 
 export function identifyCleanup(subject: ScopeSubject): CleanupIdentity {
   return subject.kind === 'attempt' ? identifyAttempt(subject.info) : { policyId: subject.info.id }
+}
+
+/**
+ * An ID for something new, or undefined to create a symbol once something reads it. Only a
+ * custom generator can tell when it is called.
+ */
+export function createId({
+  generateId,
+}: {
+  readonly generateId: () => symbol
+}): symbol | undefined {
+  return generateId === Symbol ? undefined : generateId()
 }

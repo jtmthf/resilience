@@ -1,5 +1,11 @@
-import { Duration } from './duration.js'
-import { MonotonicInstant, WallClockInstant, type Clock } from './instants.js'
+import { Duration, durationOf } from './duration.js'
+import {
+  areOfSystem,
+  countUntil,
+  MonotonicInstant,
+  WallClockInstant,
+  type Clock,
+} from './instants.js'
 
 const CONSTRUCT = Symbol('Deadline.construct')
 
@@ -52,7 +58,7 @@ export class Deadline {
     readonly clock: MonotonicClock
   }): Deadline {
     const deadline = new Deadline(CONSTRUCT, { clock, target: start.add(budget) })
-    if (!deadline.isAnchoredTo(clock)) {
+    if (!sharesTimeline(start, clock)) {
       throw new RangeError('Deadline must start on the same monotonic timeline as its clock')
     }
     return deadline
@@ -94,15 +100,14 @@ export class Deadline {
    */
   isAnchoredTo(clock: MonotonicClock): boolean {
     const finite = this.#finite
-    if (finite === undefined) return true
-    const now = clock.monotonicNow()
-    try {
-      MonotonicInstant.compare(finite.target, now)
-      return true
-    } catch (error) {
-      if (error instanceof RangeError) return false
-      throw error
-    }
+    return finite === undefined || finite.clock === clock || sharesTimeline(finite.target, clock)
+  }
+
+  /** Whether no time is left, which an unlimited deadline never reports. */
+  get hasExpired(): boolean {
+    const finite = this.#finite
+    if (finite === undefined) return false
+    return countUntil(finite.target, finite.clock) <= 0
   }
 
   /**
@@ -112,9 +117,20 @@ export class Deadline {
   remaining(): Duration | undefined {
     const finite = this.#finite
     if (finite === undefined) return undefined
-    const now = finite.clock.monotonicNow()
-    if (MonotonicInstant.compare(now, finite.target) >= 0) return Duration.zero
-    return now.until(finite.target)
+    const remaining = countUntil(finite.target, finite.clock)
+    return remaining <= 0 ? Duration.zero : durationOf(remaining)
+  }
+}
+
+function sharesTimeline(instant: MonotonicInstant, clock: MonotonicClock): boolean {
+  if (areOfSystem(instant, clock)) return true
+  const now = clock.monotonicNow()
+  try {
+    MonotonicInstant.compare(instant, now)
+    return true
+  } catch (error) {
+    if (error instanceof RangeError) return false
+    throw error
   }
 }
 

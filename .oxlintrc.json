@@ -89,13 +89,19 @@
         "no-restricted-imports": [
           "error",
           {
-            "patterns": ["*", "!./**", "!@resilience/*", "!@resilience/time/system"]
+            "patterns": [
+              "*",
+              "!./**",
+              "!@resilience/*",
+              "!@resilience/time/system",
+              "!@resilience/*/internal"
+            ]
           }
         ]
       }
     },
     {
-      "files": ["packages/*/src/{index,system,testing}.ts"],
+      "files": ["packages/*/src/{index,internal,system,testing}.ts"],
       "rules": {
         "eslint-js/no-restricted-syntax": [
           "error",

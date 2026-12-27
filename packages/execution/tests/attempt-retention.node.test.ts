@@ -5,8 +5,12 @@ import { expect, it } from 'vitest'
 import { Deadline, Duration } from '@resilience/time'
 import { createVirtualClock } from '@resilience/time/testing'
 import { compose, definePolicy, type OperationSemantics } from '../src/index.js'
+import { defineReaction, type Repetition } from '../src/internal.js'
 
 setFlagsFromString('--expose-gc')
+// An optimizing compiler can hold on to values that it saw while it compiled.
+setFlagsFromString('--no-opt')
+setFlagsFromString('--no-maglev')
 const collectGarbage = runInNewContext('gc') as () => void
 
 const ATTEMPTS = 500
@@ -166,3 +170,33 @@ it('checks eligibility at a cost that does not grow with finished attempts', asy
   // Reading every finished attempt makes the long history tens of times slower.
   expect(fastestLong / fastestShort).toBeLessThan(5)
 }, 30_000)
+
+it('releases the failures of work that the kernel repeats itself', async () => {
+  const { track, countRetained } = createTracker()
+  let calls = 1
+  const repetition: Repetition = {
+    get calls() {
+      return calls
+    },
+    next: () => (calls < ATTEMPTS ? Duration.zero : undefined),
+    advance() {
+      calls++
+      return undefined
+    },
+  }
+  const repeating = defineReaction({
+    name: 'repeating',
+    isPrivate: true,
+    repeat: () => repetition,
+    respond: (outcome) => outcome,
+  })
+  let retained = Number.NaN
+  await compose(repeating).execute(
+    async () => {
+      if (calls === ATTEMPTS) retained = await countRetained()
+      else throw track(new Error('unavailable'))
+    },
+    { semantics: readOnly },
+  )
+  expect(retained).toBeLessThanOrEqual(2)
+})

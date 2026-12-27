@@ -5,14 +5,10 @@ import {
   UnsafeRepetitionError,
   type PolicyEvent,
 } from '@resilience/execution'
+import { isInterrupted, signalIfInterruptible } from '@resilience/execution/internal'
 import { fixed, type Schedule } from '@resilience/schedule'
 import type { Duration, DurationInput } from '@resilience/time'
-import {
-  inspectCallback,
-  isInterrupted,
-  serialCancellation,
-  type ResultPredicate,
-} from './callback.js'
+import { inspectCallback, serialCancellation, type ResultPredicate } from './callback.js'
 import { executable, type ExplicitExecutablePolicy } from './executable.js'
 import { Pace, requireCallLimit, resolveSchedule } from './pace.js'
 import { PollingExhaustedError } from './polling-exhausted-error.js'
@@ -70,7 +66,7 @@ export function poll(options: PollOptions): ExplicitExecutablePolicy {
       async wrap(context, next) {
         const { time } = context.runtime
         const startedAt = time.monotonicNow()
-        const pace = new Pace(context, { limit: maxObservations, schedule })
+        const pace = new Pace(context.runtime, { limit: maxObservations, schedule })
         const cancellation = serialCancellation(context)
         let outcome = await next()
         while (outcome.kind === 'success' && !isInterrupted(context)) {
@@ -99,7 +95,7 @@ export function poll(options: PollOptions): ExplicitExecutablePolicy {
             Object.freeze({ observations, delay }),
           )
           if (isInterrupted(context)) break
-          const wait = pace.advance(delay)
+          const wait = pace.advance(delay, signalIfInterruptible(context))
           if (wait) await wait
           outcome = await next({ attemptType: 'repeat' })
         }

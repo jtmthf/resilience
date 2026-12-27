@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Duration, type Timer } from '../src/index.js'
 import { systemTimer, systemTimeSource } from '../src/system.js'
 
@@ -130,4 +130,58 @@ it('cancels only the sleeps still pending on a shared signal', async () => {
     { status: 'rejected', reason: 'stop' },
     { status: 'rejected', reason: 'stop' },
   ])
+})
+
+describe('sleeps that start together', () => {
+  const sleep = (milliseconds: number) =>
+    systemTimeSource.sleep(Duration.nanoseconds(milliseconds * 1_000_000))
+
+  it('share one timer, and each ends only once its own time has passed', async () => {
+    const ended: string[] = []
+    const first = sleep(1).then(() => ended.push('first'))
+    now = 0.75
+    const second = sleep(1).then(() => ended.push('second'))
+    expect(vi.getTimerCount()).toBe(1)
+    now = 1.25
+    vi.advanceTimersByTime(1)
+    await first
+    expect(ended).toEqual(['first'])
+    expect(vi.getTimerCount()).toBe(1)
+    now = 2.25
+    vi.advanceTimersByTime(1)
+    await second
+    expect(ended).toEqual(['first', 'second'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('use separate timers for different delays or later turns', async () => {
+    const waits = [sleep(1), sleep(2)]
+    expect(vi.getTimerCount()).toBe(2)
+    await Promise.resolve()
+    waits.push(sleep(2))
+    expect(vi.getTimerCount()).toBe(3)
+    now = 2
+    vi.advanceTimersByTime(2)
+    await Promise.all(waits)
+  })
+
+  it('never join a timer that has already fired', async () => {
+    const first = sleep(1)
+    now = 1
+    vi.advanceTimersByTime(1)
+    const second = sleep(1)
+    now = 2
+    vi.advanceTimersByTime(1)
+    await Promise.all([first, second])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('all reject if the clock or a later timer fails', async () => {
+    const waits = [sleep(1), sleep(1)]
+    vi.stubGlobal('performance', undefined)
+    vi.advanceTimersByTime(1)
+    const results = await Promise.allSettled(waits)
+    expect(results.map(({ status }) => status)).toEqual(['rejected', 'rejected'])
+    await expect(sleep(1)).rejects.toThrow('performance.now()')
+  })
 })
