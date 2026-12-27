@@ -42,7 +42,7 @@ export class ExecutionScope {
   readonly #children = new Set<Tracked>()
 
   readonly #cleanup: (() => void | PromiseLike<void>)[] = []
-  readonly #interrupts: ((reason: unknown) => void)[] = []
+  readonly #interrupts: ((reason: unknown) => void | PromiseLike<void>)[] = []
   #closed = false
   readonly #failed: (error: unknown) => void
   readonly #pending: Promise<void>[] = []
@@ -73,7 +73,7 @@ export class ExecutionScope {
     },
   }
 
-  #interrupt(callback: (reason: unknown) => void, reason: unknown): void {
+  #interrupt(callback: (reason: unknown) => void | PromiseLike<void>, reason: unknown): void {
     try {
       const result: unknown = callback(reason)
       if (result !== undefined)

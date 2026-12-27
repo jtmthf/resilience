@@ -11,6 +11,9 @@ export interface ExecutionResources {
   use<T extends Resource>(resource: T): T
   /** Run after attached work drains, in reverse registration order with use(). */
   defer(cleanup: () => void | PromiseLike<void>): void
-  /** Interrupt live work on cancellation. Normal completion skips these callbacks. */
-  onCancel(interrupt: (reason: unknown) => void): void
+  /**
+   * Interrupt live work on cancellation. Normal completion skips these callbacks.
+   * Cleanup waits for a returned promise, such as one for work that is still stopping.
+   */
+  onCancel(interrupt: (reason: unknown) => void | PromiseLike<void>): void
 }

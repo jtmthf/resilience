@@ -57,7 +57,8 @@ type AnyFunction = ((...args: never) => unknown) | (abstract new (...args: never
 /**
  * Replaces an unsuccessful outcome with a value or the result of a provider. If the
  * provider throws or rejects, its error becomes the failure. Use {@link fallbackValue}
- * to supply a function as the value.
+ * to supply a function as the value, or a value that might be one behind a type
+ * such as unknown.
  */
 export function fallback<Value>(
   provider: FallbackProvider<Value>,
@@ -68,7 +69,8 @@ export function fallback<Value>(
   options?: FallbackOptions,
 ): WideningPipeline<Awaited<Value>>
 export function fallback(source: unknown, options?: FallbackOptions): WideningPipeline<unknown> {
-  // The first overload describes every function and the second everything else.
+  // Either path awaits what a Value yields, so the result carries Awaited<Value>.
+  // Every function takes the first overload and the second rejects functions.
   return isProvider(source) ? recoverWith(source, options) : fallbackValue(source, options)
 }
 

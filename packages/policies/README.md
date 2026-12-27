@@ -32,7 +32,7 @@ The result type widens to include the fallback, so `fallback(null).execute(readU
 `User | null`. A provider receives the classified outcome and the execution context, and can return
 a value or a promise. If it throws or rejects, its original error becomes the failure.
 
-A function is always treated as a provider. To supply one as the value, use
+A function is always treated as a provider, even if its static type hides that it is one. To supply one as the value, use
 `fallbackValue(callback)`.
 
 ### What it replaces

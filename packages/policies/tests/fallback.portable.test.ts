@@ -185,7 +185,8 @@ describe('choosing outcomes to recover', () => {
 /* oxlint-disable unicorn/no-thenable -- Exercise promise assimilation of callback results. */
 describe('evaluating callbacks', () => {
   it('uses ordinary results immediately and awaits promises and foreign thenables', async () => {
-    async function trace(wrapResult: (value: unknown) => unknown): Promise<string[]> {
+    type Wrap = <T>(value: T) => T | PromiseLike<T>
+    async function trace(wrapResult: Wrap): Promise<string[]> {
       const log: string[] = []
       const policy = fallback(
         () => {
@@ -195,7 +196,7 @@ describe('evaluating callbacks', () => {
         {
           when() {
             void Promise.resolve().then(() => log.push('microtask'))
-            return wrapResult(true) as boolean
+            return wrapResult(true)
           },
         },
       )
@@ -205,16 +206,38 @@ describe('evaluating callbacks', () => {
     expect(await trace((value) => value)).toEqual(['provider', 'microtask'])
     expect(await trace((value) => Promise.resolve(value))).toEqual(['microtask', 'provider'])
     let reads = 0
-    const foreign = (value: unknown): unknown =>
-      Object.defineProperty({}, 'then', {
-        get() {
-          reads += 1
-          return (resolve: (value: unknown) => void) => resolve(value)
-        },
-      })
+    const foreign = <T>(value: T): PromiseLike<T> => ({
+      get then() {
+        reads += 1
+        return Promise.resolve(value).then.bind(Promise.resolve(value))
+      },
+    })
     expect(await trace(foreign)).toEqual(['microtask', 'provider'])
     expect(reads).toBe(1)
     expect(await fallback(() => foreign('foreign')).execute(fail)).toBe('foreign')
+  })
+
+  it('supplies an ordinary provider result without an extra microtask', async () => {
+    async function trace(provider: () => string | Promise<string>): Promise<string[]> {
+      const log: string[] = []
+      const policy = fallback(() => {
+        void Promise.resolve().then(() => log.push('microtask'))
+        return provider()
+      })
+      await policy.execute(fail, {
+        observers: [
+          {
+            types: ['policy.custom.fallback.succeeded'],
+            onEvent: () => {
+              log.push('succeeded')
+            },
+          },
+        ],
+      })
+      return log
+    }
+    expect(await trace(() => 'cached')).toEqual(['succeeded', 'microtask'])
+    expect(await trace(() => Promise.resolve('cached'))).toEqual(['microtask', 'succeeded'])
   })
 
   it('preserves the error of a provider that throws or rejects', async () => {
@@ -309,6 +332,38 @@ describe('enclosing constraints', () => {
     }
   })
 
+  it('keeps resources until an interrupted callback has finished with them', async () => {
+    const pending = Promise.withResolvers<string>()
+    const registered = Promise.withResolvers<void>()
+    const log: string[] = []
+    const handle = fallback(async (_outcome, context) => {
+      await Promise.resolve()
+      context.defer(() => {
+        log.push('released')
+      })
+      registered.resolve()
+      const value = await pending.promise
+      log.push('finished')
+      return value
+    }).start(fail)
+    await registered.promise
+    handle.cancel('stop')
+    await handle.outcome
+    pending.resolve('late')
+    await handle.quiescence
+    expect(log).toEqual(['finished', 'released'])
+  })
+
+  it('ends a pending callback at the limit of an enclosing policy', async () => {
+    const time = createVirtualClock()
+    const never = () => new Promise<never>(() => {})
+    for (const policy of [fallback(never), fallback('cached', { when: never })]) {
+      const result = compose(limited(10), policy).executeOutcome(fail, { runtime: runtimeOf(time) })
+      await time.advanceByAsync(Duration.milliseconds(10))
+      expect((await result).kind).toBe('timeout')
+    }
+  })
+
   it('ends an asynchronous provider at the enclosing deadline', async () => {
     const time = createVirtualClock()
     const slow = fallback((_outcome, { runtime }) =>
@@ -337,12 +392,13 @@ describe('enclosing constraints', () => {
     expect(calls).toBe(0)
   })
 
-  it('lets a provider start a child operation under the same cancellation', async () => {
+  it('lets a provider start a child operation under the same limits', async () => {
     const started = Promise.withResolvers<void>()
     const reasons: unknown[] = []
     const replica = fallback((_outcome, context) =>
       execute(
-        ({ signal, operation }) => {
+        ({ signal, operation, deadline }) => {
+          expect(deadline.remaining()?.toString()).toBe(Duration.seconds(1).toString())
           expect(operation.parentId).toBe(context.operation.id)
           signal.addEventListener('abort', () => reasons.push(signal.reason))
           started.resolve()
@@ -353,7 +409,11 @@ describe('enclosing constraints', () => {
         { parent: context },
       ),
     )
-    const handle = replica.start(fail)
+    const time = createVirtualClock()
+    const handle = replica.start(fail, {
+      runtime: runtimeOf(time),
+      deadline: Deadline.after(Duration.seconds(1), time),
+    })
     await started.promise
     handle.cancel('stop')
     expect((await handle.outcome).kind).toBe('cancelled')

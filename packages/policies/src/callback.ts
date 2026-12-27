@@ -16,7 +16,7 @@ export function isInterrupted({ signal, deadline }: ExecutionContext): boolean {
  * Inspects what a policy callback returned, as the kernel does for work. A plain
  * value is ready at once, so using it costs no microtask. Waiting for a pending
  * one ends with the cancellation reason if its scope is interrupted first. The
- * callback can continue, so the operation tracks it until it finishes.
+ * callback can continue, so cleanup and quiescence wait until it finishes.
  */
 export function inspectCallback<T>(returned: T, context: ExecutionContext): CallbackResult<T>
 // Reading `then` loses the link to T. A value without the method is already
@@ -31,9 +31,12 @@ export function inspectCallback(
     () => {},
     () => {},
   )
-  context.defer(() => finished)
   const interrupted = new Promise<never>((_resolve, reject) => {
-    context.onCancel(reject)
+    context.onCancel((reason) => {
+      reject(reason)
+      // Holds back cleanup, which could release something the callback still uses.
+      return finished
+    })
   })
   return { kind: 'pending', promise: Promise.race([settled, interrupted]) }
 }
