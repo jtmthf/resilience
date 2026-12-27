@@ -10,11 +10,11 @@ import {
   type ExecutionDiagnostic,
   type Pipeline,
   type Policy,
-} from '@resilience/execution'
-import { createRecordingObserver, type RecordingObserver } from '@resilience/execution/testing'
-import { immediate } from '@resilience/schedule'
-import { Deadline, Duration } from '@resilience/time'
-import { createVirtualClock } from '@resilience/time/testing'
+} from '@resiliencejs/execution'
+import { createRecordingObserver, type RecordingObserver } from '@resiliencejs/execution/testing'
+import { immediate } from '@resiliencejs/schedule'
+import { Deadline, Duration } from '@resiliencejs/time'
+import { createVirtualClock } from '@resiliencejs/time/testing'
 import { fallback, retry, timeout, when } from '../src/index.js'
 
 const second = Duration.seconds(1)

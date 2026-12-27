@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@fixture/test-runner'
-import { Duration, WallClockInstant } from '@resilience/time'
-import { createVirtualClock } from '@resilience/time/testing'
+import { Duration, WallClockInstant } from '@resiliencejs/time'
+import { createVirtualClock } from '@resiliencejs/time/testing'
 import {
   createSchedule,
   fixed,

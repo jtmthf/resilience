@@ -1,8 +1,9 @@
 {
-  "name": "@resilience/decimal",
+  "name": "@resiliencejs/decimal",
   "version": "0.0.0",
   "private": true,
   "description": "Internal decimal parsing, bundled into the packages that use it and never published",
+  "license": "MIT",
   "files": [
     "dist"
   ],

@@ -2,7 +2,7 @@ import type { ClassifiedOutcome } from './classification.js'
 import { RejectionError, hasIdentifier, identify } from './rejection.js'
 import type { RepetitionDenialReason } from './repetition.js'
 
-const UNSAFE_REPETITION_ERROR = Symbol.for('@resilience/UnsafeRepetitionError')
+const UNSAFE_REPETITION_ERROR = Symbol.for('@resiliencejs/UnsafeRepetitionError')
 
 /** The reason the kernel refuses to invoke work that it cannot establish is safe to repeat. */
 export class UnsafeRepetitionError extends RejectionError {

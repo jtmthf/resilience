@@ -1,5 +1,9 @@
 // Each export is a public commitment. ADR 0015 sets what belongs here.
-export { CancellationError, DeadlineExceededError, ResilienceError } from '@resilience/cancellation'
+export {
+  CancellationError,
+  DeadlineExceededError,
+  ResilienceError,
+} from '@resiliencejs/cancellation'
 export {
   AttributeKey,
   Attributes,
@@ -19,7 +23,7 @@ export {
   start,
   success,
   UnsafeRepetitionError,
-} from '@resilience/execution'
+} from '@resiliencejs/execution'
 export type {
   AttemptContext,
   AttemptInfo,
@@ -54,7 +58,7 @@ export type {
   TransformPipeline,
   TransformPolicy,
   WaitLimits,
-} from '@resilience/execution'
+} from '@resiliencejs/execution'
 export {
   aggregateErrors,
   deadline,
@@ -66,7 +70,7 @@ export {
   retry,
   timeout,
   when,
-} from '@resilience/policies'
+} from '@resiliencejs/policies'
 export type {
   CollectingPolicy,
   Conditional,
@@ -88,7 +92,7 @@ export type {
   FallbackOptions,
   FallbackProvider,
   TimeoutOptions,
-} from '@resilience/policies'
+} from '@resiliencejs/policies'
 export {
   createSchedule,
   decorrelated,
@@ -101,7 +105,7 @@ export {
   immediate,
   linear,
   proportionalJitter,
-} from '@resilience/schedule'
+} from '@resiliencejs/schedule'
 export type {
   Jitter,
   JitterContext,
@@ -111,6 +115,6 @@ export type {
   ScheduleDecision,
   ScheduleDriver,
   ScheduleEnvironment,
-} from '@resilience/schedule'
-export { Deadline, Duration, MonotonicInstant, WallClockInstant } from '@resilience/time'
-export type { Clock, DurationUnit, TimeSource } from '@resilience/time'
+} from '@resiliencejs/schedule'
+export { Deadline, Duration, MonotonicInstant, WallClockInstant } from '@resiliencejs/time'
+export type { Clock, DurationUnit, TimeSource } from '@resiliencejs/time'

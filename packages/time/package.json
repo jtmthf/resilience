@@ -1,7 +1,15 @@
 {
-  "name": "@resilience/time",
+  "name": "@resiliencejs/time",
   "version": "0.1.0",
-  "private": true,
+  "description": "Exact durations, monotonic clocks, timers and virtual time for deterministic tests.",
+  "homepage": "https://github.com/jtmthf/resilience/tree/main/packages/time#readme",
+  "bugs": "https://github.com/jtmthf/resilience/issues",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jtmthf/resilience.git",
+    "directory": "packages/time"
+  },
   "files": [
     "dist"
   ],
@@ -25,6 +33,9 @@
       "import": "./dist/testing.js"
     }
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc --noEmit",
@@ -33,8 +44,8 @@
   },
   "devDependencies": {
     "@fixture/test-runner": "workspace:*",
-    "@resilience/decimal": "workspace:*",
-    "@resilience/subscription": "workspace:*",
+    "@resiliencejs/decimal": "workspace:*",
+    "@resiliencejs/subscription": "workspace:*",
     "fast-check": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:",

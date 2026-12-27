@@ -1,5 +1,5 @@
-import { decimalValue, type Rational } from '@resilience/decimal'
-import { Duration, type DurationInput } from '@resilience/time'
+import { decimalValue, type Rational } from '@resiliencejs/decimal'
+import { Duration, type DurationInput } from '@resiliencejs/time'
 import { describeType } from './describe-type.js'
 import { normalizeDuration } from './require-duration.js'
 import { defineSchedule, type Schedule } from './schedule.js'

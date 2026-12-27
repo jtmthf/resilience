@@ -2,8 +2,8 @@
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { expect, it } from 'vitest'
-import { Deadline, Duration } from '@resilience/time'
-import { createVirtualClock } from '@resilience/time/testing'
+import { Deadline, Duration } from '@resiliencejs/time'
+import { createVirtualClock } from '@resiliencejs/time/testing'
 import { createCancellationScope } from '../src/index.js'
 
 setFlagsFromString('--expose-gc')

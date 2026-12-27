@@ -1,5 +1,5 @@
-import { defineReaction } from '@resilience/execution/internal'
-import { Deadline, Duration, type DurationInput } from '@resilience/time'
+import { defineReaction } from '@resiliencejs/execution/internal'
+import { Deadline, Duration, type DurationInput } from '@resiliencejs/time'
 import { executable, type ExecutablePolicy } from './executable.js'
 
 export interface TimeoutOptions {

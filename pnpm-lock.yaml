@@ -266,7 +266,7 @@ importers:
 
   fixtures/bench:
     dependencies:
-      '@resilience/core':
+      '@resiliencejs/core':
         specifier: workspace:^
         version: link:../../packages/core
       async-retry:
@@ -309,22 +309,22 @@ importers:
 
   fixtures/compat:
     dependencies:
-      '@resilience/cancellation':
+      '@resiliencejs/cancellation':
         specifier: workspace:^
         version: link:../../packages/cancellation
-      '@resilience/core':
+      '@resiliencejs/core':
         specifier: workspace:^
         version: link:../../packages/core
-      '@resilience/execution':
+      '@resiliencejs/execution':
         specifier: workspace:^
         version: link:../../packages/execution
-      '@resilience/policies':
+      '@resiliencejs/policies':
         specifier: workspace:^
         version: link:../../packages/policies
-      '@resilience/schedule':
+      '@resiliencejs/schedule':
         specifier: workspace:^
         version: link:../../packages/schedule
-      '@resilience/time':
+      '@resiliencejs/time':
         specifier: workspace:^
         version: link:../../packages/time
     devDependencies:
@@ -367,10 +367,10 @@ importers:
       '@fixture/test-runner':
         specifier: workspace:*
         version: link:../../fixtures/test-runner
-      '@resilience/subscription':
+      '@resiliencejs/subscription':
         specifier: workspace:*
         version: link:../subscription
-      '@resilience/time':
+      '@resiliencejs/time':
         specifier: workspace:^
         version: link:../time
       '@types/node':
@@ -391,19 +391,19 @@ importers:
 
   packages/core:
     dependencies:
-      '@resilience/cancellation':
+      '@resiliencejs/cancellation':
         specifier: workspace:^
         version: link:../cancellation
-      '@resilience/execution':
+      '@resiliencejs/execution':
         specifier: workspace:^
         version: link:../execution
-      '@resilience/policies':
+      '@resiliencejs/policies':
         specifier: workspace:^
         version: link:../policies
-      '@resilience/schedule':
+      '@resiliencejs/schedule':
         specifier: workspace:^
         version: link:../schedule
-      '@resilience/time':
+      '@resiliencejs/time':
         specifier: workspace:^
         version: link:../time
     devDependencies:
@@ -428,10 +428,10 @@ importers:
       '@fixture/test-runner':
         specifier: workspace:*
         version: link:../../fixtures/test-runner
-      '@resilience/cancellation':
+      '@resiliencejs/cancellation':
         specifier: workspace:^
         version: link:../cancellation
-      '@resilience/time':
+      '@resiliencejs/time':
         specifier: workspace:^
         version: link:../time
       '@types/node':
@@ -455,16 +455,16 @@ importers:
       '@fixture/test-runner':
         specifier: workspace:*
         version: link:../../fixtures/test-runner
-      '@resilience/cancellation':
+      '@resiliencejs/cancellation':
         specifier: workspace:^
         version: link:../cancellation
-      '@resilience/execution':
+      '@resiliencejs/execution':
         specifier: workspace:^
         version: link:../execution
-      '@resilience/schedule':
+      '@resiliencejs/schedule':
         specifier: workspace:^
         version: link:../schedule
-      '@resilience/time':
+      '@resiliencejs/time':
         specifier: workspace:^
         version: link:../time
       fast-check:
@@ -485,10 +485,10 @@ importers:
       '@fixture/test-runner':
         specifier: workspace:*
         version: link:../../fixtures/test-runner
-      '@resilience/decimal':
+      '@resiliencejs/decimal':
         specifier: workspace:*
         version: link:../decimal
-      '@resilience/time':
+      '@resiliencejs/time':
         specifier: workspace:^
         version: link:../time
       fast-check:
@@ -518,10 +518,10 @@ importers:
       '@fixture/test-runner':
         specifier: workspace:*
         version: link:../../fixtures/test-runner
-      '@resilience/decimal':
+      '@resiliencejs/decimal':
         specifier: workspace:*
         version: link:../decimal
-      '@resilience/subscription':
+      '@resiliencejs/subscription':
         specifier: workspace:*
         version: link:../subscription
       fast-check:

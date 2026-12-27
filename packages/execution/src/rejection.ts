@@ -1,9 +1,9 @@
-import { ResilienceError } from '@resilience/cancellation'
+import { ResilienceError } from '@resiliencejs/cancellation'
 
 // Registered symbols are shared by every installed copy of the package. A
 // change to what an identifier guarantees requires a new identifier.
-const REJECTION_ERROR = Symbol.for('@resilience/RejectionError')
-const CONTINUATION_CLOSED_ERROR = Symbol.for('@resilience/ContinuationClosedError')
+const REJECTION_ERROR = Symbol.for('@resiliencejs/RejectionError')
+const CONTINUATION_CLOSED_ERROR = Symbol.for('@resiliencejs/ContinuationClosedError')
 
 // Defined on the prototype so subclasses inherit it and instances stay clean.
 export function identify(prototype: object, identifier: symbol): void {

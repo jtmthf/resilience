@@ -1,5 +1,5 @@
-import { Duration, type Clock, type DurationInput } from '@resilience/time'
-import { systemClock } from '@resilience/time/system'
+import { Duration, type Clock, type DurationInput } from '@resiliencejs/time'
+import { systemClock } from '@resiliencejs/time/system'
 import { describeType } from './describe-type.js'
 import type { Jitter } from './jitter-contract.js'
 import { normalizeDuration } from './require-duration.js'

@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# A workspace link can resolve files missing from the published tarball.
+set -euo pipefail
+
+consumer=$(mktemp -d)
+trap 'rm -rf "$consumer"' EXIT
+for package in time cancellation schedule execution policies core; do
+  pnpm -C "packages/$package" pack --pack-destination "$consumer"
+done
+
+mkdir -p "$consumer/fixtures/compat"
+cp tsconfig.base.json "$consumer/"
+cp -R fixtures/compat/declarations "$consumer/fixtures/compat/"
+awk '/^```js/ { example = 1; next } /^```/ && example { exit } example' README.md > "$consumer/example.js"
+
+(
+  cd "$consumer"
+  echo '{"private":true,"type":"module"}' > package.json
+  npm install --offline --ignore-scripts --no-audit --no-fund --cache ./cache ./*.tgz
+  npm ls --all
+  for package in node_modules/@*/*; do
+    test -s "$package/README.md"
+    test -s "$package/LICENSE"
+  done
+  node --input-type=module <<'JS'
+import { globSync, readFileSync } from 'node:fs'
+import assert from 'node:assert/strict'
+
+for (const dir of globSync('node_modules/@*/*')) {
+  const manifest = JSON.parse(readFileSync(`${dir}/package.json`, 'utf8'))
+  for (const entry of Object.keys(manifest.exports)) {
+    await import(manifest.name + entry.slice(1))
+  }
+  await assert.rejects(import(`${manifest.name}/dist/index.js`), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' })
+}
+JS
+  test "$(node example.js)" = 'ready 2'
+)
+for config in es-only host capabilities; do
+  pnpm exec tsc -p "$consumer/fixtures/compat/declarations/$config"
+done
+
+if [[ -n "${PACK_DESTINATION:-}" ]]; then
+  cp "$consumer"/*.tgz "$PACK_DESTINATION/"
+fi

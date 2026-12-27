@@ -1,8 +1,8 @@
-# @resilience/policies
+# @resiliencejs/policies
 
-Built-in policies for [`@resilience/execution`](../execution/src/index.ts). Each one can run work
+Built-in policies for [`@resiliencejs/execution`](https://github.com/jtmthf/resilience/blob/main/packages/execution/src/index.ts). Each one can run work
 directly or join a pipeline, and can be shared by concurrent operations.
-[`@resilience/core`](../core/README.md) re-exports them.
+[`@resiliencejs/core`](https://github.com/jtmthf/resilience/blob/main/packages/core/README.md) re-exports them.
 
 ## Retry
 
@@ -10,12 +10,12 @@ directly or join a pipeline, and can be shared by concurrent operations.
 schedule, so nesting two default retries can make nine attempts. Delays use full jitter with a
 ceiling that starts at 100 ms and doubles. A custom schedule replaces that backoff.
 
-Declare semantics with [`operation`](../core/README.md) or pass them at execution. A fulfilled Fetch
+Declare semantics with [`operation`](https://github.com/jtmthf/resilience/blob/main/packages/core/README.md) or pass them at execution. A fulfilled Fetch
 response can still report overload. This predicate retries only those responses and application failures
 whose retryability is unknown or retryable.
 
 ```ts
-import { readOnly, retry } from '@resilience/core'
+import { readOnly, retry } from '@resiliencejs/core'
 
 const request = retry({
   when(outcome) {
@@ -37,7 +37,7 @@ const status = await request.execute(checkHealth, { semantics: readOnly() })
 By default, retry considers retryable values, application failures and downstream timeouts.
 For failures and timeouts it also accepts unknown retryability. A synchronous or asynchronous
 `when` replaces that decision. To add retryable responses to the default instead, use a
-[classifier](../core/README.md#http-error-responses). Cancellation interrupts work, predicate
+[classifier](https://github.com/jtmthf/resilience/blob/main/packages/core/README.md#http-error-responses). Cancellation interrupts work, predicate
 evaluation and backoff.
 
 The `policy.custom.retry.scheduled` event reports the local call count and delay. Unsafe repetition
@@ -52,7 +52,7 @@ return an error directly or asynchronously. Throwing or rejecting signals a poli
 Suppression, cancellation, an enclosing timeout and ordinary stops skip the handler.
 
 ```ts
-import { retry } from '@resilience/core'
+import { retry } from '@resiliencejs/core'
 
 const read = retry({
   exhaustion({ outcome, attempts }, context) {
@@ -66,7 +66,7 @@ Use `aggregateErrors()` to retain the errors from one invocation in call order. 
 If there are no errors, retry preserves the final outcome.
 
 ```ts
-import { aggregateErrors, immediate, readOnly, retry } from '@resilience/core'
+import { aggregateErrors, immediate, readOnly, retry } from '@resiliencejs/core'
 
 export function readReplica(load: () => string): Promise<string> {
   const policy = retry({ schedule: immediate(), exhaustion: aggregateErrors() })
@@ -79,7 +79,7 @@ export function readReplica(load: () => string): Promise<string> {
 An attempt that ignores its signal can outlive its timeout. Unless the semantics allow overlap, as
 `readOnly()` does by default, a retry then stops with the timeout and reports suppression with the
 reason `unsafe-overlap`. Pass `onOutstanding: 'wait'` to wait for the attempt instead. The compatibility
-suite runs [the same example](../../fixtures/compat/tests/outstanding-example.ts) on every supported host.
+suite runs [the same example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/outstanding-example.ts) on every supported host.
 
 ```ts
 import {
@@ -89,7 +89,7 @@ import {
   retry,
   timeout,
   type ExecutionOptions,
-} from '@resilience/core'
+} from '@resiliencejs/core'
 
 // Thirty seconds in total. A payment that outlives its own five seconds might still
 // succeed, so wait for its result before deciding whether to submit again.
@@ -136,7 +136,7 @@ For example, a worker can retry once a second until it loads its configuration. 
 the wait and signals any active read.
 
 ```ts
-import { fixed, readOnly, retry } from '@resilience/core'
+import { fixed, readOnly, retry } from '@resiliencejs/core'
 
 export function loadConfig(
   read: (signal: AbortSignal) => Promise<string>,
@@ -159,10 +159,10 @@ Keep only the latest few errors or use a finite limit when you need the full his
 It can also [collect results](#collect-results) into an array.
 It never recovers a failure: the first unsuccessful outcome ends the repetition and reaches the caller
 unchanged. Place a [retry](#retry) inside it to recover each call separately. The compatibility suite
-runs [the same examples](../../fixtures/compat/tests/repeat-example.ts) on every supported host.
+runs [the same examples](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/repeat-example.ts) on every supported host.
 
 ```ts
-import { idempotent, repeat, type ExecutionOptions } from '@resilience/core'
+import { idempotent, repeat, type ExecutionOptions } from '@resiliencejs/core'
 
 // Each call deletes one batch and reports how many rows it removed.
 const untilEmpty = repeat({ until: (deleted) => deleted === 0, interval: '100ms' })
@@ -203,7 +203,7 @@ Unlimited repetition needs neither a deadline nor a signal, and yields to timers
 [unlimited retries](#unlimited-retries) do. This worker runs until it is told to shut down:
 
 ```ts
-import { readOnly, repeat } from '@resilience/core'
+import { readOnly, repeat } from '@resiliencejs/core'
 
 export function reportHealth(
   check: (signal: AbortSignal) => Promise<void>,
@@ -226,7 +226,7 @@ the calls of this policy invocation, including the first.
 stopped the repetition.
 
 ```ts
-import { readOnly, repeat, type ExecutionOptions } from '@resilience/core'
+import { readOnly, repeat, type ExecutionOptions } from '@resiliencejs/core'
 
 const semantics = readOnly()
 const sampling = repeat({ times: 5, interval: '1s', collect: true })
@@ -268,7 +268,7 @@ state the type of each result there. Work or inner policies that return anything
 errors. Without it, the pipeline returns `unknown[]`.
 
 ```ts
-import { compose, fallback, readOnly, repeat } from '@resilience/core'
+import { compose, fallback, readOnly, repeat } from '@resiliencejs/core'
 
 const samples = compose(fallback(null), repeat<number>({ times: 5, collect: true }))
 // number[] | null
@@ -281,7 +281,7 @@ Use `reduce` to keep a running summary. Here the last batch deletes zero rows, s
 the total across all batches instead of the final zero.
 
 ```ts
-import { idempotent, repeat } from '@resilience/core'
+import { idempotent, repeat } from '@resiliencejs/core'
 
 const counting = repeat({
   until: (deleted) => deleted === 0,
@@ -309,7 +309,7 @@ the summary. Choose either `reduce` or `collect`.
 `poll()` observes at once, then again after each delay until `until` accepts a value, which it returns.
 If the condition is still unmet when polling ends, the outcome is a failure with `PollingExhaustedError`,
 whereas [`repeat`](#repeat) would return the last result as a success. The compatibility suite runs
-[the same example](../../fixtures/compat/tests/poll-example.ts) on every supported host.
+[the same example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/poll-example.ts) on every supported host.
 
 ```ts
 import {
@@ -321,7 +321,7 @@ import {
   retry,
   timeout,
   type ExecutionOptions,
-} from '@resilience/core'
+} from '@resiliencejs/core'
 
 type Status = 'queued' | 'running' | 'done'
 
@@ -387,8 +387,8 @@ endings report neither.
 ## Timeout
 
 ```ts
-import { compose } from '@resilience/execution'
-import { timeout } from '@resilience/policies'
+import { compose } from '@resiliencejs/execution'
+import { timeout } from '@resiliencejs/policies'
 
 const work = async ({ signal }: { signal: AbortSignal }) => {
   const response = await fetch('https://example.com', { signal })
@@ -404,7 +404,7 @@ const outcome = await pipeline.executeOutcome(work)
 if (outcome.kind === 'timeout') console.log(outcome.error)
 ```
 
-- The duration is a `Duration` or [duration text](../time/src/duration.ts). Invalid configuration
+- The duration is a `Duration` or [duration text](https://github.com/jtmthf/resilience/blob/main/packages/time/src/duration.ts). Invalid configuration
   throws when the policy is created.
 - The budget starts at each entry to the policy. A retry outside the timeout gives every attempt a
   fresh budget, while a timeout outside the retry covers all attempts and the waits between them.
@@ -422,8 +422,8 @@ and `quiescence` resolves once it has finished and released its resources.
 to cap every attempt and the waits between them.
 
 ```ts
-import { compose, deadline, Deadline, Duration, timeout } from '@resilience/core'
-import { systemTimeSource } from '@resilience/time/system'
+import { compose, deadline, Deadline, Duration, timeout } from '@resiliencejs/core'
+import { systemTimeSource } from '@resiliencejs/time/system'
 
 const work = async ({ signal }: { signal: AbortSignal }) => {
   const response = await fetch('https://example.com', { signal })
@@ -463,10 +463,10 @@ ignores `signal` stays outstanding until it finishes.
 
 `fallback` replaces an unsuccessful outcome with a constant or the result of a provider. This one
 reads a cache, then settles for a constant if the cache fails too. The compatibility suite runs
-[the same example](../../fixtures/compat/tests/fallback-example.ts) on every supported host.
+[the same example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/fallback-example.ts) on every supported host.
 
 ```ts
-import { compose, fallback } from '@resilience/core'
+import { compose, fallback } from '@resiliencejs/core'
 
 interface Sources {
   readonly load: () => string
@@ -505,7 +505,7 @@ Pass `when` to decide instead. It sees every classified outcome, including a suc
 can be asynchronous. A Fetch promise fulfills for an HTTP error, for example:
 
 ```ts
-import { fallback } from '@resilience/core'
+import { fallback } from '@resiliencejs/core'
 
 const offlinePage = fallback('Try again soon', {
   when: (outcome) =>
@@ -530,7 +530,7 @@ Forward `context.signal` to cancellable work, or start a child operation, which 
 cancellation and deadline:
 
 ```ts
-import { execute, fallback } from '@resilience/core'
+import { execute, fallback } from '@resiliencejs/core'
 
 declare function readReplica(signal: AbortSignal): Promise<string>
 
@@ -556,10 +556,10 @@ A fallback that is interrupted after selection reports neither of the last two.
 
 `when(predicate, { use, otherwise })` chooses between two branches, each a policy or a pipeline,
 from the execution context. The compatibility suite runs
-[the same example](../../fixtures/compat/tests/conditional-example.ts) on every supported host.
+[the same example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/conditional-example.ts) on every supported host.
 
 ```ts
-import { compose, fallback, timeout, when } from '@resilience/core'
+import { compose, fallback, timeout, when } from '@resiliencejs/core'
 
 type Report = (signal: AbortSignal) => string | Promise<string>
 

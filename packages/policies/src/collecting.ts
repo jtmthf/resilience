@@ -6,7 +6,7 @@ import type {
   Operation,
   OperationSemantics,
   TransformPolicy,
-} from '@resilience/execution'
+} from '@resiliencejs/execution'
 import { executableTransform } from './executable.js'
 
 interface CollectedResults<T> {

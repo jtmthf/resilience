@@ -92,9 +92,9 @@
             "patterns": [
               "*",
               "!./**",
-              "!@resilience/*",
-              "!@resilience/time/system",
-              "!@resilience/*/internal"
+              "!@resiliencejs/*",
+              "!@resiliencejs/time/system",
+              "!@resiliencejs/*/internal"
             ]
           }
         ]

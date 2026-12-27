@@ -1,9 +1,9 @@
 import { describe, expect, it } from '@fixture/test-runner'
-import { DeadlineExceededError } from '@resilience/cancellation'
-import { compose, definePolicy, readOnly } from '@resilience/execution'
-import { createRecordingObserver } from '@resilience/execution/testing'
-import { Deadline, Duration, type TimeSource } from '@resilience/time'
-import { createVirtualClock, type VirtualClock } from '@resilience/time/testing'
+import { DeadlineExceededError } from '@resiliencejs/cancellation'
+import { compose, definePolicy, readOnly } from '@resiliencejs/execution'
+import { createRecordingObserver } from '@resiliencejs/execution/testing'
+import { Deadline, Duration, type TimeSource } from '@resiliencejs/time'
+import { createVirtualClock, type VirtualClock } from '@resiliencejs/time/testing'
 import { deadline, timeout } from '../src/index.js'
 
 const seconds = (count: number) => Duration.seconds(count)

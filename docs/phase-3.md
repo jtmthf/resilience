@@ -4,7 +4,7 @@
 
 ## Execution and composition
 
-Keep the execution contracts in one `@resilience/execution` package built on time and cancellation. Basic execution requires no schedule or concrete policy. Pass context explicitly so the kernel works across the runtimes in [ADR 0002](adr/0002-portable-core.md).
+Keep the execution contracts in one `@resiliencejs/execution` package built on time and cancellation. Basic execution requires no schedule or concrete policy. Pass context explicitly so the kernel works across the runtimes in [ADR 0002](adr/0002-portable-core.md).
 
 Standalone execution and an empty pipeline provide the same context, lifecycle, cancellation and observation guarantees as a populated pipeline. Nest policies in declaration order, outermost first. Each policy can invoke the next layer zero, one or multiple times, including concurrently. A call counts as a physical attempt only once it [starts](adr/0011-start-an-attempt-when-it-is-announced.md), immediately before invoking the underlying work.
 
@@ -137,7 +137,7 @@ Combine runtime, pipeline and execution observers deterministically. Support syn
 
 Commit each state transition before publishing its event. Queue reentrant emissions until every interested observer has received the current event. Synchronous observers consume execution time and can indirectly trigger external cancellation. Recheck cancellation before subsequent work.
 
-Contain each observer's exceptions and handle rejected promises without awaiting them. Report failures through an independent diagnostics handler and contain its own failures without recursion. Supply a deterministic recording observer in `@resilience/execution/testing`. Defer production telemetry adapters.
+Contain each observer's exceptions and handle rejected promises without awaiting them. Report failures through an independent diagnostics handler and contain its own failures without recursion. Supply a deterministic recording observer in `@resiliencejs/execution/testing`. Defer production telemetry adapters.
 
 ## Acceptance checks
 

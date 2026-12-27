@@ -1,5 +1,5 @@
 import { expect, it } from '@fixture/test-runner'
-import { DeadlineExceededError } from '@resilience/cancellation'
+import { DeadlineExceededError } from '@resiliencejs/cancellation'
 import {
   compose,
   definePolicy,
@@ -10,11 +10,11 @@ import {
   RejectionError,
   UnsafeRepetitionError,
   type Outcome,
-} from '@resilience/execution'
-import { createRecordingObserver, type RecordingObserver } from '@resilience/execution/testing'
-import { fixed, immediate, linear } from '@resilience/schedule'
-import { Deadline, Duration } from '@resilience/time'
-import { createVirtualClock } from '@resilience/time/testing'
+} from '@resiliencejs/execution'
+import { createRecordingObserver, type RecordingObserver } from '@resiliencejs/execution/testing'
+import { fixed, immediate, linear } from '@resiliencejs/schedule'
+import { Deadline, Duration } from '@resiliencejs/time'
+import { createVirtualClock } from '@resiliencejs/time/testing'
 import { fallback, repeat, retry, timeout } from '../src/index.js'
 
 const semantics = readOnly()

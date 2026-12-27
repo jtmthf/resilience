@@ -10,8 +10,8 @@ import {
   type OperationSemantics,
   type RepetitionEligibility,
 } from '../src/index.js'
-import { Deadline, Duration } from '@resilience/time'
-import { createVirtualClock } from '@resilience/time/testing'
+import { Deadline, Duration } from '@resiliencejs/time'
+import { createVirtualClock } from '@resiliencejs/time/testing'
 import { createRecordingObserver } from '../src/testing.js'
 
 const outstanding: AttemptEvidence = { status: 'outstanding' }

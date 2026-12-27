@@ -1,4 +1,4 @@
-import type { MonotonicInstant } from '@resilience/time'
+import type { MonotonicInstant } from '@resiliencejs/time'
 import type { OperationSemantics } from './semantics.js'
 
 export interface OperationInfo {

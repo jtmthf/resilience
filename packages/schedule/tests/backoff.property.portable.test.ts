@@ -1,7 +1,7 @@
 import { assert, array, bigInt, boolean, integer, option, property, record } from 'fast-check'
 import { describe, expect, it } from '@fixture/test-runner'
-import { Duration } from '@resilience/time'
-import { createVirtualClock } from '@resilience/time/testing'
+import { Duration } from '@resiliencejs/time'
+import { createVirtualClock } from '@resiliencejs/time/testing'
 import {
   exponential,
   fibonacci,

@@ -8,7 +8,7 @@ import {
   timeout,
   type ExecutionRuntime,
   type OutcomeClassifier,
-} from '@resilience/core'
+} from '@resiliencejs/core'
 
 // Ten seconds in total, including the waits. Each attempt gets its own two seconds.
 // By default, retry makes up to three calls and its backoff starts at 100 ms.

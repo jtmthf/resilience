@@ -8,8 +8,8 @@ import {
   type AttemptContext,
   type OperationSemantics,
   type Policy,
-} from '@resilience/execution'
-import { immediate } from '@resilience/schedule'
+} from '@resiliencejs/execution'
+import { immediate } from '@resiliencejs/schedule'
 import { aggregateErrors, fallback, fallbackValue, retry, timeout } from '../src/index.js'
 
 const passThrough = definePolicy({ name: 'pass-through', wrap: (_context, next) => next() })

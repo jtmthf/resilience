@@ -1,7 +1,7 @@
 import { assert, bigInt, constant, double, integer, oneof, property } from 'fast-check'
 import { describe, expect, it } from '@fixture/test-runner'
-import { Duration } from '@resilience/time'
-import { createVirtualClock } from '@resilience/time/testing'
+import { Duration } from '@resiliencejs/time'
+import { createVirtualClock } from '@resiliencejs/time/testing'
 import {
   equalJitter,
   fixed,

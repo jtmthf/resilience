@@ -11,9 +11,11 @@
     "format:check": "oxfmt --check .",
     "bench": "turbo run bench --output-logs=new-only --",
     "check:compat": "turbo run portable:vitest portable:native",
-    "check": "turbo run build format:check lint typecheck test && pnpm typecheck:configs && pnpm knip",
+    "check:pack": "pnpm build && bash scripts/check-pack.sh",
+    "check": "pnpm change check && turbo run build format:check lint typecheck test && pnpm typecheck:configs && pnpm knip && bash scripts/check-pack.sh",
     "knip": "knip --production --strict",
-    "typecheck:configs": "tsc -p tsconfig.tsdown.json"
+    "typecheck:configs": "tsc -p tsconfig.tsdown.json",
+    "release:version": "pnpm version -r --filter './packages/*' --filter '!@resiliencejs/decimal' --filter '!@resiliencejs/subscription' && pnpm install --lockfile-only --no-frozen-lockfile && pnpm format"
   },
   "devDependencies": {
     "knip": "catalog:",

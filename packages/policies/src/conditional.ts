@@ -11,8 +11,8 @@ import {
   type PolicyContext,
   type PolicyEvent,
   type TransformPipeline,
-} from '@resilience/execution'
-import { isInterrupted } from '@resilience/execution/internal'
+} from '@resiliencejs/execution'
+import { isInterrupted } from '@resiliencejs/execution/internal'
 import { inspectCallback } from './callback.js'
 import { requireInstance } from './executable.js'
 

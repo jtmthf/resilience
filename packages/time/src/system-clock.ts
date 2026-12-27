@@ -15,7 +15,7 @@ export const NANOSECONDS_PER_MILLISECOND = 1_000_000
 /**
  * The production clock, reading the host's wall clock and `performance.now()`
  * on one shared system monotonic timeline. Import it from
- * `@resilience/time/system` so pure time imports stay free of host ambient
+ * `@resiliencejs/time/system` so pure time imports stay free of host ambient
  * types.
  */
 export const systemClock: Clock = Object.freeze({

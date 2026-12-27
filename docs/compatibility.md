@@ -30,7 +30,7 @@ Run `pnpm test` for the local Node.js suite. Run `pnpm check:compat` to build wo
 
 Start with a portable test. Examples include the [deadline properties](../packages/time/tests/deadline.property.portable.test.ts), [seeded reference vectors](../packages/schedule/tests/seeded-random.portable.test.ts) and [scope stress test](../packages/cancellation/tests/with-scope.portable.test.ts). Keep host-specific assertions in separate files so all other cases still run on every host.
 
-The compat package also runs the [host capability probes](#host-capability-probes) and the [deterministic execution scenario](#deterministic-execution) as portable tests. It runs the [`@resilience/core`](../fixtures/compat/tests/core-example.ts), [outstanding work](../fixtures/compat/tests/outstanding-example.ts), [repeat](../fixtures/compat/tests/repeat-example.ts), [poll](../fixtures/compat/tests/poll-example.ts), [fallback](../fixtures/compat/tests/fallback-example.ts) and [conditional](../fixtures/compat/tests/conditional-example.ts) examples through the built packages and checks that core shares its runtime values with the packages that define them. The execution scenario also runs in isolation as a Node.js test. The compat package declares every public package as a dependency, so Turbo builds them all first. A test fails when a public package is missing.
+The compat package also runs the [host capability probes](#host-capability-probes) and the [deterministic execution scenario](#deterministic-execution) as portable tests. It runs the [`@resiliencejs/core`](../fixtures/compat/tests/core-example.ts), [outstanding work](../fixtures/compat/tests/outstanding-example.ts), [repeat](../fixtures/compat/tests/repeat-example.ts), [poll](../fixtures/compat/tests/poll-example.ts), [fallback](../fixtures/compat/tests/fallback-example.ts) and [conditional](../fixtures/compat/tests/conditional-example.ts) examples through the built packages and checks that core shares its runtime values with the packages that define them. The execution scenario also runs in isolation as a Node.js test. The compat package declares every public package as a dependency, so Turbo builds them all first. A test fails when a public package is missing.
 
 [Vitest projects](../fixtures/compat/hosts/vitest.ts) run on Node.js, Playwright Chromium and Cloudflare's local workerd. The [private runner fixture](../fixtures/test-runner/package.json) selects the test interface by package export condition. Bun uses `bun:test`. Deno uses `Deno.test` with Jest's standalone `expect` and a small adapter for grouping and table tests. Use synchronous describe blocks and scalar or tuple rows with `it.each`. Deno resolves the workspace's .js specifiers to .ts through sloppy imports. The workspace typecheck checks these files once against the Vitest interface.
 
@@ -44,19 +44,18 @@ The [host capability probes](../fixtures/compat/tests/capabilities.portable.test
 - Monotonic `performance.now()` and host timers.
 - Temporal availability and conversions. Bun, Deno, Chromium and workerd implement Temporal, while Node.js 24 does not; hosts with Temporal round-trip values and hosts without it reject conversions at runtime.
 
-## What is no longer verified
+## Packed installation
 
-The packed consumer was removed, so compatibility checks no longer install local tarballs into a clean directory. These are not verified while publishing is disabled:
+`pnpm check` ends with a clean npm installation of all six local tarballs. Run
+`pnpm check:pack` separately to build and repeat this check. The temporary project
+uses an empty npm cache in offline mode so a registry package cannot mask a missing dependency.
+It checks the dependency tree, license and README files, imports every exported entry point,
+rejects direct imports of dist/index.js, runs the root README example and compiles all three
+declaration fixtures with the workspace compiler.
 
-- That packed files, exports and dependency ranges are correct after installation. Builds check package contents with tsdown, publint and knip instead.
-- That installed code resolves public entry points, keeps resolution inside the consumer and rejects private subpaths.
-- That installed declarations type-check in the ES-only, host-typed and capability configurations.
-- That built JavaScript executes untransformed `using` syntax.
-- That Chromium loads native modules without a bundler or Vite transform.
-- That executable and compiler versions meet the documented minimums at run time.
-- That guards recognize errors and the kernel share identity across two installed copies. Source-level copy tests remain.
-
-A real tarball install check returns with publishing.
+The five-host suite still uses workspace builds. The installation check does not cover
+native browser module resolution, duplicate installations or the minimum compiler.
+Source-level copy tests and both workspace compiler checks remain.
 
 ## Deterministic execution
 
@@ -74,7 +73,7 @@ Each feature is evaluated independently against the four portable-core checks:
 | Explicit resource management | Stage 4 (finished proposal; expected in ES2027) | Passes: every minimum host supports `Symbol.dispose`, `DisposableStack` and `using`                                              | Passes: TypeScript 7.0.2 declares `ESNext.Disposable` and `using` syntax support | Passes: both the direct disposal hook and `using` for normal and throwing scopes match across all five host families                           | **Mandatory**   |
 | `Promise.withResolvers`      | Stage 4 (finished proposal; included in ES2024) | Passes: Node.js 24.24.0, Bun 1.5.0, Deno 2.9.9, Chromium 161 and `workerd` 1.20261216.1 implement it                             | Passes: TypeScript 7.0.2 declares it in `ES2024.Promise`                         | Passes: the execution suites use it for attempt completion and quiescence, and the host capability probe confirms it on all five host families | **Mandatory**   |
 
-**Temporal is optional at launch.** `@resilience/time` defines `fromTemporal()` and `toTemporal()` on Duration and wall-clock instants. Conditional types allow calls only when Temporal declarations are available. The fixture models the same shape with `fromTemporalDuration`, `fromTemporalInstant` and `toTemporal()` methods. Monotonic instants have no Temporal conversion. Consumers without Temporal declarations can import the values and perform ordinary Duration arithmetic; conversions check global availability at runtime and throw when Temporal is absent. The portable suite verifies round trips and rejects invalid inputs on hosts with Temporal. The host capability probe requires Temporal on Bun, Deno, Chromium and workerd, and verifies conversion fails on Node.js 24.
+**Temporal is optional at launch.** `@resiliencejs/time` defines `fromTemporal()` and `toTemporal()` on Duration and wall-clock instants. Conditional types allow calls only when Temporal declarations are available. The fixture models the same shape with `fromTemporalDuration`, `fromTemporalInstant` and `toTemporal()` methods. Monotonic instants have no Temporal conversion. Consumers without Temporal declarations can import the values and perform ordinary Duration arithmetic; conversions check global availability at runtime and throw when Temporal is absent. The portable suite verifies round trips and rejects invalid inputs on hosts with Temporal. The host capability probe requires Temporal on Bun, Deno, Chromium and workerd, and verifies conversion fails on Node.js 24.
 
 **Explicit resource management is mandatory at launch.** Scopes expose a `dispose()` method and the `Symbol.dispose` hook delegates to it. The host capability probe verifies direct hook invocation and `using` consumption in normal and throwing scopes separately.
 
@@ -86,7 +85,7 @@ The decisions about Temporal and explicit resource management are recorded in [A
 
 The compat package's `typecheck` task checks built declarations with `skipLibCheck: false` in three consumer configurations, each run with TypeScript 7.0.2 and 7.1.2.
 
-- `fixtures/compat/declarations/es-only` uses `lib: ["ES2022"]` and `types: []`, and imports only the host-independent public entry points. It also checks exact pipeline inference. It checks that values from `@resilience/core` and direct imports can be mixed. This proves an ES-only consumer can import core values without adopting host ambient types.
+- `fixtures/compat/declarations/es-only` uses `lib: ["ES2022"]` and `types: []`, and imports only the host-independent public entry points. It also checks exact pipeline inference. It checks that values from `@resiliencejs/core` and direct imports can be mixed. This proves an ES-only consumer can import core values without adopting host ambient types.
 - `fixtures/compat/declarations/host` uses `DOM` plus `ESNext.Disposable` without Temporal declarations, imports the host-typed entry point, performs ordinary Duration arithmetic, consumes a disposable through `using` and asserts that Temporal conversion calls are rejected at compile time on Duration, wall-clock instants and monotonic instants. This proves optional Temporal declarations are not required to use the core values.
 - `fixtures/compat/declarations/capabilities` includes `ES2024.Promise`, `ESNext.Disposable` and `ESNext.Temporal`, checks the conversion round-trip types and asserts that all three features have declarations in the minimum compiler. This verifies the compiler half of the feature evaluation independently of runtime availability.
 

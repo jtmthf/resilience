@@ -1,5 +1,5 @@
-import { decimalValue } from '@resilience/decimal'
-import { Duration, type DurationInput } from '@resilience/time'
+import { decimalValue } from '@resiliencejs/decimal'
+import { Duration, type DurationInput } from '@resiliencejs/time'
 import { requireBackoffBounds } from './backoff.js'
 import { describeType } from './describe-type.js'
 import { immediate } from './fixed.js'
