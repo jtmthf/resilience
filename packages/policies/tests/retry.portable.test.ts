@@ -389,3 +389,24 @@ it('preserves cancellation while waiting for an exhaustion handler', async () =>
   pending.resolve(fail)
   await handle.quiescence
 })
+
+it('recognizes errors independently of their prototype chain', async () => {
+  const original = new Error('offline')
+  Object.setPrototypeOf(original, null)
+  const lookalike: unknown = Object.create(Error.prototype)
+  const caught = await retry({
+    schedule: immediate(),
+    maxAttempts: 2,
+    exhaustion: aggregateErrors(),
+  })
+    .execute(
+      ({ attempt }) => {
+        throw attempt.number === 1 ? original : lookalike
+      },
+      { semantics },
+    )
+    .catch((error: unknown) => error)
+  if (!(caught instanceof AggregateError)) throw new Error('Expected aggregate')
+  expect(caught.errors.length).toBe(1)
+  expect(caught.errors[0]).toBe(original)
+})

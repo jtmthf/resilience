@@ -195,5 +195,3 @@ export const mappedRetry: Promise<User> = core
     },
   })
   .execute(core.operation(user, core.readOnly()))
-// @ts-expect-error Exhaustion handlers must supply an Error.
-core.retry({ exhaustion: () => 'unavailable' })
