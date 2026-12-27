@@ -11,6 +11,15 @@ import type { Interrupted } from './outcome.js'
 
 const createDisposalReason = (): unknown => new ScopeDisposedError()
 
+/** Lets the one attempt that runs in an extent use its scope, and end it, as its own. */
+export interface Loan {
+  /**
+   * Creates a scope with the same limits, for the time between the end of the attempt and that
+   * of the extent. Absent if only the deadline could interrupt the extent then.
+   */
+  readonly renew?: (() => CancellationScope) | undefined
+}
+
 /**
  * How far a request to stop reaches. Most executions finish without anything reading a
  * signal or asking them to stop, so the cancellation scope exists only once something needs
@@ -21,16 +30,16 @@ export class Extent {
   // and attempt has these fields, so they stay flat instead of allocating an object for each state.
   readonly #enclosing: Extent | undefined
   #cancellation: CancellationScope | undefined
-  /** Whether more than one attempt can run here. Otherwise the one attempt can borrow the scope. */
-  readonly #isShared: boolean
+  readonly #loan: Loan | undefined
   /** Creates the reason for closing. Present once closed. */
   #closed: (() => unknown) | undefined
   /** The scope of the enclosing extent, once this one has handed it out as its own. */
   #borrowed: CancellationScope | undefined
-  /** Whether the attempt that borrowed the scope ended it, rather than an interruption. */
-  #isEndedByBorrower = false
-  /** The timeout found after that, which the ended scope can no longer report. */
-  #overdue: Interrupted | undefined
+  /**
+   * Set once the borrower has ended the scope. A `renewed` scope then reports interruptions.
+   * Otherwise only the deadline can still cause one, which replaces `in-time` once found.
+   */
+  #afterLoan: 'renewed' | 'in-time' | Interrupted | undefined
   /** Whether the scope was created after the extent ended, without the limits it once had. */
   #isReplacement = false
 
@@ -39,12 +48,15 @@ export class Extent {
     enclosing: Extent | undefined,
     {
       cancellation,
-      isShared = true,
-    }: { readonly cancellation?: CancellationScope | undefined; readonly isShared?: boolean } = {},
+      loan,
+    }: {
+      readonly cancellation?: CancellationScope | undefined
+      readonly loan?: Loan | undefined
+    } = {},
   ) {
     this.#enclosing = enclosing
     this.#cancellation = cancellation
-    this.#isShared = isShared
+    this.#loan = loan
   }
 
   get isClosed(): boolean {
@@ -71,11 +83,12 @@ export class Extent {
     for (let extent: Extent | undefined = this.#self; extent; extent = extent.#enclosing) {
       const scope = extent.#cancellation
       if (scope !== undefined) {
-        if (!extent.#isEndedByBorrower) return interruption(scope)
-        // Ending the scope early did not interrupt the call, but its limits still can.
-        if (extent.#overdue === undefined && scope.deadline.hasExpired)
-          extent.#overdue = { kind: 'timeout', error: new DeadlineExceededError() }
-        if (extent.#overdue !== undefined) return extent.#overdue
+        if (extent.#afterLoan === undefined || extent.#afterLoan === 'renewed')
+          return interruption(scope)
+        // Its borrower ending the scope did not interrupt the call.
+        if (extent.#afterLoan === 'in-time' && scope.deadline.hasExpired)
+          extent.#afterLoan = { kind: 'timeout', error: new DeadlineExceededError() }
+        if (extent.#afterLoan !== 'in-time') return extent.#afterLoan
         continue
       }
       if (extent.#closed !== undefined) return interruption(extent.cancellation)
@@ -95,7 +108,7 @@ export class Extent {
   get cancellation(): CancellationScope {
     if (this.#cancellation !== undefined) return this.#cancellation
     const enclosing = this.#enclosing
-    if (enclosing && !enclosing.#isShared && !enclosing.isClosed && !this.isClosed) {
+    if (enclosing && enclosing.#loan !== undefined && !enclosing.isClosed && !this.isClosed) {
       this.#borrowed = enclosing.cancellation
     }
     if (this.#borrowed !== undefined) return this.#borrowed
@@ -124,7 +137,7 @@ export class Extent {
     const scope = this.#cancellation
     if (this.#borrowed !== undefined) {
       this.#closed = createReason
-      this.#enclosing?.endBorrowed()
+      this.#enclosing?.endLoan()
       return
     }
     if (scope === undefined) {
@@ -137,16 +150,22 @@ export class Extent {
     scope.dispose()
   }
 
-  /** Whether the borrower of the scope has returned, so that its call is about to end. */
-  get isEndedByBorrower(): boolean {
-    return this.#isEndedByBorrower
+  /** Whether the borrower ended the scope, so that the call it made is about to end too. */
+  get hasLoanEnded(): boolean {
+    return this.#afterLoan !== undefined
   }
 
   /** Ends the scope for the attempt that borrowed it, whose signal must not outlive the attempt. */
-  protected endBorrowed(): void {
-    if (this.#cancellation === undefined || this.#cancellation.cancellation !== undefined) return
-    this.#isEndedByBorrower = true
-    this.#cancellation.dispose()
+  protected endLoan(): void {
+    const scope = this.#cancellation
+    if (scope === undefined) return
+    // An interruption stands, but the scope still has to refuse children.
+    if (scope.cancellation === undefined) {
+      const renewed = this.#loan?.renew?.()
+      this.#afterLoan = renewed ? 'renewed' : 'in-time'
+      if (renewed) this.#cancellation = renewed
+    }
+    scope.dispose()
   }
 
   // A loop cannot start from `this` directly without aliasing it.

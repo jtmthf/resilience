@@ -48,8 +48,7 @@ export function runDownstream<Result>(
   if (limits === undefined)
     return layer.run({ ...inner, extent: invocation, delivery: call.delivery }, complete)
   const delivery = new AttemptDelivery(call.delivery)
-  // An attempt that borrows the scope ends it, after which an added signal would go unnoticed.
-  const isShared = layer.isAttempt !== true || limits.signal !== undefined
+  const isShared = layer.isAttempt !== true
   // Observers and a custom ID generator can interrupt an attempt before its work runs.
   const isActive =
     !isShared && services.publisher === undefined && services.runtime.generateId === Symbol
@@ -98,7 +97,7 @@ interface Wait {
 interface Bounds {
   readonly enclosing: Invocation
   readonly limits: Limits
-  /** Whether the wait can hold more than one attempt, or ends for more than its deadline. */
+  /** Whether the wait can hold more than one attempt. */
   readonly isShared: boolean
 }
 
@@ -120,20 +119,25 @@ function within<T, Result>(
   { enclosing, limits: { signal, deadline }, isShared }: Bounds,
   { run, complete, fail = rejectWith }: Bounded<T, Result>,
 ): Promise<Result> {
-  let scope: CancellationScope
-  try {
-    scope = createCancellationScope({
-      // Without anything that could interrupt it, the policy has nothing to pass on.
-      parent: enclosing.canStopCalls ? enclosing.cancellation : undefined,
+  // Without anything that could interrupt it, the policy has nothing to pass on.
+  const isInterruptible = enclosing.canStopCalls
+  const createScope = (): CancellationScope =>
+    createCancellationScope({
+      parent: isInterruptible ? enclosing.cancellation : undefined,
       signal,
       deadline,
       time: enclosing.services.runtime.time,
     })
+  let scope: CancellationScope
+  try {
+    scope = createScope()
   } catch (error) {
     return Promise.resolve(fail(error))
   }
   return new Promise<Result>((resolve) => {
-    const extent = new Extent(enclosing, { cancellation: scope, isShared })
+    const canRenew = isInterruptible || signal !== undefined
+    const loan = isShared ? undefined : { renew: canRenew ? createScope : undefined }
+    const extent = new Extent(enclosing, { cancellation: scope, loan })
     let isOver = false
     const finish = (answer: Waited<T> | undefined): void => {
       if (isOver) return
@@ -158,7 +162,7 @@ function within<T, Result>(
       finish(undefined)
     }
     const interrupt = (): void => {
-      if (!isOver && !extent.isEndedByBorrower) void stop()
+      if (!isOver && !extent.hasLoanEnded) void stop()
     }
     if (!whenCancelled(scope, interrupt)) {
       void stop()

@@ -12,7 +12,7 @@ import {
 import { createRecordingObserver } from '@resilience/execution/testing'
 import { Deadline, Duration, MonotonicInstant } from '@resilience/time'
 import { systemTimeSource } from '@resilience/time/system'
-import { createVirtualClock } from '@resilience/time/testing'
+import { createVirtualClock, type VirtualClock } from '@resilience/time/testing'
 import { fallbackValue, timeout } from '../src/index.js'
 
 const second = Duration.seconds(1)
@@ -85,6 +85,62 @@ describe('an attempt that finishes in time', () => {
     await expect(running).resolves.toBe('value')
     expect(children).toBe(0)
   })
+
+  it.each([
+    ['times out', (time: VirtualClock) => time.advanceBy(second)],
+    ['is cancelled', (_: VirtualClock, controller: AbortController) => controller.abort()],
+  ])('accepts no child operation if it %s before its work returns', async (_, interrupt) => {
+    const time = createVirtualClock()
+    const controller = new AbortController()
+    let start: (() => unknown) | undefined
+    const running = timeout('1s').executeOutcome(
+      (context) => {
+        expect(context.signal.aborted).toBe(false)
+        start = () => execute(() => 'child', { parent: context })
+        interrupt(time, controller)
+      },
+      { runtime: { time }, signal: controller.signal },
+    )
+    await expect(start?.()).rejects.toThrow(ScopeDisposedError)
+    expect((await running).kind).not.toBe('success')
+  })
+
+  it.each(['operation', 'call'])(
+    'keeps a cancellation of its %s that came before the deadline',
+    async (target) => {
+      const time = createVirtualClock()
+      const controller = new AbortController()
+      const { signal } = controller
+      const received: string[] = []
+      const limiting = definePolicy({
+        name: 'limiting',
+        async wrap(_context, next) {
+          const deadline = Deadline.after(second, time)
+          const outcome = await next({ deadline, signal: target === 'call' ? signal : undefined })
+          received.push(outcome.kind)
+          return outcome
+        },
+      })
+      const work = async (context: AttemptContext) => {
+        expect(context.signal.aborted).toBe(false)
+        await Promise.resolve()
+      }
+      const outcome = await compose(limiting).executeOutcome(work, {
+        runtime: { time },
+        signal: target === 'operation' ? signal : undefined,
+        classifiers: [
+          () => {
+            controller.abort()
+            time.advanceBy(second)
+            return {}
+          },
+        ],
+      })
+      expect(received).toEqual(['cancelled'])
+      expect(outcome.kind).toBe('cancelled')
+      expect(time.pendingTimerCount).toBe(0)
+    },
+  )
 
   it('still times out if classifying its outcome takes longer than the budget', async () => {
     const time = createVirtualClock()
