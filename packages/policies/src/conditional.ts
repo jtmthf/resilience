@@ -85,7 +85,8 @@ export type Conditional<
  * through unchanged.
  *
  * Observers of either branch receive the events of the whole operation, whichever branch
- * runs, just as they do when a pipeline is nested in another.
+ * runs, just as they do when a pipeline is nested in another. An observer that both
+ * branches share receives each event once.
  *
  * @throws {TypeError} if the predicate is not a function, a branch is neither a policy
  * nor a pipeline, or the instance is not a string.
@@ -139,7 +140,8 @@ export function when(
       return next()
     },
   })
-  return compose(policy).observe(...branches.observers)
+  // Only one branch runs, so an observer that both share must not count its events twice.
+  return compose(policy).observe(...new Set(branches.observers))
 }
 
 function canChangeValues({

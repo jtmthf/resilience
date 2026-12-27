@@ -19,7 +19,7 @@ import { fallback, timeout, when } from '../src/index.js'
 const second = Duration.seconds(1)
 const passing = (name: string): Policy => definePolicy({ name, wrap: (_context, next) => next() })
 const failed = new Error('unavailable')
-const fail = (): number => {
+const fail = (): never => {
   throw failed
 }
 /** Calls the rest of the pipeline until it succeeds, at most three times. */
@@ -136,7 +136,7 @@ describe('the predicate', () => {
   it('is a policy exception if it throws, and nothing downstream runs', async () => {
     const diagnostics: ExecutionDiagnostic['type'][] = []
     let calls = 0
-    for (const predicate of [fail, () => Promise.reject(failed)] as unknown as (() => boolean)[]) {
+    for (const predicate of [fail, () => Promise.reject(failed)]) {
       const pipeline = compose(fallback('cached'), when(predicate, passing('branch')))
       const outcome = await pipeline.executeOutcome(() => ++calls, {
         onDiagnostic: ({ type }) => diagnostics.push(type),
@@ -335,33 +335,47 @@ describe('what the branches bring to the pipeline', () => {
   it('requires semantics if either branch does, before anything runs', async () => {
     let evaluations = 0
     const never = () => ++evaluations === 0
-    const pipelines: unknown[] = [
+    const pipelines = [
       when(never, retrying),
       when(never, passing('plain'), compose(retrying)),
       compose(when(never, when(never, retrying))),
     ]
     for (const pipeline of pipelines) {
-      const outcome = await Promise.resolve()
-        .then(() => (pipeline as Pipeline).execute(() => 1))
-        .catch((error: unknown) => error)
+      // Hides the requirement, as an untyped caller would.
+      const undeclared = pipeline as unknown as Pipeline
+      const outcome = await undeclared.execute(() => 1).catch((error: unknown) => error)
       expect(outcome instanceof TypeError).toBe(true)
-      expect(await (pipeline as Pipeline).execute(() => 1, { semantics: readOnly() })).toBe(1)
+      expect(evaluations).toBe(0)
     }
-    // One evaluation for each allowed execution.
+    for (const pipeline of pipelines) {
+      expect(await pipeline.execute(() => 1, { semantics: readOnly() })).toBe(1)
+    }
     expect(evaluations).toBe(3)
   })
 
   it('attaches the observers of both branches to the whole operation', async () => {
-    const [first, second_] = [createRecordingObserver(), createRecordingObserver()]
+    const thenObserver = createRecordingObserver()
+    const elseObserver = createRecordingObserver()
     const pipeline = when(
       () => true,
-      compose(passing('then')).observe(first),
-      compose(passing('else')).observe(second_),
+      compose(passing('then')).observe(thenObserver),
+      compose(passing('else')).observe(elseObserver),
     )
     await compose(pipeline).execute(() => 1)
-    expect(first.events[0]?.type).toBe('operation.started')
-    expect(entered(first)).toEqual(['conditional', 'then'])
-    expect(second_.events).toEqual(first.events)
+    expect(thenObserver.events[0]?.type).toBe('operation.started')
+    expect(entered(thenObserver)).toEqual(['conditional', 'then'])
+    expect(elseObserver.events).toEqual(thenObserver.events)
+  })
+
+  it('sends each event once to an observer that both branches share', async () => {
+    const shared = createRecordingObserver()
+    const pipeline = when(
+      () => true,
+      compose(passing('then')).observe(shared),
+      compose(passing('else')).observe(shared),
+    )
+    await pipeline.execute(() => 1)
+    expect(entered(shared)).toEqual(['conditional', 'then'])
   })
 
   it('withholds a late success from an outer policy if a branch could have changed it', async () => {

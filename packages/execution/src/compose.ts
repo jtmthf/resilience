@@ -43,6 +43,11 @@ export interface Pipeline<Added = never> {
    * so without this it would accept one pipeline as another that supplies something else.
    */
   readonly supplied?: { readonly value: Added }
+  /**
+   * Never present. Tells this pipeline from one that transforms values, so that
+   * `Continuation.through` cannot mistake a choice between them for a transformation.
+   */
+  readonly conversion?: 'none'
   /** Pipeline observers, after runtime observers and before execution observers. */
   readonly observers: readonly LifecycleObserver[]
   /** Returns a pipeline with additional observers, leaving this pipeline unchanged. */
@@ -133,10 +138,10 @@ type ExplicitMethod<P, Method extends keyof ExecutionResults<unknown>> = <
 export interface ExplicitPipeline<P extends AnyPipeline> {
   readonly requiresSemantics: boolean
   readonly policies: P['policies']
-  /** Never present. Carries the conversion of a pipeline that transforms values. */
+  /** Never present. Carries the conversion of the pipeline, if it transforms values. */
   readonly conversion?: P extends TransformPipeline<infer Input, infer Output, infer _Values>
     ? Conversion<Input, Output>
-    : never
+    : 'none'
   readonly observers: readonly LifecycleObserver[]
   observe(...observers: readonly LifecycleObserver[]): ExplicitPipeline<P>
   readonly start: ExplicitMethod<P, 'start'>

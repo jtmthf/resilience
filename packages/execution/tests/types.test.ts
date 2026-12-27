@@ -549,6 +549,16 @@ it('infers what continuing through a chosen pipeline returns', () => {
     void next.through(length)
   }
   expectTypeOf(invalid).returns.toEqualTypeOf<void>()
+  const choose = (enabled: boolean) => (enabled ? compose(length) : compose(orNull))
+  const chooseRepeating = (enabled: boolean) =>
+    enabled ? compose(length, repeating) : compose(passThrough, repeating)
+  const mixed = (next: Continuation<string>) => {
+    // @ts-expect-error A choice that may not transform cannot return only the transformed type.
+    void next.through(choose(true))
+    // @ts-expect-error Nor can one whose choices require semantics.
+    void next.through(chooseRepeating(true))
+  }
+  expectTypeOf(mixed).returns.toEqualTypeOf<void>()
   // @ts-expect-error The policy has to declare that it can supply null.
   definePolicy({ name: 'hiding', wrap: (_context, next) => next.through(orNull) })
 })
