@@ -14,16 +14,25 @@ import {
 // By default, retry makes up to three calls and its backoff starts at 100 ms.
 const pipeline = compose(deadline('10s'), retry(), timeout('2s'))
 
-// Fetch fulfills for an HTTP error, so say which responses are worth another call.
-const overloaded: OutcomeClassifier<Response> = (outcome) =>
+interface Reply {
+  readonly status: number
+  readonly body: string
+}
+
+// Fetch fulfills for an HTTP error, so say which replies are worth another call.
+const overloaded: OutcomeClassifier<Reply> = (outcome) =>
   outcome.kind === 'success' && outcome.value.status === 503
     ? { retryability: 'retryable', failureCategory: 'overload' }
     : undefined
 
 export function fetchGreeting(
-  send: (signal: AbortSignal) => Promise<Response>,
+  send: (signal: AbortSignal) => Promise<Pick<Response, 'status' | 'text'>>,
   runtime?: Partial<ExecutionRuntime>,
-): Promise<Response> {
-  const greeting = operation(({ signal }) => send(signal), readOnly())
+): Promise<Reply> {
+  const greeting = operation(async ({ signal }) => {
+    const response = await send(signal)
+    // Read the body here. The signal ends with the operation, and so would the body.
+    return { status: response.status, body: await response.text() }
+  }, readOnly())
   return pipeline.execute(greeting, { classifiers: [overloaded], runtime })
 }

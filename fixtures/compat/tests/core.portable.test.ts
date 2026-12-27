@@ -10,71 +10,101 @@ import { readReport } from './conditional-example.ts'
 import { fetchGreeting } from './core-example.ts'
 import { readPlan } from './fallback-example.ts'
 
-/** Runs the example with this work, recording when each call starts and when the caller hears back. */
-async function runGreeting(respond: (call: number, clock: VirtualClock) => Promise<Response>) {
+type Reply = Awaited<ReturnType<Parameters<typeof fetchGreeting>[0]>>
+type Respond = (request: {
+  readonly call: number
+  readonly signal: AbortSignal
+  readonly clock: VirtualClock
+}) => Promise<Reply>
+
+// Hosts read a real body outside virtual time.
+const response = (status: number, body: string): Reply => ({
+  status,
+  text: () => Promise.resolve(body),
+})
+
+/** Runs the example, recording when each call starts and when the caller hears back. */
+async function runGreeting(respond: Respond) {
   const clock = createVirtualClock()
   const now = () => Number(clock.monotonicNow().nanoseconds) / 1e6
   const starts: number[] = []
   const signals: AbortSignal[] = []
-  const settling = fetchGreeting(
+  const result = fetchGreeting(
     (signal) => {
       signals.push(signal)
-      return respond(starts.push(now()), clock)
+      return respond({ call: starts.push(now()), signal, clock })
     },
     // Full jitter halves each delay: 50 ms, then 100 ms.
     { time: clock, random: { next: () => 0.5 } },
-  ).then(
-    (response) => ({ response, error: undefined, settledAt: now() }),
-    (error: unknown) => ({ response: undefined, error, settledAt: now() }),
   )
+  const settling = result.then(now, now)
   await clock.advanceByAsync(time.Duration.seconds(20))
-  return { ...(await settling), starts, signals }
+  return { result, settledAt: await settling, starts, signals }
 }
 
 it('retries failures and fulfilled overload responses with one import', async () => {
-  const result = await runGreeting(async (call, clock) => {
+  const { result, starts, settledAt } = await runGreeting(async ({ call, clock }) => {
     await clock.sleep(time.Duration.seconds(1))
     if (call === 1) throw new TypeError('connection reset')
-    return new Response('hello', { status: call === 2 ? 503 : 200 })
+    return response(call === 2 ? 503 : 200, `reply ${call}`)
   })
-  expect(await result.response?.text()).toBe('hello')
-  expect(result.starts).toEqual([0, 1050, 2150])
-  expect(result.settledAt).toBe(3150)
+  expect(await result).toEqual({ status: 200, body: 'reply 3' })
+  expect(starts).toEqual([0, 1050, 2150])
+  expect(settledAt).toBe(3150)
 })
 
 it('returns other HTTP errors at once and the last overload response at the limit', async () => {
-  for (const [status, starts] of [
+  for (const [status, expected] of [
     [404, [0]],
     [503, [0, 50, 150]],
   ] as const) {
-    const responses: Response[] = []
-    const result = await runGreeting(() => {
-      const response = new Response(null, { status })
-      responses.push(response)
-      return Promise.resolve(response)
-    })
-    expect(result.starts).toEqual(starts)
-    expect(result.response).toBe(responses.at(-1))
+    const { result, starts } = await runGreeting(({ call }) =>
+      Promise.resolve(response(status, `reply ${call}`)),
+    )
+    expect(starts).toEqual(expected)
+    expect(await result).toEqual({ status, body: `reply ${expected.length}` })
+  }
+})
+
+it('reads a body that arrives after its headers within the same two seconds', async () => {
+  for (const [seconds, expected] of [
+    [1, { starts: [0], settledAt: 1000 }],
+    [3, { starts: [0, 2050, 4150], settledAt: 6150 }],
+  ] as const) {
+    const run = await runGreeting(({ signal, clock }) =>
+      Promise.resolve({
+        status: 200,
+        // Like Fetch, the signal also ends a body that is still arriving.
+        text: async () => {
+          await clock.sleep(time.Duration.seconds(seconds), signal)
+          return 'hello'
+        },
+      }),
+    )
+    expect(run).toMatchObject(expected)
+    const reply = await run.result.catch((error: unknown) => core.DeadlineExceededError.is(error))
+    expect(reply).toEqual(seconds === 1 ? { status: 200, body: 'hello' } : true)
   }
 })
 
 it('stops at the attempt limit and preserves the original error', async () => {
   const errors: Error[] = []
-  const result = await runGreeting((call) => {
+  const { result } = await runGreeting(({ call }) => {
     const error = new Error(`unavailable ${call}`)
     errors.push(error)
     return Promise.reject(error)
   })
   expect(errors.length).toBe(3)
-  expect(result.error).toBe(errors[2])
+  expect(await result.catch((error: unknown) => error)).toBe(errors[2])
 })
 
 it('gives each unanswered request two seconds and asks it to stop', async () => {
-  const result = await runGreeting(() => new Promise(() => {}))
-  expect(result.starts).toEqual([0, 2050, 4150])
-  expect(result.settledAt).toBe(6150)
-  expect(core.DeadlineExceededError.is(result.error)).toBe(true)
-  expect(result.signals.map(({ aborted }) => aborted)).toEqual([true, true, true])
+  const { result, starts, settledAt, signals } = await runGreeting(() => new Promise(() => {}))
+  expect(starts).toEqual([0, 2050, 4150])
+  expect(settledAt).toBe(6150)
+  const error = await result.catch((caught: unknown) => caught)
+  expect(core.DeadlineExceededError.is(error)).toBe(true)
+  expect(signals.map(({ aborted }) => aborted)).toEqual([true, true, true])
 })
 
 it('recovers with a cached value once the downstream policies fail', async () => {

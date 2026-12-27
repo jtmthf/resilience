@@ -25,17 +25,26 @@ import {
 // By default, retry makes up to three calls and its backoff starts at 100 ms.
 const pipeline = compose(deadline('10s'), retry(), timeout('2s'))
 
-// Fetch fulfills for an HTTP error, so say which responses are worth another call.
-const overloaded: OutcomeClassifier<Response> = (outcome) =>
+interface Reply {
+  readonly status: number
+  readonly body: string
+}
+
+// Fetch fulfills for an HTTP error, so say which replies are worth another call.
+const overloaded: OutcomeClassifier<Reply> = (outcome) =>
   outcome.kind === 'success' && outcome.value.status === 503
     ? { retryability: 'retryable', failureCategory: 'overload' }
     : undefined
 
 export function fetchGreeting(
-  send: (signal: AbortSignal) => Promise<Response>,
+  send: (signal: AbortSignal) => Promise<Pick<Response, 'status' | 'text'>>,
   runtime?: Partial<ExecutionRuntime>,
-): Promise<Response> {
-  const greeting = operation(({ signal }) => send(signal), readOnly())
+): Promise<Reply> {
+  const greeting = operation(async ({ signal }) => {
+    const response = await send(signal)
+    // Read the body here. The signal ends with the operation, and so would the body.
+    return { status: response.status, body: await response.text() }
+  }, readOnly())
   return pipeline.execute(greeting, { classifiers: [overloaded], runtime })
 }
 ```
@@ -43,27 +52,31 @@ export function fetchGreeting(
 Call it with `fetchGreeting((signal) => fetch(url, { signal }))`. Tests can pass a `runtime` with
 virtual time and fixed randomness to check the exact timing.
 
+Three calls and their waits take at most 6.3 seconds here, so the deadline is a backstop. It takes
+effect if you allow more calls or longer waits, and can expire during a wait.
+
+An operation aborts its signal when it settles, which also ends a Fetch body that is still arriving.
+Read the body inside the work, where the limits cover it too.
+
 ## HTTP error responses
 
 A Fetch promise rejects when the request fails, but fulfills for any HTTP status. An execution treats
 every fulfilled value as a success, so without the classifier above a 503 would end the retry at once.
 
-| Result of a call           | What the example does                                        |
-| -------------------------- | ------------------------------------------------------------ |
-| Rejected promise           | Retries, since the default accepts failures of unknown cause |
-| No response in two seconds | Retries, if the total budget allows                          |
-| Fulfilled with 503         | Retries, because the classifier marks it as retryable        |
-| Fulfilled with 404         | Returns the response without another call                    |
+| Result of a call                 | What the example does                                               |
+| -------------------------------- | ------------------------------------------------------------------- |
+| Rejected promise                 | Retries, since the default accepts failures of unknown retryability |
+| No complete reply in two seconds | Retries, since the default accepts attempt timeouts                 |
+| Fulfilled with 503               | Retries, because the classifier marks it as retryable               |
+| Fulfilled with 404               | Returns the reply without another call                              |
 
-Classifying a response never changes it. If the last call also gets a 503, the caller receives that
-response rather than an error, so check `response.ok` as usual. A `when` predicate on
-[`retry`](../policies/README.md#retry) can also select responses, but it replaces the whole default
+Classifying a reply never changes it. If the last call also gets a 503, the caller receives that
+reply rather than an error, so check `status` as usual. A `when` predicate on
+[`retry`](../policies/README.md#retry) can also select replies, but it replaces the whole default
 decision, while a classifier adds to it.
 
-The limits cover the work you pass in. To include reading the body, read it there as well.
-
 Declaring the work `readOnly()` is what allows another call. With `nonIdempotent()`, the same pipeline
-returns the first failure or timeout, because the request might already have taken effect.
+returns the first failure, timeout or 503, because the request might already have taken effect.
 
 ## Timeouts and deadlines
 
@@ -73,7 +86,10 @@ returns the first failure or timeout, because the request might already have tak
 ```ts
 import { timeout } from '@resilience/core'
 
-const response = await timeout('2s').execute(({ signal }) => fetch(url, { signal }))
+const greeting = await timeout('2s').execute(async ({ signal }) => {
+  const response = await fetch(url, { signal })
+  return response.text()
+})
 ```
 
 `deadline('10s')` works the same way but measures from the start of the operation. Placed outside

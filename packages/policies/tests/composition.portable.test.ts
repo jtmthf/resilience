@@ -41,7 +41,10 @@ async function run(
     settledAt: now(),
     outstanding: handle.outstandingWork,
   }))
-  const quiescing = handle.quiescence.then(now)
+  const quiescing = handle.quiescence.then(() => ({
+    quiescentAt: now(),
+    pendingTimers: clock.pendingTimerCount,
+  }))
   if (cancelAt) {
     await clock.advanceByAsync(Duration.seconds(cancelAt.seconds))
     handle.cancel(cancelAt.reason)
@@ -52,8 +55,7 @@ async function run(
     outcome,
     /** What the caller saw, and the work still running at that moment. */
     observed: { kind: outcome.kind, starts, settledAt, outstanding },
-    quiescentAt: await quiescing,
-    pendingTimers: clock.pendingTimerCount,
+    ...(await quiescing),
     suppressions: recorder.events.flatMap((event) =>
       event.type === 'policy.custom.retry.suppressed' ? [event.payload] : [],
     ),
@@ -61,13 +63,13 @@ async function run(
 }
 
 /** Takes this long whatever its signal says. */
-const ignoring =
+const ignoringSignal =
   (seconds: number): Scenario['work'] =>
   (_context, clock) =>
     clock.sleep(Duration.seconds(seconds))
 
 /** Takes this long unless its signal stops it first. */
-const cooperating =
+const obeyingSignal =
   (seconds: number): Scenario['work'] =>
   ({ signal }, clock) =>
     clock.sleep(Duration.seconds(seconds), signal)
@@ -86,7 +88,7 @@ const timeoutInside = compose(retrying, timeout('2s'))
 
 describe('the order of timeout and retry', () => {
   it('spends one timeout on every call or gives each call its own', async () => {
-    const work = ignoring(5.5)
+    const work = ignoringSignal(5.5)
     const outside = await run(timeoutOutside, { work })
     expect(outside.observed).toEqual({
       kind: 'timeout',
@@ -130,7 +132,7 @@ describe('a deadline around retry and timeout', () => {
   const pipeline = compose(deadline('10s'), retry({ schedule: fixed('4s') }), timeout('2s'))
 
   it('expires during backoff without starting another call', async () => {
-    const result = await run(pipeline, { work: ignoring(20) })
+    const result = await run(pipeline, { work: ignoringSignal(20) })
     // The third call would start at 12 seconds.
     expect(result.observed).toEqual({
       kind: 'timeout',
@@ -145,11 +147,11 @@ describe('a deadline around retry and timeout', () => {
   it('preserves the reason for a cancellation during work or backoff', async () => {
     const reason = { stop: true }
     for (const { work, seconds, outstanding, quiescentAt } of [
-      { work: cooperating(5), seconds: 1, outstanding: 0, quiescentAt: 1 },
-      { work: ignoring(5), seconds: 1, outstanding: 1, quiescentAt: 5 },
+      { work: obeyingSignal(5), seconds: 1, outstanding: 0, quiescentAt: 1 },
+      { work: ignoringSignal(5), seconds: 1, outstanding: 1, quiescentAt: 5 },
       // The call timed out at two seconds, so these interrupt the wait until six.
-      { work: cooperating(5), seconds: 3, outstanding: 0, quiescentAt: 3 },
-      { work: ignoring(5), seconds: 3, outstanding: 1, quiescentAt: 5 },
+      { work: obeyingSignal(5), seconds: 3, outstanding: 0, quiescentAt: 3 },
+      { work: ignoringSignal(5), seconds: 3, outstanding: 1, quiescentAt: 5 },
     ]) {
       const result = await run(pipeline, { work, cancelAt: { seconds, reason } })
       expect(result.observed).toMatchObject({ kind: 'cancelled', starts: [0], settledAt: seconds })
@@ -196,7 +198,7 @@ describe('repetition safety after a failure or timeout', () => {
       },
       // The work succeeds a second after the caller has given up on it.
       {
-        work: ignoring(3),
+        work: ignoringSignal(3),
         kind: 'timeout',
         settledAt: 2,
         outstanding: 1,
@@ -225,9 +227,9 @@ describe('repetition safety after a failure or timeout', () => {
 
   it('repeats an idempotent operation after a timeout only if the work has stopped', async () => {
     const semantics = idempotent()
-    const stopped = await run(timeoutInside, { work: cooperating(5), semantics })
+    const stopped = await run(timeoutInside, { work: obeyingSignal(5), semantics })
     expect(stopped.observed).toMatchObject({ kind: 'timeout', starts: [0, 3, 6], settledAt: 8 })
-    const running = await run(timeoutInside, { work: ignoring(5), semantics })
+    const running = await run(timeoutInside, { work: ignoringSignal(5), semantics })
     expect(running.observed).toMatchObject({ kind: 'timeout', starts: [0], settledAt: 2 })
     expect(running.suppressions).toEqual([{ attempts: 1, reason: 'unsafe-overlap' }])
   })

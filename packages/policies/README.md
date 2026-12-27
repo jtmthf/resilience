@@ -19,9 +19,7 @@ import { readOnly, retry } from '@resilience/core'
 
 const request = retry({
   when(outcome) {
-    if (outcome.kind === 'success') {
-      return outcome.value instanceof Response && outcome.value.status === 503
-    }
+    if (outcome.kind === 'success') return outcome.value === 503
     return (
       outcome.kind === 'failure' &&
       outcome.failureSource === 'application' &&
@@ -29,15 +27,18 @@ const request = retry({
     )
   },
 })
-const response = await request.execute(({ signal }) => fetch(url, { signal }), {
-  semantics: readOnly(),
-})
+const checkHealth = async ({ signal }: { signal: AbortSignal }) => {
+  const { status } = await fetch('https://example.com', { method: 'HEAD', signal })
+  return status
+}
+const status = await request.execute(checkHealth, { semantics: readOnly() })
 ```
 
 By default, retry considers retryable values, application failures and downstream timeouts.
 For failures and timeouts it also accepts unknown retryability. A synchronous or asynchronous
 `when` replaces that decision. To add retryable responses to the default instead, use a
-[classifier](../core/README.md#http-error-responses). Cancellation interrupts work, predicate evaluation and backoff.
+[classifier](../core/README.md#http-error-responses). Cancellation interrupts work, predicate
+evaluation and backoff.
 
 The `policy.custom.retry.scheduled` event reports the local call count and delay. Unsafe repetition
 reports `policy.custom.retry.suppressed` with the reason. Reaching `maxAttempts` or the schedule
@@ -50,10 +51,13 @@ preserve the last outcome, including the original error.
 import { compose } from '@resilience/execution'
 import { timeout } from '@resilience/policies'
 
-const work = ({ signal }: { signal: AbortSignal }) => fetch('https://example.com', { signal })
+const work = async ({ signal }: { signal: AbortSignal }) => {
+  const response = await fetch('https://example.com', { signal })
+  return response.text()
+}
 
 // Run work directly.
-const response = await timeout('2s').execute(work)
+const page = await timeout('2s').execute(work)
 
 // Or place it in a pipeline, with an identifier for lifecycle events.
 const pipeline = compose(timeout('10s'), timeout('2s', { instance: 'request-timeout' }))
@@ -69,7 +73,8 @@ if (outcome.kind === 'timeout') console.log(outcome.error)
 - `timeout('0s')` times out without starting anything downstream.
 
 A timeout asks work to stop through `signal` but cannot force it to. The caller receives the timeout
-at once, even if the work continues. Use `start()` to follow that work: `outstandingWork` counts it
+at once, even if the work continues. The signal also aborts once the operation settles, so read a Fetch
+body inside the work. Use `start()` to follow that work: `outstandingWork` counts it
 and `quiescence` resolves once it has finished and released its resources.
 
 ## Deadline
@@ -81,10 +86,13 @@ to cap every attempt and the waits between them.
 import { compose, deadline, Deadline, Duration, timeout } from '@resilience/core'
 import { systemTimeSource } from '@resilience/time/system'
 
-const work = ({ signal }: { signal: AbortSignal }) => fetch('https://example.com', { signal })
+const work = async ({ signal }: { signal: AbortSignal }) => {
+  const response = await fetch('https://example.com', { signal })
+  return response.text()
+}
 
 // Run work directly.
-const response = await deadline('10s').execute(work)
+const page = await deadline('10s').execute(work)
 
 // Ten seconds from operation start, and at most two for each entry to the timeout.
 const pipeline = compose(deadline('10s'), timeout('2s'))
@@ -160,14 +168,14 @@ can be asynchronous. A Fetch promise fulfills for an HTTP error, for example:
 ```ts
 import { fallback } from '@resilience/core'
 
-const offlinePage = fallback(() => new Response('Try again soon'), {
+const offlinePage = fallback('Try again soon', {
   when: (outcome) =>
-    outcome.kind === 'failure' ||
-    (outcome.kind === 'success' &&
-      outcome.value instanceof Response &&
-      outcome.value.status === 503),
+    outcome.kind === 'failure' || (outcome.kind === 'success' && outcome.value === null),
 })
-const page = await offlinePage.execute(({ signal }) => fetch('https://example.com', { signal }))
+const page = await offlinePage.execute(async ({ signal }) => {
+  const response = await fetch('https://example.com', { signal })
+  return response.status === 503 ? null : response.text()
+})
 ```
 
 An exception from `when` is a policy exception, which an outer fallback passes along by default.
