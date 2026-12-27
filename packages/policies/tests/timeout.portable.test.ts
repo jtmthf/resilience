@@ -271,14 +271,16 @@ describe('an attempt that finishes in time', () => {
 })
 
 it('classifies a timeout once as it passes through fallbacks', async () => {
+  const time = createVirtualClock()
   const classified: string[] = []
   const layers = [fallbackValue('a'), fallbackValue('b'), fallbackValue('c')]
-  await compose(timeout('5ms'), ...layers).executeOutcome(
+  const running = compose(timeout('1s'), ...layers).executeOutcome(
     ({ signal }) =>
       new Promise((_, reject) => {
         signal.addEventListener('abort', () => reject(signal.reason))
       }),
     {
+      runtime: { time },
       classifiers: [
         ({ kind }) => {
           classified.push(kind)
@@ -287,6 +289,8 @@ it('classifies a timeout once as it passes through fallbacks', async () => {
       ],
     },
   )
+  await time.advanceByAsync(second)
+  await running
   // The attempt, the timeout shared by the fallbacks, then the caller's.
   expect(classified).toEqual(['failure', 'timeout', 'timeout'])
 })
