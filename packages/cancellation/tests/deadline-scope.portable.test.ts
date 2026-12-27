@@ -87,7 +87,7 @@ describe('scope deadlines', () => {
     expect(clock.pendingTimerCount).toBe(0)
   })
 
-  it('checks pre-aborted inputs before reading a clock or validating timelines', () => {
+  it('checks pre-aborted inputs before reading the requested deadline clock or validating timelines', () => {
     const clock = createVirtualClock()
     const foreign = Deadline.after(seconds(1), clock)
     let clockReads = 0
@@ -119,6 +119,20 @@ describe('scope deadlines', () => {
       time,
     })
     expect(external.signal.reason).toBe('external')
+
+    const liveClock = createVirtualClock()
+    const active = createCancellationScope({
+      deadline: Deadline.after(seconds(5), liveClock),
+      time: liveClock,
+    })
+    const child = createCancellationScope({
+      parent: active,
+      signal: AbortSignal.abort('external'),
+      deadline: foreign,
+      time,
+    })
+    expect(child.cancellation?.source).toBe('external')
+    active.dispose()
     expect({ clockReads, timerAllocations }).toEqual({ clockReads: 0, timerAllocations: 0 })
   })
 
@@ -206,6 +220,38 @@ function manualTime(): {
 }
 
 describe('observed expiry and child deadlines', () => {
+  it('inherits unread parent expiry before an already-aborted child signal', () => {
+    const { source, pending } = manualTime()
+    const deadline = Deadline.after(seconds(5), source)
+    const root = createCancellationScope({ deadline, time: source })
+    const parent = createCancellationScope({ parent: root })
+    const siblingSignal = createCancellationScope({ parent }).signal
+    const signal = AbortSignal.abort('external')
+
+    source.advanceBy(seconds(5))
+    const child = createCancellationScope({ parent, signal })
+
+    expect(pending()).toBe(0)
+    expect(siblingSignal.aborted).toBe(true)
+    expect(child.cancellation?.source).toBe('deadline')
+    expect(child.signal.reason).toBeInstanceOf(DeadlineExceededError)
+    expect(child.signal.reason).toBe(siblingSignal.reason)
+    expect(child.signal.reason).toBe(parent.cancellation?.reason)
+  })
+
+  it('rejects a child when an expiry listener disposes an ancestor during construction', () => {
+    const { source } = manualTime()
+    const root = createCancellationScope()
+    const deadline = Deadline.after(seconds(5), source)
+    const parent = createCancellationScope({ parent: root, deadline, time: source })
+    parent.signal.addEventListener('abort', () => root.dispose())
+
+    source.advanceBy(seconds(5))
+    expect(() => createCancellationScope({ parent, signal: AbortSignal.abort() })).toThrow(
+      ScopeDisposedError,
+    )
+  })
+
   it('observes expiry from monotonic time before a delayed timer callback is delivered', () => {
     const { source, pending } = manualTime()
     const deadline = Deadline.after(seconds(5), source)

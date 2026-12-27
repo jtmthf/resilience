@@ -129,7 +129,6 @@ class Scope implements CancellationScope {
       this.#deadlineEnforcer = ownsDeadline ? this : parent.#deadlineEnforcer
     }
 
-    if (parent !== undefined) this.#cancellation ??= parent.#catchUp()
     if (this.#cancellation !== undefined) {
       this.#controller.abort(this.#cancellation.reason)
       return
@@ -143,13 +142,11 @@ class Scope implements CancellationScope {
     parent: Scope | undefined,
     external: AbortSignal | undefined,
   ): Cancellation | undefined {
-    let cancellation: Cancellation | undefined
-    if (parent !== undefined) {
-      parent.#catchUpExternal()
-      cancellation = parent.#cancellation
-    }
-    if (external?.aborted === true) cancellation ??= externalCancellation(external)
-    return cancellation
+    const inherited = parent?.cancellation
+    // Checking expiry can run abort listeners that dispose the parent or an ancestor.
+    if (Scope.isDisposed(parent)) throw new ScopeDisposedError()
+    if (inherited !== undefined) return inherited
+    return external?.aborted === true ? externalCancellation(external) : undefined
   }
 
   #resolveDeadline(requested: Deadline): Deadline {
@@ -242,16 +239,11 @@ class Scope implements CancellationScope {
 
   /** Applies any cancellation whose notification has yet to reach this scope. */
   #catchUp(): Cancellation | undefined {
-    this.#catchUpExternal()
+    const top = this.#recordExternal() ?? this
+    if (top.#cancellation !== undefined) top.#abort()
     const enforcer = this.#deadlineEnforcer
     if (this.#cancellation === undefined && enforcer !== undefined) enforcer.#expireIfDue()
     return this.#cancellation
-  }
-
-  /** Applies external cancellations still waiting for notification. */
-  #catchUpExternal(): void {
-    const top = this.#recordExternal() ?? this
-    if (top.#cancellation !== undefined) top.#abort()
   }
 
   /** Cancels the subtree of the scope enforcing a deadline once monotonic time reaches it. */
@@ -369,8 +361,9 @@ class Scope implements CancellationScope {
 /**
  * Creates a scope that its owner must dispose. Until it is cancelled or
  * disposed, its parent, external signal and deadline keep it alive. It starts
- * cancelled if the parent is cancelled or, failing that, if the external
- * signal is aborted or the effective deadline has expired.
+ * cancelled if the parent is cancelled, including when its deadline has
+ * expired but its timer is late. Otherwise an already-aborted external
+ * signal takes precedence over the child's own deadline.
  *
  * @throws {TypeError} if the parent was not created by this package or a finite deadline needs a time source.
  * @throws {RangeError} if a finite deadline is on another monotonic timeline than the time source.
