@@ -7,7 +7,7 @@ import {
 } from '@resilience/execution'
 import { exponential, fullJitter, type Schedule } from '@resilience/schedule'
 import type { Duration } from '@resilience/time'
-import { inspectCallback, isInterrupted } from './callback.js'
+import { inspectCallback, isInterrupted, serialCancellation } from './callback.js'
 import { executable, type ExplicitExecutablePolicy } from './executable.js'
 
 /** Counts completed continuation calls within this invocation, including the initial call. */
@@ -23,6 +23,7 @@ export type RetryEvent =
     >
   | PolicyEvent<'policy.custom.retry.exhausted', RetryProgress>
 
+const YIELD_INTERVAL = 64
 const backoff = exponential('100ms').jittered(fullJitter())
 
 export interface RetryOptions {
@@ -34,7 +35,7 @@ export interface RetryOptions {
       ) => boolean | PromiseLike<boolean>)
     | undefined
   readonly instance?: string | undefined
-  /** Positive safe integer including the first call. Defaults to three. */
+  /** Positive safe integer including the first call, or Infinity for unlimited attempts. Defaults to three. */
   readonly maxAttempts?: number | undefined
   /** Replaces exponential backoff with full jitter starting at 100 ms. */
   readonly schedule?: Schedule<ClassifiedOutcome<unknown>> | undefined
@@ -46,8 +47,8 @@ export function retry(options: RetryOptions = {}): ExplicitExecutablePolicy {
     throw new TypeError('Expected retry options')
   const { instance, when = isRetryable, maxAttempts = 3, schedule = backoff } = options
   if (typeof when !== 'function') throw new TypeError('Expected when to be a function')
-  if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1)
-    throw new RangeError('Expected maxAttempts to be a positive safe integer')
+  if (maxAttempts !== Infinity && (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1))
+    throw new RangeError('Expected maxAttempts to be a positive safe integer or Infinity')
   if (typeof schedule.driver !== 'function') throw new TypeError('Expected a schedule')
   return executable(
     definePolicy({
@@ -56,9 +57,10 @@ export function retry(options: RetryOptions = {}): ExplicitExecutablePolicy {
       requiresSemantics: true,
       async wrap(context, next) {
         const driver = schedule.driver(context.runtime)
+        const cancellation = serialCancellation(context)
         let outcome = await next()
         for (let attempts = 1; !isInterrupted(context); attempts++) {
-          const result = inspectCallback(when(outcome, context), context)
+          const result = inspectCallback(when(outcome, context), cancellation)
           const selected = result.kind === 'ready' ? result.value : await result.promise
           if (!selected || isInterrupted(context)) break
           const eligibility = next.checkRepetition()
@@ -78,7 +80,8 @@ export function retry(options: RetryOptions = {}): ExplicitExecutablePolicy {
             Object.freeze({ attempts, delay: decision.delay }),
           )
           if (isInterrupted(context)) break
-          if (decision.delay.nanoseconds > 0n)
+          // A zero-duration sleep gives host timers a turn even if every call is synchronous.
+          if (decision.delay.nanoseconds > 0n || attempts % YIELD_INTERVAL === 0)
             await context.runtime.time.sleep(decision.delay, context.signal)
           outcome = await next({ attemptType: 'retry' })
         }

@@ -114,8 +114,21 @@ it('counts continuation calls locally even when nested', async () => {
   expect(calls).toBe(9)
 })
 
-it('requires a positive finite integer limit', () => {
-  for (const maxAttempts of [0, -1, 1.5, Infinity, NaN])
+it('allows unlimited attempts without a deadline or signal until the schedule stops', async () => {
+  let calls = 0
+  const result = retry({ maxAttempts: Infinity, schedule: immediate().limit(5) }).execute(
+    () => {
+      calls++
+      throw fail
+    },
+    { semantics },
+  )
+  expect(await result.catch((error: unknown) => error)).toBe(fail)
+  expect(calls).toBe(6)
+})
+
+it('rejects limits other than positive safe integers and Infinity', () => {
+  for (const maxAttempts of [0, -1, 1.5, -Infinity, Number.MAX_SAFE_INTEGER + 1, NaN])
     expect(() => retry({ maxAttempts })).toThrow(RangeError)
 })
 
@@ -205,7 +218,7 @@ it('retries a downstream timeout but stops at the inherited deadline', async () 
     wrap: (_, next) => next({ deadline: Deadline.after(second, time) }),
   })
   let calls = 0
-  const handle = compose(retry({ schedule: immediate() }), limited).start(
+  const handle = compose(retry({ maxAttempts: Infinity, schedule: immediate() }), limited).start(
     () => {
       calls++
       return time.sleep(Duration.seconds(3))
@@ -246,4 +259,40 @@ it('rejects invalid options before running work', () => {
     // @ts-expect-error JavaScript callers can supply invalid configuration.
     expect(() => retry(options)).toThrow(TypeError)
   }
+})
+
+it('yields repeatedly to runtime timers and lets external cancellation interrupt immediate retries', async () => {
+  const time = createVirtualClock()
+  const controller = new AbortController()
+  const reason = new Error('shutdown')
+  let calls = 0
+  const handle = retry({
+    maxAttempts: Infinity,
+    schedule: immediate(),
+    when: (outcome) => Promise.resolve(outcome.kind === 'failure'),
+  }).start(
+    () => {
+      // Keep a missing yield from starving the test runner forever.
+      if (++calls === 2000) return 'unexpected completion'
+      throw fail
+    },
+    { semantics, signal: controller.signal, runtime: { time } },
+  )
+  let previous = 0
+  for (let turn = 0; turn < 3; turn++) {
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0)
+    })
+    expect(time.pendingTimerCount).toBe(1)
+    expect(calls).toBeGreaterThan(previous)
+    previous = calls
+    if (turn === 2) controller.abort(reason)
+    else time.advanceBy(Duration.zero)
+  }
+  const outcome = await handle.outcome
+  expect(outcome.kind).toBe('cancelled')
+  if (outcome.kind === 'cancelled') expect(outcome.error).toBe(reason)
+  await handle.quiescence
+  expect(calls).toBe(previous)
+  expect(time.pendingTimerCount).toBe(0)
 })

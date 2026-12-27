@@ -43,6 +43,34 @@ reports `policy.custom.retry.suppressed` with the reason. Reaching `maxAttempts`
 limit reports `policy.custom.retry.exhausted` if another retry would otherwise run. Both stops
 preserve the last outcome, including the original error.
 
+### Unlimited retries
+
+`maxAttempts: Infinity` removes the call limit. A signal and deadline are both optional.
+Schedule limits, repetition safety and the retry predicate still apply. Immediate retries
+periodically yield a timer turn through the execution runtime so cancellation and deadlines can run.
+
+For example, a worker can retry once a second until it loads its configuration. Calling
+`controller.abort(reason)` on the controller whose signal you pass as `shutdown` interrupts
+the wait and signals any active read.
+
+```ts
+import { fixed, readOnly, retry } from '@resilience/core'
+
+export function loadConfig(
+  read: (signal: AbortSignal) => Promise<string>,
+  shutdown: AbortSignal,
+): Promise<string> {
+  return retry({ maxAttempts: Infinity, schedule: fixed('1s') }).execute(
+    ({ signal }) => read(signal),
+    { semantics: readOnly(), signal: shutdown },
+  )
+}
+```
+
+Retry keeps no history of delivered errors by default. If you collect every error in a
+predicate or observer, memory grows with the number of failures and can grow without bound.
+Keep only the latest few errors or use a finite limit when you need the full history.
+
 ## Timeout
 
 ```ts
