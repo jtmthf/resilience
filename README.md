@@ -92,6 +92,10 @@ for (const policy of [supplied, broken]) {
 }
 ```
 
+`@resilience/policies` provides the [built-in policies](packages/policies/README.md), starting with
+`timeout('2s')`. Each one runs work directly through `execute`, `executeOutcome` and `start`, or
+joins other policies in `compose()`. It stays private until publishing is enabled.
+
 Bind repetition guarantees to reusable work with `operation(work, semantics)`. The constructors
 `readOnly()`, `idempotent()`, `keyedIdempotent(key)` and `nonIdempotent()` are available from
 `@resilience/execution`. You can also supply a semantics object. Each execution gets a new operation

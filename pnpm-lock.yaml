@@ -275,6 +275,9 @@ importers:
       '@resilience/execution':
         specifier: workspace:^
         version: link:../../packages/execution
+      '@resilience/policies':
+        specifier: workspace:^
+        version: link:../../packages/policies
       '@resilience/schedule':
         specifier: workspace:^
         version: link:../../packages/schedule
@@ -345,6 +348,9 @@ importers:
       '@resilience/execution':
         specifier: workspace:^
         version: link:../execution
+      '@resilience/policies':
+        specifier: workspace:^
+        version: link:../policies
       '@resilience/schedule':
         specifier: workspace:^
         version: link:../schedule
@@ -385,6 +391,30 @@ importers:
       fast-check:
         specifier: 'catalog:'
         version: 5.0.1
+      tsdown:
+        specifier: 'catalog:'
+        version: 0.23.11(publint@0.3.25)(typescript@7.1.2)
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.2
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+
+  packages/policies:
+    devDependencies:
+      '@fixture/test-runner':
+        specifier: workspace:*
+        version: link:../../fixtures/test-runner
+      '@resilience/cancellation':
+        specifier: workspace:^
+        version: link:../cancellation
+      '@resilience/execution':
+        specifier: workspace:^
+        version: link:../execution
+      '@resilience/time':
+        specifier: workspace:^
+        version: link:../time
       tsdown:
         specifier: 'catalog:'
         version: 0.23.11(publint@0.3.25)(typescript@7.1.2)

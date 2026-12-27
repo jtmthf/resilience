@@ -1,0 +1,203 @@
+import { describe, expect, it } from '@fixture/test-runner'
+import { DeadlineExceededError } from '@resilience/cancellation'
+import { compose, definePolicy, operation, readOnly } from '@resilience/execution'
+import { createRecordingObserver } from '@resilience/execution/testing'
+import { Deadline, Duration } from '@resilience/time'
+import { createVirtualClock } from '@resilience/time/testing'
+import { timeout } from '../src/index.js'
+
+const second = Duration.seconds(1)
+
+describe('a timeout around uncooperative work', () => {
+  it('settles at expiry and stays outstanding until the work finishes', async () => {
+    const time = createVirtualClock()
+    const recorder = createRecordingObserver()
+    let signal: AbortSignal | undefined
+    const handle = compose(timeout('1s')).start(
+      (context) => {
+        signal = context.signal
+        return time.sleep(Duration.seconds(3))
+      },
+      { runtime: { time }, observers: [recorder] },
+    )
+    await time.advanceByAsync(second)
+    expect(signal?.aborted).toBe(true)
+    const outcome = await handle.outcome
+    expect(outcome.kind).toBe('timeout')
+    if (outcome.kind === 'timeout') expect(DeadlineExceededError.is(outcome.error)).toBe(true)
+    expect(handle.outstandingWork).toBe(1)
+    await time.advanceByAsync(Duration.seconds(2))
+    await handle.quiescence
+    expect(handle.outstandingWork).toBe(0)
+    expect(await handle.outcome).toBe(outcome)
+    expect(
+      recorder.events.flatMap((event) =>
+        event.type === 'attempt.settled' ? [[event.outcome, event.late]] : [],
+      ),
+    ).toEqual([['success', true]])
+    expect(time.pendingTimerCount).toBe(0)
+  })
+})
+
+describe('the time budget', () => {
+  it('starts afresh at each entry and not at operation start', async () => {
+    const time = createVirtualClock()
+    const retrying = definePolicy({
+      name: 'retrying',
+      async wrap(_context, next) {
+        await time.sleep(second)
+        const outcome = await next()
+        return outcome.kind === 'timeout' ? next({ attemptType: 'retry' }) : outcome
+      },
+    })
+    const started: bigint[] = []
+    const result = compose(retrying, timeout('2s')).execute(
+      async ({ attempt }) => {
+        started.push(attempt.startedAt.nanoseconds)
+        // Longer than the budget at first, then within it.
+        await time.sleep(Duration.milliseconds(attempt.number === 1 ? 2500 : 1500))
+        return attempt.number
+      },
+      { runtime: { time }, semantics: readOnly({ concurrencySafe: true }) },
+    )
+    await time.advanceByAsync(Duration.seconds(5))
+    expect(await result).toBe(2)
+    expect(started).toEqual([1_000_000_000n, 3_000_000_000n])
+  })
+
+  it('narrows an inherited deadline and never extends it', async () => {
+    const seconds = (count: number) => Duration.seconds(count)
+    for (const [inherited, own, expected] of [
+      [1, 2, 1],
+      [2, 1, 1],
+    ] as const) {
+      const time = createVirtualClock()
+      const deadline = Deadline.after(seconds(inherited), time)
+      const waiting = () => time.sleep(seconds(5))
+      const handles = [
+        timeout(seconds(own)).start(waiting, { runtime: { time }, deadline }),
+        compose(timeout(seconds(inherited)), timeout(seconds(own))).start(waiting, {
+          runtime: { time },
+        }),
+      ]
+      let settled = 0
+      for (const { outcome } of handles) void outcome.then(() => settled++)
+      await time.advanceByAsync(seconds(expected).subtract(Duration.nanoseconds(1)))
+      expect(settled).toBe(0)
+      await time.advanceByAsync(Duration.nanoseconds(1))
+      for (const { outcome } of handles) expect((await outcome).kind).toBe('timeout')
+    }
+  })
+
+  it('expires at once with nothing downstream when it is zero', async () => {
+    const recorder = createRecordingObserver()
+    let calls = 0
+    const pipeline = compose(timeout('0s', { instance: 'outer' }), timeout('1s'))
+    const outcome = await pipeline.executeOutcome(() => ++calls, { observers: [recorder] })
+    expect(outcome.kind).toBe('timeout')
+    expect((await timeout('0s').executeOutcome(() => ++calls)).kind).toBe('timeout')
+    expect(calls).toBe(0)
+    expect(recorder.events.map(({ type }) => type)).toEqual([
+      'operation.started',
+      'policy.entered',
+      'policy.exited',
+      'operation.settled',
+      'operation.quiescent',
+    ])
+  })
+
+  it('is independent for concurrent operations that share the policy', async () => {
+    const time = createVirtualClock()
+    const limited = timeout('2s')
+    const run = (duration: Duration) =>
+      limited.executeOutcome(() => time.sleep(duration), { runtime: { time } })
+    const first = run(Duration.seconds(5))
+    await time.advanceByAsync(second)
+    const later = run(Duration.milliseconds(1500))
+    await time.advanceByAsync(second)
+    expect((await first).kind).toBe('timeout')
+    await time.advanceByAsync(second)
+    expect((await later).kind).toBe('success')
+  })
+})
+
+describe('results that beat the timeout', () => {
+  it('preserves an earlier cancellation and its reason', async () => {
+    const reason = { stop: true }
+    for (const [duration, cancelledBeforeEntry] of [
+      ['0s', true],
+      ['1s', true],
+      ['1s', false],
+    ] as const) {
+      const time = createVirtualClock()
+      const controller = new AbortController()
+      if (cancelledBeforeEntry) controller.abort(reason)
+      const limited = timeout(duration)
+      const results = [limited, compose(limited)].map((form) =>
+        form.executeOutcome(() => time.sleep(Duration.seconds(5)), {
+          runtime: { time },
+          signal: controller.signal,
+        }),
+      )
+      controller.abort(reason)
+      await time.advanceByAsync(second)
+      for (const outcome of await Promise.all(results)) {
+        expect(outcome.kind).toBe('cancelled')
+        if (outcome.kind === 'cancelled') expect(outcome.error).toBe(reason)
+      }
+    }
+  })
+
+  it('passes on the original failure and releases its timer', async () => {
+    const time = createVirtualClock()
+    const error = new Error('unavailable')
+    const failing = operation(() => Promise.reject(error), readOnly())
+    await expect(timeout('1s').execute(failing, { runtime: { time } })).rejects.toBe(error)
+    expect(time.pendingTimerCount).toBe(0)
+  })
+})
+
+describe('direct execution', () => {
+  it('runs work through start, execute and executeOutcome', async () => {
+    const limited = timeout(second)
+    expect(await limited.execute(() => Promise.resolve('value'))).toBe('value')
+    const outcome = await limited.executeOutcome(() => 'value')
+    expect(outcome.kind === 'success' && outcome.value).toBe('value')
+    const handle = limited.start(() => 'value')
+    expect((await handle.outcome).kind).toBe('success')
+    await handle.quiescence
+  })
+})
+
+describe('the instance identifier', () => {
+  it('distinguishes timeouts in lifecycle events', async () => {
+    const recorder = createRecordingObserver()
+    const pipeline = compose(timeout('2s', { instance: 'request-timeout' }), timeout('1s'))
+    await pipeline.execute(() => 'value', { observers: [recorder] })
+    expect(
+      recorder.events.flatMap((event) =>
+        event.type === 'policy.entered' ? [[event.policyName, event.policyInstance]] : [],
+      ),
+    ).toEqual([
+      ['timeout', 'request-timeout'],
+      ['timeout', undefined],
+    ])
+  })
+})
+
+describe('construction', () => {
+  it('returns an immutable policy', () => {
+    expect(Object.isFrozen(timeout('1s'))).toBe(true)
+  })
+
+  it('rejects invalid duration text', () => {
+    for (const text of ['', 'nonsense', '-1s', '100']) {
+      expect(() => timeout(text)).toThrow(RangeError)
+    }
+  })
+  it('rejects values of the wrong type', () => {
+    const invalid: unknown = 100
+    expect(() => timeout(invalid as string)).toThrow(TypeError)
+    expect(() => timeout('1s', { instance: invalid as string })).toThrow(TypeError)
+  })
+})
