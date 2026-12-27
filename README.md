@@ -106,6 +106,29 @@ const controller = new AbortController()
 const status = await execute(readStatus, { signal: controller.signal })
 ```
 
+A policy that repeats work can set `requiresSemantics: true` in `definePolicy` or `defineTransform`.
+The requirement follows the policy through composition and observation. For `start`, `execute` and
+`executeOutcome`, bind the declaration to the work or pass it at execution. Even dynamically assembled
+pipelines check before starting work. Declaring `nonIdempotent()` still leaves every attempt subject
+to the kernel's safety checks.
+
+```ts
+import { compose, definePolicy, operation, readOnly } from '@resilience/execution'
+
+const twice = definePolicy({
+  name: 'twice',
+  requiresSemantics: true,
+  async wrap(_, next) {
+    const first = await next()
+    return first.kind === 'success' ? next() : first
+  },
+})
+const pipeline = compose(twice)
+const read = () => 'ready'
+await pipeline.execute(operation(read, readOnly()))
+await pipeline.executeOutcome(read, { semantics: readOnly() })
+```
+
 `@resilience/schedule` provides reusable [schedules](packages/schedule/README.md) that decide
 whether and when work may recur, leaving waiting and execution to the caller. Duration inputs such
 as fixed intervals, backoff bounds and schedule combinators accept `Duration` values or duration

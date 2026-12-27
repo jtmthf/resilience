@@ -5,6 +5,7 @@ import { launch, type ExecutionOptions } from './launch.js'
 import type { Outcome } from './outcome.js'
 import type { Policy, TransformPolicy } from './policy.js'
 import type { Operation } from './operation.js'
+import type { OperationSemantics } from './semantics.js'
 import type { Work } from './work.js'
 
 function unwrap<T>(outcome: Outcome<T>): T {
@@ -46,7 +47,8 @@ export interface Pipeline {
 }
 
 type AnyPolicy = Policy | TransformPolicy<never, unknown>
-type Composable = AnyPolicy | Pipeline | TransformPipeline<never, unknown, unknown>
+type AnyPipeline = Pipeline | TransformPipeline<never, unknown, unknown>
+type Composable = AnyPolicy | AnyPipeline | ExplicitPipeline<AnyPipeline>
 
 type CompatibleWork<T, Input> = (Work<T> | Operation<T>) &
   ([Awaited<T>] extends [Input] ? unknown : never)
@@ -74,6 +76,66 @@ export interface TransformPipeline<Input, Output, Values = Input | Output> {
   ) => Promise<ClassifiedOutcome<Output>>
 }
 
+type ExplicitOptions<T> = ExecutionOptions<T> & { readonly semantics: OperationSemantics }
+
+// Distribute over alternatives before forming the call signatures. A union of
+// overloaded methods would prevent even valid calls on a mixed pipeline.
+type PipelineResult<P, T> = P extends Pipeline
+  ? Awaited<T>
+  : P extends TransformPipeline<infer _Input, infer Output, infer _Values>
+    ? Output
+    : never
+type ClassifierValues<P, T> = P extends Pipeline
+  ? Awaited<T>
+  : P extends TransformPipeline<infer _Input, infer _Output, infer Values>
+    ? Values
+    : never
+type Accepts<P, T> = P extends Pipeline
+  ? true
+  : P extends TransformPipeline<infer Input, infer _Output, infer _Values>
+    ? [Awaited<T>] extends [Input]
+      ? true
+      : false
+    : false
+type Checked<P, T> = false extends Accepts<P, T> ? never : unknown
+
+interface ExplicitPipeline<P extends AnyPipeline> {
+  readonly requiresSemantics: boolean
+  readonly policies: P['policies']
+  readonly observers: readonly LifecycleObserver[]
+  observe(...observers: readonly LifecycleObserver[]): ExplicitPipeline<P>
+  readonly start: {
+    <T>(
+      work: Operation<T> & Checked<P, T>,
+      options?: ExecutionOptions<ClassifierValues<P, T>>,
+    ): ExecutionHandle<PipelineResult<P, T>>
+    <T>(
+      work: (Work<T> | Operation<T>) & Checked<P, T>,
+      options: ExplicitOptions<ClassifierValues<P, T>>,
+    ): ExecutionHandle<PipelineResult<P, T>>
+  }
+  readonly execute: {
+    <T>(
+      work: Operation<T> & Checked<P, T>,
+      options?: ExecutionOptions<ClassifierValues<P, T>>,
+    ): Promise<Awaited<PipelineResult<P, T>>>
+    <T>(
+      work: (Work<T> | Operation<T>) & Checked<P, T>,
+      options: ExplicitOptions<ClassifierValues<P, T>>,
+    ): Promise<Awaited<PipelineResult<P, T>>>
+  }
+  readonly executeOutcome: {
+    <T>(
+      work: Operation<T> & Checked<P, T>,
+      options?: ExecutionOptions<ClassifierValues<P, T>>,
+    ): Promise<ClassifiedOutcome<PipelineResult<P, T>>>
+    <T>(
+      work: (Work<T> | Operation<T>) & Checked<P, T>,
+      options: ExplicitOptions<ClassifierValues<P, T>>,
+    ): Promise<ClassifiedOutcome<PipelineResult<P, T>>>
+  }
+}
+
 // Fold from outside in. Each new output must fit the previous input.
 // Keep invalid branches visible when a layer is a union. Using never would
 // discard the incompatible alternative and accept the remaining pipeline.
@@ -86,16 +148,29 @@ type Connect<Outer, Input, Output, Values> = Outer extends Pipeline
     : false
 
 type Composed<Layers, Outer = Pipeline> = Layers extends readonly [infer Head, ...infer Tail]
-  ? Head extends Pipeline
-    ? Composed<Tail, Outer>
-    : Head extends TransformPolicy<infer Input, infer Output>
-      ? Composed<Tail, Connect<Outer, Input, Output, Input | Output>>
-      : Head extends TransformPipeline<infer Input, infer Output, infer Values>
-        ? Composed<Tail, Connect<Outer, Input, Output, Values>>
-        : Composed<Tail, Outer>
-  : Layers extends readonly (Policy | Pipeline)[]
+  ? Head extends ExplicitPipeline<infer Inner>
+    ? Composed<[Inner, ...Tail], Outer>
+    : Head extends Pipeline
+      ? Composed<Tail, Outer>
+      : Head extends TransformPolicy<infer Input, infer Output>
+        ? Composed<Tail, Connect<Outer, Input, Output, Input | Output>>
+        : Head extends TransformPipeline<infer Input, infer Output, infer Values>
+          ? Composed<Tail, Connect<Outer, Input, Output, Values>>
+          : Composed<Tail, Outer>
+  : Layers extends readonly (Policy | Pipeline | ExplicitPipeline<Pipeline>)[]
     ? Outer
     : false
+
+type WithRequirements<Layers extends readonly Composable[], P = Composed<Layers>> =
+  Extract<
+    Layers[number],
+    | { readonly policies: readonly AnyPolicy[]; readonly requiresSemantics: boolean }
+    | { readonly requiresSemantics: true }
+  > extends never
+    ? P
+    : [P] extends [AnyPipeline]
+      ? ExplicitPipeline<P>
+      : never
 
 /**
  * Nests policies around work in the order given, outermost first. A pipeline
@@ -103,7 +178,7 @@ type Composed<Layers, Outer = Pipeline> = Layers extends readonly [infer Head, .
  */
 export function compose<const Layers extends readonly Composable[]>(
   ...layers: Layers & (false extends Composed<Layers> ? never : unknown)
-): Composed<Layers>
+): WithRequirements<Layers>
 export function compose(...layers: readonly Composable[]): unknown {
   // createPipeline always returns every Pipeline method, though its own return type
   // doesn't check that. Composed only describes the values those methods carry, and
@@ -121,6 +196,9 @@ function createPipeline(
   return Object.freeze({
     policies,
     observers,
+    get requiresSemantics() {
+      return policies.some((policy) => policy.requiresSemantics === true)
+    },
     observe(...additional: readonly LifecycleObserver[]) {
       return createPipeline(policies, Object.freeze([...observers, ...additional]))
     },

@@ -5,6 +5,8 @@ import {
   definePolicy,
   defineTransform,
   execute,
+  operation,
+  readOnly,
   rejected,
   RejectionError,
   start,
@@ -57,6 +59,21 @@ const nullable = defineTransform<User, User | null>({
   },
 })
 const recovering = compose(passThrough, compose(nullable, passThrough))
+const twice = definePolicy({
+  name: 'twice',
+  requiresSemantics: true,
+  async wrap(_, next) {
+    const first = await next()
+    return first.kind === 'success' ? next() : first
+  },
+})
+const repeated = compose(recovering, compose(twice)).observe()
+export const bound: Promise<User | null> = repeated.execute(operation(user, readOnly()))
+export const explicit: ExecutionHandle<User | null> = repeated.start(user, {
+  semantics: readOnly(),
+})
+// @ts-expect-error Nested repetition requires explicit semantics in the built declarations.
+void repeated.executeOutcome(user)
 const handle = start(user, { observers: [createRecordingObserver()] })
 const recovered = recovering.executeOutcome(user)
 const preserved = compose(passThrough, compose()).execute(user)
