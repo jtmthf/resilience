@@ -42,5 +42,5 @@ export interface LayerCall {
 export interface Layer {
   readonly run: (call: LayerCall) => Promise<Outcome<unknown>>
   /** Whether a policy within it can change or replace the values of the work. */
-  readonly isTransformed: boolean
+  readonly canReplaceValues: boolean
 }

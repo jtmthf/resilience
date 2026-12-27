@@ -117,10 +117,10 @@ const replica = fallback((_outcome, context) =>
 Each event carries the usual operation and policy identifiers. Its payload is
 `{ recovered }`, the kind of outcome being replaced, and never a value or error.
 
-| Event                              | Meaning                        |
-| ---------------------------------- | ------------------------------ |
-| `policy.custom.fallback.selected`  | The outcome will be replaced   |
-| `policy.custom.fallback.succeeded` | The value is available         |
-| `policy.custom.fallback.failed`    | The provider threw or rejected |
+| Event                              | Meaning                                   |
+| ---------------------------------- | ----------------------------------------- |
+| `policy.custom.fallback.selected`  | The fallback chose to replace the outcome |
+| `policy.custom.fallback.succeeded` | The value is available                    |
+| `policy.custom.fallback.failed`    | The provider threw or rejected            |
 
-A provider that is interrupted reports neither of the last two.
+A fallback that is interrupted after selection reports neither of the last two.

@@ -42,8 +42,8 @@ export function createPolicyLayer(position: PolicyPosition, services: PolicyServ
   const { policy, downstream } = position
   return {
     run: (call) => invokePolicy({ ...position, call }, services),
-    isTransformed:
-      downstream.isTransformed || policy.transform === true || policy.suppliesValue === true,
+    canReplaceValues:
+      downstream.canReplaceValues || policy.transform === true || policy.suppliesValue === true,
   }
 }
 

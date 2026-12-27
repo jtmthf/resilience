@@ -282,3 +282,28 @@ it('keeps policy resources alive while an abandoned attempt drains', async () =>
   await handle.quiescence
   expect(log).toEqual(['interrupt', 'attempt', 'policy'])
 })
+
+it('waits for what an interrupt returns before releasing resources', async () => {
+  const { pending, release } = gate()
+  const log: string[] = []
+  const stopping = definePolicy({
+    name: 'stopping',
+    wrap(context, next) {
+      context.defer(() => {
+        log.push('released')
+      })
+      context.onCancel(async () => {
+        await pending
+        log.push('stopped')
+      })
+      return next()
+    },
+  })
+  const handle = compose(stopping).start(() => pending)
+  handle.cancel()
+  expect((await handle.outcome).kind).toBe('cancelled')
+  expect(log).toEqual([])
+  release()
+  await handle.quiescence
+  expect(log).toEqual(['stopped', 'released'])
+})

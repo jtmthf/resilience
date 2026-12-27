@@ -37,7 +37,7 @@ export function execute<T>(
 /** Runs any work. The result is the work's value or an `Added` one that a policy supplied. */
 export interface Pipeline<Added = never> {
   /** Every policy, including those from nested pipelines, outermost first. */
-  readonly policies: readonly Policy<unknown>[]
+  readonly policies: readonly Policy<Added>[]
   /**
    * Never present. TypeScript ignores `Added` when it compares the generic methods below,
    * so without this it would accept one pipeline as another that supplies something else.
@@ -172,7 +172,14 @@ type Composed<Layers, Outer = Pipeline> = Layers extends readonly [infer Head, .
             : Composed<Tail, Outer>
   : Layers extends readonly (Policy | Pipeline | ExplicitPipeline<Pipeline>)[]
     ? Outer
-    : false
+    : // Any order of policies that only supply values gives the same result type.
+      Layers extends readonly (
+          | Policy<infer Added>
+          | Pipeline<infer Added>
+          | ExplicitPipeline<Pipeline<infer Added>>
+        )[]
+      ? Supply<Outer, Added>
+      : false
 
 type WithRequirements<Layers extends readonly Composable[], P = Composed<Layers>> =
   Extract<

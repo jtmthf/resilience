@@ -488,3 +488,29 @@ it('keeps supplied types through extended policies, classes and required semanti
   }
   expectTypeOf(invalid).returns.toEqualTypeOf<void>()
 })
+
+it('composes arrays of policies, including those of another pipeline', () => {
+  const orNull = definePolicy<null>({
+    name: 'or null',
+    suppliesValue: true,
+    wrap: (_context, next) => next(),
+  })
+  const length = defineTransform<string, number>({
+    name: 'length',
+    wrap: () => Promise.resolve(success(0)),
+  })
+  const work = () => 'value'
+  const plain: readonly Policy[] = compose(passThrough).policies
+  expectTypeOf(compose(...plain)).toEqualTypeOf<Pipeline>()
+  expectTypeOf(compose(...compose(orNull).policies).execute(work)).toEqualTypeOf<
+    Promise<string | null>
+  >()
+  const supplying = [orNull, passThrough]
+  expectTypeOf(compose(passThrough, ...supplying).execute(work)).toEqualTypeOf<
+    Promise<string | null>
+  >()
+  const pipelines = [compose(orNull)]
+  expectTypeOf(compose(...pipelines).execute(work)).toEqualTypeOf<Promise<string | null>>()
+  // @ts-expect-error The enclosing transform does not accept null.
+  compose(length, ...supplying)
+})

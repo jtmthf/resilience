@@ -10,12 +10,12 @@ export interface ExecutablePolicy<Added = never>
 /** @throws {TypeError} if the policy's instance is not a string. */
 export function executable<Added>(policy: Policy<Added>): ExecutablePolicy<Added>
 export function executable(policy: Policy<unknown>): ExecutablePolicy<unknown> {
-  // Composing one policy adds exactly the values it supplies, but TypeScript cannot
-  // resolve the result of compose() while Added is generic.
   const { instance }: { readonly instance?: unknown } = policy
   if (instance !== undefined && typeof instance !== 'string') {
     throw new TypeError('Expected the policy instance to be a string')
   }
+  // Composing one policy adds exactly the values it supplies, but TypeScript cannot
+  // resolve the result of compose() while Added is generic.
   const { start, execute, executeOutcome } = compose(policy)
   return Object.freeze({ ...policy, start, execute, executeOutcome })
 }

@@ -73,7 +73,7 @@ export function fallback(source: unknown, options?: FallbackOptions): Executable
   return isProvider(source) ? recoverWith(source, options) : fallbackValue(source, options)
 }
 
-/** Replaces an unsuccessful outcome with exactly this value, even if it is a function. */
+/** Replaces an unsuccessful outcome with this value, even if it is a function. A promise is awaited. */
 export function fallbackValue<Value>(
   value: Value,
   options?: FallbackOptions,
