@@ -1,5 +1,5 @@
 import { expect, it } from '@fixture/test-runner'
-import { DeadlineExceededError, ResilienceError } from '@resilience/cancellation'
+import { DeadlineExceededError, ResilienceError } from '@resiliencejs/cancellation'
 import {
   compose,
   idempotent,
@@ -8,10 +8,10 @@ import {
   UnsafeRepetitionError,
   type LifecycleObserver,
   type Outcome,
-} from '@resilience/execution'
-import { fixed, immediate, linear } from '@resilience/schedule'
-import { Duration } from '@resilience/time'
-import { createVirtualClock } from '@resilience/time/testing'
+} from '@resiliencejs/execution'
+import { fixed, immediate, linear } from '@resiliencejs/schedule'
+import { Duration } from '@resiliencejs/time'
+import { createVirtualClock } from '@resiliencejs/time/testing'
 import {
   deadline,
   fallback,
@@ -504,7 +504,7 @@ it('recognizes its error across package copies', () => {
   expect(ResilienceError.is(error)).toBe(true)
   expect(Object.getOwnPropertySymbols(error)).toEqual([])
   class ForeignPollingExhaustedError extends Error {
-    get [Symbol.for('@resilience/PollingExhaustedError')](): true {
+    get [Symbol.for('@resiliencejs/PollingExhaustedError')](): true {
       return true
     }
   }

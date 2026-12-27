@@ -10,16 +10,16 @@ import {
   type RepetitionDenialReason,
   type PolicyContext,
   type PolicyEvent,
-} from '@resilience/execution'
+} from '@resiliencejs/execution'
 import {
   isInterrupted,
   defineReaction,
   signalIfInterruptible,
   type Repetition,
-} from '@resilience/execution/internal'
-import { exponential, fullJitter, type Schedule } from '@resilience/schedule'
-import { ignoresElapsed } from '@resilience/schedule/internal'
-import type { Duration } from '@resilience/time'
+} from '@resiliencejs/execution/internal'
+import { exponential, fullJitter, type Schedule } from '@resiliencejs/schedule'
+import { ignoresElapsed } from '@resiliencejs/schedule/internal'
+import type { Duration } from '@resiliencejs/time'
 import { inspectCallback, serialCancellation } from './callback.js'
 import { executable, type ExplicitExecutablePolicy } from './executable.js'
 import { Pace, requireCallLimit, requireSchedule } from './pace.js'

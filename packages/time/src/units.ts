@@ -1,4 +1,4 @@
-import type { Rational } from '@resilience/decimal'
+import type { Rational } from '@resiliencejs/decimal'
 
 export const NANOSECONDS_PER = {
   nanosecond: 1n,

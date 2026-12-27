@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@fixture/test-runner'
-import { CancellationError } from '@resilience/cancellation'
-import { Deadline, Duration } from '@resilience/time'
-import { createVirtualClock } from '@resilience/time/testing'
+import { CancellationError } from '@resiliencejs/cancellation'
+import { Deadline, Duration } from '@resiliencejs/time'
+import { createVirtualClock } from '@resiliencejs/time/testing'
 import {
   AttributeKey,
   compose,

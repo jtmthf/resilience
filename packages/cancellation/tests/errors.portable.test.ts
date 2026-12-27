@@ -13,13 +13,13 @@ const leaves = [CancellationError, DeadlineExceededError, ScopeDisposedError]
  * the identifiers are spelled out to keep them stable between releases.
  */
 class ForeignResilienceError extends Error {
-  get [Symbol.for('@resilience/ResilienceError')](): true {
+  get [Symbol.for('@resiliencejs/ResilienceError')](): true {
     return true
   }
 }
 class ForeignDeadlineExceededError extends ForeignResilienceError {
   readonly code = 'ERR_DEADLINE_EXCEEDED'
-  get [Symbol.for('@resilience/DeadlineExceededError')](): true {
+  get [Symbol.for('@resiliencejs/DeadlineExceededError')](): true {
     return true
   }
 }

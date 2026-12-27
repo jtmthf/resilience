@@ -1,6 +1,6 @@
 # Benchmarks
 
-Compares the overhead that `@resilience/core` adds to each operation with that of other popular
+Compares the overhead that `@resiliencejs/core` adds to each operation with that of other popular
 libraries. Run it on an otherwise idle machine. It takes about a minute.
 
 ```sh

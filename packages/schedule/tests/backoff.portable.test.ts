@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@fixture/test-runner'
-import { Duration } from '@resilience/time'
+import { Duration } from '@resiliencejs/time'
 import { exponential, fibonacci, linear, type Schedule } from '../src/index.js'
 import { delays, ms } from './helpers.js'
 

@@ -1,6 +1,5 @@
 {
   "name": "@fixture/compat",
-  "version": "0.0.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,12 +10,12 @@
     "portable:native": "node hosts/native.ts"
   },
   "dependencies": {
-    "@resilience/cancellation": "workspace:^",
-    "@resilience/core": "workspace:^",
-    "@resilience/execution": "workspace:^",
-    "@resilience/policies": "workspace:^",
-    "@resilience/schedule": "workspace:^",
-    "@resilience/time": "workspace:^"
+    "@resiliencejs/cancellation": "workspace:^",
+    "@resiliencejs/core": "workspace:^",
+    "@resiliencejs/execution": "workspace:^",
+    "@resiliencejs/policies": "workspace:^",
+    "@resiliencejs/schedule": "workspace:^",
+    "@resiliencejs/time": "workspace:^"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "catalog:",

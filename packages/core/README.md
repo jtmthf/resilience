@@ -1,15 +1,13 @@
-# @resilience/core
+# @resiliencejs/core
 
-One import for running work, composing policies,
-[repeating](../policies/README.md#repeat) successful work,
-[polling](../policies/README.md#poll) for a condition, recovering with a
-[fallback](../policies/README.md#fallback), choosing policies
-[from context](../policies/README.md#conditional-policies) and spacing repetitions. It depends only on other
-`@resilience` packages and type-checks with ECMAScript declarations alone.
+Compose retries, deadlines, timeouts, polling and fallbacks in TypeScript.
+Install with `npm install @resiliencejs/core` and use ESM imports.
+
+## Retry an HTTP request
 
 This pipeline gives a read-only request ten seconds in total. It makes up to three calls, backing off
 between them, and limits each one to two seconds. The compatibility suite runs
-[the same example](../../fixtures/compat/tests/core-example.ts) on every supported host.
+[the same example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/core-example.ts) on every supported host.
 
 ```ts
 import {
@@ -21,7 +19,7 @@ import {
   timeout,
   type ExecutionRuntime,
   type OutcomeClassifier,
-} from '@resilience/core'
+} from '@resiliencejs/core'
 
 // Ten seconds in total, including the waits. Each attempt gets its own two seconds.
 // By default, retry makes up to three calls and its backoff starts at 100 ms.
@@ -74,7 +72,7 @@ every fulfilled value as a success, so without the classifier above a 503 would 
 
 Classifying a reply never changes it. If the last call also gets a 503, the caller receives that
 reply rather than an error, so check `status` as usual. A `when` predicate on
-[`retry`](../policies/README.md#retry) can also select replies, but it replaces the whole default
+[`retry`](https://github.com/jtmthf/resilience/blob/main/packages/policies/README.md#retry) can also select replies, but it replaces the whole default
 decision, while a classifier adds to it.
 
 Declaring the work `readOnly()` is what allows another call. With `nonIdempotent()`, the same pipeline
@@ -86,7 +84,7 @@ returns the first failure, timeout or 503, because the request might already hav
 `signal` on so that it stops when the time runs out.
 
 ```ts
-import { timeout } from '@resilience/core'
+import { timeout } from '@resiliencejs/core'
 
 const greeting = await timeout('2s').execute(async ({ signal }) => {
   const response = await fetch(url, { signal })
@@ -96,23 +94,23 @@ const greeting = await timeout('2s').execute(async ({ signal }) => {
 
 `deadline('10s')` works the same way but measures from the start of the operation. Placed outside
 a retry, it covers every attempt and the waits between them. See
-[`@resilience/policies`](../policies/README.md) for the difference, inherited deadlines and work that
+[`@resiliencejs/policies`](https://github.com/jtmthf/resilience/blob/main/packages/policies/README.md) for the difference, inherited deadlines and work that
 ignores its signal.
 
 ## What it includes
 
-[`src/index.ts`](src/index.ts) lists every export. They are the same values and types as in the
+[`src/index.ts`](https://github.com/jtmthf/resilience/blob/main/packages/core/src/index.ts) lists every export. They are the same values and types as in the
 packages that define them, so code can mix core with direct imports.
 
 Import these from their own packages:
 
 | Need                                                               | Package                                                   |
 | ------------------------------------------------------------------ | --------------------------------------------------------- |
-| Cancellation scopes                                                | `@resilience/cancellation`                                |
-| Classification and repetition checks, operation storage            | `@resilience/execution`                                   |
-| Individual lifecycle event types                                   | `@resilience/execution`                                   |
-| Timer contracts and timelines for implementing a `TimeSource`      | `@resilience/time`                                        |
-| The host clock and timers, which executions already use by default | `@resilience/time/system`                                 |
+| Cancellation scopes                                                | `@resiliencejs/cancellation`                              |
+| Classification and repetition checks, operation storage            | `@resiliencejs/execution`                                 |
+| Individual lifecycle event types                                   | `@resiliencejs/execution`                                 |
+| Timer contracts and timelines for implementing a `TimeSource`      | `@resiliencejs/time`                                      |
+| The host clock and timers, which executions already use by default | `@resiliencejs/time/system`                               |
 | Virtual time, reproducible randomness and recording observers      | The `testing` entry point of time, schedule and execution |
 
-[ADR 0015](../../docs/adr/0015-bound-core-to-portable-execution.md) explains what belongs in core.
+[ADR 0015](https://github.com/jtmthf/resilience/blob/main/docs/adr/0015-bound-core-to-portable-execution.md) explains what belongs in core.

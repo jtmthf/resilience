@@ -1,7 +1,7 @@
-import type { ExecutionContext, ExecutionRuntime } from '@resilience/execution'
-import { fixed, type Schedule } from '@resilience/schedule'
-import { ignoresElapsed } from '@resilience/schedule/internal'
-import { Duration, type DurationInput } from '@resilience/time'
+import type { ExecutionContext, ExecutionRuntime } from '@resiliencejs/execution'
+import { fixed, type Schedule } from '@resiliencejs/schedule'
+import { ignoresElapsed } from '@resiliencejs/schedule/internal'
+import { Duration, type DurationInput } from '@resiliencejs/time'
 
 const YIELD_INTERVAL = 64
 

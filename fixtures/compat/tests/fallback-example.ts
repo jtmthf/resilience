@@ -1,5 +1,5 @@
 // The example in packages/policies/README.md, run on every supported host.
-import { compose, fallback } from '@resilience/core'
+import { compose, fallback } from '@resiliencejs/core'
 
 interface Sources {
   readonly load: () => string

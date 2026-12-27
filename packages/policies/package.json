@@ -1,7 +1,15 @@
 {
-  "name": "@resilience/policies",
+  "name": "@resiliencejs/policies",
   "version": "0.1.0",
-  "private": true,
+  "description": "Retry, repeat, poll, timeout, deadline and fallback policies for asynchronous work.",
+  "homepage": "https://github.com/jtmthf/resilience/tree/main/packages/policies#readme",
+  "bugs": "https://github.com/jtmthf/resilience/issues",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jtmthf/resilience.git",
+    "directory": "packages/policies"
+  },
   "files": [
     "dist"
   ],
@@ -13,6 +21,9 @@
       "import": "./dist/index.js"
     }
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc --build tsconfig.json tsconfig.es-only.json",
@@ -21,19 +32,19 @@
   },
   "devDependencies": {
     "@fixture/test-runner": "workspace:*",
-    "@resilience/cancellation": "workspace:^",
-    "@resilience/execution": "workspace:^",
-    "@resilience/schedule": "workspace:^",
-    "@resilience/time": "workspace:^",
+    "@resiliencejs/cancellation": "workspace:^",
+    "@resiliencejs/execution": "workspace:^",
+    "@resiliencejs/schedule": "workspace:^",
+    "@resiliencejs/time": "workspace:^",
     "fast-check": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   },
   "peerDependencies": {
-    "@resilience/cancellation": "^0.1.0",
-    "@resilience/execution": "^0.1.0",
-    "@resilience/schedule": "^0.1.0",
-    "@resilience/time": "^0.1.0"
+    "@resiliencejs/cancellation": "workspace:^",
+    "@resiliencejs/execution": "workspace:^",
+    "@resiliencejs/schedule": "workspace:^",
+    "@resiliencejs/time": "workspace:^"
   }
 }

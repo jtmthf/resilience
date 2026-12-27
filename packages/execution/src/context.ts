@@ -1,5 +1,5 @@
-import type { CancellationScope } from '@resilience/cancellation'
-import type { TimeSource } from '@resilience/time'
+import type { CancellationScope } from '@resiliencejs/cancellation'
+import type { TimeSource } from '@resiliencejs/time'
 import type { AttributeKey, Attributes } from './attributes.js'
 import type { AttemptInfo, OperationInfo, PolicyInfo } from './identity.js'
 import type { LifecycleObserver, PolicyEventType } from './events.js'

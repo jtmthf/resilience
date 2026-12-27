@@ -3,9 +3,9 @@ import {
   createCancellationScope,
   type CancellationScope,
   type CancellationScopeOptions,
-} from '@resilience/cancellation'
-import { cancelLazily, whenCancelled } from '@resilience/cancellation/internal'
-import { systemTimeSource } from '@resilience/time/system'
+} from '@resiliencejs/cancellation'
+import { cancelLazily, whenCancelled } from '@resiliencejs/cancellation/internal'
+import { systemTimeSource } from '@resiliencejs/time/system'
 import { AttemptHistory } from './attempts.js'
 import { Attributes } from './attributes.js'
 import type { ClassifiedOutcome } from './classification.js'

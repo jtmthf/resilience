@@ -1,9 +1,9 @@
 // Registered symbols are shared by every installed copy of the package. A
 // change to what an identifier guarantees requires a new identifier.
-const RESILIENCE_ERROR = Symbol.for('@resilience/ResilienceError')
-const CANCELLATION_ERROR = Symbol.for('@resilience/CancellationError')
-const DEADLINE_EXCEEDED_ERROR = Symbol.for('@resilience/DeadlineExceededError')
-const SCOPE_DISPOSED_ERROR = Symbol.for('@resilience/ScopeDisposedError')
+const RESILIENCE_ERROR = Symbol.for('@resiliencejs/ResilienceError')
+const CANCELLATION_ERROR = Symbol.for('@resiliencejs/CancellationError')
+const DEADLINE_EXCEEDED_ERROR = Symbol.for('@resiliencejs/DeadlineExceededError')
+const SCOPE_DISPOSED_ERROR = Symbol.for('@resiliencejs/ScopeDisposedError')
 
 // Defined on the prototype so subclasses inherit it and instances stay clean.
 function identify(prototype: ResilienceError, identifier: symbol): void {

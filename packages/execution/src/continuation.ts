@@ -2,9 +2,9 @@ import {
   createCancellationScope,
   type CancellationScope,
   type CancellationScopeOptions,
-} from '@resilience/cancellation'
-import { whenCancelled } from '@resilience/cancellation/internal'
-import type { TimeSource } from '@resilience/time'
+} from '@resiliencejs/cancellation'
+import { whenCancelled } from '@resiliencejs/cancellation/internal'
+import type { TimeSource } from '@resiliencejs/time'
 import { AttemptDelivery } from './attempts.js'
 import type { Attributes } from './attributes.js'
 import type { ClassifiedOutcome } from './classification.js'

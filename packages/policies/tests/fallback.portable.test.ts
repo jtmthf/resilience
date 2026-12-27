@@ -10,10 +10,10 @@ import {
   type ClassifiedOutcome,
   type ExecutionDiagnostic,
   type Policy,
-} from '@resilience/execution'
-import { createRecordingObserver, type RecordingObserver } from '@resilience/execution/testing'
-import { Deadline, Duration } from '@resilience/time'
-import { createVirtualClock, type VirtualClock } from '@resilience/time/testing'
+} from '@resiliencejs/execution'
+import { createRecordingObserver, type RecordingObserver } from '@resiliencejs/execution/testing'
+import { Deadline, Duration } from '@resiliencejs/time'
+import { createVirtualClock, type VirtualClock } from '@resiliencejs/time/testing'
 import { fallback, fallbackValue } from '../src/index.js'
 
 const failed = new Error('unavailable')

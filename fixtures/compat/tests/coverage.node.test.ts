@@ -19,7 +19,7 @@ const root = join(import.meta.dirname, '../../..')
 const readJson = (path: string): unknown => JSON.parse(readFileSync(join(root, path), 'utf8'))
 
 // Bundled into the packages that use them and never published.
-const bundled = ['@resilience/decimal', '@resilience/subscription']
+const bundled = ['@resiliencejs/decimal', '@resiliencejs/subscription']
 const packages = globSync('packages/*/package.json', { cwd: root }).map((path) => ({
   directory: join(path, '..'),
   manifest: readJson(path) as Manifest,

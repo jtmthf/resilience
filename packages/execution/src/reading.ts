@@ -1,6 +1,6 @@
-import type { MonotonicInstant, TimeSource } from '@resilience/time'
-import { systemInstant, systemMonotonicNanoseconds } from '@resilience/time/internal'
-import { systemTimeSource } from '@resilience/time/system'
+import type { MonotonicInstant, TimeSource } from '@resiliencejs/time'
+import { systemInstant, systemMonotonicNanoseconds } from '@resiliencejs/time/internal'
+import { systemTimeSource } from '@resiliencejs/time/system'
 
 /** A clock reading, kept as a number for the system clock until something asks for the instant. */
 export type Reading = MonotonicInstant | number

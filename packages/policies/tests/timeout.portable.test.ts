@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@fixture/test-runner'
-import { DeadlineExceededError, ScopeDisposedError } from '@resilience/cancellation'
+import { DeadlineExceededError, ScopeDisposedError } from '@resiliencejs/cancellation'
 import {
   compose,
   definePolicy,
@@ -8,11 +8,11 @@ import {
   readOnly,
   type AttemptContext,
   type LifecycleEvent,
-} from '@resilience/execution'
-import { createRecordingObserver } from '@resilience/execution/testing'
-import { Deadline, Duration, MonotonicInstant, type TimeSource } from '@resilience/time'
-import { systemTimeSource } from '@resilience/time/system'
-import { createVirtualClock, type VirtualClock } from '@resilience/time/testing'
+} from '@resiliencejs/execution'
+import { createRecordingObserver } from '@resiliencejs/execution/testing'
+import { Deadline, Duration, MonotonicInstant, type TimeSource } from '@resiliencejs/time'
+import { systemTimeSource } from '@resiliencejs/time/system'
+import { createVirtualClock, type VirtualClock } from '@resiliencejs/time/testing'
 import { fallbackValue, timeout } from '../src/index.js'
 
 const second = Duration.seconds(1)

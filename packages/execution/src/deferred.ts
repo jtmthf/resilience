@@ -1,4 +1,4 @@
-import { systemTimeSource } from '@resilience/time/system'
+import { systemTimeSource } from '@resiliencejs/time/system'
 import {
   classifyWork,
   defaultClassification,
@@ -19,7 +19,7 @@ import {
 import type { ClassifiedOutcome } from './classification.js'
 import { answerOf, type Repetition } from './reaction.js'
 import { denialReason, evidenceOfFailures } from './repetition.js'
-import type { Duration } from '@resilience/time'
+import type { Duration } from '@resiliencejs/time'
 import type { AttemptScope, JoinedAttempt, RuntimePolicy } from './layer.js'
 import { resolveOperation, type Operation } from './operation.js'
 import { applicationFailure, success, type Outcome, type WorkOutcome } from './outcome.js'
@@ -144,7 +144,7 @@ class DeferredRun {
       attempt = new DeferredAttempt(this, { number: attempt.number + 1, repetition })
       try {
         const called = attempt.invoke()
-        // Awaiting `followWork` instead would settle each repeated attempt a turn later.
+        // Awaiting `followWork` instead would settle each repeated attempt a turn later (ADR 0020).
         outcome = classifyWork(
           called instanceof Promise ? success(await called) : await Promise.resolve(called),
         )
@@ -192,7 +192,8 @@ class DeferredRun {
       supplied = undefined
       const outcome = answerOf(reaction, received)
       if (outcome === undefined) return undefined
-      // Only a policy that acts can also pass on what it received earlier.
+      // The full path also recognizes earlier outcomes, which only a policy that acts can have
+      // (ADR 0020).
       if (outcome !== received) supplied = { outcome, policy }
     }
     return supplied ? supplied.outcome : received

@@ -15,11 +15,11 @@ import {
   type ClassifiedOutcome,
   type ExecutionContext,
   type ExecutionHandle,
-} from '@resilience/execution'
-import { createRecordingObserver } from '@resilience/execution/testing'
-import { createCancellationScope, withCancellationScope } from '@resilience/cancellation'
-import * as core from '@resilience/core'
-import { fallback, timeout, type ExecutablePolicy } from '@resilience/policies'
+} from '@resiliencejs/execution'
+import { createRecordingObserver } from '@resiliencejs/execution/testing'
+import { createCancellationScope, withCancellationScope } from '@resiliencejs/cancellation'
+import * as core from '@resiliencejs/core'
+import { fallback, timeout, type ExecutablePolicy } from '@resiliencejs/policies'
 import {
   fixed,
   fullJitter,
@@ -27,10 +27,10 @@ import {
   systemRandom,
   type RandomSource,
   type Schedule,
-} from '@resilience/schedule'
-import { createScriptedRandom, createSeededRandom } from '@resilience/schedule/testing'
-import { Deadline, Duration, WallClockInstant, type Clock } from '@resilience/time'
-import { createVirtualClock, ExecutionLimitError } from '@resilience/time/testing'
+} from '@resiliencejs/schedule'
+import { createScriptedRandom, createSeededRandom } from '@resiliencejs/schedule/testing'
+import { Deadline, Duration, WallClockInstant, type Clock } from '@resiliencejs/time'
+import { createVirtualClock, ExecutionLimitError } from '@resiliencejs/time/testing'
 
 export const attemptNumber: Promise<number> = execute(({ attempt }) => attempt.number)
 export const executed: Promise<ClassifiedOutcome<string>> = compose().executeOutcome(() =>
@@ -172,7 +172,7 @@ budget.toTemporal()
 // @ts-expect-error Temporal declarations are absent in an ES-only program
 WallClockInstant.fromTemporal({})
 // @ts-expect-error only explicitly exported subpaths are accessible
-export type PrivateModule = typeof import('@resilience/time/dist/index.js')
+export type PrivateModule = typeof import('@resiliencejs/time/dist/index.js')
 
 const retrying = core.retry()
 export const retried: Promise<User> = retrying.execute(core.operation(user, core.readOnly()))

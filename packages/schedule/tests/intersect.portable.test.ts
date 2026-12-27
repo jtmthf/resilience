@@ -1,5 +1,5 @@
 import { expect, it } from '@fixture/test-runner'
-import { createVirtualClock } from '@resilience/time/testing'
+import { createVirtualClock } from '@resiliencejs/time/testing'
 import { createSchedule, fixed, fullJitter, type ScheduleContext } from '../src/index.js'
 import { createScriptedRandom } from '../src/testing.js'
 import { formatDecision, ms } from './helpers.js'

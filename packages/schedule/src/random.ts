@@ -10,7 +10,7 @@ export interface RandomSource {
 /**
  * The production random source, drawing each sample from `Math.random()`. It
  * is not suitable for security-sensitive values. Use a source from
- * `@resilience/schedule/testing` where samples must be reproducible.
+ * `@resiliencejs/schedule/testing` where samples must be reproducible.
  */
 export const systemRandom: RandomSource = Object.freeze({
   next(): number {

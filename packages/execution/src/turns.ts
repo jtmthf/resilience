@@ -1,4 +1,4 @@
-import { whenCancelled } from '@resilience/cancellation/internal'
+import { whenCancelled } from '@resiliencejs/cancellation/internal'
 import type { Extent } from './extent.js'
 import { applicationFailure, success, type Outcome, type WorkOutcome } from './outcome.js'
 import { promised, type Settling } from './settling.js'

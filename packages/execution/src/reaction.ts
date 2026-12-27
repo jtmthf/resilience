@@ -1,4 +1,4 @@
-import type { Duration, MonotonicInstant } from '@resilience/time'
+import type { Duration, MonotonicInstant } from '@resiliencejs/time'
 import type { ClassifiedOutcome } from './classification.js'
 import type { ExecutionRuntime, PolicyContext } from './context.js'
 import type { Outcome } from './outcome.js'

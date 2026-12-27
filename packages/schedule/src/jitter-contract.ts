@@ -1,4 +1,4 @@
-import type { Duration } from '@resilience/time'
+import type { Duration } from '@resiliencejs/time'
 import type { RandomSource } from './random.js'
 
 /** Inputs for varying one recurrence delay. */

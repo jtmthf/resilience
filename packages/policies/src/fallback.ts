@@ -8,8 +8,8 @@ import {
   type OutcomeKind,
   type PolicyContext,
   type PolicyEvent,
-} from '@resilience/execution'
-import { isInterrupted, defineReaction } from '@resilience/execution/internal'
+} from '@resiliencejs/execution'
+import { isInterrupted, defineReaction } from '@resiliencejs/execution/internal'
 import { inspectCallback } from './callback.js'
 import { executable, type ExecutablePolicy } from './executable.js'
 

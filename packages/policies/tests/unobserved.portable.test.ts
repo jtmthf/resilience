@@ -5,7 +5,7 @@ import {
   CancellationError,
   DeadlineExceededError,
   ScopeDisposedError,
-} from '@resilience/cancellation'
+} from '@resiliencejs/cancellation'
 import {
   compose,
   definePolicy,
@@ -18,11 +18,11 @@ import {
   type AttemptContext,
   type ClassifiedOutcome,
   type Policy,
-} from '@resilience/execution'
-import { defineReaction, type Repetition, withReactionOf } from '@resilience/execution/internal'
-import { fixed, immediate } from '@resilience/schedule'
-import { Deadline, Duration, type MonotonicInstant } from '@resilience/time'
-import { systemTimeSource } from '@resilience/time/system'
+} from '@resiliencejs/execution'
+import { defineReaction, type Repetition, withReactionOf } from '@resiliencejs/execution/internal'
+import { fixed, immediate } from '@resiliencejs/schedule'
+import { Deadline, Duration, type MonotonicInstant } from '@resiliencejs/time'
+import { systemTimeSource } from '@resiliencejs/time/system'
 import { fallback, fallbackValue, retry, timeout } from '../src/index.js'
 
 const semantics = readOnly()

@@ -1,4 +1,4 @@
-import { Duration, type DurationInput } from '@resilience/time'
+import { Duration, type DurationInput } from '@resiliencejs/time'
 import { normalizeDuration } from './require-duration.js'
 import { constantSchedule, type Schedule } from './schedule.js'
 

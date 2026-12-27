@@ -1,5 +1,5 @@
 import { describe, expectTypeOf, it } from 'vitest'
-import { Duration, type DurationInput } from '@resilience/time'
+import { Duration, type DurationInput } from '@resiliencejs/time'
 import {
   createSchedule,
   decorrelated,

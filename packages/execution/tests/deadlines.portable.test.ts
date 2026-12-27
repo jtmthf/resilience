@@ -1,8 +1,8 @@
 import { createRecordingObserver } from '../src/testing.js'
-import { Deadline, Duration, WallClockInstant } from '@resilience/time'
-import { createVirtualClock } from '@resilience/time/testing'
+import { Deadline, Duration, WallClockInstant } from '@resiliencejs/time'
+import { createVirtualClock } from '@resiliencejs/time/testing'
 import { expect, it } from '@fixture/test-runner'
-import { DeadlineExceededError } from '@resilience/cancellation'
+import { DeadlineExceededError } from '@resiliencejs/cancellation'
 import {
   AttributeKey,
   type Outcome,

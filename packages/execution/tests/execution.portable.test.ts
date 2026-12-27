@@ -1,6 +1,6 @@
-import { createVirtualClock } from '@resilience/time/testing'
-import { MonotonicInstant } from '@resilience/time'
-import { systemClock } from '@resilience/time/system'
+import { createVirtualClock } from '@resiliencejs/time/testing'
+import { MonotonicInstant } from '@resiliencejs/time'
+import { systemClock } from '@resiliencejs/time/system'
 import { describe, expect, it } from '@fixture/test-runner'
 import { AttributeKey, Attributes, compose, execute, executeOutcome } from '../src/index.js'
 

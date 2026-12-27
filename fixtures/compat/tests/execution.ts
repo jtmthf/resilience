@@ -1,4 +1,4 @@
-import { createCancellationScope, DeadlineExceededError } from '@resilience/cancellation'
+import { createCancellationScope, DeadlineExceededError } from '@resiliencejs/cancellation'
 import {
   createSchedule,
   exponential,
@@ -8,14 +8,14 @@ import {
   type Schedule,
   type ScheduleContext,
   type ScheduleDriver,
-} from '@resilience/schedule'
-import { createScriptedRandom, createSeededRandom } from '@resilience/schedule/testing'
-import { Deadline, Duration, type TimerHandle } from '@resilience/time'
+} from '@resiliencejs/schedule'
+import { createScriptedRandom, createSeededRandom } from '@resiliencejs/schedule/testing'
+import { Deadline, Duration, type TimerHandle } from '@resiliencejs/time'
 import {
   createVirtualClock,
   ExecutionLimitError,
   type VirtualClock,
-} from '@resilience/time/testing'
+} from '@resiliencejs/time/testing'
 import { expectedReplay, replayKernel, type Outcomes } from './kernel.ts'
 
 const ns = (value: number) => Duration.nanoseconds(value)

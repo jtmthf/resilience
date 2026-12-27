@@ -1,5 +1,5 @@
-import { ScopeDisposedError, type CancellationSource } from '@resilience/cancellation'
-import { whenCancelled } from '@resilience/cancellation/internal'
+import { ScopeDisposedError, type CancellationSource } from '@resiliencejs/cancellation'
+import { whenCancelled } from '@resiliencejs/cancellation/internal'
 import { Extent } from './extent.js'
 import type { ExecutionHandle } from './handle.js'
 import type { ScopeSubject } from './identity.js'

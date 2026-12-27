@@ -1,4 +1,4 @@
-import type { Cancellation, CancellationScope } from '@resilience/cancellation'
+import type { Cancellation, CancellationScope } from '@resiliencejs/cancellation'
 import type { Interrupted } from './outcome.js'
 
 function interruptedBy({ source, reason }: Cancellation): Interrupted {

@@ -1,13 +1,13 @@
-# Running an operation with @resilience/core
+# Running an operation with @resiliencejs/core
 
 Start with [fetchGreeting](../fixtures/compat/tests/core-example.ts). It imports everything from
-`@resilience/core`. Give it a function that sends the request, such as
+`@resiliencejs/core`. Give it a function that sends the request, such as
 `fetchGreeting((signal) => fetch(url, { signal }))`. Read the body inside the operation because
 its signal ends when the work settles.
 
 Each linked TypeScript example is the source compiled and run by the
 [portable tests](../fixtures/compat/tests/core.portable.test.ts). From the workspace root after
-[setup](../README.md#getting-started), run:
+[setup](../CONTRIBUTING.md#getting-started), run:
 
 ```sh
 pnpm exec turbo run typecheck --filter=@fixture/compat

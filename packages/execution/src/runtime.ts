@@ -1,4 +1,4 @@
-import { systemTimeSource } from '@resilience/time/system'
+import { systemTimeSource } from '@resiliencejs/time/system'
 import type { ExecutionRuntime } from './context.js'
 
 const systemRandom = Object.freeze({ next: () => Math.random() })
