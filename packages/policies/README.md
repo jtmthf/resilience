@@ -189,7 +189,8 @@ Say when to stop with at least one of these. The first to apply wins.
 - Use either `until` or `while`. Both can be asynchronous. Neither is consulted after the last call
   that `times` permits, and an exception from one is a policy exception.
 - Calls follow each other immediately unless you pass either an `interval` or a `schedule`. The delay
-  starts when the previous call finishes. An interval alone never stops, so it needs another option.
+  starts when the previous call finishes and any asynchronous predicate has answered. An interval
+  alone never stops, so it needs another option.
 - A fulfilled HTTP error is a successful result, so check the value in the predicate or throw from
   the work.
 
@@ -264,14 +265,15 @@ export async function waitForJob(
 }
 ```
 
-| Option                  | Meaning                                                                      | Default  |
-| ----------------------- | ---------------------------------------------------------------------------- | -------- |
-| `until(value, context)` | Accepts the value that ends polling, synchronously or not                    | Required |
-| `maxObservations`       | The most observations, including the first. `Infinity` is no limit.          | 30       |
-| `interval`              | A fixed delay, with no jitter                                                | `'1s'`   |
-| `schedule`              | Replaces the interval. Given each unmet value, it can also stop the polling. | None     |
+| Option                  | Meaning                                                                     | Default  |
+| ----------------------- | --------------------------------------------------------------------------- | -------- |
+| `until(value, context)` | Accepts the value that ends polling, synchronously or not                   | Required |
+| `maxObservations`       | The most observations, including the first. `Infinity` is no limit.         | 30       |
+| `interval`              | A fixed delay, with no jitter                                               | `'1s'`   |
+| `schedule`              | Replaces the interval. Given the unmet value, it can also stop the polling. | None     |
 
-Delays start when the previous observation finishes. `until` also checks the last permitted value, and
+A delay starts when the previous observation finishes and `until` has answered, so a slow asynchronous
+condition adds to the spacing. `until` also checks the last permitted value, and
 an exception from it is a policy exception. Unlimited polling needs neither a deadline nor a signal, and
 yields to timers just as [unlimited retries](#unlimited-retries) do.
 
@@ -291,7 +293,7 @@ Each way of ending without an accepted value has its own outcome:
 - A [fallback](#fallback) recovers exhaustion by default. A retry outside the poll does not repeat it.
 - Place a retry inside, as above, to recover each observation separately. It counts as one observation
   however many calls it makes.
-- Declare semantics as for a retry. Attempts after the first observation have the type `repeat`.
+- Declare semantics as for a retry. The first attempt of each later observation has the type `repeat`.
 
 `policy.custom.poll.scheduled` reports `{ observations, delay }` before each wait. Polling then ends with
 `policy.custom.poll.satisfied` or `policy.custom.poll.exhausted`, which report `{ observations }`. The other

@@ -33,9 +33,9 @@ interface PollSettings {
   readonly instance?: string | undefined
   /** Positive safe integer including the first observation, or Infinity for no limit. Defaults to 30. */
   readonly maxObservations?: number | undefined
-  /** A fixed delay after each observation finishes. Defaults to one second. */
+  /** A fixed delay after each observation finishes and `until` answers. Defaults to one second. */
   readonly interval?: DurationInput | undefined
-  /** Decides whether and when to observe again, given the latest value, measured from the end of its call. */
+  /** Decides whether and when to observe again, given the latest value, once `until` answers. */
   readonly schedule?: Schedule | undefined
 }
 
@@ -85,8 +85,9 @@ export function poll(options: PollOptions): ExplicitExecutablePolicy {
           const delay = pace.next(outcome.value)
           if (isInterrupted(context)) break
           if (delay === undefined) {
-            context.emitEvent('policy.custom.poll.exhausted', () => Object.freeze({ observations }))
+            // Observers run synchronously, so read the clock before they can add to it.
             const elapsed = time.monotonicNow().since(startedAt)
+            context.emitEvent('policy.custom.poll.exhausted', () => Object.freeze({ observations }))
             return failure(
               new PollingExhaustedError({ lastValue: outcome.value, observations, elapsed }),
             )

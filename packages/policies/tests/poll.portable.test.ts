@@ -348,6 +348,61 @@ it('continues at once after a plain answer and awaits promises and foreign thena
   expect(await trace({ then: resolved.then.bind(resolved) })).toEqual(['microtask', 'schedule'])
 })
 
+it('starts the delay once an asynchronous condition has answered', async () => {
+  const time = createVirtualClock()
+  const starts: number[] = []
+  const policy = poll({
+    async until(value) {
+      await time.sleep(Duration.seconds(3))
+      return value === 2
+    },
+  })
+  const result = policy.execute(
+    ({ attempt }) => {
+      starts.push(inSeconds(attempt.startedAt))
+      return attempt.number
+    },
+    { semantics, runtime: { time } },
+  )
+  await time.advanceByAsync(Duration.seconds(10))
+  await result
+  expect(starts).toEqual([0, 4])
+})
+
+it('lets an observer of the schedule event cancel before the wait', async () => {
+  const time = createVirtualClock()
+  const controller = new AbortController()
+  const reason = new Error('observer')
+  const observer: LifecycleObserver<PollEvent> = {
+    types: ['policy.custom.poll.scheduled'],
+    onEvent: () => controller.abort(reason),
+  }
+  let calls = 0
+  const outcome = await poll({ until: () => false }).executeOutcome(() => ++calls, {
+    semantics,
+    signal: controller.signal,
+    runtime: { time },
+    observers: [observer],
+  })
+  expect(outcome).toMatchObject({ kind: 'cancelled', error: reason })
+  expect(calls).toBe(1)
+  expect(time.pendingTimerCount).toBe(0)
+})
+
+it('leaves out the time that observers of exhaustion take', async () => {
+  const time = createVirtualClock()
+  const observer: LifecycleObserver<PollEvent> = {
+    types: ['policy.custom.poll.exhausted'],
+    onEvent: () => time.advanceBy(Duration.seconds(5)),
+  }
+  const outcome = await poll({ until: () => false, maxObservations: 1 }).executeOutcome(() => 1, {
+    semantics,
+    runtime: { time },
+    observers: [observer],
+  })
+  expect(inSeconds(exhaustionIn(outcome).elapsed)).toBe(0)
+})
+
 it('treats a thrown or rejected condition as a policy exception', async () => {
   const error = new Error('predicate')
   for (const until of [

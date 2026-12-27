@@ -32,9 +32,9 @@ interface RepeatSettings {
   readonly while?: ResultPredicate | undefined
   /** Repeats until this accepts the latest result. Not consulted once `times` is reached. */
   readonly until?: ResultPredicate | undefined
-  /** A fixed delay after each call finishes. Repeats immediately by default. */
+  /** A fixed delay after each call finishes and any predicate answers. Repeats immediately by default. */
   readonly interval?: DurationInput | undefined
-  /** Decides whether and when to repeat, given the latest result, measured from the end of its call. */
+  /** Decides whether and when to repeat, given the latest result, once any predicate answers. */
   readonly schedule?: Schedule | undefined
 }
 

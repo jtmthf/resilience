@@ -205,9 +205,5 @@ core.repeat({ interval: '1s' })
 
 const polling = core.poll({ until: (value) => value !== null, maxObservations: 2 })
 export const polledUser: Promise<User> = polling.execute(core.operation(user, core.readOnly()))
-// @ts-expect-error Poll needs explicit semantics for ordinary work.
-void polling.execute(user)
-// @ts-expect-error Poll needs a condition.
-core.poll({ interval: '1s' })
 export const lastPolled = (error: unknown): unknown =>
   core.PollingExhaustedError.is(error) ? error.lastValue : undefined

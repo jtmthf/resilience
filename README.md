@@ -101,10 +101,10 @@ work directly or joins other policies in `compose()`. `timeout('2s')` limits eac
 work, while `deadline('10s')` limits it to one budget measured from the start of the operation,
 however often it is entered. `retry()` makes up to three calls with jittered backoff and requires
 explicit operation semantics. `repeat({ times, until })` calls successful work again until a count,
-predicate or schedule stops it, with the same requirement. `poll({ until })` observes once a second
-until a value is accepted, and fails with `PollingExhaustedError` if 30 observations are not enough.
-`fallback(value)` recovers from an unsuccessful outcome with a constant or a provider's result, and the result type widens to match. `when(predicate, { use, otherwise })`
-chooses between two branches from the execution context. It stays private until publishing is enabled.
+predicate or schedule stops it, with the same requirement. `poll({ until })` waits a second between
+observations until a value is accepted, and fails with `PollingExhaustedError` if 30 observations are not enough.
+`fallback(value)` recovers from an unsuccessful outcome with a constant or a provider's result, and the
+result type widens to match. `when(predicate, { use, otherwise })` chooses between two branches from the execution context. It stays private until publishing is enabled.
 
 Bind repetition guarantees to reusable work with `operation(work, semantics)`. The constructors
 `readOnly()`, `idempotent()`, `keyedIdempotent(key)` and `nonIdempotent()` are available from
