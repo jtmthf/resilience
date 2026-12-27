@@ -320,23 +320,21 @@ describe('outstanding work', () => {
     }
   })
 
-  it('decides again from a late failure and its effect on eligibility', async () => {
-    const error = new Error('declined')
-    for (const { declared, classification, reports, calls } of [
-      { declared: idempotent(), classification: {}, reports: ['scheduled'], calls: 2 },
-      {
-        declared: idempotent(),
-        classification: { retryability: 'non-retryable' },
-        reports: [],
-        calls: 1,
-      },
+  it('keeps the timeout after a late failure and retries only if that is now safe', async () => {
+    for (const { declared, classification, event, calls } of [
+      { declared: idempotent(), classification: {}, event: { type: 'scheduled' }, calls: 2 },
       {
         declared: nonIdempotent(),
         classification: { completionCertainty: 'not-completed' },
-        reports: ['scheduled'],
+        event: { type: 'scheduled' },
         calls: 2,
       },
-      { declared: nonIdempotent(), classification: {}, reports: ['suppressed'], calls: 1 },
+      {
+        declared: nonIdempotent(),
+        classification: {},
+        event: { type: 'suppressed', reason: 'unknown-completion' },
+        calls: 1,
+      },
     ] as const) {
       const time = createVirtualClock()
       const recorder = createRecordingObserver()
@@ -349,19 +347,40 @@ describe('outstanding work', () => {
       })
       await time.advanceByAsync(second)
       expect(submissions.length).toBe(1)
-      submissions[0]?.reject(error)
+      submissions[0]?.reject(fail)
       await time.advanceByAsync(Duration.zero)
       expect(submissions.length).toBe(calls)
       submissions[1]?.resolve('paid')
-      const outcome = await handle.outcome
-      expect(outcome.kind === 'failure' ? outcome.error : outcome.kind).toBe(
-        calls === 2 ? 'success' : error,
-      )
-      expect(retryEvents(recorder).map(({ type }) => type)).toEqual(
-        reports.map((report) => `policy.custom.retry.${report}`),
-      )
+      expect((await handle.outcome).kind).toBe(calls === 2 ? 'success' : 'timeout')
+      const { type, ...payload } = event
+      expect(retryEvents(recorder)).toMatchObject([
+        { type: `policy.custom.retry.${type}`, payload: { attempts: 1, ...payload } },
+      ])
       await handle.quiescence
     }
+  })
+
+  it('treats work that stops when asked as a timeout', async () => {
+    const time = createVirtualClock()
+    let calls = 0
+    const handle = compose(
+      retry({
+        onOutstanding: 'wait',
+        schedule: immediate(),
+        when: ({ kind }) => kind === 'timeout',
+      }),
+      timeout('1s'),
+    ).start(
+      ({ signal }) => {
+        calls++
+        return time.sleep(Duration.seconds(5), signal)
+      },
+      { semantics: idempotent(), runtime: { time } },
+    )
+    await time.advanceByAsync(Duration.seconds(3))
+    expect((await handle.outcome).kind).toBe('timeout')
+    expect(calls).toBe(3)
+    await handle.quiescence
   })
 
   it('retries a late value that the predicate rejects', async () => {
@@ -416,7 +435,7 @@ describe('outstanding work', () => {
     )
     await time.advanceByAsync(second)
     submissions[0]?.reject(fail)
-    expect(await handle.outcome).toMatchObject({ kind: 'failure', error: fail })
+    expect((await handle.outcome).kind).toBe('timeout')
     expect(retryEvents(recorder)).toMatchObject([
       { type: 'policy.custom.retry.exhausted', payload: { attempts: 1 } },
     ])

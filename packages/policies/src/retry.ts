@@ -2,7 +2,6 @@ import {
   checkRepetition,
   definePolicy,
   type ClassifiedOutcome,
-  type Continuation,
   type ExecutionContext,
   type RepetitionDenialReason,
   type PolicyEvent,
@@ -41,9 +40,10 @@ export interface RetryOptions {
   /**
    * What to do when a retry could unsafely overlap an attempt that outlived its
    * call. By default, `suppress` keeps the original outcome. `wait` waits for the
-   * attempt and applies `when` to its actual result, so a late success can be
-   * returned without running the work again. Only cancellation or an enclosing
-   * deadline ends the wait early. Semantics that allow overlap never wait.
+   * attempt, even after the last permitted call. `when` decides whether to accept
+   * a late success. After a late failure, the original outcome stands and another
+   * call runs only if it is now safe. Only cancellation or an enclosing deadline
+   * ends the wait early. Semantics that allow overlap never wait.
    */
   readonly onOutstanding?: 'suppress' | 'wait' | undefined
   /** Replaces exponential backoff with full jitter starting at 100 ms. */
@@ -74,16 +74,18 @@ export function retry(options: RetryOptions = {}): ExplicitExecutablePolicy {
       requiresSemantics: true,
       async wrap(context, next) {
         const driver = schedule.driver(context.runtime)
-        const waits = onOutstanding === 'wait' && !canOverlap(context)
+        const waits = shouldWait(onOutstanding, context)
         let attempts = 1
         let outcome = await next()
         while (!isInterrupted(context)) {
           const result = inspectCallback(when(outcome, context), context)
           const selected = result.kind === 'ready' ? result.value : await result.promise
           if (!selected) break
-          const late = waits ? await receiveLate(outcome, next) : undefined
+          // The attempt may have finished already, so its result can be ready even
+          // though nothing is outstanding.
+          const late = waits ? await next.waitForOutstanding() : undefined
           if (isInterrupted(context)) break
-          if (late) {
+          if (late?.kind === 'success') {
             outcome = late
             continue
           }
@@ -115,24 +117,13 @@ export function retry(options: RetryOptions = {}): ExplicitExecutablePolicy {
   )
 }
 
-/** Whether the operation declares that attempts can safely run at the same time. */
-function canOverlap({ operation: { semantics } }: ExecutionContext): boolean {
-  return checkRepetition({ semantics, attempts: [{ status: 'outstanding' }] }).eligible
-}
-
-/**
- * Waits for an attempt that outlived its call and returns its result if that should
- * replace the outcome. The attempt may have finished already, in which case the
- * result is ready even though nothing is outstanding.
- */
-async function receiveLate<T>(
-  outcome: ClassifiedOutcome<T>,
-  next: Continuation<T>,
-): Promise<ClassifiedOutcome<T> | undefined> {
-  const late = await next.waitForOutstanding()
-  // A late failure explains an interrupted call, but not a newer result.
-  const wasInterrupted = outcome.kind === 'timeout' || outcome.kind === 'cancelled'
-  return late?.kind === 'success' || wasInterrupted ? late : undefined
+/** Waiting only helps when the operation does not let attempts run at the same time. */
+function shouldWait(
+  onOutstanding: RetryOptions['onOutstanding'],
+  { operation: { semantics } }: ExecutionContext,
+): boolean {
+  if (onOutstanding !== 'wait') return false
+  return !checkRepetition({ semantics, attempts: [{ status: 'outstanding' }] }).eligible
 }
 
 function isRetryable(outcome: ClassifiedOutcome<unknown>): boolean {

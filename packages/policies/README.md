@@ -80,11 +80,12 @@ export function pay(
 }
 ```
 
-Once the attempt finishes, `when` or the default decision applies to its actual result:
+Once the attempt finishes:
 
-- A late success that needs no retry is returned, and the work never runs again.
-- A late failure replaces the timeout. Eligibility is checked again before a retry, so a
-  non-idempotent operation still stops if the effect is uncertain.
+- A late success is returned without running the work again, unless `when` or the default decision
+  selects it for a retry.
+- After a late failure, the timeout remains the outcome. Another call runs only if repetition is now
+  safe, so a non-idempotent operation still stops if the effect is uncertain.
 - A late success is withheld if a policy inside the retry can change or supply values, since the value
   never passed through it. An idempotent operation then retries, while a non-idempotent one keeps the
   timeout. Place the retry inside a transformation to receive late successes.
