@@ -1,0 +1,25 @@
+// The repeat examples in packages/policies/README.md.
+import { idempotent, readOnly, repeat, type ExecutionOptions } from '@resilience/core'
+
+// Each call deletes one batch and reports how many rows it removed.
+const untilEmpty = repeat({ until: (deleted) => deleted === 0, interval: '100ms' })
+
+export function purgeExpired(
+  deleteBatch: (signal: AbortSignal) => Promise<number>,
+  { runtime }: Pick<ExecutionOptions, 'runtime'> = {},
+): Promise<number> {
+  return untilEmpty.execute(({ signal }) => deleteBatch(signal), {
+    semantics: idempotent(),
+    runtime,
+  })
+}
+
+export function reportHealth(
+  check: (signal: AbortSignal) => Promise<void>,
+  shutdown: AbortSignal,
+): Promise<void> {
+  return repeat({ times: Infinity, interval: '30s' }).execute(({ signal }) => check(signal), {
+    semantics: readOnly(),
+    signal: shutdown,
+  })
+}

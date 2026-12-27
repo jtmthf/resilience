@@ -1,6 +1,7 @@
 # @resilience/core
 
-One import for running work, composing policies, recovering with a
+One import for running work, composing policies,
+[repeating](../policies/README.md#repeat) successful work, recovering with a
 [fallback](../policies/README.md#fallback), choosing policies
 [from context](../policies/README.md#conditional-policies) and spacing repetitions. It depends only on other
 `@resilience` packages and type-checks with ECMAScript declarations alone.

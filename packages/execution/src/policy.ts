@@ -5,7 +5,7 @@ import type { ClassifiedOutcome } from './classification.js'
 import type { PolicyContext } from './context.js'
 import type { AttemptType } from './identity.js'
 import type { Outcome } from './outcome.js'
-import type { RepetitionEligibility } from './repetition.js'
+import type { RepetitionDenialReason } from './repetition.js'
 
 /** Local changes to the context that the rest of the pipeline receives. */
 export interface ContinuationOverrides {
@@ -87,13 +87,13 @@ export interface Continuation<T> {
    * to return the original outcome instead of a denial. The kernel checks again
    * on every call.
    */
-  checkRepetition(): RepetitionEligibility
+  checkRepetition(): ContinuationEligibility
   /**
    * Whether to repeat the work automatically after this outcome. It must be
    * retryable and another attempt must be safe while this policy is still
    * running, neither cancelled nor out of time.
    */
-  shouldRepeat(outcome: ClassifiedOutcome<unknown>, options?: RepeatOptions): boolean
+  shouldRepeat(outcome: ClassifiedOutcome<unknown>, options?: ShouldRepeatOptions): boolean
   /**
    * Waits for attempts of this operation that their calls abandoned, such as
    * one that outlived its call's deadline or cancellation. An attempt that a
@@ -114,7 +114,20 @@ export interface Continuation<T> {
   waitForOutstanding(limits?: WaitLimits): Promise<ClassifiedOutcome<T> | undefined>
 }
 
-export interface RepeatOptions {
+/** A `RepetitionEligibility` that also explains a denial within the current operation. */
+export type ContinuationEligibility =
+  | { readonly eligible: true }
+  | {
+      readonly eligible: false
+      readonly reason: RepetitionDenialReason
+      /**
+       * The settled attempt behind the denial. Undefined when the denial concerns an
+       * attempt that is still outstanding.
+       */
+      readonly priorOutcome: ClassifiedOutcome<unknown> | undefined
+    }
+
+export interface ShouldRepeatOptions {
   /** Also repeats when retryability is unknown. Never relaxes a safety check. */
   readonly retryUnknown?: boolean | undefined
 }

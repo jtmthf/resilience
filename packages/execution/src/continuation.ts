@@ -4,7 +4,12 @@ import type { ClassifiedOutcome } from './classification.js'
 import { interruption, waitWithin } from './interruption.js'
 import type { Layer, LayerCall, OperationServices, ParentPolicy, RuntimePolicy } from './layer.js'
 import { rejected, type Outcome } from './outcome.js'
-import type { Continuation, ContinuationOverrides, RepeatOptions, WaitLimits } from './policy.js'
+import type {
+  Continuation,
+  ContinuationOverrides,
+  ShouldRepeatOptions,
+  WaitLimits,
+} from './policy.js'
 import { ContinuationClosedError } from './rejection.js'
 
 interface ContinuationOptions {
@@ -122,7 +127,7 @@ export function createContinuation(
       checkRepetition: () => history.check(),
       shouldRepeat: (
         { classification: { retryability } }: ClassifiedOutcome<unknown>,
-        { retryUnknown = false }: RepeatOptions = {},
+        { retryUnknown = false }: ShouldRepeatOptions = {},
       ) =>
         (retryability === 'retryable' || (retryUnknown && retryability === 'unknown')) &&
         isOpen() &&

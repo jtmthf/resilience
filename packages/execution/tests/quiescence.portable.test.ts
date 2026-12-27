@@ -131,8 +131,12 @@ it('keeps an attempt outstanding until its classified result is recorded', async
     observers: [{ types: ['attempt.settled'], onEvent: ({ type }) => inspect(type) }],
   })
   await handle.quiescence
-  const completed = { eligible: false, reason: 'prior-completion' }
-  expect(seen).toEqual([
+  const completed = {
+    eligible: false,
+    reason: 'prior-completion',
+    priorOutcome: { kind: 'success', value: 'value' },
+  }
+  expect(seen).toMatchObject([
     ['attempt', 1, { eligible: false, reason: 'unsafe-overlap' }],
     ['attempt.settled', 0, completed],
     ['operation', 0, completed],

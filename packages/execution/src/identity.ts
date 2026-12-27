@@ -15,7 +15,7 @@ export interface OperationInfo {
  * The reason for invoking an attempt. A policy can declare its own. The type is
  * descriptive and never affects whether an attempt is safe.
  */
-export type AttemptType = 'initial' | 'retry' | 'hedge' | (string & Record<never, never>)
+export type AttemptType = 'initial' | 'retry' | 'repeat' | 'hedge' | (string & Record<never, never>)
 
 export interface AttemptInfo {
   readonly id: symbol

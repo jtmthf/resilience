@@ -73,9 +73,10 @@ export type { AttemptOutcome, FailureSource, Outcome, OutcomeKind } from './outc
 export { definePolicy, defineTransform } from './policy.js'
 export type {
   Continuation,
+  ContinuationEligibility,
   ContinuationOverrides,
   Policy,
-  RepeatOptions,
+  ShouldRepeatOptions,
   TransformPolicy,
   WaitLimits,
 } from './policy.js'
