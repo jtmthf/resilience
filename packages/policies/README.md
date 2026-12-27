@@ -71,6 +71,46 @@ A timeout asks work to stop through `signal` but cannot force it to. The caller 
 at once, even if the work continues. Use `start()` to follow that work: `outstandingWork` counts it
 and `quiescence` resolves once it has finished and released its resources.
 
+## Deadline
+
+`deadline` sets one total budget, measured from the start of the operation. Place it outside a retry
+to cap every attempt and the waits between them.
+
+```ts
+import { compose, deadline, Deadline, Duration, timeout } from '@resilience/core'
+import { systemTimeSource } from '@resilience/time/system'
+
+const work = ({ signal }: { signal: AbortSignal }) => fetch('https://example.com', { signal })
+
+// Run work directly.
+const response = await deadline('10s').execute(work)
+
+// Ten seconds from operation start, and at most two for each entry to the timeout.
+const pipeline = compose(deadline('10s'), timeout('2s'))
+const outcome = await pipeline.executeOutcome(work)
+
+// Two operations share a limit that already exists.
+const shared = deadline(Deadline.after(Duration.seconds(5), systemTimeSource))
+await Promise.all([shared.execute(work), shared.execute(work)])
+```
+
+| Policy               | Budget starts at                   | Entering it again         |
+| -------------------- | ---------------------------------- | ------------------------- |
+| `timeout('2s')`      | Each entry to the policy           | Starts a fresh budget     |
+| `deadline('10s')`    | The start of each operation        | Continues the same budget |
+| `deadline(existing)` | Not applicable, the limit is fixed | Keeps the same limit      |
+
+- Inherited deadlines and nested policies can only shorten the budget. The earliest limit applies.
+- A child operation measures `deadline('10s')` from its own start, within what its parent has left.
+- An entry with no time left times out without starting anything downstream, and so does
+  `deadline('0s')`. A cancellation that came first keeps its reason.
+- An existing `Deadline` must use the same monotonic timeline as the operation. Otherwise the
+  operation fails with a `RangeError` before any work starts. Convert a wall-clock target with
+  `Deadline.at`.
+
+Expiry looks the same as for a timeout: the caller receives a `timeout` outcome at once, and work that
+ignores `signal` stays outstanding until it finishes.
+
 ## Fallback
 
 `fallback` replaces an unsuccessful outcome with a constant or the result of a provider. This one

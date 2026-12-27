@@ -13,8 +13,10 @@ import {
   type Pipeline,
   type TransformPipeline,
 } from '@resilience/execution'
+import { Deadline, WallClockInstant } from '@resilience/time'
 import { expect, expectTypeOf, it } from 'vitest'
 import {
+  deadline,
   fallback,
   fallbackValue,
   retry,
@@ -106,11 +108,13 @@ it('types the payload of fallback events', () => {
 })
 
 it('infers the result of direct execution', () => {
-  const limited = timeout('1s')
   const work = () => Promise.resolve({ name: 'Ada' })
-  expectTypeOf(limited.execute(work)).toEqualTypeOf<Promise<User>>()
-  expectTypeOf(limited.executeOutcome(work)).toEqualTypeOf<Promise<ClassifiedOutcome<User>>>()
-  expectTypeOf(limited.start(work)).toEqualTypeOf<ExecutionHandle<User>>()
+  for (const limited of [timeout('1s'), deadline('1s'), deadline(Deadline.never)]) {
+    expectTypeOf(limited).toEqualTypeOf<ExecutablePolicy>()
+    expectTypeOf(limited.execute(work)).toEqualTypeOf<Promise<User>>()
+    expectTypeOf(limited.executeOutcome(work)).toEqualTypeOf<Promise<ClassifiedOutcome<User>>>()
+    expectTypeOf(limited.start(work)).toEqualTypeOf<ExecutionHandle<User>>()
+  }
 })
 
 it('composes like any other policy', () => {
@@ -122,7 +126,7 @@ it('composes like any other policy', () => {
       return outcome.kind === 'success' ? success(outcome.value.length) : outcome
     },
   })
-  expectTypeOf(compose(timeout('1s'), plain)).toEqualTypeOf<Pipeline>()
+  expectTypeOf(compose(deadline('2s'), timeout('1s'), plain)).toEqualTypeOf<Pipeline>()
   expectTypeOf(compose(timeout('1s'), measuring, timeout('1s'))).toEqualTypeOf<
     TransformPipeline<string, number>
   >()
@@ -133,6 +137,12 @@ it('rejects invalid configuration', () => {
   expect(() => timeout(1000)).toThrow(TypeError)
   // @ts-expect-error an instance is a string
   expect(() => timeout('1s', { instance: 1 })).toThrow(TypeError)
+  // @ts-expect-error a bare number has no unit
+  expect(() => deadline(1000)).toThrow(TypeError)
+  // @ts-expect-error a wall-clock target must be anchored with Deadline.at first
+  expect(() => deadline(WallClockInstant.fromEpochNanoseconds(0n))).toThrow(TypeError)
+  // @ts-expect-error an instance is a string
+  expect(() => deadline('1s', { instance: 1 })).toThrow(TypeError)
 })
 
 it('infers the union of what either branch of a conditional returns', () => {

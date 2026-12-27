@@ -23,7 +23,9 @@ export class Deadline {
 
   private constructor(token: typeof CONSTRUCT, finite: FiniteDeadline | undefined) {
     if (token !== CONSTRUCT) {
-      throw new TypeError('Construct a Deadline with Deadline.after() or Deadline.at()')
+      throw new TypeError(
+        'Construct a Deadline with Deadline.after(), Deadline.from() or Deadline.at()',
+      )
     }
     this.#finite = finite
     Object.freeze(this)
@@ -32,6 +34,28 @@ export class Deadline {
   /** Creates a deadline `duration` from the clock's current monotonic reading. */
   static after(duration: Duration, clock: MonotonicClock): Deadline {
     return new Deadline(CONSTRUCT, { clock, target: clock.monotonicNow().add(duration) })
+  }
+
+  /**
+   * Creates a deadline `budget` after `start`, a reading the clock gave earlier.
+   * Creating it again later gives the same limit, so the budget never renews.
+   *
+   * @throws {RangeError} if `start` is on another monotonic timeline than the clock.
+   */
+  static from({
+    start,
+    budget,
+    clock,
+  }: {
+    readonly start: MonotonicInstant
+    readonly budget: Duration
+    readonly clock: MonotonicClock
+  }): Deadline {
+    const deadline = new Deadline(CONSTRUCT, { clock, target: start.add(budget) })
+    if (!deadline.isAnchoredTo(clock)) {
+      throw new RangeError('Deadline must start on the same monotonic timeline as its clock')
+    }
+    return deadline
   }
 
   /**

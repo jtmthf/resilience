@@ -5,16 +5,15 @@ One import for running work, composing policies, recovering with a
 [from context](../policies/README.md#conditional-policies) and spacing repetitions. It depends only on other
 `@resilience` packages and type-checks with ECMAScript declarations alone.
 
-This pipeline retries a read-only operation at most twice, backing off between calls and limiting
-each attempt to two seconds. The
-compatibility suite runs [the same example](../../fixtures/compat/tests/core-example.ts) on every
-supported host.
+This pipeline gives a read-only operation ten seconds in total. It retries at most twice, backing off
+between calls, and limits each attempt to two seconds. The compatibility suite runs
+[the same example](../../fixtures/compat/tests/core-example.ts) on every supported host.
 
 ```ts
-import { compose, operation, readOnly, retry, timeout } from '@resilience/core'
+import { compose, deadline, operation, readOnly, retry, timeout } from '@resilience/core'
 
-// Each attempt gets its own two seconds.
-const pipeline = compose(retry(), timeout('2s'))
+// Ten seconds in total, including the waits. Each attempt gets its own two seconds.
+const pipeline = compose(deadline('10s'), retry(), timeout('2s'))
 
 type Request = (attempt: number, signal: AbortSignal) => string | Promise<string>
 
@@ -24,7 +23,7 @@ export function fetchGreeting(request: Request): Promise<string> {
 }
 ```
 
-## Timeouts
+## Timeouts and deadlines
 
 `timeout('2s')` returns a policy that can run work directly or join a pipeline. The work should pass
 `signal` on so that it stops when the time runs out.
@@ -35,8 +34,10 @@ import { timeout } from '@resilience/core'
 const response = await timeout('2s').execute(({ signal }) => fetch(url, { signal }))
 ```
 
-See [`@resilience/policies`](../policies/README.md) for how a timeout treats inherited deadlines and
-work that ignores its signal.
+`deadline('10s')` works the same way but measures from the start of the operation. Placed outside
+a retry, it covers every attempt and the waits between them. See
+[`@resilience/policies`](../policies/README.md) for the difference, inherited deadlines and work that
+ignores its signal.
 
 ## What it includes
 
