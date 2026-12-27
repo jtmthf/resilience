@@ -1,5 +1,13 @@
 // The example in packages/core/README.md, run on every supported host.
-import { compose, definePolicy, Duration, exponential, fullJitter, timeout } from '@resilience/core'
+import {
+  compose,
+  deadline,
+  definePolicy,
+  Duration,
+  exponential,
+  fullJitter,
+  timeout,
+} from '@resilience/core'
 
 const backoff = exponential(Duration.milliseconds(1)).jittered(fullJitter()).limit(2)
 
@@ -18,8 +26,8 @@ const retrying = definePolicy({
   },
 })
 
-// Each attempt gets its own two seconds.
-const pipeline = compose(retrying, timeout('2s'))
+// Ten seconds in total, including the waits. Each attempt gets its own two seconds.
+const pipeline = compose(deadline('10s'), retrying, timeout('2s'))
 
 type Request = (attempt: number, signal: AbortSignal) => string | Promise<string>
 

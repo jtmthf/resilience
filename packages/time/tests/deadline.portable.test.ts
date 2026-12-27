@@ -42,6 +42,29 @@ describe('Deadline', () => {
     expect(clock.pendingTimerCount).toBe(0)
   })
 
+  it('measures a budget from an earlier instant without renewing it', () => {
+    const clock = createVirtualClock()
+    const start = clock.monotonicNow()
+    const create = () => Deadline.from({ start, budget: Duration.seconds(5), clock })
+    clock.advanceBy(Duration.seconds(2))
+    const deadline = create()
+    expect(deadline.remaining()?.equals(Duration.seconds(3))).toBe(true)
+
+    clock.advanceBy(Duration.seconds(2))
+    for (const same of [deadline, create()]) {
+      expect(same.remaining()?.equals(Duration.seconds(1))).toBe(true)
+    }
+
+    clock.advanceBy(Duration.seconds(2))
+    expect(create().remaining()?.equals(Duration.zero)).toBe(true)
+  })
+
+  it('rejects a starting instant from an independent clock', () => {
+    const start = createVirtualClock().monotonicNow()
+    const clock = createVirtualClock()
+    expect(() => Deadline.from({ start, budget: Duration.seconds(1), clock })).toThrow(RangeError)
+  })
+
   it('reports whether a deadline shares a clock monotonic timeline', () => {
     const first = createVirtualClock()
     const second = createVirtualClock()

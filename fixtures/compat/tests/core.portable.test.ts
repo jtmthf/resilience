@@ -4,6 +4,7 @@ import * as execution from '@resilience/execution'
 import * as policies from '@resilience/policies'
 import * as schedule from '@resilience/schedule'
 import * as time from '@resilience/time'
+import { systemTimeSource } from '@resilience/time/system'
 import { expect, it } from '@fixture/test-runner'
 import { fetchGreeting } from './core-example.ts'
 import { readPlan } from './fallback-example.ts'
@@ -29,6 +30,16 @@ it('stops when the schedule does and preserves the original error', async () => 
   const caught = await result.catch((error: unknown) => error)
   expect(errors.length).toBe(3)
   expect(caught).toBe(errors[2])
+})
+
+it('limits directly executed work by operation start or an existing deadline', async () => {
+  let calls = 0
+  for (const limit of ['0s', core.Deadline.after(core.Duration.zero, systemTimeSource)]) {
+    const outcome = await core.deadline(limit).executeOutcome(() => ++calls)
+    expect(outcome.kind).toBe('timeout')
+  }
+  expect(calls).toBe(0)
+  expect(await core.deadline('1m').execute(() => 'in time')).toBe('in time')
 })
 
 it('recovers with a cached value once the downstream policies fail', async () => {

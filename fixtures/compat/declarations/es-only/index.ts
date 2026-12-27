@@ -98,8 +98,9 @@ export const mixed: Promise<User | null> = core
   .execute(user)
 const limited: core.ExecutablePolicy = timeout('2s', { instance: 'request' })
 export const direct: Promise<User> = limited.execute(user)
+export const directDeadline: Promise<User> = core.deadline(core.Deadline.never).execute(user)
 export const limitedPipeline: Promise<User | null> = core
-  .compose(core.timeout('5s'), recovering, limited)
+  .compose(core.deadline('10s'), core.timeout('5s'), recovering, limited)
   .execute(user)
 // Core names the types of the values its callbacks and errors supply.
 export type CoreNames = [
