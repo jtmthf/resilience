@@ -1,6 +1,5 @@
 import {
-  compose,
-  defineWidening,
+  definePolicy,
   failure,
   success,
   UnsafeRepetitionError,
@@ -8,9 +7,9 @@ import {
   type ExecutionContext,
   type OutcomeKind,
   type PolicyEvent,
-  type WideningPipeline,
 } from '@resilience/execution'
 import { inspectCallback, isInterrupted } from './callback.js'
+import { executable, type ExecutablePolicy } from './executable.js'
 
 /**
  * Produces a value in place of a downstream outcome. Only the policies around the
@@ -63,12 +62,12 @@ type AnyFunction = ((...args: never) => unknown) | (abstract new (...args: never
 export function fallback<Value>(
   provider: FallbackProvider<Value>,
   options?: FallbackOptions,
-): WideningPipeline<Awaited<Value>>
+): ExecutablePolicy<Awaited<Value>>
 export function fallback<Value>(
   value: Value & (Extract<Value, AnyFunction> extends never ? unknown : never),
   options?: FallbackOptions,
-): WideningPipeline<Awaited<Value>>
-export function fallback(source: unknown, options?: FallbackOptions): WideningPipeline<unknown> {
+): ExecutablePolicy<Awaited<Value>>
+export function fallback(source: unknown, options?: FallbackOptions): ExecutablePolicy<unknown> {
   // Either path awaits what a Value yields, so the result carries Awaited<Value>.
   // Every function takes the first overload and the second rejects functions.
   return isProvider(source) ? recoverWith(source, options) : fallbackValue(source, options)
@@ -78,7 +77,7 @@ export function fallback(source: unknown, options?: FallbackOptions): WideningPi
 export function fallbackValue<Value>(
   value: Value,
   options?: FallbackOptions,
-): WideningPipeline<Awaited<Value>> {
+): ExecutablePolicy<Awaited<Value>> {
   return recoverWith(() => value, options)
 }
 
@@ -89,12 +88,13 @@ function isProvider(source: unknown): source is FallbackProvider<unknown> {
 function recoverWith<Value>(
   provider: FallbackProvider<Value>,
   { instance, when = isRecoverable }: FallbackOptions = {},
-): WideningPipeline<Awaited<Value>> {
+): ExecutablePolicy<Awaited<Value>> {
   if (typeof when !== 'function') throw new TypeError('Expected when to be a function')
-  return compose(
-    defineWidening<Awaited<Value>>({
+  return executable(
+    definePolicy<Awaited<Value>>({
       name: 'fallback',
       instance,
+      suppliesValue: true,
       async wrap(context, next) {
         const outcome = await next()
         if (isInterrupted(context)) return outcome

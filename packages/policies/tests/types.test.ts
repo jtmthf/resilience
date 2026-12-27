@@ -1,90 +1,43 @@
-import { expectTypeOf, it } from 'vitest'
 import {
   compose,
+  definePolicy,
   defineTransform,
   success,
   type ClassifiedOutcome,
-  type ExecutionContext,
   type ExecutionHandle,
-  type LifecycleObserver,
-  type OutcomeKind,
-  type WideningPipeline,
+  type Pipeline,
+  type TransformPipeline,
 } from '@resilience/execution'
-import { fallback, fallbackValue, type FallbackEvent } from '../src/index.js'
+import { expect, expectTypeOf, it } from 'vitest'
+import { timeout } from '../src/index.js'
 
-const user = () => Promise.resolve({ name: 'Ada' })
-type User = { name: string }
-
-it('widens the result of any work with the fallback value', () => {
-  const guest = fallback({ guest: true })
-  type Guest = { guest: boolean }
-  expectTypeOf(guest).toEqualTypeOf<WideningPipeline<Guest>>()
-  expectTypeOf(guest.execute(user)).toEqualTypeOf<Promise<User | Guest>>()
-  expectTypeOf(guest.executeOutcome(user)).toEqualTypeOf<Promise<ClassifiedOutcome<User | Guest>>>()
-  expectTypeOf(guest.start(() => 1)).toEqualTypeOf<ExecutionHandle<number | Guest>>()
-  expectTypeOf(compose(fallback(null), compose()).execute(user)).toEqualTypeOf<
-    Promise<User | null>
-  >()
+it('infers the result of direct execution', () => {
+  const limited = timeout('1s')
+  const work = () => Promise.resolve({ name: 'Ada' })
+  type User = { name: string }
+  expectTypeOf(limited.execute(work)).toEqualTypeOf<Promise<User>>()
+  expectTypeOf(limited.executeOutcome(work)).toEqualTypeOf<Promise<ClassifiedOutcome<User>>>()
+  expectTypeOf(limited.start(work)).toEqualTypeOf<ExecutionHandle<User>>()
 })
 
-it('infers provider results and the arguments of callbacks', () => {
-  const provided = fallback(
-    (outcome, context) => {
-      expectTypeOf(outcome).toEqualTypeOf<ClassifiedOutcome<unknown>>()
-      expectTypeOf(context).toEqualTypeOf<ExecutionContext>()
-      return context.operation.name === undefined ? 1 : Promise.resolve(null)
-    },
-    {
-      when(outcome, context) {
-        expectTypeOf(outcome).toEqualTypeOf<ClassifiedOutcome<unknown>>()
-        expectTypeOf(context).toEqualTypeOf<ExecutionContext>()
-        return Promise.resolve(true)
-      },
-    },
-  )
-  expectTypeOf(provided.execute(user)).toEqualTypeOf<Promise<User | 1 | null>>()
-  // @ts-expect-error A predicate answers with a boolean.
-  fallback(null, { when: () => 'yes' })
-  // @ts-expect-error A misspelled option is not ignored.
-  fallback(null, { on: () => true })
-})
-
-it('requires functions to be marked as values when they are not providers', () => {
-  const double = (value: number): number => value * 2
-  // @ts-expect-error A function that is not a provider needs fallbackValue.
-  fallback(double)
-  const ambiguous = (): string | ((value: number) => number) => double
-  // @ts-expect-error A value that might be a function needs fallbackValue.
-  fallback(ambiguous())
-  expectTypeOf(fallbackValue(double).execute(user)).toEqualTypeOf<
-    Promise<User | ((value: number) => number)>
-  >()
-})
-
-it('checks the fallback value against an enclosing transform', () => {
-  const nameOf = defineTransform<User, string>({
-    name: 'name',
+it('composes like any other policy', () => {
+  const plain = definePolicy({ name: 'plain', wrap: (_context, next) => next() })
+  const measuring = defineTransform<string, number>({
+    name: 'measuring',
     async wrap(_context, next) {
       const outcome = await next()
-      return outcome.kind === 'success' ? success(outcome.value.name) : outcome
+      return outcome.kind === 'success' ? success(outcome.value.length) : outcome
     },
   })
-  expectTypeOf(compose(nameOf, fallback({ name: 'guest' })).execute(user)).toEqualTypeOf<
-    Promise<string>
+  expectTypeOf(compose(timeout('1s'), plain)).toEqualTypeOf<Pipeline>()
+  expectTypeOf(compose(timeout('1s'), measuring, timeout('1s'))).toEqualTypeOf<
+    TransformPipeline<string, number>
   >()
-  expectTypeOf(compose(fallback(null), nameOf).execute(user)).toEqualTypeOf<
-    Promise<string | null>
-  >()
-  // @ts-expect-error The transform cannot read a name from null.
-  compose(nameOf, fallback(null))
 })
 
-it('types the payload of fallback events', () => {
-  const observer: LifecycleObserver<FallbackEvent> = {
-    types: ['policy.custom.fallback.selected'],
-    onEvent(event) {
-      expectTypeOf(event.payload).toEqualTypeOf<{ readonly recovered: OutcomeKind }>()
-    },
-  }
-  expectTypeOf(observer).toExtend<LifecycleObserver<FallbackEvent>>()
+it('rejects invalid configuration', () => {
+  // @ts-expect-error a bare number has no unit
+  expect(() => timeout(1000)).toThrow(TypeError)
+  // @ts-expect-error an instance is a string
+  expect(() => timeout('1s', { instance: 1 })).toThrow(TypeError)
 })

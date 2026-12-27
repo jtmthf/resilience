@@ -89,7 +89,9 @@ describe('supplying a value', () => {
     expect(outcome.classification.completionCertainty).toBe('unknown')
   })
 
-  it('rejects an invalid predicate at construction', () => {
+  it('rejects invalid options at construction', () => {
+    const instance: unknown = 1
+    expect(() => fallback('cached', { instance: instance as string })).toThrow(TypeError)
     const when: unknown = 'always'
     expect(() => fallback('cached', { when: when as () => boolean })).toThrow(TypeError)
   })

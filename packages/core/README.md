@@ -4,12 +4,13 @@ One import for running work, composing policies, recovering with a
 [fallback](../policies/README.md#fallback) and spacing repetitions. It depends only on other
 `@resilience` packages and type-checks with ECMAScript declarations alone.
 
-This policy retries a read-only operation at most twice, backing off between calls. The
+This pipeline retries a read-only operation at most twice, backing off between calls and limiting
+each attempt to two seconds. The
 compatibility suite runs [the same example](../../fixtures/compat/tests/core-example.ts) on every
 supported host.
 
 ```ts
-import { compose, definePolicy, Duration, exponential, fullJitter } from '@resilience/core'
+import { compose, definePolicy, Duration, exponential, fullJitter, timeout } from '@resilience/core'
 
 const backoff = exponential(Duration.milliseconds(1)).jittered(fullJitter()).limit(2)
 
@@ -28,14 +29,31 @@ const retrying = definePolicy({
   },
 })
 
-const pipeline = compose(retrying)
+// Each attempt gets its own two seconds.
+const pipeline = compose(retrying, timeout('2s'))
 
-export function fetchGreeting(request: (attempt: number) => string): Promise<string> {
-  return pipeline.execute(({ attempt }) => request(attempt.number), {
+type Request = (attempt: number, signal: AbortSignal) => string | Promise<string>
+
+export function fetchGreeting(request: Request): Promise<string> {
+  return pipeline.execute(({ attempt, signal }) => request(attempt.number, signal), {
     semantics: { kind: 'read-only' },
   })
 }
 ```
+
+## Timeouts
+
+`timeout('2s')` returns a policy that can run work directly or join a pipeline. The work should pass
+`signal` on so that it stops when the time runs out.
+
+```ts
+import { timeout } from '@resilience/core'
+
+const response = await timeout('2s').execute(({ signal }) => fetch(url, { signal }))
+```
+
+See [`@resilience/policies`](../policies/README.md) for how a timeout treats inherited deadlines and
+work that ignores its signal.
 
 ## What it includes
 

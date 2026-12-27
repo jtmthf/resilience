@@ -22,8 +22,9 @@ synchronous or asynchronous work and pass it an attempt context with operation a
 monotonic start times. `compose(...policies)` returns a pipeline with the same two methods, nesting
 policies and other pipelines outermost first. Create a [policy](packages/execution/src/policy.ts)
 with `definePolicy({ name, wrap })`. Its `wrap(context, next)` calls `next()` to continue, or returns
-`success(value)`, `failure(error)` or `rejected(error)` without running the work. To change the result
-type, use `defineTransform` for a specific input or `defineWidening` to add a type to any input. Pass ordered
+`success(value)`, `failure(error)` or `rejected(error)` without running the work. To
+supply a value of another type, state that type with `definePolicy<Added>({ suppliesValue: true, ... })`,
+which the result type then includes. Pass ordered
 synchronous partial [classifiers](packages/execution/src/classification.ts) as `classifiers` to
 interpret returned values and exceptions without changing them, and `onDiagnostic` to receive
 classifier failures without the outcome being replaced. Classifiers are not consulted about a timeout
@@ -93,6 +94,11 @@ for (const policy of [supplied, broken]) {
 }
 ```
 
+`@resilience/policies` provides the [built-in policies](packages/policies/README.md). Each one runs
+work directly or joins other policies in `compose()`. `timeout('2s')` limits each entry to downstream
+work. `fallback(value)` recovers from an unsuccessful outcome with a constant or a provider's result,
+and the result type widens to match. It stays private until publishing is enabled.
+
 Bind repetition guarantees to reusable work with `operation(work, semantics)`. The constructors
 `readOnly()`, `idempotent()`, `keyedIdempotent(key)` and `nonIdempotent()` are available from
 `@resilience/execution`. You can also supply a semantics object. Each execution gets a new operation
@@ -107,9 +113,28 @@ const controller = new AbortController()
 const status = await execute(readStatus, { signal: controller.signal })
 ```
 
-`@resilience/policies` provides [built-in policies](packages/policies/README.md) that run work directly
-or nest inside `compose()`. `fallback(value)` recovers from an unsuccessful outcome with a constant or
-a provider's result and widens the result type to match. It stays private until publishing is enabled.
+A policy that repeats work can set `requiresSemantics: true` in `definePolicy` or `defineTransform`.
+The requirement follows the policy through composition and observation. For `start`, `execute` and
+`executeOutcome`, bind the declaration to the work or pass it at execution. Even dynamically assembled
+pipelines check before starting work. Declaring `nonIdempotent()` still leaves every attempt subject
+to the kernel's safety checks.
+
+```ts
+import { compose, definePolicy, operation, readOnly } from '@resilience/execution'
+
+const twice = definePolicy({
+  name: 'twice',
+  requiresSemantics: true,
+  async wrap(_, next) {
+    const first = await next()
+    return first.kind === 'success' ? next() : first
+  },
+})
+const pipeline = compose(twice)
+const read = () => 'ready'
+await pipeline.execute(operation(read, readOnly()))
+await pipeline.executeOutcome(read, { semantics: readOnly() })
+```
 
 `@resilience/schedule` provides reusable [schedules](packages/schedule/README.md) that decide
 whether and when work may recur, leaving waiting and execution to the caller. Duration inputs such

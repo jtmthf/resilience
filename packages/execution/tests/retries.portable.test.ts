@@ -6,7 +6,6 @@ import {
   compose,
   definePolicy,
   defineTransform,
-  defineWidening,
   success,
   UnsafeRepetitionError,
   type Continuation,
@@ -780,8 +779,9 @@ describe('waiting for outstanding attempts', () => {
   it('keeps a raw late success from policies outside one that could have replaced it', async () => {
     const time = createVirtualClock()
     const { submissions, work } = payment()
-    const reviewing = defineWidening<null>({
+    const reviewing = definePolicy<null>({
       name: 'reviewing',
+      suppliesValue: true,
       async wrap(_context, next) {
         const outcome = await next()
         return outcome.kind === 'success' ? success(null) : outcome

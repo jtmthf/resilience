@@ -5,6 +5,8 @@ import {
   definePolicy,
   defineTransform,
   execute,
+  operation,
+  readOnly,
   rejected,
   RejectionError,
   start,
@@ -13,12 +15,11 @@ import {
   type ClassifiedOutcome,
   type ExecutionContext,
   type ExecutionHandle,
-  type WideningPipeline,
 } from '@resilience/execution'
 import { createRecordingObserver } from '@resilience/execution/testing'
 import { createCancellationScope, withCancellationScope } from '@resilience/cancellation'
 import * as core from '@resilience/core'
-import { fallback } from '@resilience/policies'
+import { fallback, timeout, type ExecutablePolicy } from '@resilience/policies'
 import {
   fixed,
   fullJitter,
@@ -59,6 +60,21 @@ const nullable = defineTransform<User, User | null>({
   },
 })
 const recovering = compose(passThrough, compose(nullable, passThrough))
+const twice = definePolicy({
+  name: 'twice',
+  requiresSemantics: true,
+  async wrap(_, next) {
+    const first = await next()
+    return first.kind === 'success' ? next() : first
+  },
+})
+const repeated = compose(recovering, compose(twice)).observe()
+export const bound: Promise<User | null> = repeated.execute(operation(user, readOnly()))
+export const explicit: ExecutionHandle<User | null> = repeated.start(user, {
+  semantics: readOnly(),
+})
+// @ts-expect-error Nested repetition requires explicit semantics in the built declarations.
+void repeated.executeOutcome(user)
 const handle = start(user, { observers: [createRecordingObserver()] })
 const recovered = recovering.executeOutcome(user)
 const preserved = compose(passThrough, compose()).execute(user)
@@ -80,6 +96,11 @@ export const sharedTypes: true[] = [true, true, true, true] satisfies [
 export const mixed: Promise<User | null> = core
   .compose(passThrough, recovering, core.definePolicy({ name: 'core', wrap: (_, next) => next() }))
   .execute(user)
+const limited: core.ExecutablePolicy = timeout('2s', { instance: 'request' })
+export const direct: Promise<User> = limited.execute(user)
+export const limitedPipeline: Promise<User | null> = core
+  .compose(core.timeout('5s'), recovering, limited)
+  .execute(user)
 // Core names the types of the values its callbacks and errors supply.
 export type CoreNames = [
   core.AttemptInfo,
@@ -91,9 +112,11 @@ export type CoreNames = [
 
 const guest = core.fallback(() => Promise.resolve({ guest: true }))
 const widened = core.compose(core.fallback(null), passThrough, guest).executeOutcome(user)
-export const widening: true[] = [true, true] satisfies [
-  Equal<typeof guest, WideningPipeline<{ guest: boolean }>>,
+const repeatedOrNull = core.compose(guest, twice).start(user, { semantics: readOnly() })
+export const supplied: true[] = [true, true, true] satisfies [
+  Equal<typeof guest, ExecutablePolicy<{ guest: boolean }>>,
   Equal<typeof widened, Promise<ClassifiedOutcome<User | { guest: boolean } | null>>>,
+  Equal<typeof repeatedOrNull, ExecutionHandle<User | { guest: boolean }>>,
 ]
 // @ts-expect-error the transform reads a user, which null is not
 core.compose(nullable, fallback(null))

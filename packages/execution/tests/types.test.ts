@@ -6,7 +6,6 @@ import {
   compose,
   definePolicy,
   defineTransform,
-  defineWidening,
   execute,
   executeOutcome,
   operation,
@@ -17,6 +16,7 @@ import {
   success,
   start,
   type ExecutionHandle,
+  type ExecutionOptions,
   type AttemptContext,
   type AttemptSettledEvent,
   type AttemptStartedEvent,
@@ -33,7 +33,7 @@ import {
   type Policy,
   type PolicyContext,
   type PolicyEvent,
-  type WideningPipeline,
+  type Pipeline,
 } from '../src/index.js'
 import type { PublishEvent } from '../src/observation.js'
 
@@ -139,7 +139,7 @@ it('infers attributes from the key and preserves attempt information', async () 
 })
 
 it('keeps policies generic over the result of the work', () => {
-  expectTypeOf(passThrough).toEqualTypeOf<Policy>()
+  expectTypeOf(passThrough).toExtend<Policy>()
   definePolicy({
     name: 'generic',
     wrap<T>(context: PolicyContext, next: Continuation<T>) {
@@ -257,15 +257,20 @@ it('checks transforms from the work out through nested pipelines', () => {
   compose(length, maybeFallback(true))
 })
 
-it('adds the values of widening policies to whatever the work returns', async () => {
-  const orNull = defineWidening<null>({
+it('adds the values that policies supply to whatever the work returns', async () => {
+  const orNull = definePolicy<null>({
     name: 'or null',
+    suppliesValue: true,
     async wrap(_context, next) {
       const result = await next()
       return result.kind === 'failure' ? success(null) : result
     },
   })
-  const orFalse = defineWidening<false>({ name: 'or false', wrap: (_context, next) => next() })
+  const orFalse = definePolicy<false>({
+    name: 'or false',
+    suppliesValue: true,
+    wrap: (_context, next) => next(),
+  })
   const length = defineTransform<string, number>({
     name: 'length',
     async wrap(_context, next) {
@@ -276,7 +281,7 @@ it('adds the values of widening policies to whatever the work returns', async ()
   const text = () => Promise.resolve('value')
 
   const pipeline = compose(passThrough, compose(orNull), passThrough, orFalse).observe()
-  expectTypeOf(pipeline).toEqualTypeOf<WideningPipeline<null | false>>()
+  expectTypeOf(pipeline).toEqualTypeOf<Pipeline<null | false>>()
   expectTypeOf(pipeline.execute(text)).toEqualTypeOf<Promise<string | null | false>>()
   expectTypeOf(pipeline.start(() => 1)).toEqualTypeOf<ExecutionHandle<number | null | false>>()
   await pipeline.executeOutcome(text, {
@@ -309,8 +314,18 @@ it('adds the values of widening policies to whatever the work returns', async ()
   })
   expectTypeOf(compose(compose(replace)).execute(text)).toEqualTypeOf<Promise<number>>()
 
-  // @ts-expect-error A widening policy can only add the type it declares.
-  defineWidening<null>({ name: 'other', wrap: () => Promise.resolve(success('cached')) })
+  // @ts-expect-error A policy can only supply the type it declares.
+  definePolicy<null>({ name: 'x', suppliesValue: true, wrap: async () => success('cached') })
+  // @ts-expect-error A policy that supplies a value has to say so at runtime too.
+  definePolicy<null>({ name: 'x', wrap: async () => success(null) })
+  // @ts-expect-error A supplied value cannot be hidden behind a policy that supplies none.
+  const hidden: Policy = orNull
+  expectTypeOf(hidden).toExtend<Policy>()
+  // @ts-expect-error Nor can it be mistaken for another type.
+  const mistaken: Pipeline<string> = compose(orNull)
+  expectTypeOf(mistaken).toExtend<Pipeline<string>>()
+  expectTypeOf(compose(orNull)).toExtend<Pipeline<null | string>>()
+  expectTypeOf(compose()).toExtend<Pipeline<null>>()
 })
 
 it('unwraps work before transformation and awaits the final execute value', () => {
@@ -350,4 +365,126 @@ it('ties idempotency keys to keyed semantics and reasons to denials', () => {
     { kind: 'non-idempotent', concurrencySafe: true },
   ]
   expectTypeOf(declarations).toEqualTypeOf<OperationSemantics[]>()
+})
+
+it('requires semantics when either alternative can repeat, preserving transformed results', () => {
+  const repeating = definePolicy({
+    name: 'repeat',
+    requiresSemantics: true,
+    wrap: (_, next) => next(),
+  })
+  const choose = (enabled: boolean) => (enabled ? compose(repeating) : compose(passThrough))
+  const pipeline = compose(passThrough, choose(true)).observe()
+  const length = defineTransform<string, number>({
+    name: 'length',
+    async wrap(_, next) {
+      const result = await next()
+      return result.kind === 'success' ? success(result.value.length) : result
+    },
+  })
+  const transformed = compose(length, compose(pipeline)).observe()
+  const work = async () => 'value'
+  const declared = operation(work, readOnly())
+  const options = { semantics: readOnly() }
+  expectTypeOf(pipeline.start(declared)).toEqualTypeOf<ExecutionHandle<string>>()
+  expectTypeOf(pipeline.execute(work, options)).toEqualTypeOf<Promise<string>>()
+  expectTypeOf(pipeline.executeOutcome(declared)).toEqualTypeOf<
+    Promise<ClassifiedOutcome<string>>
+  >()
+  expectTypeOf(transformed.start(work, options)).toEqualTypeOf<ExecutionHandle<number>>()
+  expectTypeOf(transformed.execute(declared)).toEqualTypeOf<Promise<number>>()
+  expectTypeOf(transformed.executeOutcome(work, options)).toEqualTypeOf<
+    Promise<ClassifiedOutcome<number>>
+  >()
+
+  const alternative = (enabled: boolean) => (enabled ? repeating : passThrough)
+  const maybeLength = (enabled: boolean) => (enabled ? length : repeating)
+  const mixed = compose(maybeLength(true))
+  expectTypeOf(mixed.execute(work, options)).toEqualTypeOf<Promise<number | string>>()
+  const select = (enabled: boolean) => (enabled ? pipeline : transformed)
+  const selected = select(true)
+  const optional: ExecutionOptions = {}
+  expectTypeOf(pipeline.execute(declared, optional)).toEqualTypeOf<Promise<string>>()
+  void pipeline.execute((context) => context.attempt.number, {
+    semantics: readOnly(),
+    classifiers: [
+      (outcome) => {
+        if (outcome.kind === 'success') expectTypeOf(outcome.value).toEqualTypeOf<number>()
+        return {}
+      },
+    ],
+  })
+  expectTypeOf(selected.execute(declared)).toEqualTypeOf<Promise<number> | Promise<string>>()
+  expectTypeOf(selected.execute(work, options)).toEqualTypeOf<Promise<number> | Promise<string>>()
+  const nested = compose(passThrough, transformed)
+  expectTypeOf(nested.execute(declared)).toEqualTypeOf<Promise<number>>()
+  const invalid = () => {
+    // @ts-expect-error Options must guarantee the presence of semantics.
+    void pipeline.execute(work, optional)
+    // @ts-expect-error Both possible pipelines require semantics.
+    void selected.execute(work)
+    // @ts-expect-error The inner transform requires a string.
+    void nested.execute(() => 42, options)
+    // @ts-expect-error A policy alternative can require semantics.
+    void compose(alternative(true)).execute(work)
+    // @ts-expect-error A transforming alternative cannot hide the requirement.
+    void mixed.execute(work)
+    // @ts-expect-error Either branch can require explicit semantics.
+    pipeline.start(work)
+    // @ts-expect-error An empty options object supplies no semantics.
+    void pipeline.execute(work, {})
+    // @ts-expect-error Undefined is not an explicit declaration.
+    void pipeline.executeOutcome(work, { semantics: undefined })
+    // @ts-expect-error The transform preserves the requirement.
+    transformed.start(work)
+    // @ts-expect-error The transform preserves the requirement.
+    void transformed.execute(work)
+    // @ts-expect-error The transform preserves the requirement.
+    void transformed.executeOutcome(work)
+  }
+  expectTypeOf(invalid).returns.toEqualTypeOf<void>()
+})
+
+it('keeps supplied types through extended policies, classes and required semantics', () => {
+  interface Extended<Added> extends Policy<Added> {
+    readonly extra: string
+  }
+  class Plain {
+    readonly name = 'plain'
+    wrap<T>(_context: PolicyContext, next: Continuation<T>) {
+      return next()
+    }
+  }
+  const work = () => 'value'
+  const run = (extended: Extended<null>) =>
+    compose(extended, new Plain(), passThrough).execute(work)
+  expectTypeOf(run).returns.toEqualTypeOf<Promise<string | null>>()
+
+  const repeating = definePolicy<null>({
+    name: 'repeating',
+    suppliesValue: true,
+    requiresSemantics: true,
+    wrap: (_context, next) => next(),
+  })
+  const length = defineTransform<string, number>({
+    name: 'length',
+    wrap: () => Promise.resolve(success(0)),
+  })
+  const options = { semantics: readOnly() }
+  const pipeline = compose(passThrough, compose(repeating)).observe()
+  expectTypeOf(pipeline.execute(work, options)).toEqualTypeOf<Promise<string | null>>()
+  expectTypeOf(compose(pipeline, length).execute(work, options)).toEqualTypeOf<
+    Promise<number | null>
+  >()
+  const choose = (enabled: boolean) => (enabled ? pipeline : compose(length, compose(passThrough)))
+  expectTypeOf(compose(choose(true)).execute(work, options)).toEqualTypeOf<
+    Promise<string | number | null>
+  >()
+  const invalid = () => {
+    // @ts-expect-error Supplying a value does not lift the need for semantics.
+    void pipeline.execute(work)
+    // @ts-expect-error The enclosing transform does not accept null.
+    compose(length, pipeline)
+  }
+  expectTypeOf(invalid).returns.toEqualTypeOf<void>()
 })
