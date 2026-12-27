@@ -19,7 +19,7 @@ import {
   type ClassifiedOutcome,
   type Policy,
 } from '@resilience/execution'
-import { defineReaction, type Repetition } from '@resilience/execution/internal'
+import { defineReaction, type Repetition, withReactionOf } from '@resilience/execution/internal'
 import { fixed, immediate } from '@resilience/schedule'
 import { Deadline, Duration, type MonotonicInstant } from '@resilience/time'
 import { systemTimeSource } from '@resilience/time/system'
@@ -368,6 +368,24 @@ describe('a reaction', () => {
       ).resolves.toBe('value')
     }
     expect(entered).toEqual(['timeout', 'retry'])
+  })
+
+  it('still runs for a copy that kept its wrap, once registered', async () => {
+    let responses = 0
+    const policy = defineReaction({
+      name: 'answering',
+      isPrivate: true,
+      answer: (outcome) => outcome,
+      respond(outcome) {
+        responses++
+        return outcome
+      },
+    })
+    const copy = withReactionOf({ ...policy }, { original: policy })
+    await expect(compose(copy).execute(() => 'value')).resolves.toBe('value')
+    expect(responses).toBe(0)
+    await expect(compose({ ...policy }).execute(() => 'value')).resolves.toBe('value')
+    expect(responses).toBe(1)
   })
 
   it('fails with an error from any of its functions', async () => {

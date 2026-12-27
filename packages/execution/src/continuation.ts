@@ -48,7 +48,8 @@ export function runDownstream<Result>(
   if (limits === undefined)
     return layer.run({ ...inner, extent: invocation, delivery: call.delivery }, complete)
   const delivery = new AttemptDelivery(call.delivery)
-  const isShared = layer.isAttempt !== true
+  // An attempt that borrows the scope ends it, after which an added signal would go unnoticed.
+  const isShared = layer.isAttempt !== true || limits.signal !== undefined
   // Observers and a custom ID generator can interrupt an attempt before its work runs.
   const isActive =
     !isShared && services.publisher === undefined && services.runtime.generateId === Symbol
@@ -97,7 +98,7 @@ interface Wait {
 interface Bounds {
   readonly enclosing: Invocation
   readonly limits: Limits
-  /** Whether the wait can hold more than one attempt. */
+  /** Whether the wait can hold more than one attempt, or ends for more than its deadline. */
   readonly isShared: boolean
 }
 
@@ -156,7 +157,10 @@ function within<T, Result>(
       for (let turn = 0; turn < TURNS_TO_STOP; turn++) await Promise.resolve()
       finish(undefined)
     }
-    if (!whenCancelled(scope, () => void stop())) {
+    const interrupt = (): void => {
+      if (!isOver && !extent.isEndedByBorrower) void stop()
+    }
+    if (!whenCancelled(scope, interrupt)) {
       void stop()
       return
     }

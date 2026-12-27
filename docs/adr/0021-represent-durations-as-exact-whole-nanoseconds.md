@@ -4,4 +4,4 @@ Repeated arithmetic on fractional milliseconds can accumulate rounding errors be
 
 ## Considered options
 
-- **Bigint for every count.** We did this first and dropped it. Every clock reading and comparison allocated, which was a measurable part of the cost of an operation, although counts that need a bigint are rare.
+- **Bigint for every count.** We did this first and dropped it. Every clock reading and calculation allocated, which was a measurable part of the cost of an operation, although counts that need a bigint are rare.

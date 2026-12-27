@@ -103,13 +103,12 @@ export function retry(options: RetryOptions = {}): ExplicitExecutablePolicy {
     throw new TypeError("Expected onOutstanding to be 'suppress' or 'wait'")
   const rule: RetryRule = { exhaustion, when, onOutstanding }
   const definition = { name: 'retry', instance, requiresSemantics: true } as const
-  const startsLate = ignoresElapsed(schedule)
-  const paceOptions = { limit: maxAttempts, schedule, startsLate }
+  const paceOptions = { limit: maxAttempts, schedule }
   const createPace = (runtime: ExecutionRuntime): Repetition => new Pace(runtime, paceOptions)
   // Without anything to report or collect, only the schedule decides about another call.
   const isAutomatic = when === isRetryable && exhaustion === undefined
   // The first call can run before anything is prepared unless the schedule measures from it.
-  if (startsLate)
+  if (ignoresElapsed(schedule))
     return executable(
       defineReaction({
         ...definition,

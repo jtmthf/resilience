@@ -1,8 +1,9 @@
 import { describe, expect, it } from '@fixture/test-runner'
-import { DeadlineExceededError } from '@resilience/cancellation'
+import { DeadlineExceededError, ScopeDisposedError } from '@resilience/cancellation'
 import {
   compose,
   definePolicy,
+  execute,
   operation,
   readOnly,
   type AttemptContext,
@@ -12,7 +13,7 @@ import { createRecordingObserver } from '@resilience/execution/testing'
 import { Deadline, Duration, MonotonicInstant } from '@resilience/time'
 import { systemTimeSource } from '@resilience/time/system'
 import { createVirtualClock } from '@resilience/time/testing'
-import { timeout } from '../src/index.js'
+import { fallbackValue, timeout } from '../src/index.js'
 
 const second = Duration.seconds(1)
 
@@ -45,6 +46,86 @@ describe('a timeout around uncooperative work', () => {
     ).toEqual([['success', true]])
     expect(time.pendingTimerCount).toBe(0)
   })
+})
+
+describe('an attempt that finishes in time', () => {
+  it('aborts its signal before anything classifies or observes its outcome', async () => {
+    const seen: string[] = []
+    let signal: AbortSignal | undefined
+    const record = (source: string) => seen.push(`${source}: ${signal?.aborted}`)
+    await timeout('1s').execute(
+      async (context) => {
+        signal = context.signal
+        await Promise.resolve()
+      },
+      {
+        classifiers: [
+          () => {
+            record('classifier')
+            return {}
+          },
+        ],
+        observers: [{ onEvent: ({ type }) => type === 'attempt.settled' && record(type) }],
+      },
+    )
+    expect(seen.length).toBeGreaterThanOrEqual(2)
+    expect(seen.every((entry) => entry.endsWith('true'))).toBe(true)
+  })
+
+  it('accepts no child operation once its work returns, even if its signal was read', async () => {
+    let start: (() => unknown) | undefined
+    let children = 0
+    const running = timeout('1s').execute((context) => {
+      expect(context.signal.aborted).toBe(false)
+      start = () => execute(() => children++, { parent: context })
+      return 'value'
+    })
+    const child = start?.()
+    await expect(child).rejects.toThrow(ScopeDisposedError)
+    await expect(running).resolves.toBe('value')
+    expect(children).toBe(0)
+  })
+
+  it('still times out if classifying its outcome takes longer than the budget', async () => {
+    const time = createVirtualClock()
+    const outcome = await timeout('1s').executeOutcome(
+      async ({ signal }) => {
+        await Promise.resolve()
+        return signal.aborted
+      },
+      {
+        runtime: { time },
+        classifiers: [
+          () => {
+            time.advanceBy(second)
+            return {}
+          },
+        ],
+      },
+    )
+    expect(outcome.kind).toBe('timeout')
+  })
+})
+
+it('classifies a timeout once as it passes through fallbacks', async () => {
+  const classified: string[] = []
+  const layers = [fallbackValue('a'), fallbackValue('b'), fallbackValue('c')]
+  await compose(timeout('5ms'), ...layers).executeOutcome(
+    ({ signal }) =>
+      new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason))
+      }),
+    {
+      classifiers: [
+        ({ kind }) => {
+          classified.push(kind)
+          return {}
+        },
+      ],
+    },
+  )
+  // The attempt, the timeout shared by the fallbacks, then the caller's.
+  expect(classified).toEqual(['failure', 'timeout', 'timeout'])
 })
 
 describe('the time budget', () => {

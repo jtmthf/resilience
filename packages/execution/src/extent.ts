@@ -1,5 +1,6 @@
 import {
   createCancellationScope,
+  DeadlineExceededError,
   ScopeDisposedError,
   type CancellationScope,
 } from '@resilience/cancellation'
@@ -16,14 +17,20 @@ const createDisposalReason = (): unknown => new ScopeDisposedError()
  * it. Until then only an enclosing extent can be interrupted.
  */
 export class Extent {
+  // An extent has its own scope, borrows one or has neither, but never both. Every invocation
+  // and attempt has these fields, so they stay flat instead of allocating an object for each state.
   readonly #enclosing: Extent | undefined
   #cancellation: CancellationScope | undefined
-  /** Whether more than one attempt can run here. Otherwise the one attempt needs no scope of its own. */
+  /** Whether more than one attempt can run here. Otherwise the one attempt can borrow the scope. */
   readonly #isShared: boolean
   /** Creates the reason for closing. Present once closed. */
   #closed: (() => unknown) | undefined
   /** The scope of the enclosing extent, once this one has handed it out as its own. */
   #borrowed: CancellationScope | undefined
+  /** Whether the attempt that borrowed the scope ended it, rather than an interruption. */
+  #isEndedByBorrower = false
+  /** The timeout found after that, which the ended scope can no longer report. */
+  #overdue: Interrupted | undefined
   /** Whether the scope was created after the extent ended, without the limits it once had. */
   #isReplacement = false
 
@@ -62,7 +69,15 @@ export class Extent {
   /** How work here was interrupted, if it was, enforcing a deadline whose timer is late. */
   get interrupted(): Interrupted | undefined {
     for (let extent: Extent | undefined = this.#self; extent; extent = extent.#enclosing) {
-      if (extent.#cancellation !== undefined) return interruption(extent.#cancellation)
+      const scope = extent.#cancellation
+      if (scope !== undefined) {
+        if (!extent.#isEndedByBorrower) return interruption(scope)
+        // Ending the scope early did not interrupt the call, but its limits still can.
+        if (extent.#overdue === undefined && scope.deadline.hasExpired)
+          extent.#overdue = { kind: 'timeout', error: new DeadlineExceededError() }
+        if (extent.#overdue !== undefined) return extent.#overdue
+        continue
+      }
       if (extent.#closed !== undefined) return interruption(extent.cancellation)
     }
     return undefined
@@ -107,6 +122,11 @@ export class Extent {
   close(createReason: () => unknown = createDisposalReason): void {
     if (this.#closed !== undefined) return
     const scope = this.#cancellation
+    if (this.#borrowed !== undefined) {
+      this.#closed = createReason
+      this.#enclosing?.endBorrowed()
+      return
+    }
     if (scope === undefined) {
       const earlier = this.#enclosing?.interrupted
       this.#closed = earlier ? (): unknown => earlier.error : createReason
@@ -115,6 +135,18 @@ export class Extent {
     this.#closed = createReason
     if (createReason !== createDisposalReason) cancelLazily(scope, createReason)
     scope.dispose()
+  }
+
+  /** Whether the borrower of the scope has returned, so that its call is about to end. */
+  get isEndedByBorrower(): boolean {
+    return this.#isEndedByBorrower
+  }
+
+  /** Ends the scope for the attempt that borrowed it, whose signal must not outlive the attempt. */
+  protected endBorrowed(): void {
+    if (this.#cancellation === undefined || this.#cancellation.cancellation !== undefined) return
+    this.#isEndedByBorrower = true
+    this.#cancellation.dispose()
   }
 
   // A loop cannot start from `this` directly without aliasing it.

@@ -285,7 +285,9 @@ class PolicyInvocation
   ): Settling<Outcome<unknown>> {
     // An observer would miss the events that only a full response reports.
     const answered = this.services.publisher === undefined ? answer?.(received) : undefined
-    return answered ?? (respond ? respond(received, this) : received)
+    if (answered === undefined) return respond ? respond(received, this) : received
+    // An interruption would replace anything supplied, so there is nothing to answer.
+    return answered !== received && this.interrupted ? received : answered
   }
 
   #succeed(supplied: Outcome<unknown>): Outcome<unknown> {

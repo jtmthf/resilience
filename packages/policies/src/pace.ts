@@ -1,5 +1,6 @@
 import type { ExecutionContext, ExecutionRuntime } from '@resilience/execution'
 import { fixed, type Schedule } from '@resilience/schedule'
+import { ignoresElapsed } from '@resilience/schedule/internal'
 import { Duration, type DurationInput } from '@resilience/time'
 
 const YIELD_INTERVAL = 64
@@ -8,8 +9,6 @@ interface PaceOptions<Input> {
   /** The most calls that one invocation can make, including the first. */
   readonly limit: number
   readonly schedule: Schedule<Input>
-  /** Whether the schedule can start at its first decision, because it ignores elapsed time. */
-  readonly startsLate?: boolean | undefined
 }
 
 /** Counts and spaces the continuation calls of one policy invocation, which makes the first at once. */
@@ -22,11 +21,11 @@ export class Pace<Input> {
   /** Kept because a failed driver reports a different error the next time. */
   #failure: { readonly error: unknown } | undefined
 
-  constructor(runtime: ExecutionRuntime, { limit, schedule, startsLate }: PaceOptions<Input>) {
+  constructor(runtime: ExecutionRuntime, { limit, schedule }: PaceOptions<Input>) {
     this.#runtime = runtime
     this.#schedule = schedule
     // Its elapsed time counts from the first call.
-    if (startsLate !== true) this.#driver = schedule.driver(runtime)
+    if (!ignoresElapsed(schedule)) this.#driver = schedule.driver(runtime)
     this.#limit = limit
   }
 

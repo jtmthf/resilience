@@ -151,7 +151,7 @@ export function defineSchedule<State, Input = unknown>({
   step,
   isTimed,
 }: ScheduleDefinition<State, Input>): Schedule<Input> {
-  return createCombinators(
+  return scheduleFrom(
     ({ time = systemClock, random = systemRandom }: ScheduleDriverOptions = {}) => {
       const start = isTimed ? time.monotonicNow() : undefined
       let now = start
@@ -209,10 +209,11 @@ export function defineSchedule<State, Input = unknown>({
 export function constantSchedule(decision: ScheduleDecision): Schedule {
   const constant = Object.freeze(decision)
   const driver = Object.freeze({ next: (): ScheduleDecision => constant })
-  return createCombinators(() => driver, { isTimed: false })
+  return scheduleFrom(() => driver, { isTimed: false })
 }
 
-function createCombinators<Input>(
+/** Adds the combinators to a source of drivers. */
+function scheduleFrom<Input>(
   createDriver: Schedule<Input>['driver'],
   { isTimed }: Pick<ScheduleDefinition<never, never>, 'isTimed'>,
 ): Schedule<Input> {

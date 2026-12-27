@@ -56,7 +56,8 @@ interface ActiveReaction<Added> extends FirstCall {
   /**
    * Decides from the outcome alone, without side effects, and returns undefined to leave the
    * decision to `respond`. It must agree with `respond` and can be called more than once.
-   * The kernel skips it while anything observes the operation.
+   * The kernel skips it while anything observes the operation, and passes the outcome on
+   * instead if this policy was interrupted.
    */
   readonly answer?:
     | (<T>(outcome: ClassifiedOutcome<T>) => Outcome<T | Added> | undefined)
@@ -94,7 +95,10 @@ export function reactionOf(policy: object): Reaction<unknown> | undefined {
 }
 
 /** Gives a copy that kept the `wrap` of its original the same reaction, and returns it. */
-export function withReactionOf<Copy extends object>(original: object, copy: Copy): Copy {
+export function withReactionOf<Copy extends object>(
+  copy: Copy,
+  { original }: { readonly original: object },
+): Copy {
   const reaction = reactions.get(original)
   if (reaction) reactions.set(copy, reaction)
   return copy
