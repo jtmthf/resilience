@@ -10,7 +10,7 @@ import {
 } from '@resilience/execution'
 import { exponential, fullJitter, type Schedule } from '@resilience/schedule'
 import type { Duration } from '@resilience/time'
-import { inspectCallback, isInterrupted } from './callback.js'
+import { inspectCallback, isInterrupted, serialCancellation } from './callback.js'
 import { executable, type ExplicitExecutablePolicy } from './executable.js'
 
 /** Counts completed continuation calls within this invocation, including the initial call. */
@@ -26,6 +26,7 @@ export type RetryEvent =
     >
   | PolicyEvent<'policy.custom.retry.exhausted', RetryProgress>
 
+const YIELD_INTERVAL = 64
 const backoff = exponential('100ms').jittered(fullJitter())
 
 const aggregate = 'aggregateErrors'
@@ -57,7 +58,7 @@ export interface RetryOptions {
       ) => boolean | PromiseLike<boolean>)
     | undefined
   readonly instance?: string | undefined
-  /** Positive safe integer including the first call. Defaults to three. */
+  /** Positive safe integer including the first call, or Infinity for unlimited attempts. Defaults to three. */
   readonly maxAttempts?: number | undefined
   /**
    * What to do when a retry could unsafely overlap an attempt that outlived its
@@ -86,8 +87,8 @@ export function retry(options: RetryOptions = {}): ExplicitExecutablePolicy {
   } = options
   requireExhaustion(exhaustion)
   if (typeof when !== 'function') throw new TypeError('Expected when to be a function')
-  if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1)
-    throw new RangeError('Expected maxAttempts to be a positive safe integer')
+  if (maxAttempts !== Infinity && (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1))
+    throw new RangeError('Expected maxAttempts to be a positive safe integer or Infinity')
   if (typeof schedule.driver !== 'function') throw new TypeError('Expected a schedule')
   if (!['suppress', 'wait'].includes(onOutstanding))
     throw new TypeError("Expected onOutstanding to be 'suppress' or 'wait'")
@@ -98,12 +99,13 @@ export function retry(options: RetryOptions = {}): ExplicitExecutablePolicy {
       requiresSemantics: true,
       async wrap(context, next) {
         const driver = schedule.driver(context.runtime)
+        const cancellation = serialCancellation(context)
         const waits = shouldWait(onOutstanding, context)
         const strategy = createStrategy(exhaustion)
         let attempts = 1
         let outcome = await next()
         while (!isInterrupted(context)) {
-          const result = inspectCallback(when(outcome, context), context)
+          const result = inspectCallback(when(outcome, context), cancellation)
           const selected = result.kind === 'ready' ? result.value : await result.promise
           if (!selected) break
           // The attempt may have finished already, so its result can be ready even
@@ -132,7 +134,7 @@ export function retry(options: RetryOptions = {}): ExplicitExecutablePolicy {
             Object.freeze({ attempts, delay: decision.delay }),
           )
           if (isInterrupted(context)) break
-          if (decision.delay.nanoseconds > 0n)
+          if (shouldSleep({ attempts, delay: decision.delay }))
             await context.runtime.time.sleep(decision.delay, context.signal)
           outcome = await next({ attemptType: 'retry' })
           attempts++
@@ -141,6 +143,11 @@ export function retry(options: RetryOptions = {}): ExplicitExecutablePolicy {
       },
     }),
   )
+}
+
+/** A zero-duration sleep gives host timers a turn even if every call is synchronous. */
+function shouldSleep({ attempts, delay }: RetryProgress & { readonly delay: Duration }): boolean {
+  return delay.nanoseconds > 0n || attempts % YIELD_INTERVAL === 0
 }
 
 /** Waiting only helps when the operation does not let attempts run at the same time. */

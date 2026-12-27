@@ -10,7 +10,18 @@ import { readReport } from './conditional-example.ts'
 import { fetchGreeting } from './core-example.ts'
 import { readPlan } from './fallback-example.ts'
 import { pay } from './outstanding-example.ts'
-import { readReplica } from './retry-example.ts'
+import { loadConfig, readReplica } from './retry-example.ts'
+
+it('stops unlimited configuration retries on worker shutdown', async () => {
+  const controller = new AbortController()
+  const reason = new Error('shutdown')
+  const result = loadConfig(() => Promise.reject(new Error('offline')), controller.signal)
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 0)
+  })
+  controller.abort(reason)
+  expect(await result.catch((error: unknown) => error)).toBe(reason)
+})
 
 type Reply = Awaited<ReturnType<Parameters<typeof fetchGreeting>[0]>>
 type Respond = (request: {
