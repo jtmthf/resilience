@@ -49,7 +49,7 @@ Explicit resource management is required. Cancellation scopes support both `disp
 
 ## Cancellation
 
-- At construction, check an already-cancelled parent first, then an aborted external signal, then an expired deadline. After construction the first observed cancellation wins.
+- At construction, check an already-cancelled parent first, then an aborted external signal, then an expired deadline. After construction the first cancellation wins. A deadline that has expired wins over a later request from any source, even if its timer is late and nothing has read the scope.
 - Reuse parent enforcement for unchanged inherited deadlines. Allocate a child timer only for an earlier deadline. Expiry follows monotonic time even if the host has yet to deliver the timer callback. Policies must check the deadline when deciding whether to start work.
 - Release owned timers and subscriptions on completion, cancellation, expiry, disposal, exceptions, rejection and losing a race. Cleanup must not depend on garbage collection.
 - Callers compose signals with `AbortSignal.any()` directly. If several inputs are already aborted, iterable order determines the reason. Expose no public wrapper. Scopes and sleeps [own their subscriptions](adr/0007-own-scope-subscriptions.md) and release them on completion.

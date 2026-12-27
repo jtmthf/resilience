@@ -62,7 +62,8 @@ export interface CancellationScope extends DisposalHook {
   /**
    * The request that cancelled this scope, or undefined while it is active.
    * Descendants cancelled by an ancestor report the ancestor's source and
-   * reason. Like {@link signal}, reading this property is always current.
+   * reason, unless their own deadline had already expired. Like
+   * {@link signal}, reading this property is always current.
    */
   readonly cancellation: Cancellation | undefined
   /** The effective deadline, inherited from the parent when that limit is earlier. */
@@ -343,10 +344,11 @@ class Scope implements CancellationScope {
     }
   }
 
-  // Pre-aborted inputs win at construction. For live requests the timer may
-  // still be waiting for delivery when the external signal arrives.
+  // Pre-aborted inputs win at construction. A live request can arrive after a
+  // deadline whose timer is still waiting for delivery, which must win whether
+  // or not anything read the scope in between.
   #winner(request: Cancellation): Cancellation {
-    if (request.source === 'external' && this.#deadline.remaining()?.nanoseconds === 0n) {
+    if (request.source !== 'deadline' && this.#deadline.remaining()?.nanoseconds === 0n) {
       return cancellationFrom('deadline', new DeadlineExceededError())
     }
     return request
