@@ -4,6 +4,7 @@ import {
   type CancellationScopeOptions,
 } from '@resilience/cancellation'
 import { whenCancelled } from '@resilience/cancellation/internal'
+import type { TimeSource } from '@resilience/time'
 import { AttemptDelivery } from './attempts.js'
 import type { Attributes } from './attributes.js'
 import type { ClassifiedOutcome } from './classification.js'
@@ -121,39 +122,50 @@ function within<T, Result>(
 ): Promise<Result> {
   // Without anything that could interrupt it, the policy has nothing to pass on.
   const isInterruptible = enclosing.canStopCalls
-  const createScope = (): CancellationScope =>
+  const { time } = enclosing.services.runtime
+  const createScope = (timer: Pick<TimeSource, 'monotonicNow' | 'schedule'>): CancellationScope =>
     createCancellationScope({
       parent: isInterruptible ? enclosing.cancellation : undefined,
       signal,
       deadline,
-      time: enclosing.services.runtime.time,
+      time: timer,
     })
   let scope: CancellationScope
   try {
-    scope = createScope()
+    scope = createScope(time)
   } catch (error) {
     return Promise.resolve(fail(error))
   }
-  return new Promise<Result>((resolve) => {
+  return new Promise<Result>((resolve, reject) => {
     const canRenew = isInterruptible || signal !== undefined
-    const loan = isShared ? undefined : { renew: canRenew ? createScope : undefined }
+    const renew = canRenew ? (): CancellationScope => createScope(withoutTimers(time)) : undefined
+    const loan = isShared ? undefined : { renew }
     const extent = new Extent(enclosing, { cancellation: scope, loan })
     let isOver = false
     const finish = (answer: Waited<T> | undefined): void => {
       if (isOver) return
       isOver = true
-      // An expired deadline wins over an answer even if its timer has yet to fire.
-      // An attempt alone in the extent checked that as it settled.
-      const interrupted = isShared || answer === undefined ? extent.interrupted : undefined
-      extent.close()
-      if (interrupted) resolve(complete({ interrupted }))
-      else resolve(answer ? complete(answer) : fail(new Error('Expected an interrupted scope')))
+      try {
+        // An expired deadline wins over an answer even if its timer has yet to fire.
+        // An attempt alone in the extent checked that as it settled.
+        const interrupted = isShared || answer === undefined ? extent.interrupted : undefined
+        extent.close()
+        if (interrupted) resolve(complete({ interrupted }))
+        else resolve(answer ? complete(answer) : fail(new Error('Expected an interrupted scope')))
+      } catch (error) {
+        // Only a faulty time source throws here, and nothing else would end the wait.
+        reject(error)
+      }
     }
     const failed = (error: unknown): void => {
       if (isOver) return
       isOver = true
-      extent.close()
-      resolve(fail(error))
+      try {
+        extent.close()
+        resolve(fail(error))
+      } catch (closingError) {
+        reject(closingError)
+      }
     }
     // Work that stops at once settles before the layers decide whether to repeat it, and an
     // interrupted operation settles before the policies inside it report that they ended.
@@ -175,6 +187,14 @@ function within<T, Result>(
       failed(error)
     }
   })
+}
+
+/**
+ * The same clock for a scope whose deadline is checked whenever something reads the scope.
+ * Scheduling a timer that nothing waits for could only fail.
+ */
+function withoutTimers(time: TimeSource): Pick<TimeSource, 'monotonicNow' | 'schedule'> {
+  return { monotonicNow: () => time.monotonicNow(), schedule: () => ({ cancel(): void {} }) }
 }
 
 function rejectWith(error: unknown): Promise<never> {

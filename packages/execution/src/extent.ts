@@ -141,8 +141,10 @@ export class Extent {
       return
     }
     if (scope === undefined) {
+      // Looking for an earlier interruption reads the clock, which can throw.
+      this.#closed = createReason
       const earlier = this.#enclosing?.interrupted
-      this.#closed = earlier ? (): unknown => earlier.error : createReason
+      if (earlier) this.#closed = (): unknown => earlier.error
       return
     }
     this.#closed = createReason

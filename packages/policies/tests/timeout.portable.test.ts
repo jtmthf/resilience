@@ -10,12 +10,23 @@ import {
   type LifecycleEvent,
 } from '@resilience/execution'
 import { createRecordingObserver } from '@resilience/execution/testing'
-import { Deadline, Duration, MonotonicInstant } from '@resilience/time'
+import { Deadline, Duration, MonotonicInstant, type TimeSource } from '@resilience/time'
 import { systemTimeSource } from '@resilience/time/system'
 import { createVirtualClock, type VirtualClock } from '@resilience/time/testing'
 import { fallbackValue, timeout } from '../src/index.js'
 
 const second = Duration.seconds(1)
+
+/** A time source on the same timeline as the clock, some of whose methods are replaced. */
+function withOverrides(clock: VirtualClock, overrides: Partial<TimeSource>): TimeSource {
+  return {
+    wallNow: () => clock.wallNow(),
+    monotonicNow: () => clock.monotonicNow(),
+    sleep: (duration, options) => clock.sleep(duration, options),
+    schedule: (delay, callback) => clock.schedule(delay, callback),
+    ...overrides,
+  }
+}
 
 describe('a timeout around uncooperative work', () => {
   it('settles at expiry and stays outstanding until the work finishes', async () => {
@@ -141,6 +152,83 @@ describe('an attempt that finishes in time', () => {
       expect(time.pendingTimerCount).toBe(0)
     },
   )
+
+  const unavailable = new Error('unavailable')
+  it.each([
+    { ending: 'returns', work: () => 'value', kind: 'success' },
+    { ending: 'resolves', work: () => Promise.resolve('value'), kind: 'success' },
+    {
+      ending: 'throws',
+      work: () => {
+        throw unavailable
+      },
+      kind: 'failure',
+    },
+  ])('keeps its result if no timer can be scheduled once it $ending', async ({ work, kind }) => {
+    const clock = createVirtualClock()
+    let timers = 0
+    const time = withOverrides(clock, {
+      schedule(delay, callback) {
+        if (++timers > 1) throw new Error('No more timers')
+        return clock.schedule(delay, callback)
+      },
+    })
+    const recorder = createRecordingObserver()
+    for (const observers of [[], [recorder]]) {
+      timers = 0
+      const handle = compose(timeout('1s')).start(
+        ({ signal }) => {
+          expect(signal.aborted).toBe(false)
+          return work()
+        },
+        { runtime: { time }, observers },
+      )
+      const outcome = await handle.outcome
+      expect(outcome.kind).toBe(kind)
+      if (outcome.kind === 'success') expect(outcome.value).toBe('value')
+      else expect(outcome.error).toBe(unavailable)
+      await handle.quiescence
+      expect(handle.outstandingWork).toBe(0)
+      expect(clock.pendingTimerCount).toBe(0)
+    }
+    expect(
+      recorder.events.flatMap((event) => (event.type === 'attempt.settled' ? [event.outcome] : [])),
+    ).toEqual([kind])
+  })
+
+  it.each([
+    ['returns', () => 'value'],
+    ['resolves', () => Promise.resolve('value')],
+  ])('is released even if the clock fails once its work %s', async (_, work) => {
+    const clock = createVirtualClock()
+    let failures = 0
+    const time = withOverrides(clock, {
+      monotonicNow() {
+        if (failures-- > 0) throw new Error('No clock')
+        return clock.monotonicNow()
+      },
+    })
+    const start = (count: number, readsSignal: boolean) => {
+      failures = 0
+      return compose(timeout('1s')).start(
+        (context) => {
+          if (readsSignal) expect(context.signal.aborted).toBe(false)
+          const result = work()
+          failures = count
+          return result
+        },
+        { runtime: { time } },
+      )
+    }
+    for (const readsSignal of [true, false]) {
+      const recovering = start(1, readsSignal)
+      expect((await recovering.outcome).kind).toBe('success')
+      await recovering.quiescence
+      const broken = start(Infinity, readsSignal)
+      await expect(broken.outcome).rejects.toThrow('No clock')
+      expect(broken.outstandingWork).toBe(0)
+    }
+  })
 
   it('still times out if classifying its outcome takes longer than the budget', async () => {
     const time = createVirtualClock()
