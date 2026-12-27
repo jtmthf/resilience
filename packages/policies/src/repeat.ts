@@ -2,14 +2,18 @@ import {
   definePolicy,
   rejected,
   UnsafeRepetitionError,
-  type ExecutionContext,
   type PolicyEvent,
 } from '@resilience/execution'
-import { fixed, immediate, type Schedule } from '@resilience/schedule'
+import { immediate, type Schedule } from '@resilience/schedule'
 import type { Duration, DurationInput } from '@resilience/time'
-import { inspectCallback, isInterrupted, serialCancellation } from './callback.js'
+import {
+  inspectCallback,
+  isInterrupted,
+  serialCancellation,
+  type ResultPredicate,
+} from './callback.js'
 import { executable, type ExplicitExecutablePolicy } from './executable.js'
-import { Pace, requireCallLimit, requireSchedule } from './pace.js'
+import { Pace, requireCallLimit, resolveSchedule } from './pace.js'
 
 /** Counts completed continuation calls within this invocation, including the initial call. */
 interface RepeatProgress {
@@ -20,8 +24,6 @@ export type RepeatEvent =
   | PolicyEvent<'policy.custom.repeat.scheduled', RepeatProgress & { readonly delay: Duration }>
   | PolicyEvent<'policy.custom.repeat.completed', RepeatProgress>
 
-type ResultPredicate = (value: unknown, context: ExecutionContext) => boolean | PromiseLike<boolean>
-
 interface RepeatSettings {
   readonly instance?: string | undefined
   /** Positive safe integer including the first call, or Infinity for no limit. */
@@ -30,9 +32,9 @@ interface RepeatSettings {
   readonly while?: ResultPredicate | undefined
   /** Repeats until this accepts the latest result. Not consulted once `times` is reached. */
   readonly until?: ResultPredicate | undefined
-  /** A fixed delay after each call finishes. Repeats immediately by default. */
+  /** A fixed delay after each call finishes and any predicate answers. Repeats immediately by default. */
   readonly interval?: DurationInput | undefined
-  /** Decides whether and when to repeat, given the latest result, measured from the end of its call. */
+  /** Decides whether and when to repeat, given the latest result, once any predicate answers. */
   readonly schedule?: Schedule | undefined
 }
 
@@ -64,7 +66,7 @@ export function repeat(options: RepeatOptions): ExplicitExecutablePolicy {
   const { instance, times = Infinity, while: whilst, until } = options
   requireStopOptions(options)
   requireCallLimit('times', times)
-  const schedule = resolveSchedule(options)
+  const schedule = resolveSchedule(options, immediate())
   const predicate = whilst ?? until
   return executable(
     definePolicy({
@@ -117,12 +119,4 @@ function requireStopOptions({ times, while: whilst, until, schedule }: RepeatSet
   for (const predicate of [whilst, until])
     if (predicate !== undefined && typeof predicate !== 'function')
       throw new TypeError('Expected while and until to be functions')
-}
-
-/** @throws {TypeError} if both forms of spacing are present or the one supplied is invalid. */
-function resolveSchedule({ interval, schedule }: RepeatSettings): Schedule {
-  if (schedule === undefined) return interval === undefined ? immediate() : fixed(interval)
-  if (interval !== undefined) throw new TypeError('Expected either interval or schedule, not both')
-  requireSchedule(schedule)
-  return schedule
 }

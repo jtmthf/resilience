@@ -202,3 +202,8 @@ export const repeatedUser: Promise<User> = repeating.execute(core.operation(user
 void repeating.execute(user)
 // @ts-expect-error An interval does not say when to stop.
 core.repeat({ interval: '1s' })
+
+const polling = core.poll({ until: (value) => value !== null, maxObservations: 2 })
+export const polledUser: Promise<User> = polling.execute(core.operation(user, core.readOnly()))
+export const lastPolled = (error: unknown): unknown =>
+  core.PollingExhaustedError.is(error) ? error.lastValue : undefined

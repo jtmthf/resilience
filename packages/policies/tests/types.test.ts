@@ -20,6 +20,7 @@ import {
   deadline,
   fallback,
   fallbackValue,
+  poll,
   repeat,
   retry,
   timeout,
@@ -27,6 +28,7 @@ import {
   type ExecutablePolicy,
   type ExplicitExecutablePolicy,
   type FallbackEvent,
+  type PollEvent,
   type RepeatEvent,
 } from '../src/index.js'
 
@@ -305,4 +307,46 @@ it('types the payload of repeat events', () => {
     },
   }
   expectTypeOf(observer).toExtend<LifecycleObserver<RepeatEvent>>()
+})
+
+it('preserves the result type of polled work and requires a condition and semantics', () => {
+  const policy = poll({
+    until(value, context) {
+      expectTypeOf(value).toEqualTypeOf<unknown>()
+      expectTypeOf(context).toEqualTypeOf<ExecutionContext>()
+      return Promise.resolve(true)
+    },
+  })
+  expectTypeOf(policy).toEqualTypeOf<ExplicitExecutablePolicy>()
+  expectTypeOf(policy.execute(user, { semantics: readOnly() })).toEqualTypeOf<Promise<User>>()
+  expectTypeOf(policy.start(operation(user, readOnly()))).toEqualTypeOf<ExecutionHandle<User>>()
+  const until = () => true
+  poll({ until, schedule: immediate(), maxObservations: Infinity, instance: 'job' })
+  const invalid = () => {
+    // @ts-expect-error Polling needs explicit semantics.
+    void policy.execute(user)
+    // @ts-expect-error Composition keeps the requirement.
+    void compose(timeout('1s'), policy).start(user)
+  }
+  expectTypeOf(invalid).returns.toEqualTypeOf<void>()
+  // @ts-expect-error Polling needs a condition.
+  expect(() => poll({ maxObservations: 2 })).toThrow(TypeError)
+  // @ts-expect-error A schedule already decides the delays.
+  expect(() => poll({ until, interval: '1s', schedule: immediate() })).toThrow(TypeError)
+  // @ts-expect-error A condition answers with a boolean.
+  poll({ until: () => 'yes' })
+  // @ts-expect-error A misspelled option is not ignored.
+  poll({ until, times: 2 })
+})
+
+it('types the payload of poll events', () => {
+  const observer: LifecycleObserver<PollEvent> = {
+    types: ['policy.custom.poll.scheduled', 'policy.custom.poll.exhausted'],
+    onEvent(event) {
+      if (event.type === 'policy.custom.poll.scheduled')
+        expectTypeOf(event.payload.delay).toEqualTypeOf<Duration>()
+      expectTypeOf(event.payload.observations).toEqualTypeOf<number>()
+    },
+  }
+  expectTypeOf(observer).toExtend<LifecycleObserver<PollEvent>>()
 })

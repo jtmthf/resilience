@@ -189,7 +189,8 @@ Say when to stop with at least one of these. The first to apply wins.
 - Use either `until` or `while`. Both can be asynchronous. Neither is consulted after the last call
   that `times` permits, and an exception from one is a policy exception.
 - Calls follow each other immediately unless you pass either an `interval` or a `schedule`. The delay
-  starts when the previous call finishes. An interval alone never stops, so it needs another option.
+  starts when the previous call finishes and any asynchronous predicate has answered. An interval
+  alone never stops, so it needs another option.
 - A fulfilled HTTP error is a successful result, so check the value in the predicate or throw from
   the work.
 
@@ -217,6 +218,86 @@ export function reportHealth(
 `policy.custom.repeat.scheduled` reports `{ calls, delay }` before each wait, and
 `policy.custom.repeat.completed` reports `{ calls }` once the repetition stops successfully. Both count
 the calls of this policy invocation, including the first.
+
+## Poll
+
+`poll()` observes at once, then again after each delay until `until` accepts a value, which it returns.
+If the condition is still unmet when polling ends, the outcome is a failure with `PollingExhaustedError`,
+whereas [`repeat`](#repeat) would return the last result as a success. The compatibility suite runs
+[the same example](../../fixtures/compat/tests/poll-example.ts) on every supported host.
+
+```ts
+import {
+  compose,
+  deadline,
+  poll,
+  PollingExhaustedError,
+  readOnly,
+  retry,
+  timeout,
+  type ExecutionOptions,
+} from '@resilience/core'
+
+type Status = 'queued' | 'running' | 'done'
+
+// Two minutes in total. Each observation gets its own three calls of up to five seconds.
+const untilDone = compose(
+  deadline('2m'),
+  poll({ until: (status) => status === 'done', interval: '2s' }),
+  retry(),
+  timeout('5s'),
+)
+
+export async function waitForJob(
+  readStatus: (signal: AbortSignal) => Promise<Status>,
+  { runtime, signal }: Pick<ExecutionOptions, 'runtime' | 'signal'> = {},
+): Promise<string> {
+  try {
+    return await untilDone.execute((attempt) => readStatus(attempt.signal), {
+      semantics: readOnly(),
+      runtime,
+      signal,
+    })
+  } catch (error) {
+    if (!PollingExhaustedError.is(error)) throw error
+    return `still ${String(error.lastValue)} after ${error.observations} checks`
+  }
+}
+```
+
+| Option                  | Meaning                                                                     | Default  |
+| ----------------------- | --------------------------------------------------------------------------- | -------- |
+| `until(value, context)` | Accepts the value that ends polling, synchronously or not                   | Required |
+| `maxObservations`       | The most observations, including the first. `Infinity` is no limit.         | 30       |
+| `interval`              | A fixed delay, with no jitter                                               | `'1s'`   |
+| `schedule`              | Replaces the interval. Given the unmet value, it can also stop the polling. | None     |
+
+A delay starts when the previous observation finishes and `until` has answered, so a slow asynchronous
+condition adds to the spacing. `until` also checks the last permitted value, and
+an exception from it is a policy exception. Unlimited polling needs neither a deadline nor a signal, and
+yields to timers just as [unlimited retries](#unlimited-retries) do.
+
+Each way of ending without an accepted value has its own outcome:
+
+| What happened                                  | Outcome                                 |
+| ---------------------------------------------- | --------------------------------------- |
+| The limit or schedule left the condition unmet | `failure` with `PollingExhaustedError`  |
+| An observation was unsuccessful                | That outcome, unchanged                 |
+| Another observation is due but would be unsafe | `rejected` with `UnsafeRepetitionError` |
+| An enclosing deadline expired                  | `timeout` with `DeadlineExceededError`  |
+| The operation was cancelled                    | `cancelled` with the original reason    |
+
+- `PollingExhaustedError` has the code `ERR_POLLING_EXHAUSTED` and carries `lastValue`, `observations` and
+  `elapsed`, the time since this policy was entered. The message omits the value, but a logger that prints
+  error properties can still disclose it.
+- A [fallback](#fallback) recovers exhaustion by default. A retry outside the poll does not repeat it.
+- Place a retry inside, as above, to recover each observation separately. It counts as one observation
+  however many calls it makes.
+- Declare semantics as for a retry. The first attempt of each later observation has the type `repeat`.
+
+`policy.custom.poll.scheduled` reports `{ observations, delay }` before each wait. Polling then ends with
+`policy.custom.poll.satisfied` or `policy.custom.poll.exhausted`, which report `{ observations }`. The other
+endings report neither.
 
 ## Timeout
 

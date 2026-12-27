@@ -146,6 +146,9 @@ Another invocation of a **Continuation** after a successful result, subject to a
 **Polling**:
 Repeated observation until a result satisfies a desired condition or a stopping limit is reached.
 
+**Observation**:
+One call that **Polling** makes to its **Continuation**. It can involve several **Physical attempts**, such as those of a nested **Retry**.
+
 **Fallback**:
 A **Synthetic outcome** supplied in response to a downstream **Outcome**.
 

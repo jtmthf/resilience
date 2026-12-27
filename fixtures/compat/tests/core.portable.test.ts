@@ -10,6 +10,7 @@ import { readReport } from './conditional-example.ts'
 import { fetchGreeting } from './core-example.ts'
 import { readPlan } from './fallback-example.ts'
 import { pay } from './outstanding-example.ts'
+import { waitForJob } from './poll-example.ts'
 import { purgeExpired, reportHealth } from './repeat-example.ts'
 import { loadConfig, readReplica } from './retry-example.ts'
 
@@ -209,4 +210,40 @@ it('stops unlimited health checks on shutdown', async () => {
   controller.abort(reason)
   expect(await result.catch((error: unknown) => error)).toBe(reason)
   expect(checks).toBe(1)
+})
+
+it('polls a job, recovering a failed check within one observation', async () => {
+  const clock = createVirtualClock()
+  const replies = ['queued', new Error('offline'), 'running', 'done'] as const
+  let calls = 0
+  const result = waitForJob(
+    () => {
+      const reply = replies[calls++]
+      return reply instanceof Error ? Promise.reject(reply) : Promise.resolve(reply ?? 'done')
+    },
+    { runtime: { time: clock } },
+  )
+  await clock.advanceByAsync(time.Duration.seconds(10))
+  expect(await result).toBe('done')
+  expect(calls).toBe(4)
+})
+
+it('reports the last status when polling is exhausted', async () => {
+  const clock = createVirtualClock()
+  const result = waitForJob(() => Promise.resolve('running'), { runtime: { time: clock } })
+  await clock.advanceByAsync(time.Duration.minutes(3))
+  expect(await result).toBe('still running after 30 checks')
+})
+
+it('ends polling at the deadline when each check is slow', async () => {
+  const clock = createVirtualClock()
+  const result = waitForJob(
+    async () => {
+      await clock.sleep(time.Duration.seconds(4))
+      return 'running'
+    },
+    { runtime: { time: clock } },
+  ).catch((error: unknown) => error)
+  await clock.advanceByAsync(time.Duration.minutes(3))
+  expect(core.DeadlineExceededError.is(await result)).toBe(true)
 })

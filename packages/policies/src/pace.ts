@@ -1,6 +1,6 @@
 import type { ExecutionContext } from '@resilience/execution'
-import type { Schedule } from '@resilience/schedule'
-import type { Duration } from '@resilience/time'
+import { fixed, type Schedule } from '@resilience/schedule'
+import type { Duration, DurationInput } from '@resilience/time'
 
 const YIELD_INTERVAL = 64
 
@@ -61,4 +61,17 @@ export function requireCallLimit(name: string, limit: number): void {
 /** @throws {TypeError} if the value is not a schedule, such as a factory that was never called. */
 export function requireSchedule(schedule: Schedule<never>): void {
   if (typeof schedule.driver !== 'function') throw new TypeError('Expected a schedule')
+}
+
+interface Spacing {
+  readonly interval?: DurationInput | undefined
+  readonly schedule?: Schedule | undefined
+}
+
+/** @throws {TypeError} if both forms of spacing are present or the one supplied is invalid. */
+export function resolveSchedule({ interval, schedule }: Spacing, otherwise: Schedule): Schedule {
+  if (schedule === undefined) return interval === undefined ? otherwise : fixed(interval)
+  if (interval !== undefined) throw new TypeError('Expected either interval or schedule, not both')
+  requireSchedule(schedule)
+  return schedule
 }
