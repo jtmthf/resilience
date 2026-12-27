@@ -103,11 +103,11 @@ export interface Policy {
   wrap<T>(context: PolicyContext, next: Continuation<T>): Promise<Outcome<T>>
 }
 
-interface OptionalSemantics {
+type OptionalSemantics = {
   readonly requiresSemantics?: false
 }
 
-interface RequiresSemantics {
+type RequiresSemantics = {
   readonly requiresSemantics: true
 }
 

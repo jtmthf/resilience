@@ -16,6 +16,7 @@ import {
   success,
   start,
   type ExecutionHandle,
+  type ExecutionOptions,
   type AttemptContext,
   type AttemptSettledEvent,
   type AttemptStartedEvent,
@@ -328,9 +329,28 @@ it('requires semantics when either alternative can repeat, preserving transforme
   const maybeLength = (enabled: boolean) => (enabled ? length : repeating)
   const mixed = compose(maybeLength(true))
   expectTypeOf(mixed.execute(work, options)).toEqualTypeOf<Promise<number | string>>()
+  const select = (enabled: boolean) => (enabled ? pipeline : transformed)
+  const selected = select(true)
+  const optional: ExecutionOptions = {}
+  expectTypeOf(pipeline.execute(declared, optional)).toEqualTypeOf<Promise<string>>()
+  void pipeline.execute((context) => context.attempt.number, {
+    semantics: readOnly(),
+    classifiers: [
+      (outcome) => {
+        if (outcome.kind === 'success') expectTypeOf(outcome.value).toEqualTypeOf<number>()
+        return {}
+      },
+    ],
+  })
+  expectTypeOf(selected.execute(declared)).toEqualTypeOf<Promise<number> | Promise<string>>()
+  expectTypeOf(selected.execute(work, options)).toEqualTypeOf<Promise<number> | Promise<string>>()
   const nested = compose(passThrough, transformed)
   expectTypeOf(nested.execute(declared)).toEqualTypeOf<Promise<number>>()
   const invalid = () => {
+    // @ts-expect-error Options must guarantee the presence of semantics.
+    void pipeline.execute(work, optional)
+    // @ts-expect-error Both possible pipelines require semantics.
+    void selected.execute(work)
     // @ts-expect-error The inner transform requires a string.
     void nested.execute(() => 42, options)
     // @ts-expect-error A policy alternative can require semantics.

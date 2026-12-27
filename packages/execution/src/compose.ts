@@ -76,64 +76,46 @@ export interface TransformPipeline<Input, Output, Values = Input | Output> {
   ) => Promise<ClassifiedOutcome<Output>>
 }
 
-type ExplicitOptions<T> = ExecutionOptions<T> & { readonly semantics: OperationSemantics }
-
 // Distribute over alternatives before forming the call signatures. A union of
 // overloaded methods would prevent even valid calls on a mixed pipeline.
-type PipelineResult<P, T> = P extends Pipeline
-  ? Awaited<T>
-  : P extends TransformPipeline<infer _Input, infer Output, infer _Values>
-    ? Output
+type Branch<P, T> = P extends Pipeline
+  ? { result: Awaited<T>; values: Awaited<T>; accepts: true }
+  : P extends TransformPipeline<infer Input, infer Output, infer Values>
+    ? { result: Output; values: Values; accepts: [Awaited<T>] extends [Input] ? true : false }
     : never
-type ClassifierValues<P, T> = P extends Pipeline
-  ? Awaited<T>
-  : P extends TransformPipeline<infer _Input, infer _Output, infer Values>
-    ? Values
-    : never
-type Accepts<P, T> = P extends Pipeline
-  ? true
-  : P extends TransformPipeline<infer Input, infer _Output, infer _Values>
-    ? [Awaited<T>] extends [Input]
-      ? true
-      : false
-    : false
-type Checked<P, T> = false extends Accepts<P, T> ? never : unknown
 
-interface ExplicitPipeline<P extends AnyPipeline> {
+type Checked<P, T> = false extends Branch<P, T>['accepts'] ? never : unknown
+
+interface ExecutionResults<Result> {
+  start: ExecutionHandle<Result>
+  execute: Promise<Awaited<Result>>
+  executeOutcome: Promise<ClassifiedOutcome<Result>>
+}
+
+type WorkValue<W> = W extends Operation<infer T> | Work<infer T> ? T : never
+
+// A union of methods can lose the required options tuple. Also infer the
+// supplied semantics and constrain work itself so that omission is rejected
+// even when calling a choice between two explicit pipelines directly.
+type ExplicitMethod<P, Method extends keyof ExecutionResults<unknown>> = <
+  W extends Operation<unknown> | Work<unknown>,
+  S extends OperationSemantics | undefined = undefined,
+>(
+  work: W &
+    Checked<P, WorkValue<W>> &
+    ([S] extends [OperationSemantics] ? unknown : Operation<unknown>),
+  ...options: [options?: { semantics?: S } & ExecutionOptions<Branch<P, WorkValue<W>>['values']>] &
+    ([W] extends [Operation<unknown>] ? unknown : [{ semantics: OperationSemantics }])
+) => ExecutionResults<Branch<P, WorkValue<W>>['result']>[Method]
+
+export interface ExplicitPipeline<P extends AnyPipeline> {
   readonly requiresSemantics: boolean
   readonly policies: P['policies']
   readonly observers: readonly LifecycleObserver[]
   observe(...observers: readonly LifecycleObserver[]): ExplicitPipeline<P>
-  readonly start: {
-    <T>(
-      work: Operation<T> & Checked<P, T>,
-      options?: ExecutionOptions<ClassifierValues<P, T>>,
-    ): ExecutionHandle<PipelineResult<P, T>>
-    <T>(
-      work: (Work<T> | Operation<T>) & Checked<P, T>,
-      options: ExplicitOptions<ClassifierValues<P, T>>,
-    ): ExecutionHandle<PipelineResult<P, T>>
-  }
-  readonly execute: {
-    <T>(
-      work: Operation<T> & Checked<P, T>,
-      options?: ExecutionOptions<ClassifierValues<P, T>>,
-    ): Promise<Awaited<PipelineResult<P, T>>>
-    <T>(
-      work: (Work<T> | Operation<T>) & Checked<P, T>,
-      options: ExplicitOptions<ClassifierValues<P, T>>,
-    ): Promise<Awaited<PipelineResult<P, T>>>
-  }
-  readonly executeOutcome: {
-    <T>(
-      work: Operation<T> & Checked<P, T>,
-      options?: ExecutionOptions<ClassifierValues<P, T>>,
-    ): Promise<ClassifiedOutcome<PipelineResult<P, T>>>
-    <T>(
-      work: (Work<T> | Operation<T>) & Checked<P, T>,
-      options: ExplicitOptions<ClassifierValues<P, T>>,
-    ): Promise<ClassifiedOutcome<PipelineResult<P, T>>>
-  }
+  readonly start: ExplicitMethod<P, 'start'>
+  readonly execute: ExplicitMethod<P, 'execute'>
+  readonly executeOutcome: ExplicitMethod<P, 'executeOutcome'>
 }
 
 // Fold from outside in. Each new output must fit the previous input.
@@ -180,9 +162,10 @@ export function compose<const Layers extends readonly Composable[]>(
   ...layers: Layers & (false extends Composed<Layers> ? never : unknown)
 ): WithRequirements<Layers>
 export function compose(...layers: readonly Composable[]): unknown {
-  // createPipeline always returns every Pipeline method, though its own return type
-  // doesn't check that. Composed only describes the values those methods carry, and
-  // the public signature rejects layers that don't connect.
+  // Composed checks that the flattened policies connect and describes their results.
+  // The getter and launch both inspect those same policies, preserved by observe.
+  // All three methods accept either declaration form and launch validates it before
+  // work starts, including when the static types hide a policy's requirement.
   return createPipeline(
     Object.freeze(layers.flatMap((layer) => ('wrap' in layer ? [layer] : layer.policies))),
     Object.freeze(layers.flatMap((layer) => ('wrap' in layer ? [] : layer.observers))),
