@@ -126,27 +126,43 @@ it('releases interrupted waits while the attempt they waited for is outstanding'
 })
 
 it('checks eligibility at a cost that does not grow with finished attempts', async () => {
-  const samples: number[] = []
-  const repeating = definePolicy({
-    name: 'repeating',
-    async wrap(_context, next) {
-      for (let sample = 0; sample < 100; sample++) {
-        const startedAt = performance.now()
-        for (let index = 0; index < 100; index++) {
-          await next()
-          next.checkRepetition()
-        }
-        samples.push(performance.now() - startedAt)
-      }
-      return next()
-    },
-  })
-  await compose(repeating).execute(() => 'done', { semantics: readOnly })
-  // Medians discount pauses from garbage collection and other processes.
-  const median = (values: readonly number[]) =>
-    [...values].sort((left, right) => left - right)[Math.floor(values.length / 2)] ?? Number.NaN
-  const early = median(samples.slice(0, 10))
-  const late = median(samples.slice(-10))
-  // Rescanning every earlier attempt would make the late samples many times slower.
-  expect(late / early).toBeLessThan(3)
-})
+  const finish = Promise.withResolvers<void>()
+  /** Runs the attempts, then keeps the operation open so its checks can be timed. */
+  async function openAfter(attempts: number) {
+    const ready = Promise.withResolvers<() => void>()
+    const repeating = definePolicy({
+      name: 'repeating',
+      async wrap(_context, next) {
+        for (let index = 0; index < attempts; index++) await next()
+        ready.resolve(() => void next.checkRepetition())
+        await finish.promise
+        return next()
+      },
+    })
+    // Semantics that allow overlap would let the check skip the evidence.
+    const completion = compose(repeating).execute(() => 'done', {
+      semantics: { kind: 'idempotent' },
+    })
+    return { check: await ready.promise, completion }
+  }
+  function timeBatch(check: () => void): number {
+    const startedAt = performance.now()
+    for (let index = 0; index < 100; index++) check()
+    return performance.now() - startedAt
+  }
+
+  const short = await openAfter(10)
+  const long = await openAfter(5_000)
+  // Load can only slow a batch down, so the fastest of each is the closest to
+  // its true cost. Alternating exposes both histories to the same load.
+  let fastestShort = Infinity
+  let fastestLong = Infinity
+  for (let round = 0; round < 50; round++) {
+    fastestShort = Math.min(fastestShort, timeBatch(short.check))
+    fastestLong = Math.min(fastestLong, timeBatch(long.check))
+  }
+  finish.resolve()
+  await Promise.all([short.completion, long.completion])
+  // Reading every finished attempt makes the long history tens of times slower.
+  expect(fastestLong / fastestShort).toBeLessThan(5)
+}, 30_000)
