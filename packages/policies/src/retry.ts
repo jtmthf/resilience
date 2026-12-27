@@ -1,7 +1,9 @@
 import {
   definePolicy,
+  failure,
   type ClassifiedOutcome,
   type ExecutionContext,
+  type Outcome,
   type RepetitionDenialReason,
   type PolicyEvent,
 } from '@resilience/execution'
@@ -25,7 +27,25 @@ export type RetryEvent =
 
 const backoff = exponential('100ms').jittered(fullJitter())
 
+/** Collect errors in continuation call order, separately for each retry invocation. */
+export function aggregateErrors(): 'aggregateErrors' {
+  return 'aggregateErrors'
+}
+
+interface Exhaustion<T> extends RetryProgress {
+  readonly outcome: ClassifiedOutcome<T>
+}
+
+type ExhaustionHandler = (
+  final: Exhaustion<unknown>,
+  context: ExecutionContext,
+) => Error | PromiseLike<Error>
+
+type InvocationStrategy = Error[] | ExhaustionHandler | undefined
+
 export interface RetryOptions {
+  /** Supply an error when the count or schedule prevents an otherwise eligible retry. */
+  readonly exhaustion?: 'aggregateErrors' | ExhaustionHandler | undefined
   /** Replaces the default decision, including for fulfilled responses. Safety still applies. */
   readonly when?:
     | ((
@@ -44,7 +64,13 @@ export interface RetryOptions {
 export function retry(options: RetryOptions = {}): ExplicitExecutablePolicy {
   if (typeof options !== 'object' || Array.isArray(options))
     throw new TypeError('Expected retry options')
-  const { instance, when = isRetryable, maxAttempts = 3, schedule = backoff } = options
+  const { instance, exhaustion, when = isRetryable, maxAttempts = 3, schedule = backoff } = options
+  if (
+    exhaustion !== undefined &&
+    exhaustion !== 'aggregateErrors' &&
+    typeof exhaustion !== 'function'
+  )
+    throw new TypeError('Expected an exhaustion handler')
   if (typeof when !== 'function') throw new TypeError('Expected when to be a function')
   if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1)
     throw new RangeError('Expected maxAttempts to be a positive safe integer')
@@ -56,6 +82,7 @@ export function retry(options: RetryOptions = {}): ExplicitExecutablePolicy {
       requiresSemantics: true,
       async wrap(context, next) {
         const driver = schedule.driver(context.runtime)
+        const strategy: InvocationStrategy = exhaustion === 'aggregateErrors' ? [] : exhaustion
         let outcome = await next()
         for (let attempts = 1; !isInterrupted(context); attempts++) {
           const result = inspectCallback(when(outcome, context), context)
@@ -68,11 +95,12 @@ export function retry(options: RetryOptions = {}): ExplicitExecutablePolicy {
             )
             break
           }
+          if (Array.isArray(strategy)) collectError(strategy, outcome)
           const decision = attempts < maxAttempts ? driver.next(outcome) : undefined
           if (isInterrupted(context)) break
           if (decision === undefined || decision.type === 'stop') {
             context.emitEvent('policy.custom.retry.exhausted', () => Object.freeze({ attempts }))
-            break
+            return exhaust({ outcome, attempts }, { context, strategy })
           }
           context.emitEvent('policy.custom.retry.scheduled', () =>
             Object.freeze({ attempts, delay: decision.delay }),
@@ -96,4 +124,21 @@ function isRetryable(outcome: ClassifiedOutcome<unknown>): boolean {
     retryability === 'retryable' ||
     (retryability === 'unknown' && (outcome.kind === 'failure' || outcome.kind === 'timeout'))
   )
+}
+
+function collectError(errors: Error[], outcome: ClassifiedOutcome<unknown>): void {
+  if (outcome.kind !== 'success' && outcome.error instanceof Error) errors.push(outcome.error)
+}
+
+function exhaust<T>(
+  final: Exhaustion<T>,
+  { context, strategy }: { context: ExecutionContext; strategy: InvocationStrategy },
+): Outcome<T> | Promise<Outcome<T>> {
+  if (strategy === undefined || isInterrupted(context)) return final.outcome
+  if (Array.isArray(strategy))
+    return strategy.length === 0
+      ? final.outcome
+      : failure(new AggregateError(strategy, 'Retry exhausted'))
+  const supplied = inspectCallback(strategy(final, context), context)
+  return supplied.kind === 'ready' ? failure(supplied.value) : supplied.promise.then(failure)
 }

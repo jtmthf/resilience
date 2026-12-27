@@ -40,8 +40,37 @@ For failures and timeouts it also accepts unknown retryability. A synchronous or
 
 The `policy.custom.retry.scheduled` event reports the local call count and delay. Unsafe repetition
 reports `policy.custom.retry.suppressed` with the reason. Reaching `maxAttempts` or the schedule
-limit reports `policy.custom.retry.exhausted` if another retry would otherwise run. Both stops
-preserve the last outcome, including the original error.
+limit reports `policy.custom.retry.exhausted` if another retry would otherwise run. By default,
+both stops preserve the last outcome, including the original error.
+
+### Retry exhaustion
+
+Use `exhaustion` to turn the final classified outcome into a domain error. The handler can
+return an error directly or asynchronously. Throwing or rejecting signals a policy exception.
+Suppression, cancellation, an enclosing timeout and ordinary stops skip the handler.
+
+```ts
+import { retry } from '@resilience/core'
+
+const read = retry({
+  exhaustion({ outcome, attempts }, context) {
+    return new Error(`${context.operation.name} ended with ${outcome.kind} after ${attempts} calls`)
+  },
+})
+```
+
+Use `aggregateErrors()` to retain the errors from one invocation in call order. The resulting
+`AggregateError` keeps nested aggregates intact. A retryable response contributes no error.
+If there are no errors, retry preserves the final outcome.
+
+```ts
+import { aggregateErrors, immediate, readOnly, retry } from '@resilience/core'
+
+export function readReplica(load: () => string): Promise<string> {
+  const policy = retry({ schedule: immediate(), exhaustion: aggregateErrors() })
+  return policy.execute(load, { semantics: readOnly() })
+}
+```
 
 ## Timeout
 
