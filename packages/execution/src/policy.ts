@@ -70,8 +70,8 @@ export interface Continuation<T> {
    * Resolves to undefined when there is nothing to wait for, and to a timeout or
    * cancellation when the wait ends first. The attempts continue regardless.
    *
-   * Outside a {@link TransformPolicy}, the wait resolves to undefined for a
-   * success, because its value never passed through the transformation. The
+   * Outside a {@link TransformPolicy} or {@link WideningPolicy}, the wait resolves to undefined for a
+   * success, because its value never passed through that policy. The
    * attempt still counts in `checkRepetition()`.
    */
   waitForOutstanding(limits?: WaitLimits): Promise<ClassifiedOutcome<T> | undefined>
@@ -122,6 +122,27 @@ export function defineTransform<Input, Output>(
 ): TransformPolicy<Input, Output> {
   return Object.freeze({
     transform: true as const,
+    name: definition.name,
+    instance: definition.instance,
+    wrap: definition.wrap.bind(definition),
+  })
+}
+
+/**
+ * A policy that accepts any downstream value and can supply one of its own type
+ * instead, such as a fallback. A pipeline infers both from the work.
+ */
+export interface WideningPolicy<Added> extends Pick<Policy, 'name' | 'instance'> {
+  readonly transform: 'widen'
+  readonly wrap: <T>(context: PolicyContext, next: Continuation<T>) => Promise<Outcome<T | Added>>
+}
+
+/** Declares the type that a policy adds. TypeScript cannot infer it from a generic `wrap`. */
+export function defineWidening<Added>(
+  definition: Omit<WideningPolicy<Added>, 'transform'>,
+): WideningPolicy<Added> {
+  return Object.freeze({
+    transform: 'widen' as const,
     name: definition.name,
     instance: definition.instance,
     wrap: definition.wrap.bind(definition),

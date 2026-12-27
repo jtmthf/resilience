@@ -3,7 +3,7 @@ import type { LifecycleObserver } from './events.js'
 import type { ExecutionHandle } from './handle.js'
 import { launch, type ExecutionOptions } from './launch.js'
 import type { Outcome } from './outcome.js'
-import type { Policy, TransformPolicy } from './policy.js'
+import type { Policy, TransformPolicy, WideningPolicy } from './policy.js'
 import type { Operation } from './operation.js'
 import type { Work } from './work.js'
 
@@ -45,8 +45,34 @@ export interface Pipeline {
   readonly executeOutcome: typeof executeOutcome
 }
 
-type AnyPolicy = Policy | TransformPolicy<never, unknown>
-type Composable = AnyPolicy | Pipeline | TransformPipeline<never, unknown, unknown>
+type AnyPolicy = Policy | WideningPolicy<unknown> | TransformPolicy<never, unknown>
+type Composable =
+  | AnyPolicy
+  | Pipeline
+  | WideningPipeline<unknown>
+  | TransformPipeline<never, unknown, unknown>
+
+/** Accepts any work. Its result is the work's value or one that a policy added. */
+export interface WideningPipeline<Added> {
+  // No TransformPolicy belongs here, which also tells the two kinds of pipeline apart.
+  readonly policies: readonly (Policy | WideningPolicy<unknown>)[]
+  /** Pipeline observers, after runtime observers and before execution observers. */
+  readonly observers: readonly LifecycleObserver[]
+  /** Returns a pipeline with additional observers, leaving this pipeline unchanged. */
+  readonly observe: (...observers: readonly LifecycleObserver[]) => WideningPipeline<Added>
+  readonly start: <T>(
+    work: Work<T> | Operation<T>,
+    options?: ExecutionOptions<Awaited<T> | Added>,
+  ) => ExecutionHandle<Awaited<T> | Added>
+  readonly execute: <T>(
+    work: Work<T> | Operation<T>,
+    options?: ExecutionOptions<Awaited<T> | Added>,
+  ) => Promise<Awaited<T> | Awaited<Added>>
+  readonly executeOutcome: <T>(
+    work: Work<T> | Operation<T>,
+    options?: ExecutionOptions<Awaited<T> | Added>,
+  ) => Promise<ClassifiedOutcome<Awaited<T> | Added>>
+}
 
 type CompatibleWork<T, Input> = (Work<T> | Operation<T>) &
   ([Awaited<T>] extends [Input] ? unknown : never)
@@ -79,20 +105,35 @@ export interface TransformPipeline<Input, Output, Values = Input | Output> {
 // discard the incompatible alternative and accept the remaining pipeline.
 type Connect<Outer, Input, Output, Values> = Outer extends Pipeline
   ? TransformPipeline<Input, Output, Values>
-  : Outer extends TransformPipeline<infer Required, infer Result, infer Seen>
-    ? [Output] extends [Required]
-      ? TransformPipeline<Input, Result, Seen | Values>
+  : Outer extends WideningPipeline<infer Added>
+    ? TransformPipeline<Input, Output | Added, Values | Added>
+    : Outer extends TransformPipeline<infer Required, infer Result, infer Seen>
+      ? [Output] extends [Required]
+        ? TransformPipeline<Input, Result, Seen | Values>
+        : false
       : false
-    : false
+
+// The enclosing transform must accept an added value just as it accepts the work's.
+type Widen<Outer, Added> = Outer extends Pipeline
+  ? WideningPipeline<Added>
+  : Outer extends WideningPipeline<infer Existing>
+    ? WideningPipeline<Existing | Added>
+    : Outer extends TransformPipeline<infer Required, infer _Result, infer _Seen>
+      ? [Added] extends [Required]
+        ? Outer
+        : false
+      : false
 
 type Composed<Layers, Outer = Pipeline> = Layers extends readonly [infer Head, ...infer Tail]
   ? Head extends Pipeline
     ? Composed<Tail, Outer>
-    : Head extends TransformPolicy<infer Input, infer Output>
-      ? Composed<Tail, Connect<Outer, Input, Output, Input | Output>>
-      : Head extends TransformPipeline<infer Input, infer Output, infer Values>
-        ? Composed<Tail, Connect<Outer, Input, Output, Values>>
-        : Composed<Tail, Outer>
+    : Head extends WideningPolicy<infer Added> | WideningPipeline<infer Added>
+      ? Composed<Tail, Widen<Outer, Added>>
+      : Head extends TransformPolicy<infer Input, infer Output>
+        ? Composed<Tail, Connect<Outer, Input, Output, Input | Output>>
+        : Head extends TransformPipeline<infer Input, infer Output, infer Values>
+          ? Composed<Tail, Connect<Outer, Input, Output, Values>>
+          : Composed<Tail, Outer>
   : Layers extends readonly (Policy | Pipeline)[]
     ? Outer
     : false

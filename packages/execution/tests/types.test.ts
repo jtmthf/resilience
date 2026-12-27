@@ -6,6 +6,7 @@ import {
   compose,
   definePolicy,
   defineTransform,
+  defineWidening,
   execute,
   executeOutcome,
   operation,
@@ -32,6 +33,7 @@ import {
   type Policy,
   type PolicyContext,
   type PolicyEvent,
+  type WideningPipeline,
 } from '../src/index.js'
 import type { PublishEvent } from '../src/observation.js'
 
@@ -253,6 +255,62 @@ it('checks transforms from the work out through nested pipelines', () => {
   const maybeFallback = (enabled: boolean) => (enabled ? fallback : passThrough)
   // @ts-expect-error One possible inner policy returns a nullable number.
   compose(length, maybeFallback(true))
+})
+
+it('adds the values of widening policies to whatever the work returns', async () => {
+  const orNull = defineWidening<null>({
+    name: 'or null',
+    async wrap(_context, next) {
+      const result = await next()
+      return result.kind === 'failure' ? success(null) : result
+    },
+  })
+  const orFalse = defineWidening<false>({ name: 'or false', wrap: (_context, next) => next() })
+  const length = defineTransform<string, number>({
+    name: 'length',
+    async wrap(_context, next) {
+      const result = await next()
+      return result.kind === 'success' ? success(result.value.length) : result
+    },
+  })
+  const text = () => Promise.resolve('value')
+
+  const pipeline = compose(passThrough, compose(orNull), passThrough, orFalse).observe()
+  expectTypeOf(pipeline).toEqualTypeOf<WideningPipeline<null | false>>()
+  expectTypeOf(pipeline.execute(text)).toEqualTypeOf<Promise<string | null | false>>()
+  expectTypeOf(pipeline.start(() => 1)).toEqualTypeOf<ExecutionHandle<number | null | false>>()
+  await pipeline.executeOutcome(text, {
+    classifiers: [
+      (outcome) => {
+        if (outcome.kind === 'success') {
+          expectTypeOf(outcome.value).toEqualTypeOf<string | null | false>()
+        }
+      },
+    ],
+  })
+
+  const outside = compose(orNull, length)
+  expectTypeOf(outside.execute(text)).toEqualTypeOf<Promise<number | null>>()
+  // @ts-expect-error The transform still expects a string from the work.
+  void outside.execute(() => 1)
+
+  const describeValue = defineTransform<string | null, number>({
+    name: 'describe',
+    wrap: () => Promise.resolve(success(0)),
+  })
+  expectTypeOf(compose(describeValue, orNull).execute(text)).toEqualTypeOf<Promise<number>>()
+  // @ts-expect-error The enclosing transform does not accept null.
+  compose(length, orNull)
+
+  // A transform that accepts anything replaces its value instead of adding to it.
+  const replace = defineTransform<unknown, number>({
+    name: 'replace',
+    wrap: () => Promise.resolve(success(0)),
+  })
+  expectTypeOf(compose(compose(replace)).execute(text)).toEqualTypeOf<Promise<number>>()
+
+  // @ts-expect-error A widening policy can only add the type it declares.
+  defineWidening<null>({ name: 'other', wrap: () => Promise.resolve(success('cached')) })
 })
 
 it('unwraps work before transformation and awaits the final execute value', () => {

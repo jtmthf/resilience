@@ -13,10 +13,12 @@ import {
   type ClassifiedOutcome,
   type ExecutionContext,
   type ExecutionHandle,
+  type WideningPipeline,
 } from '@resilience/execution'
 import { createRecordingObserver } from '@resilience/execution/testing'
 import { createCancellationScope, withCancellationScope } from '@resilience/cancellation'
 import * as core from '@resilience/core'
+import { fallback } from '@resilience/policies'
 import {
   fixed,
   fullJitter,
@@ -86,6 +88,15 @@ export type CoreNames = [
   core.RepetitionDenialReason,
   core.RepetitionEligibility,
 ]
+
+const guest = core.fallback(() => Promise.resolve({ guest: true }))
+const widened = core.compose(core.fallback(null), passThrough, guest).executeOutcome(user)
+export const widening: true[] = [true, true] satisfies [
+  Equal<typeof guest, WideningPipeline<{ guest: boolean }>>,
+  Equal<typeof widened, Promise<ClassifiedOutcome<User | { guest: boolean } | null>>>,
+]
+// @ts-expect-error the transform reads a user, which null is not
+core.compose(nullable, fallback(null))
 
 export const sources: RandomSource[] = [
   systemRandom,

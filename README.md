@@ -2,7 +2,7 @@
 
 A TypeScript workspace for resilience primitives, policies and optional platform adapters.
 Start with [`@resilience/core`](packages/core/README.md), a single import for execution, composition,
-durations and schedules. It re-exports selected APIs from the packages below, which also work on
+built-in policies, durations and schedules. It re-exports selected APIs from the packages below, which also work on
 their own. It stays private until publishing is enabled.
 
 `@resilience/time` provides exact elapsed [Durations](packages/time/src/duration.ts), immutable
@@ -22,7 +22,8 @@ synchronous or asynchronous work and pass it an attempt context with operation a
 monotonic start times. `compose(...policies)` returns a pipeline with the same two methods, nesting
 policies and other pipelines outermost first. Create a [policy](packages/execution/src/policy.ts)
 with `definePolicy({ name, wrap })`. Its `wrap(context, next)` calls `next()` to continue, or returns
-`success(value)`, `failure(error)` or `rejected(error)` without running the work. Pass ordered
+`success(value)`, `failure(error)` or `rejected(error)` without running the work. To change the result
+type, use `defineTransform` for a specific input or `defineWidening` to add a type to any input. Pass ordered
 synchronous partial [classifiers](packages/execution/src/classification.ts) as `classifiers` to
 interpret returned values and exceptions without changing them, and `onDiagnostic` to receive
 classifier failures without the outcome being replaced. Classifiers are not consulted about a timeout
@@ -105,6 +106,10 @@ const readStatus = operation(() => 'ready', readOnly())
 const controller = new AbortController()
 const status = await execute(readStatus, { signal: controller.signal })
 ```
+
+`@resilience/policies` provides [built-in policies](packages/policies/README.md) that run work directly
+or nest inside `compose()`. `fallback(value)` recovers from an unsuccessful outcome with a constant or
+a provider's result and widens the result type to match. It stays private until publishing is enabled.
 
 `@resilience/schedule` provides reusable [schedules](packages/schedule/README.md) that decide
 whether and when work may recur, leaving waiting and execution to the caller. Duration inputs such

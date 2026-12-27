@@ -14,6 +14,7 @@
     "@resilience/cancellation": "workspace:^",
     "@resilience/core": "workspace:^",
     "@resilience/execution": "workspace:^",
+    "@resilience/policies": "workspace:^",
     "@resilience/schedule": "workspace:^",
     "@resilience/time": "workspace:^"
   },

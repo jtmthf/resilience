@@ -6,6 +6,7 @@ export {
   compose,
   definePolicy,
   defineTransform,
+  defineWidening,
   execute,
   executeOutcome,
   failure,
@@ -46,7 +47,11 @@ export type {
   TransformPipeline,
   TransformPolicy,
   WaitLimits,
+  WideningPipeline,
+  WideningPolicy,
 } from '@resilience/execution'
+export { fallback, fallbackValue } from '@resilience/policies'
+export type { FallbackEvent, FallbackOptions, FallbackProvider } from '@resilience/policies'
 export {
   createSchedule,
   decorrelated,

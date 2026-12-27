@@ -12,7 +12,7 @@ import type { OperationStorage } from './storage.js'
 // The tuple check in compose establishes compatibility at each position.
 // Invoking a policy needs only the common calling convention.
 export interface RuntimePolicy extends Pick<Policy, 'name' | 'instance'> {
-  readonly transform?: boolean
+  readonly transform?: boolean | 'widen'
   wrap(context: PolicyContext, next: Continuation<unknown>): Promise<Outcome<unknown>>
 }
 
@@ -39,7 +39,7 @@ export function createPolicyLayer(position: PolicyPosition, services: PolicyServ
   const { policy, downstream } = position
   return {
     run: (call) => invokePolicy({ ...position, call }, services),
-    isTransformed: downstream.isTransformed || policy.transform === true,
+    isTransformed: downstream.isTransformed || policy.transform !== undefined,
   }
 }
 

@@ -13,7 +13,7 @@ export type {
 export { classifyOutcome } from './classifier.js'
 export type { ClassifyOutcomeOptions, OutcomeClassifier } from './classifier.js'
 export { compose, execute, executeOutcome, start } from './compose.js'
-export type { Pipeline, TransformPipeline } from './compose.js'
+export type { Pipeline, TransformPipeline, WideningPipeline } from './compose.js'
 export type {
   AttemptContext,
   ExecutionContext,
@@ -64,7 +64,7 @@ export { UnsafeRepetitionError } from './errors.js'
 export { ContinuationClosedError, RejectionError } from './rejection.js'
 export { failure, rejected, success } from './outcome.js'
 export type { AttemptOutcome, FailureSource, Outcome, OutcomeKind } from './outcome.js'
-export { definePolicy, defineTransform } from './policy.js'
+export { definePolicy, defineTransform, defineWidening } from './policy.js'
 export type {
   Continuation,
   ContinuationOverrides,
@@ -72,6 +72,7 @@ export type {
   RepeatOptions,
   TransformPolicy,
   WaitLimits,
+  WideningPolicy,
 } from './policy.js'
 export { checkRepetition } from './repetition.js'
 export type {
