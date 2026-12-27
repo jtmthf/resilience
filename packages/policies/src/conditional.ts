@@ -15,7 +15,14 @@ import {
 import { inspectCallback, isInterrupted } from './callback.js'
 import { requireInstance } from './executable.js'
 
-export interface ConditionalOptions {
+export interface ConditionalOptions<
+  Use extends Composable = Composable,
+  Otherwise extends Composable | undefined = Composable | undefined,
+> {
+  /** Runs when the predicate is true. */
+  readonly use: Use
+  /** Runs when the predicate is false. Without it, the call passes through unchanged. */
+  readonly otherwise?: Otherwise | undefined
   /** Distinguishes this policy from other conditional policies. */
   readonly instance?: string | undefined
 }
@@ -25,9 +32,11 @@ export type ConditionalEvent = PolicyEvent<
   'policy.custom.conditional.selected',
   {
     /** `none` when the predicate was false and there was no alternative. */
-    readonly branch: 'then' | 'else' | 'none'
+    readonly branch: 'use' | 'otherwise' | 'none'
   }
 >
+
+type AnyBranch = Policy<unknown> | Pipeline<unknown>
 
 type WithoutRequirement<P> = P extends ExplicitPipeline<infer Inner> ? Inner : P
 
@@ -71,11 +80,11 @@ type Choice<P> =
  * it requires explicit semantics if either does.
  */
 export type Conditional<
-  Then extends Composable,
-  Else extends Composable | undefined = undefined,
+  Use extends Composable,
+  Otherwise extends Composable | undefined = undefined,
 > = Choice<
-  | ComposedPipeline<readonly [Then]>
-  | (Else extends Composable ? ComposedPipeline<readonly [Else]> : Pipeline)
+  | ComposedPipeline<readonly [Use]>
+  | (Otherwise extends Composable ? ComposedPipeline<readonly [Otherwise]> : Pipeline)
 >
 
 /**
@@ -91,19 +100,13 @@ export type Conditional<
  * @throws {TypeError} if the predicate is not a function, a branch is neither a policy
  * nor a pipeline, or the instance is not a string.
  */
-// oxlint-disable-next-line max-params -- The arguments read in order, as in `if (a) b else c`.
-export function when<Then extends Composable, Else extends Composable | undefined = undefined>(
+export function when<Use extends Composable, Otherwise extends Composable | undefined = undefined>(
   predicate: (context: ExecutionContext) => boolean | PromiseLike<boolean>,
-  thenBranch: Then,
-  elseBranch?: Else,
-  options?: ConditionalOptions,
-): Conditional<Then, Else>
-// oxlint-disable-next-line max-params -- Implements the signature above.
+  options: ConditionalOptions<Use, Otherwise>,
+): Conditional<Use, Otherwise>
 export function when(
   predicate: (context: ExecutionContext) => boolean | PromiseLike<boolean>,
-  thenBranch: Policy<unknown> | Pipeline<unknown>,
-  elseBranch?: Policy<unknown> | Pipeline<unknown>,
-  { instance }: ConditionalOptions = {},
+  { use, otherwise, instance }: ConditionalOptions<AnyBranch, AnyBranch | undefined>,
 ): unknown {
   // Conditional describes a pipeline of the one policy below, which returns what the
   // selected branch does. Its flags are the union of what the branches declare, and
@@ -111,8 +114,8 @@ export function when(
   if (typeof predicate !== 'function')
     throw new TypeError('Expected the predicate to be a function')
   requireInstance(instance)
-  const selected = branchOf(thenBranch)
-  const alternative = elseBranch === undefined ? undefined : branchOf(elseBranch)
+  const selected = branchOf(use)
+  const alternative = otherwise === undefined ? undefined : branchOf(otherwise)
   const branches = compose(selected, alternative ?? compose())
   const policy: Policy<unknown> = Object.freeze({
     name: 'conditional',
@@ -129,11 +132,11 @@ export function when(
       const report = (branch: ConditionalEvent['payload']['branch']): void =>
         context.emitEvent('policy.custom.conditional.selected', () => Object.freeze({ branch }))
       if (matches) {
-        report('then')
+        report('use')
         return next.through(selected)
       }
       if (alternative) {
-        report('else')
+        report('otherwise')
         return next.through(alternative)
       }
       report('none')
@@ -154,7 +157,7 @@ function canChangeValues({
   return transform === true || suppliesValue === true
 }
 
-function branchOf(layer: Policy<unknown> | Pipeline<unknown>): Pipeline<unknown> {
+function branchOf(layer: AnyBranch): Pipeline<unknown> {
   const candidate: unknown = layer
   if (
     typeof candidate !== 'object' ||

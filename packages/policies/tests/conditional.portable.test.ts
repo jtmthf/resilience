@@ -49,14 +49,13 @@ const selections = ({ events }: RecordingObserver): unknown[] =>
 
 describe('choosing a branch', () => {
   it('runs only the branch that the predicate selects', async () => {
-    const pipeline = when(
-      ({ operation: { name } }) => name === 'export',
-      compose(passing('patient'), passing('slow')),
-      passing('quick'),
-    )
+    const pipeline = when(({ operation: { name } }) => name === 'export', {
+      use: compose(passing('patient'), passing('slow')),
+      otherwise: passing('quick'),
+    })
     for (const [name, policies, branch] of [
-      ['export', ['conditional', 'patient', 'slow'], 'then'],
-      ['read', ['conditional', 'quick'], 'else'],
+      ['export', ['conditional', 'patient', 'slow'], 'use'],
+      ['read', ['conditional', 'quick'], 'otherwise'],
     ] as const) {
       const recorder = createRecordingObserver()
       expect(await pipeline.execute(() => 'value', { name, observers: [recorder] })).toBe('value')
@@ -67,7 +66,7 @@ describe('choosing a branch', () => {
 
   it('passes through unchanged without an alternative', async () => {
     const recorder = createRecordingObserver()
-    const pipeline = when(() => false, fallback('cached'))
+    const pipeline = when(() => false, { use: fallback('cached') })
     const outcome = await pipeline.executeOutcome(fail, { observers: [recorder] })
     expect(outcome).toMatchObject({ kind: 'failure', error: failed, failureSource: 'application' })
     expect(entered(recorder)).toEqual(['conditional'])
@@ -79,7 +78,10 @@ describe('choosing a branch', () => {
     let evaluations = 0
     const pipeline = compose(
       retrying,
-      when(() => ++evaluations === 2, passing('second time'), passing('other times')),
+      when(() => ++evaluations === 2, {
+        use: passing('second time'),
+        otherwise: passing('other times'),
+      }),
     )
     const numbers: number[] = []
     const work = operation(({ attempt }) => {
@@ -90,9 +92,9 @@ describe('choosing a branch', () => {
     expect(evaluations).toBe(3)
     expect(numbers).toEqual([1, 2, 3])
     expect(selections(recorder)).toEqual([
-      { branch: 'else' },
-      { branch: 'then' },
-      { branch: 'else' },
+      { branch: 'otherwise' },
+      { branch: 'use' },
+      { branch: 'otherwise' },
     ])
   })
 
@@ -102,7 +104,7 @@ describe('choosing a branch', () => {
       name: 'upgrading',
       wrap: (context, next) => next(context.withAttribute(tier, 'paid')),
     })
-    const conditional = when(({ attributes }) => attributes.get(tier) === 'paid', length)
+    const conditional = when(({ attributes }) => attributes.get(tier) === 'paid', { use: length })
     expect(await compose(upgrading, conditional).execute(() => 'four')).toBe(4)
     expect(await conditional.execute(() => 'four')).toBe('four')
   })
@@ -118,7 +120,10 @@ describe('the predicate', () => {
     }
     const order: string[] = []
     const run = async (label: string, predicate: () => boolean | PromiseLike<boolean>) => {
-      const result = await when(predicate, fallback('then'), fallback('else')).execute(() => {
+      const result = await when(predicate, {
+        use: fallback('then'),
+        otherwise: fallback('else'),
+      }).execute(() => {
         order.push(label)
         return fail()
       })
@@ -137,7 +142,7 @@ describe('the predicate', () => {
     const diagnostics: ExecutionDiagnostic['type'][] = []
     let calls = 0
     for (const predicate of [fail, () => Promise.reject(failed)]) {
-      const pipeline = compose(fallback('cached'), when(predicate, passing('branch')))
+      const pipeline = compose(fallback('cached'), when(predicate, { use: passing('branch') }))
       const outcome = await pipeline.executeOutcome(() => ++calls, {
         onDiagnostic: ({ type }) => diagnostics.push(type),
       })
@@ -158,10 +163,13 @@ describe('the predicate', () => {
       const time = createVirtualClock()
       const recorder = createRecordingObserver()
       let calls = 0
-      const slow = when(async ({ runtime }) => {
-        await runtime.time.sleep(Duration.seconds(3))
-        return true
-      }, passing('branch'))
+      const slow = when(
+        async ({ runtime }) => {
+          await runtime.time.sleep(Duration.seconds(3))
+          return true
+        },
+        { use: passing('branch') },
+      )
       const handle = compose(timeout('2s'), slow).start(() => ++calls, {
         runtime: { time },
         observers: [recorder],
@@ -183,10 +191,13 @@ describe('the predicate', () => {
   it('selects nothing if it cancels the operation itself', async () => {
     const controller = new AbortController()
     const recorder = createRecordingObserver()
-    const outcome = await when(() => {
-      controller.abort(failed)
-      return true
-    }, passing('branch')).executeOutcome(() => 1, {
+    const outcome = await when(
+      () => {
+        controller.abort(failed)
+        return true
+      },
+      { use: passing('branch') },
+    ).executeOutcome(() => 1, {
       signal: controller.signal,
       observers: [recorder],
     })
@@ -227,7 +238,7 @@ describe('the selected branch', () => {
       await events((branch) =>
         compose(
           timeout('2s'),
-          when(() => true, branch),
+          when(() => true, { use: branch }),
           passing('inner'),
         ),
       ),
@@ -238,7 +249,7 @@ describe('the selected branch', () => {
     const numbers: [number, string][] = []
     const pipeline = compose(
       retrying,
-      when(() => true, retrying),
+      when(() => true, { use: retrying }),
     )
     await pipeline.executeOutcome(
       ({ attempt }) => {
@@ -256,7 +267,7 @@ describe('the selected branch', () => {
 
   it('cannot outlive an inherited deadline', async () => {
     const time = createVirtualClock()
-    const pipeline = when(() => true, timeout('5s'))
+    const pipeline = when(() => true, { use: timeout('5s') })
     const result = pipeline.executeOutcome(() => time.sleep(Duration.seconds(9)), {
       runtime: { time },
       deadline: Deadline.after(second, time),
@@ -278,14 +289,20 @@ describe('the selected branch', () => {
       })
     const handle = compose(
       holding('outer'),
-      when(() => true, compose(holding('first'), holding('second')), holding('unselected')),
+      when(() => true, {
+        use: compose(holding('first'), holding('second')),
+        otherwise: holding('unselected'),
+      }),
     ).start(() => 'value')
     await handle.quiescence
     expect(released).toEqual(['second', 'first', 'outer'])
   })
 
   it('transforms the value, while the other branch supplies its own', async () => {
-    const pipeline = when(({ operation: { name } }) => name === 'measure', length, fallback(null))
+    const pipeline = when(({ operation: { name } }) => name === 'measure', {
+      use: length,
+      otherwise: fallback(null),
+    })
     expect(await pipeline.execute(() => 'four', { name: 'measure' })).toBe(4)
     expect(await pipeline.execute(() => 'four')).toBe('four')
     expect(
@@ -297,10 +314,9 @@ describe('the selected branch', () => {
 
   it('can itself be conditional', async () => {
     const recorder = createRecordingObserver()
-    const nested = when(
-      () => true,
-      when(() => false, passing('unselected'), passing('selected')),
-    )
+    const nested = when(() => true, {
+      use: when(() => false, { use: passing('unselected'), otherwise: passing('selected') }),
+    })
     await nested.execute(() => 1, { observers: [recorder] })
     expect(entered(recorder)).toEqual(['conditional', 'conditional', 'selected'])
   })
@@ -314,8 +330,7 @@ describe('concurrent operations that share the policy', () => {
         await runtime.time.sleep(second)
         return name === 'short'
       },
-      timeout('1s'),
-      timeout('3s'),
+      { use: timeout('1s'), otherwise: timeout('3s') },
     )
     const outcomes = ['short', 'long', 'short', 'long'].map((name) =>
       pipeline.executeOutcome(() => time.sleep(Duration.seconds(2)), { name, runtime: { time } }),
@@ -336,9 +351,9 @@ describe('what the branches bring to the pipeline', () => {
     let evaluations = 0
     const never = () => ++evaluations === 0
     const pipelines = [
-      when(never, retrying),
-      when(never, passing('plain'), compose(retrying)),
-      compose(when(never, when(never, retrying))),
+      when(never, { use: retrying }),
+      when(never, { use: passing('plain'), otherwise: compose(retrying) }),
+      compose(when(never, { use: when(never, { use: retrying }) })),
     ]
     for (const pipeline of pipelines) {
       // Hides the requirement, as an untyped caller would.
@@ -356,11 +371,10 @@ describe('what the branches bring to the pipeline', () => {
   it('attaches the observers of both branches to the whole operation', async () => {
     const thenObserver = createRecordingObserver()
     const elseObserver = createRecordingObserver()
-    const pipeline = when(
-      () => true,
-      compose(passing('then')).observe(thenObserver),
-      compose(passing('else')).observe(elseObserver),
-    )
+    const pipeline = when(() => true, {
+      use: compose(passing('then')).observe(thenObserver),
+      otherwise: compose(passing('else')).observe(elseObserver),
+    })
     await compose(pipeline).execute(() => 1)
     expect(thenObserver.events[0]?.type).toBe('operation.started')
     expect(entered(thenObserver)).toEqual(['conditional', 'then'])
@@ -369,11 +383,10 @@ describe('what the branches bring to the pipeline', () => {
 
   it('sends each event once to an observer that both branches share', async () => {
     const shared = createRecordingObserver()
-    const pipeline = when(
-      () => true,
-      compose(passing('then')).observe(shared),
-      compose(passing('else')).observe(shared),
-    )
+    const pipeline = when(() => true, {
+      use: compose(passing('then')).observe(shared),
+      otherwise: compose(passing('else')).observe(shared),
+    })
     await pipeline.execute(() => 1)
     expect(entered(shared)).toEqual(['conditional', 'then'])
   })
@@ -393,7 +406,7 @@ describe('what the branches bring to the pipeline', () => {
           return outcome
         },
       })
-      const conditional = when(() => true, branch)
+      const conditional = when(() => true, { use: branch })
       const result = compose(waiting, conditional).executeOutcome(
         () => time.sleep(Duration.seconds(2)),
         { runtime: { time } },
@@ -408,7 +421,7 @@ describe('what the branches bring to the pipeline', () => {
 describe('construction', () => {
   it('returns an immutable pipeline and labels its policy', async () => {
     const recorder = createRecordingObserver()
-    const pipeline = when(() => false, passing('branch'), undefined, { instance: 'by-tier' })
+    const pipeline = when(() => false, { use: passing('branch'), instance: 'by-tier' })
     expect(Object.isFrozen(pipeline)).toBe(true)
     expect(Object.isFrozen(pipeline.policies[0])).toBe(true)
     await pipeline.execute(() => 1, { observers: [recorder] })
@@ -421,14 +434,14 @@ describe('construction', () => {
   it('rejects invalid arguments', () => {
     const invalid: unknown = 1
     const branch = passing('branch')
-    expect(() => when(invalid as () => boolean, branch)).toThrow(TypeError)
+    expect(() => when(invalid as () => boolean, { use: branch })).toThrow(TypeError)
     for (const value of [undefined, null, 1, 'wrap', {}, () => branch] as unknown[]) {
-      expect(() => when(() => true, value as Policy)).toThrow(TypeError)
+      expect(() => when(() => true, { use: value as Policy })).toThrow(TypeError)
       if (value !== undefined)
-        expect(() => when(() => true, branch, value as Policy)).toThrow(TypeError)
+        expect(() => when(() => true, { use: branch, otherwise: value as Policy })).toThrow(
+          TypeError,
+        )
     }
-    expect(() => when(() => true, branch, undefined, { instance: invalid as string })).toThrow(
-      TypeError,
-    )
+    expect(() => when(() => true, { use: branch, instance: invalid as string })).toThrow(TypeError)
   })
 })

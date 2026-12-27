@@ -70,7 +70,7 @@ Only enclosing policies govern the provider. For example, a fallback outside ret
 
 ## Conditional policies
 
-`when(predicate, thenPolicy, elsePolicy?, options?)` evaluates the context predicate once per invocation. Either branch can be a policy or pipeline. A false predicate without an alternative passes through unchanged. Combine the requirements of both branches, including explicit semantics, and infer the union of possible result types.
+`when(predicate, { use, otherwise?, instance? })` evaluates the context predicate once per invocation. Either branch can be a policy or pipeline. A false predicate without an alternative passes through unchanged. Combine the requirements of both branches, including explicit semantics, and infer the union of possible result types.
 
 Run the selected branch as if statically composed within the same logical operation. Preserve attempt numbering, context, individual policy identities, scopes and events. Only the selected branch produces invocation events. Observers of either branch receive the events of the whole operation, as they do for any nested pipeline.
 

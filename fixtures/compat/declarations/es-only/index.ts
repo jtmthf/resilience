@@ -118,9 +118,9 @@ export const supplied: true[] = [true, true, true] satisfies [
   Equal<typeof widened, Promise<ClassifiedOutcome<User | { guest: boolean } | null>>>,
   Equal<typeof repeatedOrNull, ExecutionHandle<User | { guest: boolean }>>,
 ]
-const chosen = core.when(() => true, nullable, guest)
+const chosen = core.when(() => true, { use: nullable, otherwise: guest })
 const chosenResult = chosen.execute(user)
-const chosenRepeat = core.when(({ operation: { name } }) => name === 'read', twice)
+const chosenRepeat = core.when(({ operation: { name } }) => name === 'read', { use: twice })
 const chosenBound = chosenRepeat.start(operation(user, readOnly()))
 export const conditional: true[] = [true, true] satisfies [
   Equal<typeof chosenResult, Promise<User | { guest: boolean } | null>>,
