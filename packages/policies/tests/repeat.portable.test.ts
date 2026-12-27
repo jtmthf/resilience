@@ -566,3 +566,126 @@ it('rejects collection that is unbounded or invalid', () => {
   // @ts-expect-error An instance is a string.
   expect(() => repeat({ times: 2, collect: true, instance: 2 })).toThrow(TypeError)
 })
+
+it('reduces through the terminating success with a fresh accumulator for each invocation', async () => {
+  const policy = repeat({
+    until: (value) => value === 2,
+    reduce: {
+      initial: () => ({ sum: 0 }),
+      step(total, value: number) {
+        total.sum += value
+        return total
+      },
+    },
+  })
+  const direct = policy.execute(({ attempt }) => attempt.number, { semantics })
+  const nested = compose(policy).execute(() => 2, { semantics })
+  expect(await Promise.all([direct, nested])).toEqual([{ sum: 3 }, { sum: 2 }])
+})
+
+it('steps immediately for plain values and awaits promises and foreign thenables before testing the result', async () => {
+  async function trace(answer: number | PromiseLike<number>) {
+    const log: string[] = []
+    const policy = repeat({
+      until() {
+        log.push('predicate')
+        return true
+      },
+      reduce: {
+        initial: () => 0,
+        step() {
+          void Promise.resolve().then(() => log.push('microtask'))
+          return answer
+        },
+      },
+    })
+    expect(await policy.execute(() => 1, { semantics })).toBe(1)
+    return log
+  }
+  expect(await trace(1)).toEqual(['predicate', 'microtask'])
+  const resolved = Promise.resolve(1)
+  expect(await trace(resolved)).toEqual(['microtask', 'predicate'])
+  // oxlint-disable-next-line unicorn/no-thenable -- Foreign callback result.
+  expect(await trace({ then: resolved.then.bind(resolved) })).toEqual(['microtask', 'predicate'])
+})
+
+it('rejects incomplete reducers and combining reduction with collection', () => {
+  const initial = () => 0
+  const step = (total: number) => total + 1
+  for (const options of [
+    { times: 2, reduce: { initial } },
+    { times: 2, reduce: { step } },
+    { times: 2, reduce: { initial, step }, collect: true },
+    { times: 2, reduce: { initial, step }, collect: { limit: 1 } },
+  ]) {
+    // @ts-expect-error JavaScript callers can supply invalid configuration.
+    expect(() => repeat(options)).toThrow(TypeError)
+  }
+})
+
+it('discards a partial reduction and preserves the source of the failure', async () => {
+  const error = new Error('second call')
+  for (const source of ['work', 'throw', 'reject']) {
+    const policy = repeat({
+      times: 3,
+      reduce: {
+        initial: () => Promise.resolve(0),
+        step(total, value: number) {
+          if (value === 2) {
+            if (source === 'reject') return Promise.reject(error)
+            throw error
+          }
+          return Promise.resolve(total + value)
+        },
+      },
+    })
+    const outcome = await policy.executeOutcome(
+      ({ attempt }) => {
+        if (attempt.number === 2 && source === 'work') throw error
+        return attempt.number
+      },
+      { semantics },
+    )
+    expect(outcome).toMatchObject({
+      kind: 'failure',
+      failureSource: source === 'work' ? 'application' : 'policy-exception',
+      error,
+    })
+  }
+})
+
+it('interrupts a pending step on cancellation or deadline without testing the predicate', async () => {
+  for (const interrupt of ['cancel', 'deadline']) {
+    const time = createVirtualClock()
+    const pending = Promise.withResolvers<number>()
+    const reason = new Error('shutdown')
+    const log: string[] = []
+    const handle = repeat({
+      until() {
+        log.push('predicate')
+        return true
+      },
+      reduce: {
+        initial: () => 0,
+        step() {
+          log.push('step')
+          return pending.promise
+        },
+      },
+    }).start(() => 1, {
+      semantics,
+      runtime: { time },
+      deadline: Deadline.after(Duration.seconds(1), time),
+    })
+    await time.advanceByAsync(Duration.milliseconds(1))
+    expect(log).toEqual(['step'])
+    if (interrupt === 'cancel') handle.cancel(reason)
+    else await time.advanceByAsync(Duration.seconds(1))
+    const outcome = await handle.outcome
+    if (interrupt === 'cancel') expect(outcome).toMatchObject({ kind: 'cancelled', error: reason })
+    else expect(outcome.kind).toBe('timeout')
+    pending.resolve(1)
+    await handle.quiescence
+    expect(log).toEqual(['step'])
+  }
+})

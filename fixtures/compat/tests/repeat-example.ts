@@ -47,3 +47,17 @@ export function lastLines(
 ): Promise<string[]> {
   return following.execute(({ signal }) => readLine(signal), { semantics, runtime })
 }
+
+const counting = repeat({
+  until: (deleted) => deleted === 0,
+  reduce: {
+    initial: () => 0,
+    step: (total, deleted: number) => total + deleted,
+  },
+})
+
+export function countDeleted(
+  deleteBatch: (signal: AbortSignal) => Promise<number>,
+): Promise<number> {
+  return counting.execute(({ signal }) => deleteBatch(signal), { semantics: idempotent() })
+}

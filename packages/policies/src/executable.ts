@@ -1,4 +1,11 @@
-import { compose, type ExplicitPipeline, type Pipeline, type Policy } from '@resilience/execution'
+import {
+  compose,
+  type ExplicitPipeline,
+  type Pipeline,
+  type Policy,
+  type TransformPolicy,
+  type TransformPipeline,
+} from '@resilience/execution'
 
 /**
  * A policy that can also run work directly. Each of its methods behaves like
@@ -32,4 +39,25 @@ export function requireInstance(instance: unknown): void {
   if (instance !== undefined && typeof instance !== 'string') {
     throw new TypeError('Expected the policy instance to be a string')
   }
+}
+
+export interface ExplicitExecutableTransform<Input, Output>
+  extends
+    TransformPolicy<Input, Output>,
+    Pick<
+      ExplicitPipeline<TransformPipeline<Input, Output>>,
+      'start' | 'execute' | 'executeOutcome'
+    > {
+  readonly requiresSemantics: true
+}
+
+/** Adds direct execution while preserving both sides of the transformation.
+ * @throws {TypeError} if the policy's instance is not a string.
+ */
+export function executableTransform<Input, Output>(
+  policy: TransformPolicy<Input, Output> & { readonly requiresSemantics: true },
+): ExplicitExecutableTransform<Input, Output> {
+  requireInstance(policy.instance)
+  const { start, execute, executeOutcome } = compose(policy)
+  return Object.freeze({ ...policy, start, execute, executeOutcome })
 }

@@ -11,7 +11,13 @@ import { fetchGreeting } from './core-example.ts'
 import { readPlan } from './fallback-example.ts'
 import { pay } from './outstanding-example.ts'
 import { waitForJob } from './poll-example.ts'
-import { lastLines, purgeExpired, reportHealth, sampleLatency } from './repeat-example.ts'
+import {
+  countDeleted,
+  lastLines,
+  purgeExpired,
+  reportHealth,
+  sampleLatency,
+} from './repeat-example.ts'
 import { loadConfig, readReplica } from './retry-example.ts'
 
 it('stops unlimited configuration retries on worker shutdown', async () => {
@@ -194,6 +200,11 @@ it('deletes batches until one is empty, waiting after each', async () => {
   await clock.advanceByAsync(time.Duration.seconds(1))
   expect(await last).toBe(0)
   expect(starts).toEqual([0, 150, 300])
+})
+
+it('totals the rows removed across batches', async () => {
+  const batches = [7, 3, 0]
+  expect(await countDeleted(() => Promise.resolve(batches.shift() ?? 0))).toBe(10)
 })
 
 it('collects every sample, or only the last lines of a job', async () => {

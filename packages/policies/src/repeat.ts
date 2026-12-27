@@ -1,5 +1,6 @@
 import {
   definePolicy,
+  type ExecutionContext,
   defineTransform,
   rejected,
   success,
@@ -18,7 +19,12 @@ import {
   type ResultPredicate,
 } from './callback.js'
 import { collecting, type CollectingPolicy } from './collecting.js'
-import { executable, type ExplicitExecutablePolicy } from './executable.js'
+import {
+  executable,
+  executableTransform,
+  type ExplicitExecutablePolicy,
+  type ExplicitExecutableTransform,
+} from './executable.js'
 import { Pace, requireCallLimit, resolveSchedule } from './pace.js'
 
 /** Counts completed continuation calls within this invocation, including the initial call. */
@@ -57,7 +63,9 @@ type Stops =
  * Needs `times`, `while`, `until` or `schedule` to say when to stop. An interval alone does
  * not. Only one predicate, and only one of `interval` and `schedule`, can be present.
  */
-export type RepeatOptions = RepeatSettings & Exclusive & Stops & { readonly collect?: undefined }
+export type RepeatOptions = RepeatSettings &
+  Exclusive &
+  Stops & { readonly collect?: undefined; readonly reduce?: undefined }
 
 interface CollectionLimit {
   /** Positive safe integer. The oldest result is dropped to keep no more than this. */
@@ -65,12 +73,26 @@ interface CollectionLimit {
 }
 
 /** Keeps every result, which needs a finite `times`, or only the latest `limit` of them. */
-export type RepeatCollectOptions = RepeatSettings &
-  Exclusive &
+export type RepeatCollectOptions = RepeatSettings & { readonly reduce?: undefined } & Exclusive &
   (
     | { readonly collect: true | CollectionLimit; readonly times: number }
     | (Stops & { readonly collect: CollectionLimit })
   )
+
+export type RepeatReduceOptions<Input, Accumulator> = RepeatSettings &
+  Exclusive &
+  Stops & {
+    readonly collect?: undefined
+    readonly reduce: {
+      /** Creates a fresh accumulator for each invocation. */
+      readonly initial: (context: ExecutionContext) => Accumulator | PromiseLike<Accumulator>
+      /** Updates the accumulator before deciding whether to repeat. */
+      readonly step: (
+        accumulator: Awaited<Accumulator>,
+        value: Input,
+      ) => Accumulator | PromiseLike<Accumulator>
+    }
+  }
 
 /**
  * Repeats successful work and returns the last result, including the one that stopped it.
@@ -81,18 +103,28 @@ export type RepeatCollectOptions = RepeatSettings &
  * unsuccessful outcome discards them. Direct execution infers the type of the array. In a
  * pipeline, state the type of each result, as in `repeat<User>({ times: 3, collect: true })`.
  *
+ * With `reduce`, returns the accumulator after stepping through every success, including
+ * the last. A failure discards the accumulator. Collection and reduction are exclusive.
+ *
  * @throws {TypeError} if the options conflict, are of the wrong type or never say when to stop.
  * @throws {RangeError} if `times` is neither a positive safe integer nor Infinity, `times` is
  * infinite when collecting every result, or the collection limit is not a positive safe integer.
  */
 export function repeat(options: RepeatOptions): ExplicitExecutablePolicy
 export function repeat<Input = unknown>(options: RepeatCollectOptions): CollectingPolicy<Input>
-export function repeat(
-  options: RepeatOptions | RepeatCollectOptions,
-): ExplicitExecutablePolicy | CollectingPolicy {
+export function repeat<Input, Accumulator>(
+  options: RepeatReduceOptions<Input, Accumulator>,
+): ExplicitExecutableTransform<Input, Awaited<Accumulator>>
+export function repeat<Input, Accumulator>(
+  options: RepeatOptions | RepeatCollectOptions | RepeatReduceOptions<Input, Accumulator>,
+):
+  | ExplicitExecutablePolicy
+  | CollectingPolicy
+  | ExplicitExecutableTransform<Input, Awaited<Accumulator>> {
   if (typeof options !== 'object' || Array.isArray(options))
     throw new TypeError('Expected repeat options')
   const { instance, times = Infinity, collect } = options
+  const { reduce } = options
   requireStopOptions(options)
   requireCallLimit('times', times)
   const rule: RepeatRule = {
@@ -101,6 +133,36 @@ export function repeat(
     condition: resolveCondition(options),
   }
   const definition = { name: 'repeat', instance, requiresSemantics: true } as const
+  if (reduce !== undefined) {
+    if (collect !== undefined) throw new TypeError('Expected either collect or reduce, not both')
+    const { initial, step } = reduce
+    if (typeof initial !== 'function' || typeof step !== 'function')
+      throw new TypeError('Expected reduce.initial and reduce.step to be functions')
+    const policy = defineTransform<Input, Awaited<Accumulator>>({
+      ...definition,
+      async wrap(context, next) {
+        const cancellation = serialCancellation(context)
+        const seed = inspectCallback(initial(context), cancellation)
+        let accumulator: Awaited<Accumulator> =
+          seed.kind === 'ready' ? seed.value : await seed.promise
+        const outcome = await run(rule, {
+          context,
+          next,
+          onResult(value) {
+            const result = inspectCallback(step(accumulator, value), cancellation)
+            if (result.kind === 'pending')
+              return result.promise.then((updated) => {
+                accumulator = updated
+              })
+            accumulator = result.value
+            return undefined
+          },
+        })
+        return outcome.kind === 'success' ? success(accumulator) : outcome
+      },
+    })
+    return executableTransform(policy)
+  }
   if (collect === undefined)
     return executable(
       definePolicy({ ...definition, wrap: (context, next) => run(rule, { context, next }) }),
@@ -148,7 +210,7 @@ interface RepeatRun<T> {
   readonly context: PolicyContext
   readonly next: Continuation<T>
   /** Receives each successful result before anything decides whether to repeat. */
-  readonly onResult?: (value: T) => void
+  readonly onResult?: (value: T) => void | Promise<void>
 }
 
 async function run<T>(
@@ -159,13 +221,15 @@ async function run<T>(
   const cancellation = serialCancellation(context)
   let outcome = await next()
   while (outcome.kind === 'success' && !isInterrupted(context)) {
-    onResult?.(outcome.value)
+    const update = onResult?.(outcome.value)
+    if (update) await update
+    if (isInterrupted(context)) break
     const { calls } = pace
     let repeats = !pace.isAtLimit
     if (repeats && condition) {
       const result = inspectCallback(condition.predicate(outcome.value, context), cancellation)
       const accepted = result.kind === 'ready' ? result.value : await result.promise
-      repeats = condition.repeatsWhen ? accepted : !accepted
+      repeats = Boolean(accepted) === condition.repeatsWhen
     }
     const delay = repeats ? pace.next(outcome.value) : undefined
     if (isInterrupted(context)) break
