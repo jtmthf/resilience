@@ -5,7 +5,7 @@ import type { ClassifiedOutcome } from './classification.js'
 import type { PolicyContext } from './context.js'
 import type { AttemptType } from './identity.js'
 import type { Outcome } from './outcome.js'
-import type { RepetitionDenialReason } from './repetition.js'
+import type { RepetitionEligibility } from './repetition.js'
 
 /** Local changes to the context that the rest of the pipeline receives. */
 export interface ContinuationOverrides {
@@ -114,18 +114,16 @@ export interface Continuation<T> {
   waitForOutstanding(limits?: WaitLimits): Promise<ClassifiedOutcome<T> | undefined>
 }
 
-/** A `RepetitionEligibility` that also explains a denial within the current operation. */
+/** A {@link RepetitionEligibility} that also explains a denial within the current operation. */
 export type ContinuationEligibility =
-  | { readonly eligible: true }
-  | {
-      readonly eligible: false
-      readonly reason: RepetitionDenialReason
+  | Extract<RepetitionEligibility, { readonly eligible: true }>
+  | (Extract<RepetitionEligibility, { readonly eligible: false }> & {
       /**
        * The settled attempt behind the denial. Undefined when the denial concerns an
        * attempt that is still outstanding.
        */
       readonly priorOutcome: ClassifiedOutcome<unknown> | undefined
-    }
+    })
 
 export interface ShouldRepeatOptions {
   /** Also repeats when retryability is unknown. Never relaxes a safety check. */

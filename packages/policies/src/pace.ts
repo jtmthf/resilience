@@ -39,12 +39,16 @@ export class Pace<Input> {
     return decision.type === 'stop' ? undefined : decision.delay
   }
 
-  /** Waits before the next call and counts it. An interruption rejects with its reason. */
-  async wait(delay: Duration): Promise<void> {
+  /**
+   * Counts the next call and returns the wait before it, which rejects with the reason for an
+   * interruption. Returns undefined if the call can follow at once, so awaiting it would only
+   * add a microtask in which repetition could become unsafe.
+   */
+  advance(delay: Duration): Promise<void> | undefined {
     // A zero-duration sleep gives host timers a turn even if every call is synchronous.
-    if (delay.nanoseconds > 0n || this.#calls % YIELD_INTERVAL === 0)
-      await this.#context.runtime.time.sleep(delay, this.#context.signal)
+    const sleeps = delay.nanoseconds > 0n || this.#calls % YIELD_INTERVAL === 0
     this.#calls++
+    return sleeps ? this.#context.runtime.time.sleep(delay, this.#context.signal) : undefined
   }
 }
 

@@ -133,7 +133,8 @@ export function retry(options: RetryOptions = {}): ExplicitExecutablePolicy {
             Object.freeze({ attempts, delay }),
           )
           if (isInterrupted(context)) break
-          await pace.wait(delay)
+          const wait = pace.advance(delay)
+          if (wait) await wait
           outcome = await next({ attemptType: 'retry' })
         }
         return outcome

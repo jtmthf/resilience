@@ -9,6 +9,7 @@ import {
   rejected,
   RejectionError,
   UnsafeRepetitionError,
+  type Outcome,
 } from '@resilience/execution'
 import { createRecordingObserver, type RecordingObserver } from '@resilience/execution/testing'
 import { fixed, immediate, linear } from '@resilience/schedule'
@@ -25,6 +26,12 @@ function repeatEvents({ events }: RecordingObserver) {
       ? [[event.type.replace('policy.custom.repeat.', ''), event.payload]]
       : [],
   )
+}
+
+function refusalIn(outcome: Outcome<unknown>): UnsafeRepetitionError {
+  if (outcome.kind !== 'rejected' || !UnsafeRepetitionError.is(outcome.error))
+    throw new Error('Expected an unsafe repetition error')
+  return outcome.error
 }
 
 it('counts the first call and returns the last result without waiting', async () => {
@@ -105,6 +112,23 @@ it('continues at once after a plain answer and awaits promises and foreign thena
   expect(await trace({ then: resolved.then.bind(resolved) })).toEqual(['microtask', 'schedule'])
 })
 
+it('makes an immediate call in the same turn as the decision, as retry does', async () => {
+  const log: string[] = []
+  const schedule = immediate().while(() => {
+    log.push('schedule')
+    void Promise.resolve().then(() => log.push('microtask'))
+    return true
+  })
+  for (const policy of [
+    repeat({ times: 2, schedule }),
+    retry({ maxAttempts: 2, schedule, when: () => true }),
+  ]) {
+    log.length = 0
+    await policy.execute(() => log.push('call'), { semantics })
+    expect(log).toEqual(['call', 'schedule', 'call', 'microtask'])
+  }
+})
+
 it('measures an interval or schedule from the end of each call', async () => {
   for (const [spacing, expected] of [
     [{ interval: '1s' }, [0, 3, 6]],
@@ -178,10 +202,9 @@ it('rejects unsafe repetition with the attempt behind it, before any wait', asyn
     runtime: { time },
     observers: [recorder],
   })
-  if (outcome.kind !== 'rejected' || !UnsafeRepetitionError.is(outcome.error))
-    throw new Error('Expected an unsafe repetition error')
-  expect(outcome.error.reason).toBe('prior-completion')
-  expect(outcome.error.priorOutcome).toMatchObject({ kind: 'success', value: 1 })
+  const refusal = refusalIn(outcome)
+  expect(refusal.reason).toBe('prior-completion')
+  expect(refusal.priorOutcome).toMatchObject({ kind: 'success', value: 1 })
   expect(calls).toBe(1)
   expect(repeatEvents(recorder)).toEqual([])
 })
@@ -194,10 +217,9 @@ it('names the failed attempt, not the fallback value that repeat received', asyn
     },
     { semantics: nonIdempotent() },
   )
-  if (outcome.kind !== 'rejected' || !UnsafeRepetitionError.is(outcome.error))
-    throw new Error('Expected an unsafe repetition error')
-  expect(outcome.error.reason).toBe('unknown-completion')
-  expect(outcome.error.priorOutcome).toMatchObject({ kind: 'failure', error })
+  const refusal = refusalIn(outcome)
+  expect(refusal.reason).toBe('unknown-completion')
+  expect(refusal.priorOutcome).toMatchObject({ kind: 'failure', error })
 })
 
 it('refuses to overlap work that outlived the call it repeats', async () => {
@@ -209,10 +231,9 @@ it('refuses to overlap work that outlived the call it repeats', async () => {
   )
   await time.advanceByAsync(Duration.seconds(1))
   const outcome = await handle.outcome
-  if (outcome.kind !== 'rejected' || !UnsafeRepetitionError.is(outcome.error))
-    throw new Error('Expected an unsafe repetition error')
-  expect(outcome.error.reason).toBe('unsafe-overlap')
-  expect(outcome.error.priorOutcome).toBe(undefined)
+  const refusal = refusalIn(outcome)
+  expect(refusal.reason).toBe('unsafe-overlap')
+  expect(refusal.priorOutcome).toBe(undefined)
   pending.resolve('late')
   await handle.quiescence
 })
@@ -317,7 +338,7 @@ it('ends a wait at the inherited deadline', async () => {
 it('gives concurrent and nested invocations their own counts and schedules', async () => {
   const time = createVirtualClock()
   const policy = repeat({ times: 3, schedule: linear({ initial: '1s', increment: '1s' }) })
-  async function run(entry: typeof policy) {
+  async function run(entry: Pick<typeof policy, 'execute'>) {
     const starts: number[] = []
     await entry.execute(
       ({ attempt }) => {
@@ -327,12 +348,10 @@ it('gives concurrent and nested invocations their own counts and schedules', asy
     )
     return starts
   }
-  const both = Promise.all([run(policy), run(policy)])
+  const composed = compose(policy)
+  const all = Promise.all([policy, policy, composed, composed].map(run))
   await time.advanceByAsync(Duration.seconds(10))
-  expect(await both).toEqual([
-    [0, 1, 3],
-    [0, 1, 3],
-  ])
+  expect(await all).toEqual(Array.from({ length: 4 }, () => [0, 1, 3]))
   const twice = repeat({ times: 2 })
   expect(await compose(twice, twice).execute(({ attempt }) => attempt.number, { semantics })).toBe(
     4,

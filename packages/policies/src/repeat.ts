@@ -62,7 +62,7 @@ export function repeat(options: RepeatOptions): ExplicitExecutablePolicy {
   if (typeof options !== 'object' || Array.isArray(options))
     throw new TypeError('Expected repeat options')
   const { instance, times = Infinity, while: whilst, until } = options
-  requireStop(options)
+  requireStopOptions(options)
   requireCallLimit('times', times)
   const schedule = resolveSchedule(options)
   const predicate = whilst ?? until
@@ -94,7 +94,8 @@ export function repeat(options: RepeatOptions): ExplicitExecutablePolicy {
             return rejected(new UnsafeRepetitionError(eligibility.reason, eligibility))
           context.emitEvent('policy.custom.repeat.scheduled', () => Object.freeze({ calls, delay }))
           if (isInterrupted(context)) break
-          await pace.wait(delay)
+          const wait = pace.advance(delay)
+          if (wait) await wait
           outcome = await next({ attemptType: 'repeat' })
         }
         return outcome
@@ -108,7 +109,7 @@ export function repeat(options: RepeatOptions): ExplicitExecutablePolicy {
  *
  * @throws {TypeError} if nothing says when to stop, or the predicates conflict or are not functions.
  */
-function requireStop({ times, while: whilst, until, schedule }: RepeatSettings): void {
+function requireStopOptions({ times, while: whilst, until, schedule }: RepeatSettings): void {
   if ([times, whilst, until, schedule].every((stop) => stop === undefined))
     throw new TypeError('Expected times, while, until or a schedule to say when to stop')
   if (whilst !== undefined && until !== undefined)
