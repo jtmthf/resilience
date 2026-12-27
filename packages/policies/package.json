@@ -23,6 +23,7 @@
     "@fixture/test-runner": "workspace:*",
     "@resilience/cancellation": "workspace:^",
     "@resilience/execution": "workspace:^",
+    "@resilience/schedule": "workspace:^",
     "@resilience/time": "workspace:^",
     "tsdown": "catalog:",
     "typescript": "catalog:",
@@ -30,6 +31,7 @@
   },
   "peerDependencies": {
     "@resilience/execution": "^0.1.0",
+    "@resilience/schedule": "^0.1.0",
     "@resilience/time": "^0.1.0"
   }
 }

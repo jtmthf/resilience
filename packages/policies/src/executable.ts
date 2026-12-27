@@ -1,4 +1,4 @@
-import { compose, type Pipeline, type Policy } from '@resilience/execution'
+import { compose, type ExplicitPipeline, type Pipeline, type Policy } from '@resilience/execution'
 
 /**
  * A policy that can also run work directly. Each of its methods behaves like
@@ -7,9 +7,19 @@ import { compose, type Pipeline, type Policy } from '@resilience/execution'
 export interface ExecutablePolicy<Added = never>
   extends Policy<Added>, Pick<Pipeline<Added>, 'start' | 'execute' | 'executeOutcome'> {}
 
+export interface ExplicitExecutablePolicy
+  extends Policy, Pick<ExplicitPipeline<Pipeline>, 'start' | 'execute' | 'executeOutcome'> {
+  readonly requiresSemantics: true
+}
+
 /** @throws {TypeError} if the policy's instance is not a string. */
+export function executable(
+  policy: Policy & { readonly requiresSemantics: true },
+): ExplicitExecutablePolicy
 export function executable<Added>(policy: Policy<Added>): ExecutablePolicy<Added>
-export function executable(policy: Policy<unknown>): ExecutablePolicy<unknown> {
+export function executable(
+  policy: Policy<unknown>,
+): ExecutablePolicy<unknown> | ExplicitExecutablePolicy {
   const { instance }: { readonly instance?: unknown } = policy
   if (instance !== undefined && typeof instance !== 'string') {
     throw new TypeError('Expected the policy instance to be a string')

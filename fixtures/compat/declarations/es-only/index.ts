@@ -158,3 +158,15 @@ budget.toTemporal()
 WallClockInstant.fromTemporal({})
 // @ts-expect-error only explicitly exported subpaths are accessible
 export type PrivateModule = typeof import('@resilience/time/dist/index.js')
+
+const retrying = core.retry()
+export const retried: Promise<User> = retrying.execute(core.operation(user, core.readOnly()))
+export const retriedHandle: ExecutionHandle<User> = retrying.start(user, {
+  semantics: core.idempotent(),
+})
+// @ts-expect-error Retry needs explicit semantics for ordinary work.
+void retrying.execute(user)
+// @ts-expect-error Outcome execution has the same requirement.
+void retrying.executeOutcome(user)
+// @ts-expect-error Nested composition and observation retain the requirement.
+compose(nullable, compose(retrying)).observe().start(user)

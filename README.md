@@ -96,7 +96,8 @@ for (const policy of [supplied, broken]) {
 
 `@resilience/policies` provides the [built-in policies](packages/policies/README.md). Each one runs
 work directly or joins other policies in `compose()`. `timeout('2s')` limits each entry to downstream
-work. `fallback(value)` recovers from an unsuccessful outcome with a constant or a provider's result,
+work. `retry()` makes up to three calls with jittered backoff and requires explicit operation semantics.
+`fallback(value)` recovers from an unsuccessful outcome with a constant or a provider's result,
 and the result type widens to match. It stays private until publishing is enabled.
 
 Bind repetition guarantees to reusable work with `operation(work, semantics)`. The constructors
