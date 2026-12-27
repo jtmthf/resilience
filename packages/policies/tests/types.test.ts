@@ -171,6 +171,15 @@ it('infers the union of what either branch of a conditional returns', () => {
   expectTypeOf(
     when(chosen, { use: when(chosen, { use: length }), otherwise: parse }).execute(text),
   ).toEqualTypeOf<Promise<number | string | Date>>()
+  // An alternative that might be missing can pass the work's value through.
+  const maybe = (enabled: boolean) => (enabled ? parse : undefined)
+  const partial = (enabled: boolean) => (enabled ? { otherwise: parse } : {})
+  expectTypeOf(when(chosen, { use: length, otherwise: maybe(false) }).execute(text)).toEqualTypeOf<
+    Promise<number | string | Date>
+  >()
+  expectTypeOf(when(chosen, { use: length, ...partial(false) }).execute(text)).toEqualTypeOf<
+    Promise<number | string | Date>
+  >()
   // Classifiers can see values that only exist inside a branch.
   const describeLength = defineTransform<number, boolean>({
     name: 'describe',

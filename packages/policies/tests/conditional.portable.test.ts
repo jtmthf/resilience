@@ -121,8 +121,8 @@ describe('the predicate', () => {
     const order: string[] = []
     const run = async (label: string, predicate: () => boolean | PromiseLike<boolean>) => {
       const result = await when(predicate, {
-        use: fallback('then'),
-        otherwise: fallback('else'),
+        use: fallback('used'),
+        otherwise: fallback('other'),
       }).execute(() => {
         order.push(label)
         return fail()
@@ -134,7 +134,7 @@ describe('the predicate', () => {
       run('promise', () => Promise.resolve(true)),
       run('plain', () => true),
     ]
-    expect(await Promise.all(results)).toEqual(['else', 'then', 'then'])
+    expect(await Promise.all(results)).toEqual(['other', 'used', 'used'])
     expect(order[0]).toBe('plain')
   })
 
@@ -369,26 +369,26 @@ describe('what the branches bring to the pipeline', () => {
   })
 
   it('attaches the observers of both branches to the whole operation', async () => {
-    const thenObserver = createRecordingObserver()
-    const elseObserver = createRecordingObserver()
+    const useObserver = createRecordingObserver()
+    const otherwiseObserver = createRecordingObserver()
     const pipeline = when(() => true, {
-      use: compose(passing('then')).observe(thenObserver),
-      otherwise: compose(passing('else')).observe(elseObserver),
+      use: compose(passing('used')).observe(useObserver),
+      otherwise: compose(passing('other')).observe(otherwiseObserver),
     })
     await compose(pipeline).execute(() => 1)
-    expect(thenObserver.events[0]?.type).toBe('operation.started')
-    expect(entered(thenObserver)).toEqual(['conditional', 'then'])
-    expect(elseObserver.events).toEqual(thenObserver.events)
+    expect(useObserver.events[0]?.type).toBe('operation.started')
+    expect(entered(useObserver)).toEqual(['conditional', 'used'])
+    expect(otherwiseObserver.events).toEqual(useObserver.events)
   })
 
   it('sends each event once to an observer that both branches share', async () => {
     const shared = createRecordingObserver()
     const pipeline = when(() => true, {
-      use: compose(passing('then')).observe(shared),
-      otherwise: compose(passing('else')).observe(shared),
+      use: compose(passing('used')).observe(shared),
+      otherwise: compose(passing('other')).observe(shared),
     })
     await pipeline.execute(() => 1)
-    expect(entered(shared)).toEqual(['conditional', 'then'])
+    expect(entered(shared)).toEqual(['conditional', 'used'])
   })
 
   it('withholds a late success from an outer policy if a branch could have changed it', async () => {

@@ -94,16 +94,21 @@ export type Conditional<
  * through unchanged.
  *
  * Observers of either branch receive the events of the whole operation, whichever branch
- * runs, just as they do when a pipeline is nested in another. An observer that both
- * branches share receives each event once.
+ * runs, just as they do when a pipeline is nested in another. An observer
+ * attached more than once, such as to both branches, receives each event once.
  *
  * @throws {TypeError} if the predicate is not a function, a branch is neither a policy
  * nor a pipeline, or the instance is not a string.
  */
+export function when<Use extends Composable, Otherwise extends Composable | undefined>(
+  predicate: (context: ExecutionContext) => boolean | PromiseLike<boolean>,
+  options: ConditionalOptions<Use> & { readonly otherwise: Otherwise },
+): Conditional<Use, Otherwise>
+// Inferring from an optional property drops undefined, which would hide the pass-through.
 export function when<Use extends Composable, Otherwise extends Composable | undefined = undefined>(
   predicate: (context: ExecutionContext) => boolean | PromiseLike<boolean>,
   options: ConditionalOptions<Use, Otherwise>,
-): Conditional<Use, Otherwise>
+): Conditional<Use, Otherwise | undefined>
 export function when(
   predicate: (context: ExecutionContext) => boolean | PromiseLike<boolean>,
   { use, otherwise, instance }: ConditionalOptions<AnyBranch, AnyBranch | undefined>,
@@ -143,7 +148,7 @@ export function when(
       return next()
     },
   })
-  // Only one branch runs, so an observer that both share must not count its events twice.
+  // Only one branch runs, so an observer on both must not count its events twice.
   return compose(policy).observe(...new Set(branches.observers))
 }
 

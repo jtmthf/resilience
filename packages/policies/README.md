@@ -157,7 +157,7 @@ export function readReport(name: string, report: Report): Promise<string | null>
   union includes the type that the transform accepts, since the other branch returns it unchanged.
 - If either branch requires explicit semantics, so does every execution, whichever branch runs.
 - Observers attached to either branch with `observe()` receive the events of the whole operation, as
-  they do for any nested pipeline.
+  they do for any nested pipeline. One attached to both receives each event once.
 - If either branch can change or supply values, a policy outside the conditional never receives a
   late success from `waitForOutstanding()`.
 
@@ -165,4 +165,5 @@ Each choice emits `policy.custom.conditional.selected` with the payload `{ branc
 `use`, `otherwise` or `none`. Pass an `instance` beside the branches to label the policy in events.
 
 A custom policy can choose from any number of pipelines with `next.through(pipeline)`. It declares
-`requiresSemantics` if one of them does, and `suppliesValue` if one of them supplies values.
+`requiresSemantics` if one of them does, and `suppliesValue` if one of them supplies values. Call
+`through` separately for pipelines with different result types, so that each call is checked.
