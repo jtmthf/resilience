@@ -143,6 +143,8 @@ it('rejects invalid configuration', () => {
   expect(() => deadline(WallClockInstant.fromEpochNanoseconds(0n))).toThrow(TypeError)
   // @ts-expect-error an instance is a string
   expect(() => deadline('1s', { instance: 1 })).toThrow(TypeError)
+  // @ts-expect-error a retry either suppresses or waits
+  expect(() => retry({ onOutstanding: true })).toThrow(TypeError)
 })
 
 it('infers the union of what either branch of a conditional returns', () => {
