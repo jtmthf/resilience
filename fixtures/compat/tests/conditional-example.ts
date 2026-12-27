@@ -1,5 +1,5 @@
 // The example in packages/policies/README.md, run on every supported host.
-import { compose, fallback, timeout, when } from '@resilience/core'
+import { compose, fallback, timeout, when } from '@resiliencejs/core'
 
 type Report = (signal: AbortSignal) => string | Promise<string>
 

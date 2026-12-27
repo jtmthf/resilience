@@ -1,7 +1,15 @@
 {
-  "name": "@resilience/core",
+  "name": "@resiliencejs/core",
   "version": "0.1.0",
-  "private": true,
+  "description": "Compose retries, timeouts, deadlines, polling and fallbacks for TypeScript applications.",
+  "homepage": "https://github.com/jtmthf/resilience/tree/main/packages/core#readme",
+  "bugs": "https://github.com/jtmthf/resilience/issues",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jtmthf/resilience.git",
+    "directory": "packages/core"
+  },
   "files": [
     "dist"
   ],
@@ -13,17 +21,20 @@
       "import": "./dist/index.js"
     }
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint ."
   },
   "dependencies": {
-    "@resilience/cancellation": "workspace:^",
-    "@resilience/execution": "workspace:^",
-    "@resilience/policies": "workspace:^",
-    "@resilience/schedule": "workspace:^",
-    "@resilience/time": "workspace:^"
+    "@resiliencejs/cancellation": "workspace:^",
+    "@resiliencejs/execution": "workspace:^",
+    "@resiliencejs/policies": "workspace:^",
+    "@resiliencejs/schedule": "workspace:^",
+    "@resiliencejs/time": "workspace:^"
   },
   "devDependencies": {
     "tsdown": "catalog:",

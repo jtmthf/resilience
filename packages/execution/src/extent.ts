@@ -3,9 +3,9 @@ import {
   DeadlineExceededError,
   ScopeDisposedError,
   type CancellationScope,
-} from '@resilience/cancellation'
-import { cancelLazily } from '@resilience/cancellation/internal'
-import { Deadline } from '@resilience/time'
+} from '@resiliencejs/cancellation'
+import { cancelLazily } from '@resiliencejs/cancellation/internal'
+import { Deadline } from '@resiliencejs/time'
 import { interruption } from './interruption.js'
 import type { Interrupted } from './outcome.js'
 

@@ -3,7 +3,7 @@ import {
   Duration,
   MonotonicInstant,
   WallClockInstant,
-} from '@resilience/time'
+} from '@resiliencejs/time'
 
 const temporalDuration = Temporal.Duration.from({ hours: 1 })
 const temporalInstant = Temporal.Instant.fromEpochMilliseconds(0)

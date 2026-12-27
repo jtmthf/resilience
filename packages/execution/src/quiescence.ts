@@ -1,4 +1,4 @@
-import { Deadline, type Duration, type TimeSource } from '@resilience/time'
+import { Deadline, type Duration, type TimeSource } from '@resiliencejs/time'
 
 export function createQuiescence(time: TimeSource): {
   quiescence: Promise<void>

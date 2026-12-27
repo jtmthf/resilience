@@ -19,13 +19,13 @@ import {
   type Outcome,
   type OutcomeClassifier,
   type ScopeCancelledEvent,
-} from '@resilience/execution'
-import { createRecordingObserver } from '@resilience/execution/testing'
-import { timeout } from '@resilience/policies'
-import { exponential, fullJitter } from '@resilience/schedule'
-import { createSeededRandom } from '@resilience/schedule/testing'
-import { Deadline, Duration } from '@resilience/time'
-import { createVirtualClock, type VirtualClock } from '@resilience/time/testing'
+} from '@resiliencejs/execution'
+import { createRecordingObserver } from '@resiliencejs/execution/testing'
+import { timeout } from '@resiliencejs/policies'
+import { exponential, fullJitter } from '@resiliencejs/schedule'
+import { createSeededRandom } from '@resiliencejs/schedule/testing'
+import { Deadline, Duration } from '@resiliencejs/time'
+import { createVirtualClock, type VirtualClock } from '@resiliencejs/time/testing'
 
 type Cell = string | number | boolean | null
 /** Named results of one scenario, each a JSON scalar or nested array. */

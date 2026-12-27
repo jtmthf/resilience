@@ -9,10 +9,10 @@ import {
   type Outcome,
   type PolicyContext,
   type PolicyEvent,
-} from '@resilience/execution'
-import { isInterrupted, signalIfInterruptible } from '@resilience/execution/internal'
-import { immediate, type Schedule } from '@resilience/schedule'
-import type { Duration, DurationInput } from '@resilience/time'
+} from '@resiliencejs/execution'
+import { isInterrupted, signalIfInterruptible } from '@resiliencejs/execution/internal'
+import { immediate, type Schedule } from '@resiliencejs/schedule'
+import type { Duration, DurationInput } from '@resiliencejs/time'
 import { inspectCallback, serialCancellation, type ResultPredicate } from './callback.js'
 import { collecting, type CollectingPolicy } from './collecting.js'
 import {

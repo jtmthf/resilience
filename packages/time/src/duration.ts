@@ -1,4 +1,4 @@
-import { decimalValue, type Rational } from '@resilience/decimal'
+import { decimalValue, type Rational } from '@resiliencejs/decimal'
 import { difference, sum, toCount, type Count } from './count.js'
 import { describeType } from './describe-type.js'
 import { divideRounding, type RoundingOptions } from './rounding.js'

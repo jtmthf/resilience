@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { Duration } from '@resilience/time'
-import { createVirtualClock } from '@resilience/time/testing'
+import { Duration } from '@resiliencejs/time'
+import { createVirtualClock } from '@resiliencejs/time/testing'
 import { createSchedule, fixed, immediate, jittered, proportionalJitter } from '../src/index.js'
 import { createSeededRandom } from '../src/testing.js'
 

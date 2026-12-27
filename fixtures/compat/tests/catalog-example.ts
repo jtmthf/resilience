@@ -6,7 +6,7 @@ import {
   readOnly,
   retry,
   type LifecycleObserver,
-} from '@resilience/core'
+} from '@resiliencejs/core'
 
 const reportCall = definePolicy({
   name: 'catalog',

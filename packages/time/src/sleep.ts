@@ -1,4 +1,4 @@
-import { createSubscriber } from '@resilience/subscription'
+import { createSubscriber } from '@resiliencejs/subscription'
 import type { Duration } from './duration.js'
 import type { Sleeper, TimerHandle } from './timers.js'
 

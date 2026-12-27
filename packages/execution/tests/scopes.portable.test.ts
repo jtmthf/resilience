@@ -1,6 +1,6 @@
 import { createRecordingObserver } from '../src/testing.js'
 import { expect, it } from '@fixture/test-runner'
-import { ScopeDisposedError } from '@resilience/cancellation'
+import { ScopeDisposedError } from '@resiliencejs/cancellation'
 import {
   AttributeKey,
   compose,

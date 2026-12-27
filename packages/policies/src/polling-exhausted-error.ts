@@ -1,9 +1,9 @@
-import { ResilienceError } from '@resilience/cancellation'
-import type { Duration } from '@resilience/time'
+import { ResilienceError } from '@resiliencejs/cancellation'
+import type { Duration } from '@resiliencejs/time'
 
 // Registered symbols are shared by every installed copy of the package. A
 // change to what an identifier guarantees requires a new identifier.
-const POLLING_EXHAUSTED_ERROR = Symbol.for('@resilience/PollingExhaustedError')
+const POLLING_EXHAUSTED_ERROR = Symbol.for('@resiliencejs/PollingExhaustedError')
 
 interface PollingExhaustedErrorOptions {
   readonly lastValue: unknown

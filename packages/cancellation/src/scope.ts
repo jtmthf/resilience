@@ -1,5 +1,5 @@
-import { createSubscriber } from '@resilience/subscription'
-import { Deadline, Duration, type TimerHandle, type TimeSource } from '@resilience/time'
+import { createSubscriber } from '@resiliencejs/subscription'
+import { Deadline, Duration, type TimerHandle, type TimeSource } from '@resiliencejs/time'
 import { CancellationError, DeadlineExceededError, ScopeDisposedError } from './errors.js'
 import type { DisposalHook, NativeSignal } from './host-types.js'
 

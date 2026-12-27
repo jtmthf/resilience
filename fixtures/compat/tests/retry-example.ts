@@ -1,5 +1,5 @@
 // The retry examples in packages/policies/README.md.
-import { aggregateErrors, fixed, immediate, readOnly, retry } from '@resilience/core'
+import { aggregateErrors, fixed, immediate, readOnly, retry } from '@resiliencejs/core'
 
 export function readReplica(load: () => string): Promise<string> {
   const policy = retry({ schedule: immediate(), exhaustion: aggregateErrors() })

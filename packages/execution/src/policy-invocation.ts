@@ -1,5 +1,5 @@
-import { CancellationError } from '@resilience/cancellation'
-import type { MonotonicInstant } from '@resilience/time'
+import { CancellationError } from '@resiliencejs/cancellation'
+import type { MonotonicInstant } from '@resiliencejs/time'
 import type { Attributes } from './attributes.js'
 import { PolicyContextView, type PolicyScope } from './context-view.js'
 import { createContinuation, runDownstream } from './continuation.js'

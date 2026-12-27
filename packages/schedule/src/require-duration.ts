@@ -1,4 +1,4 @@
-import { Duration } from '@resilience/time'
+import { Duration } from '@resiliencejs/time'
 import { describeType } from './describe-type.js'
 
 /** Accepts a Duration or parses duration text at construction. */

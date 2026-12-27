@@ -12,9 +12,9 @@ import {
   type OutcomeKind,
   type Pipeline,
   type TransformPipeline,
-} from '@resilience/execution'
-import { immediate } from '@resilience/schedule'
-import { Deadline, WallClockInstant, type Duration } from '@resilience/time'
+} from '@resiliencejs/execution'
+import { immediate } from '@resiliencejs/schedule'
+import { Deadline, WallClockInstant, type Duration } from '@resiliencejs/time'
 import { expect, expectTypeOf, it } from 'vitest'
 import {
   deadline,

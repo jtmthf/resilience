@@ -1,7 +1,7 @@
-# @resilience/schedule
+# @resiliencejs/schedule
 
 Reusable schedules and the synchronous random sources they draw from. The package's only peer is
-`@resilience/time`, and both entry points type-check with ECMAScript declarations alone.
+`@resiliencejs/time`, and both entry points type-check with ECMAScript declarations alone.
 
 ## Schedules
 
@@ -10,7 +10,7 @@ runs work itself. Each `driver()` call begins an independent traversal, so concu
 can share one definition.
 
 ```ts
-import { fixed } from '@resilience/schedule'
+import { fixed } from '@resiliencejs/schedule'
 
 const everySecond = fixed('1s')
 const driver = everySecond.driver()
@@ -29,7 +29,7 @@ is constructed. Invalid strings and non-duration values throw immediately.
 - `createSchedule(initialize, step)` defines a custom schedule.
 
 Drivers read the system clock and `systemRandom` unless given `driver({ time, random })`. In tests,
-pass a virtual clock from `@resilience/time/testing` and a source from `@resilience/schedule/testing`.
+pass a virtual clock from `@resiliencejs/time/testing` and a source from `@resiliencejs/schedule/testing`.
 
 ### Composing schedules
 
@@ -38,7 +38,7 @@ operation. It stops sooner if the input differs from `'retry'` or the next wait 
 ten-second budget.
 
 ```ts
-import { fixed, proportionalJitter } from '@resilience/schedule'
+import { fixed, proportionalJitter } from '@resiliencejs/schedule'
 
 const schedule = fixed('1s')
   .delay('100ms')
@@ -74,7 +74,7 @@ restarts its backoff after a success or a minute without an evaluation, yet neve
 100 recurrences in total.
 
 ```ts
-import { exponential } from '@resilience/schedule'
+import { exponential } from '@resiliencejs/schedule'
 
 const reconnect = exponential('100ms', { maximum: '10s' })
   .resetWhen<string>(({ input }) => input === 'success')
@@ -95,8 +95,8 @@ const reconnect = exponential('100ms', { maximum: '10s' })
 ### Backoff
 
 ```ts
-import { exponential, fibonacci, linear } from '@resilience/schedule'
-import { Duration } from '@resilience/time'
+import { exponential, fibonacci, linear } from '@resiliencejs/schedule'
+import { Duration } from '@resiliencejs/time'
 
 const initial = Duration.milliseconds(100)
 const maximum = Duration.seconds(30)
@@ -127,8 +127,8 @@ import {
   fullJitter,
   jittered,
   proportionalJitter,
-} from '@resilience/schedule'
-import { Duration } from '@resilience/time'
+} from '@resiliencejs/schedule'
+import { Duration } from '@resiliencejs/time'
 
 const backoff = exponential(Duration.milliseconds(100)) // 100, 200, 400 ms
 
@@ -170,8 +170,8 @@ with the input, the number of recurrences already permitted, the time elapsed si
 the previous delay.
 
 ```ts
-import { createSchedule } from '@resilience/schedule'
-import { Duration } from '@resilience/time'
+import { createSchedule } from '@resiliencejs/schedule'
+import { Duration } from '@resiliencejs/time'
 
 const threeSpreadRecurrences = createSchedule(
   ({ random }) => random,
@@ -194,8 +194,8 @@ same instant.
 A `RandomSource` is any object whose `next()` returns a uniform sample in `[0, 1)`.
 
 ```ts
-import { systemRandom, type RandomSource } from '@resilience/schedule'
-import { createScriptedRandom, createSeededRandom } from '@resilience/schedule/testing'
+import { systemRandom, type RandomSource } from '@resiliencejs/schedule'
+import { createScriptedRandom, createSeededRandom } from '@resiliencejs/schedule/testing'
 
 const production: RandomSource = systemRandom
 const replayed: RandomSource = createSeededRandom(1234567)

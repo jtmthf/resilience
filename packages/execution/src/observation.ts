@@ -1,5 +1,5 @@
-import type { CancellationSource } from '@resilience/cancellation'
-import type { Clock, MonotonicInstant } from '@resilience/time'
+import type { CancellationSource } from '@resiliencejs/cancellation'
+import type { Clock, MonotonicInstant } from '@resiliencejs/time'
 import type { Attributes } from './attributes.js'
 import type { Classification } from './classification.js'
 import {

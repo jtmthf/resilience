@@ -1,7 +1,15 @@
 {
-  "name": "@resilience/cancellation",
+  "name": "@resiliencejs/cancellation",
   "version": "0.1.0",
-  "private": true,
+  "description": "Cancellation scopes and composable AbortSignal lifetimes.",
+  "homepage": "https://github.com/jtmthf/resilience/tree/main/packages/cancellation#readme",
+  "bugs": "https://github.com/jtmthf/resilience/issues",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jtmthf/resilience.git",
+    "directory": "packages/cancellation"
+  },
   "files": [
     "dist"
   ],
@@ -17,6 +25,9 @@
       "import": "./dist/internal.js"
     }
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc --noEmit",
@@ -25,8 +36,8 @@
   },
   "devDependencies": {
     "@fixture/test-runner": "workspace:*",
-    "@resilience/subscription": "workspace:*",
-    "@resilience/time": "workspace:^",
+    "@resiliencejs/subscription": "workspace:*",
+    "@resiliencejs/time": "workspace:^",
     "@types/node": "catalog:",
     "fast-check": "catalog:",
     "tsdown": "catalog:",
@@ -34,6 +45,6 @@
     "vitest": "catalog:"
   },
   "peerDependencies": {
-    "@resilience/time": "^0.1.0"
+    "@resiliencejs/time": "workspace:^"
   }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@fixture/test-runner'
-import { Deadline, Duration } from '@resilience/time'
-import { createVirtualClock } from '@resilience/time/testing'
+import { Deadline, Duration } from '@resiliencejs/time'
+import { createVirtualClock } from '@resiliencejs/time/testing'
 import { compose, definePolicy, type ExecutionContext, type PolicyContext } from '../src/index.js'
 import { isInterrupted, signalIfInterruptible } from '../src/internal.js'
 

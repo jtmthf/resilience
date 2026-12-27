@@ -1,0 +1,75 @@
+# Releasing to npm
+
+Use **Actions → Release → Run workflow** on `main`. Choose **preview** to inspect the
+generated changelogs and tested archives. For launch choose **stage** to commit versions
+to `main` and submit the archives for approval on npm. Reserve **publish** for
+later releases configured for direct trusted publishing. Each run starts from the selected commit.
+A push to the repository alone never publishes.
+
+## Before the first release
+
+1. Sign in to npm, enable two-factor authentication and confirm publishing rights to
+   [@resiliencejs](https://www.npmjs.com/org/resiliencejs) with the account that will create the token.
+2. Create a GitHub Actions environment named `npm`. Restrict deployments to `main`
+   and configure reviewers if desired. The prepare job needs permission to push a
+   normal commit to `main`. Environment approval gates the npm upload after that commit.
+3. Run **preview**. Expect six changelogs at 0.1.0. Review the summary and download
+   the `npm-release` artifact. Confirm CI is green on the same commit.
+4. Create a short-lived [granular npm token](https://docs.npmjs.com/creating-and-viewing-access-tokens/).
+   Under **Packages and scopes**, select **Read and write (stage only)** and limit it
+   to `@resiliencejs`. Leave **Bypass 2FA** unchecked and **Organizations** at **No access**.
+   Store it in the GitHub `npm` environment as `NPM_STAGE_TOKEN`.
+5. Run **stage**. For previously unpublished packages npm creates public
+   `0.0.0-stage` placeholders. The tested 0.1.0 archives stay private pending approval.
+6. In npm account settings open **Staged Packages**. Verify names, versions, the
+   `latest` tag, publishers and checksums against the workflow artifact. Approve with
+   2FA in dependency order, starting with time, then cancellation, schedule, execution,
+   policies and finally core. See [npm staged publishing](https://docs.npmjs.com/staged-publishing/).
+
+## Record a change
+
+Include a change record with each user-visible change. Describe the effect for users.
+Select every package whose own code needs publishing, including consumers of bundled helpers.
+
+```sh
+pnpm change @resiliencejs/time --bump patch --summary 'Fix rounding for negative durations.'
+pnpm change status
+```
+
+Commit the generated Markdown file under `.changeset/`. Use `patch`, `minor` or
+`major` for the intended bump. CI validates pending records with `pnpm change check`.
+The initial records describe the six unpublished packages. Leave them pending until launch.
+
+## What the workflow does
+
+- `pnpm release:version` consumes the records, updates package versions, writes per-package
+  `CHANGELOG.md` files and refreshes the ledger and lockfile. Run it locally only in a
+  clean disposable checkout. pnpm consults the registry when planning version bumps.
+- The workflow runs both verification suites, installs the packed tarballs offline and
+  runs an npm dry run for packages with generated changelog entries. Preview stops after
+  saving the selected archives. No changes are pushed.
+- Both stage and publish push the release commit first. A concurrent change to `main` blocks the push.
+  A separate job uploads the tested archives with public access and provenance, starting
+  with dependencies and ending with core. No installation or build runs with the npm secret.
+
+## After publication
+
+Verify `npm install @resiliencejs/core` in an empty project, run `npm ls --all` and
+run the [README example](../README.md#retry-a-read) as an `.mjs` file. Expect `ready 2`.
+Remove the pre-release notice after launch.
+
+Revoke the staging token and delete `NPM_STAGE_TOKEN` from GitHub. Before the next release,
+configure [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) on each
+package being released. Use GitHub Actions, owner `jtmthf`, repository `resilience`,
+workflow `release.yml`, environment `npm` and permission to publish. Set up each
+publisher shortly before its first OIDC upload so the configuration stays valid.
+
+## Recover a partial release
+
+If staging stopped midway, inspect and approve the matching staged versions first.
+Pending versions cannot be staged twice. Fix the cause and **re-run failed jobs**
+on the same Actions run. The upload job
+uses the saved archives. It skips an existing version only when its registry integrity
+matches the archive. A mismatch stops publication and needs investigation. Keep the
+artifact until all uploads are verified. Starting a new run after the release commit
+will no longer have the consumed change records.

@@ -1,8 +1,9 @@
 {
-  "name": "@resilience/subscription",
+  "name": "@resiliencejs/subscription",
   "version": "0.0.0",
   "private": true,
   "description": "Internal abort subscription management, bundled into the packages that use it and never published",
+  "license": "MIT",
   "files": [
     "dist"
   ],

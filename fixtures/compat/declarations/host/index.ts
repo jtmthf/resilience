@@ -1,8 +1,8 @@
-import { createCancellationScope } from '@resilience/cancellation'
-import { execute } from '@resilience/execution'
-import { Duration, MonotonicInstant, WallClockInstant, type TimeSource } from '@resilience/time'
-import { systemTimeSource } from '@resilience/time/system'
-import { createVirtualClock } from '@resilience/time/testing'
+import { createCancellationScope } from '@resiliencejs/cancellation'
+import { execute } from '@resiliencejs/execution'
+import { Duration, MonotonicInstant, WallClockInstant, type TimeSource } from '@resiliencejs/time'
+import { systemTimeSource } from '@resiliencejs/time/system'
+import { createVirtualClock } from '@resiliencejs/time/testing'
 
 export const sources: TimeSource[] = [systemTimeSource, createVirtualClock()]
 const duration = Duration.seconds(1).add(Duration.milliseconds(500))

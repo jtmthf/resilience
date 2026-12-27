@@ -1,5 +1,5 @@
 // The repeat examples in packages/policies/README.md.
-import { idempotent, readOnly, repeat, type ExecutionOptions } from '@resilience/core'
+import { idempotent, readOnly, repeat, type ExecutionOptions } from '@resiliencejs/core'
 
 // Each call deletes one batch and reports how many rows it removed.
 const untilEmpty = repeat({ until: (deleted) => deleted === 0, interval: '100ms' })

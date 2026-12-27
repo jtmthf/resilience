@@ -1,7 +1,15 @@
 {
-  "name": "@resilience/schedule",
+  "name": "@resiliencejs/schedule",
   "version": "0.1.0",
-  "private": true,
+  "description": "Reusable schedules for polling and retries with configurable backoff and jitter.",
+  "homepage": "https://github.com/jtmthf/resilience/tree/main/packages/schedule#readme",
+  "bugs": "https://github.com/jtmthf/resilience/issues",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jtmthf/resilience.git",
+    "directory": "packages/schedule"
+  },
   "files": [
     "dist"
   ],
@@ -21,6 +29,9 @@
       "import": "./dist/testing.js"
     }
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc --build tsconfig.json tsconfig.es-only.json",
@@ -29,14 +40,14 @@
   },
   "devDependencies": {
     "@fixture/test-runner": "workspace:*",
-    "@resilience/decimal": "workspace:*",
-    "@resilience/time": "workspace:^",
+    "@resiliencejs/decimal": "workspace:*",
+    "@resiliencejs/time": "workspace:^",
     "fast-check": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   },
   "peerDependencies": {
-    "@resilience/time": "^0.1.0"
+    "@resiliencejs/time": "workspace:^"
   }
 }

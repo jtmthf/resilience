@@ -5,8 +5,8 @@ import {
   type Policy,
   type TransformPolicy,
   type TransformPipeline,
-} from '@resilience/execution'
-import { withReactionOf } from '@resilience/execution/internal'
+} from '@resiliencejs/execution'
+import { withReactionOf } from '@resiliencejs/execution/internal'
 
 /**
  * A policy that can also run work directly. Each of its methods behaves like

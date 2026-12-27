@@ -11,12 +11,12 @@ import {
   type ExplicitPipeline,
   type Pipeline,
   type Policy,
-} from '@resilience/execution'
-import { createRecordingObserver } from '@resilience/execution/testing'
-import { fixed, immediate } from '@resilience/schedule'
-import { createSeededRandom } from '@resilience/schedule/testing'
-import { Duration } from '@resilience/time'
-import { createVirtualClock, type VirtualClock } from '@resilience/time/testing'
+} from '@resiliencejs/execution'
+import { createRecordingObserver } from '@resiliencejs/execution/testing'
+import { fixed, immediate } from '@resiliencejs/schedule'
+import { createSeededRandom } from '@resiliencejs/schedule/testing'
+import { Duration } from '@resiliencejs/time'
+import { createVirtualClock, type VirtualClock } from '@resiliencejs/time/testing'
 import {
   aggregateErrors,
   deadline,

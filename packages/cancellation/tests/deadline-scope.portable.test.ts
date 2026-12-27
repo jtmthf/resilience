@@ -5,8 +5,8 @@ import {
   Duration,
   type TimeSource,
   WallClockInstant,
-} from '@resilience/time'
-import { createVirtualClock, type VirtualClock } from '@resilience/time/testing'
+} from '@resiliencejs/time'
+import { createVirtualClock, type VirtualClock } from '@resiliencejs/time/testing'
 import { createCancellationScope, DeadlineExceededError, ScopeDisposedError } from '../src/index.js'
 
 const seconds = (quantity: number) => Duration.seconds(quantity)

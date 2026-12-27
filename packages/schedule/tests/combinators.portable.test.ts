@@ -1,6 +1,6 @@
 import { expect, it } from '@fixture/test-runner'
-import { Duration } from '@resilience/time'
-import { createVirtualClock } from '@resilience/time/testing'
+import { Duration } from '@resiliencejs/time'
+import { createVirtualClock } from '@resiliencejs/time/testing'
 import { createSchedule, fixed, fullJitter, jittered, proportionalJitter } from '../src/index.js'
 import { createScriptedRandom } from '../src/testing.js'
 import { nextDelayInNanoseconds } from './helpers.js'

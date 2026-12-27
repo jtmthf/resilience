@@ -1,0 +1,102 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        description: Preview, stage for npm approval, or publish directly via OIDC
+        required: true
+        default: preview
+        options: [preview, stage, publish]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      commit: ${{ steps.commit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: bun deno
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @fixture/compat exec playwright install --with-deps chromium
+      - run: pnpm release:version
+      - run: pnpm check:compat
+      - run: |
+          mkdir "$RUNNER_TEMP/packed"
+          PACK_DESTINATION="$RUNNER_TEMP/packed" pnpm check
+      - name: Select packages with generated changelog entries
+        run: |
+          git add -A -- .changeset packages pnpm-lock.yaml
+          git diff --cached -- 'packages/*/CHANGELOG.md' >> "$GITHUB_STEP_SUMMARY"
+          mkdir "$RUNNER_TEMP/release"
+          for package in time cancellation schedule execution policies core; do
+            if ! git diff --cached --quiet -- "packages/$package/CHANGELOG.md"; then
+              cp "$RUNNER_TEMP/packed/"*"-$package-"*.tgz "$RUNNER_TEMP/release/"
+            fi
+          done
+          bash scripts/publish.sh "$RUNNER_TEMP/release" preview
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-release
+          path: ${{ runner.temp }}/release/*.tgz
+          if-no-files-found: error
+      - name: Commit versions and changelogs
+        if: inputs.mode != 'preview'
+        id: commit
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'chore: release public packages'
+          git push origin HEAD:main
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  upload:
+    needs: prepare
+    if: inputs.mode != 'preview'
+    environment: npm
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm-release
+          path: ${{ runner.temp }}/release
+      - name: Stage for maintainer approval
+        if: inputs.mode == 'stage'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_STAGE_TOKEN }}
+        run: |
+          test -n "$NODE_AUTH_TOKEN" || { echo "::error::Set NPM_STAGE_TOKEN in the npm environment"; exit 1; }
+          bash scripts/publish.sh "$RUNNER_TEMP/release" stage
+      - name: Publish via trusted publishing
+        if: inputs.mode == 'publish'
+        run: bash scripts/publish.sh "$RUNNER_TEMP/release" publish

@@ -1,4 +1,4 @@
-import { systemTimeSource } from '@resilience/time/system'
+import { systemTimeSource } from '@resiliencejs/time/system'
 import { COMPLETED, defaultClassification, FAILED, withClassification } from './classifier.js'
 import { AttemptContextView } from './context-view.js'
 import {
@@ -14,7 +14,7 @@ import {
 import type { Classification, ClassifiedOutcome } from './classification.js'
 import type { Repetition } from './reaction.js'
 import { denialReason, evidenceOfFailures } from './repetition.js'
-import type { Duration } from '@resilience/time'
+import type { Duration } from '@resiliencejs/time'
 import type { AttemptScope, JoinedAttempt, RuntimePolicy } from './layer.js'
 import { resolveOperation, type Operation } from './operation.js'
 import type { AttemptOutcome, Outcome } from './outcome.js'

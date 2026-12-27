@@ -8,7 +8,7 @@ import {
   retry,
   timeout,
   type ExecutionOptions,
-} from '@resilience/core'
+} from '@resiliencejs/core'
 
 type Status = 'queued' | 'running' | 'done'
 

@@ -6,7 +6,7 @@ import {
   retry,
   timeout,
   type ExecutionOptions,
-} from '@resilience/core'
+} from '@resiliencejs/core'
 
 // Thirty seconds in total. A payment that outlives its own five seconds might still
 // succeed, so wait for its result before deciding whether to submit again.

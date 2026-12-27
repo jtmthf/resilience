@@ -1,4 +1,4 @@
-import type { Duration } from '@resilience/time'
+import type { Duration } from '@resiliencejs/time'
 import type { ClassifiedOutcome } from './classification.js'
 
 export interface ExecutionHandle<T> {

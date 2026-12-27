@@ -1,5 +1,5 @@
-import type { CancellationScopeOptions } from '@resilience/cancellation'
-import type { Deadline } from '@resilience/time'
+import type { CancellationScopeOptions } from '@resiliencejs/cancellation'
+import type { Deadline } from '@resiliencejs/time'
 import type { Attributes } from './attributes.js'
 import type { ClassifiedOutcome } from './classification.js'
 import type { PolicyContext } from './context.js'

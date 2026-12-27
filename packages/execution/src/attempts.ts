@@ -1,5 +1,5 @@
-import type { CancellationScope } from '@resilience/cancellation'
-import { whenCancelled } from '@resilience/cancellation/internal'
+import type { CancellationScope } from '@resiliencejs/cancellation'
+import { whenCancelled } from '@resiliencejs/cancellation/internal'
 import type { ClassifiedOutcome } from './classification.js'
 import type { ContinuationEligibility } from './policy.js'
 import {

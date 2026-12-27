@@ -7,7 +7,7 @@ import {
   retry,
   timeout,
   type AttemptContext,
-} from '@resilience/core'
+} from '@resiliencejs/core'
 import asyncRetry from 'async-retry'
 import * as cockatiel from 'cockatiel'
 import { Effect, Schedule } from 'effect'
