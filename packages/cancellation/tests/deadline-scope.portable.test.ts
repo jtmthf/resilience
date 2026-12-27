@@ -142,9 +142,9 @@ describe('scope deadlines', () => {
     const { time, scheduled } = trackingTime(clock)
     const external = new AbortController()
     const deadline = Deadline.after(seconds(5), other)
-    expect(() => createCancellationScope({ deadline, time, signal: external.signal })).toThrow(
-      RangeError,
-    )
+    const create = () => createCancellationScope({ deadline, time, signal: external.signal })
+    expect(create).toThrow(RangeError)
+    expect(create).toThrow('same monotonic timeline as the scope time source')
     expect(scheduled()).toBe(0)
     expect(clock.pendingTimerCount).toBe(0)
     expect(external.signal.aborted).toBe(false)
@@ -277,6 +277,41 @@ describe('observed expiry and child deadlines', () => {
     expect(scope.signal.reason).toBeInstanceOf(DeadlineExceededError)
   })
 
+  it('waits for the rest of the budget when a timer fires early', () => {
+    const clock = createVirtualClock()
+    const timers = createVirtualClock()
+    const time = {
+      monotonicNow: () => clock.monotonicNow(),
+      schedule: timers.schedule.bind(timers),
+    }
+    const { signal } = createCancellationScope({ deadline: Deadline.after(seconds(5), time), time })
+
+    clock.advanceBy(seconds(4))
+    timers.advanceBy(seconds(5))
+    expect(signal.aborted).toBe(false)
+    expect(timers.pendingTimerCount).toBe(1)
+
+    clock.advanceBy(seconds(1))
+    timers.advanceBy(seconds(1))
+    expect(signal.reason).toBeInstanceOf(DeadlineExceededError)
+    expect(timers.pendingTimerCount).toBe(0)
+  })
+
+  it('leaves the parent alone when reading a child that is already cancelled', () => {
+    const { source } = manualTime()
+    const deadline = Deadline.after(seconds(5), source)
+    const parent = createCancellationScope({ deadline, time: source })
+    const parentSignal = parent.signal
+    const child = createCancellationScope({ parent })
+    child.cancel('child')
+
+    source.advanceBy(seconds(5))
+    expect(child.signal.reason).toBe('child')
+    expect(parentSignal.aborted).toBe(false)
+    expect(parent.cancellation?.source).toBe('deadline')
+    expect(parentSignal.aborted).toBe(true)
+  })
+
   it('reuses a parent timer for an unchanged or looser inherited deadline', () => {
     const clock = createVirtualClock()
     const parentDeadline = Deadline.after(seconds(5), clock)
@@ -348,6 +383,9 @@ describe('observed expiry and child deadlines', () => {
       createCancellationScope({ parent, deadline: Deadline.after(seconds(5), other), time: other }),
     ).toThrow(RangeError)
     expect(() => createCancellationScope({ parent, time: other })).toThrow(RangeError)
+    expect(() =>
+      createCancellationScope({ parent, deadline: Deadline.after(seconds(5), other) }),
+    ).toThrow(RangeError)
     expect(clock.pendingTimerCount).toBe(1)
     expect(other.pendingTimerCount).toBe(0)
   })
@@ -371,7 +409,25 @@ describe('observed expiry and child deadlines', () => {
   it('requires a time source when a finite deadline still needs a timer', () => {
     const clock = createVirtualClock()
     const deadline = Deadline.after(seconds(5), clock)
-    expect(() => createCancellationScope({ deadline })).toThrow(TypeError)
+    const create = () => createCancellationScope({ deadline })
+    expect(create).toThrow(TypeError)
+    expect(create).toThrow('requires a time source')
+    expect(clock.pendingTimerCount).toBe(0)
+
+    clock.advanceBy(seconds(5))
+    expect(create().cancellation?.source).toBe('deadline')
+  })
+
+  it('releases its timer when it cannot follow the external signal', () => {
+    const clock = createVirtualClock()
+    const invalid = {} as AbortSignal
+    expect(() =>
+      createCancellationScope({
+        deadline: Deadline.after(seconds(5), clock),
+        time: clock,
+        signal: invalid,
+      }),
+    ).toThrow(TypeError)
     expect(clock.pendingTimerCount).toBe(0)
   })
 

@@ -98,6 +98,17 @@ describe('hierarchy', () => {
     expect(right.signal.reason).toBe('root')
   })
 
+  it('keeps the first reason when a leaf listener cancels an ancestor during propagation', () => {
+    const root = createCancellationScope()
+    const child = createCancellationScope({ parent: root })
+    const grandchild = createCancellationScope({ parent: child })
+    grandchild.signal.addEventListener('abort', () => root.cancel('root'))
+    child.cancel('first')
+    expect(root.signal.reason).toBe('root')
+    expect(child.signal.reason).toBe('first')
+    expect(child.cancellation?.reason).toBe('first')
+  })
+
   it('keeps the first reason when a listener cancels a descendant during propagation', () => {
     const root = createCancellationScope()
     const child = createCancellationScope({ parent: root })
@@ -111,6 +122,21 @@ describe('hierarchy', () => {
     expect(child.signal.reason).toBe('first')
     expect(grandchild.signal.reason).toBe('first')
   })
+})
+
+it('rejects a parent from elsewhere', () => {
+  const { signal, cancellation, deadline } = createCancellationScope()
+  const copy = {
+    signal,
+    cancellation,
+    deadline,
+    cancel() {},
+    dispose() {},
+    [Symbol.dispose]() {},
+  }
+  const create = () => createCancellationScope({ parent: copy })
+  expect(create).toThrow(TypeError)
+  expect(create).toThrow('Expected a parent created by createCancellationScope()')
 })
 
 describe('disposal', () => {

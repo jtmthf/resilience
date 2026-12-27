@@ -1,7 +1,13 @@
+/// <reference types="node" />
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { expect, it } from 'vitest'
 import { Deadline, Duration } from '@resilience/time'
 import { createVirtualClock } from '@resilience/time/testing'
 import { createCancellationScope } from '../src/index.js'
+
+setFlagsFromString('--expose-gc')
+const collectGarbage = runInNewContext('gc') as () => void
 
 /** Counts the any() dependents Node.js records on a signal, which it drops only after GC. */
 function dependents(signal: AbortSignal): number {
@@ -46,3 +52,28 @@ it('releases deadline timers and external subscriptions on expiry', () => {
   expect(dependents(external.signal)).toBeLessThanOrEqual(1)
   expect(dependents(parent.signal)).toBe(0)
 })
+
+it.each(['cancelled', 'expired from the start'])(
+  'releases scopes that are %s while their parent and signal live on',
+  async (ending) => {
+    const time = createVirtualClock()
+    const external = new AbortController()
+    const parent = createCancellationScope({ time })
+    const references = Array.from({ length: 500 }, () => {
+      const isExpired = ending !== 'cancelled'
+      const deadline = Deadline.after(isExpired ? Duration.zero : Duration.seconds(5), time)
+      const scope = createCancellationScope({ parent, signal: external.signal, deadline })
+      if (!isExpired) scope.cancel()
+      expect(scope.signal.aborted).toBe(true)
+      return new WeakRef(scope)
+    })
+    // A WeakRef keeps its target alive until the current job ends.
+    await new Promise((resolve) => {
+      setImmediate(resolve)
+    })
+    collectGarbage()
+    const retained = references.filter((reference) => reference.deref() !== undefined).length
+    expect(retained).toBeLessThanOrEqual(2)
+    expect([parent.signal.aborted, external.signal.aborted]).toEqual([false, false])
+  },
+)

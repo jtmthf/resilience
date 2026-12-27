@@ -387,6 +387,21 @@ describe('cancelling one call', () => {
     expect(await handle.outcome).toBe(outcome)
   })
 
+  it('releases the limits of a call once it finishes, while its policy continues', async () => {
+    const time = createVirtualClock()
+    let pendingTimers: number | undefined
+    const limiting = definePolicy({
+      name: 'limiting',
+      async wrap(_context, next) {
+        const outcome = await next({ deadline: Deadline.after(ms(100), time) })
+        pendingTimers = time.pendingTimerCount
+        return outcome
+      },
+    })
+    expect(await compose(limiting).execute(() => 'done', { runtime: { time } })).toBe('done')
+    expect(pendingTimers).toBe(0)
+  })
+
   it('starts nothing when its signal is already aborted', async () => {
     const reason = { stop: true }
     const { submissions, work } = controlledWork()

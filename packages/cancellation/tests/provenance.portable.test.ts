@@ -179,6 +179,20 @@ describe('source propagation', () => {
     },
   )
 
+  it('gives a descendant the reason of its own unobserved expiry when its parent also expires', () => {
+    let now = createVirtualClock().monotonicNow()
+    const late = { monotonicNow: () => now, schedule: () => ({ cancel() {} }) }
+    const deadline = Deadline.after(Duration.seconds(2), late)
+    const parent = createCancellationScope({ deadline, time: late })
+    const child = createCancellationScope({ parent, deadline: Deadline.after(second, late) })
+    const sibling = createCancellationScope({ parent })
+    now = now.add(Duration.seconds(2))
+    expect(parent.cancellation?.source).toBe('deadline')
+    expect(sibling.cancellation).toBe(parent.cancellation)
+    expect(child.cancellation?.source).toBe('deadline')
+    expect(child.cancellation?.reason).not.toBe(parent.cancellation?.reason)
+  })
+
   it('attributes a descendant to its own signal when that signal aborted first', () => {
     const inner = new AbortController()
     const root = createCancellationScope()
