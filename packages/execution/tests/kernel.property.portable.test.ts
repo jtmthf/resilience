@@ -16,13 +16,14 @@ import {
   definePolicy,
   type CompletionCertainty,
   type LifecycleEvent,
+  type LifecycleObserver,
   type OperationSemantics,
   type OutcomeClassifier,
 } from '../src/index.js'
 import { createRecordingObserver } from '../src/testing.js'
 
 const ms = (value: number) => Duration.milliseconds(value)
-const optional = (value: Arbitrary<number>) => option(value, { nil: undefined })
+const optional = <T>(value: Arbitrary<T>) => option(value, { nil: undefined })
 
 const refused = new Error('no effect')
 const lost = new Error('response lost')
@@ -53,6 +54,11 @@ const scenario = record({
   ),
   deadline: optional(integer({ min: 1, max: 16 })),
   cancelAt: optional(integer({ min: 0, max: 16 })),
+  // Aborts some microtasks after an event, which reaches the turns between an answer and
+  // settlement. The virtual clock runs those turns between timers, so `cancelAt` never does.
+  abortAfter: optional(
+    record({ sequence: integer({ min: 1, max: 16 }), turns: integer({ min: 0, max: 8 }) }),
+  ),
 })
 type Scenario = typeof scenario extends Arbitrary<infer Value> ? Value : never
 
@@ -63,7 +69,7 @@ const classifier: OutcomeClassifier = (outcome) =>
 
 const passThrough = definePolicy({ name: 'pass-through', wrap: (_context, next) => next() })
 
-async function run({ semantics, calls, attempts, deadline, cancelAt }: Scenario) {
+async function run({ semantics, calls, attempts, deadline, cancelAt, abortAfter }: Scenario) {
   const time = createVirtualClock()
   const recorder = createRecordingObserver()
   let ids = 0
@@ -83,6 +89,16 @@ async function run({ semantics, calls, attempts, deadline, cancelAt }: Scenario)
       return last
     },
   })
+  const controller = new AbortController()
+  const abortIn = async (turns: number) => {
+    for (let turn = 0; turn < turns; turn++) await Promise.resolve()
+    controller.abort('stop')
+  }
+  const aborter: LifecycleObserver = {
+    onEvent({ sequence }) {
+      if (sequence === abortAfter?.sequence) void abortIn(abortAfter.turns)
+    },
+  }
   const handle = compose(passThrough, concurrent, passThrough).start(
     async ({ attempt }) => {
       const plan = attempts[attempt.number - 1]
@@ -100,7 +116,8 @@ async function run({ semantics, calls, attempts, deadline, cancelAt }: Scenario)
       semantics,
       classifiers: [classifier],
       deadline: deadline === undefined ? undefined : Deadline.after(ms(deadline), time),
-      observers: [recorder],
+      signal: controller.signal,
+      observers: [recorder, aborter],
       runtime: { time, generateId: () => Symbol(++ids) },
     },
   )
@@ -232,6 +249,21 @@ describe('Kernel properties', () => {
           }
         }
       }),
+    )
+  })
+
+  it('settles an interrupted operation only as that interruption', async () => {
+    await assert(
+      property(scenario, async (input) => {
+        const { events, outcome } = await run(input)
+        const settledAt = events.findIndex(({ type }) => type === 'operation.settled')
+        for (const event of events.slice(0, settledAt)) {
+          if (event.type !== 'scope.cancelled' || event.scope !== 'operation') continue
+          expect(outcome.kind).toBe(event.source === 'deadline' ? 'timeout' : 'cancelled')
+        }
+      }),
+      // Few scenarios abort in the turns just before settlement.
+      { numRuns: 1000 },
     )
   })
 
