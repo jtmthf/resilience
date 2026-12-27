@@ -185,3 +185,13 @@ void retrying.execute(user)
 void retrying.executeOutcome(user)
 // @ts-expect-error Nested composition and observation retain the requirement.
 compose(nullable, compose(retrying)).observe().start(user)
+
+export const mappedRetry: Promise<User> = core
+  .retry({
+    exhaustion({ outcome, attempts }, context) {
+      return Promise.resolve(
+        new Error(`${context.operation.name} ended with ${outcome.kind} after ${attempts} calls`),
+      )
+    },
+  })
+  .execute(core.operation(user, core.readOnly()))

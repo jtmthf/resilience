@@ -242,3 +242,8 @@ it('requires semantics for a conditional if either branch does', () => {
   }
   expectTypeOf(invalid).returns.toEqualTypeOf<void>()
 })
+
+it('requires exhaustion handlers to supply an error', () => {
+  // @ts-expect-error Exhaustion handlers must supply an Error.
+  retry({ exhaustion: () => 'unavailable' })
+})

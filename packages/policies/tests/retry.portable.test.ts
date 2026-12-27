@@ -1,4 +1,5 @@
 import { describe, expect, it } from '@fixture/test-runner'
+import { DeadlineExceededError } from '@resilience/cancellation'
 import {
   compose,
   definePolicy,
@@ -16,7 +17,7 @@ import { createRecordingObserver, type RecordingObserver } from '@resilience/exe
 import { fixed, immediate } from '@resilience/schedule'
 import { Deadline, Duration } from '@resilience/time'
 import { createVirtualClock } from '@resilience/time/testing'
-import { deadline, retry, timeout } from '../src/index.js'
+import { aggregateErrors, deadline, retry, timeout } from '../src/index.js'
 
 const semantics = readOnly()
 
@@ -57,7 +58,11 @@ const offline = () => {
 
 it('retries classified values until a permanent failure', async () => {
   let calls = 0
-  const outcome = await retry({ schedule: immediate() }).executeOutcome(
+  const outcome = await retry({
+    schedule: immediate(),
+    maxAttempts: 2,
+    exhaustion: aggregateErrors(),
+  }).executeOutcome(
     () => {
       if (++calls === 1) return 503
       throw fail
@@ -75,7 +80,7 @@ it('retries classified values until a permanent failure', async () => {
 
 it('preserves an uncertain effect and explains suppression before scheduling', async () => {
   const recorder = createRecordingObserver()
-  const result = retry({ schedule: immediate() }).execute(offline, {
+  const result = retry({ maxAttempts: 1, exhaustion: aggregateErrors() }).execute(offline, {
     semantics: nonIdempotent(),
     observers: [recorder],
   })
@@ -209,7 +214,16 @@ it('retries a downstream timeout but stops at the inherited deadline', async () 
     wrap: (_, next) => next({ deadline: Deadline.after(second, time) }),
   })
   let calls = 0
-  const handle = compose(retry({ schedule: immediate() }), limited).start(
+  let exhausted = false
+  const policy = retry({
+    schedule: immediate(),
+    maxAttempts: 2,
+    exhaustion() {
+      exhausted = true
+      return fail
+    },
+  })
+  const handle = compose(policy, limited).start(
     () => {
       calls++
       return time.sleep(Duration.seconds(3))
@@ -221,6 +235,7 @@ it('retries a downstream timeout but stops at the inherited deadline', async () 
   expect(calls).toBe(2)
   await time.advanceByAsync(Duration.seconds(2))
   await handle.quiescence
+  expect(exhausted).toBe(false)
 })
 
 it('passes through policy errors and rejections', async () => {
@@ -251,6 +266,7 @@ it('rejects invalid options before running work', () => {
     1,
     [],
     { when: true },
+    { exhaustion: true },
     { schedule: {} },
     { instance: 2 },
     { onOutstanding: 'ignore' },
@@ -258,6 +274,147 @@ it('rejects invalid options before running work', () => {
     // @ts-expect-error JavaScript callers can supply invalid configuration.
     expect(() => retry(options)).toThrow(TypeError)
   }
+})
+
+it('maps a retryable value at either limit to the exact domain error', async () => {
+  for (const options of [
+    { schedule: immediate().limit(1) },
+    { schedule: immediate(), maxAttempts: 2 },
+  ]) {
+    const unavailable = new Error('unavailable')
+    const seen: unknown[] = []
+    const result = await retry({
+      ...options,
+      exhaustion({ outcome, attempts }, context) {
+        seen.push([outcome, attempts, context.operation.name])
+        return unavailable
+      },
+    }).executeOutcome(() => 503, {
+      semantics,
+      name: 'read',
+      classifiers: [() => ({ retryability: 'retryable' })],
+    })
+    expect(seen).toMatchObject([
+      [{ kind: 'success', value: 503, classification: { retryability: 'retryable' } }, 2, 'read'],
+    ])
+    expect(result).toMatchObject({ kind: 'failure', failureSource: 'policy' })
+    if (result.kind === 'failure') expect(result.error).toBe(unavailable)
+  }
+})
+
+it('keeps nested aggregates in local call order across concurrent executions', async () => {
+  const policy = retry({
+    maxAttempts: 2,
+    schedule: immediate(),
+    when: () => true,
+    exhaustion: aggregateErrors(),
+  })
+  const nested = compose(policy, policy)
+  async function run() {
+    const errors: Error[] = []
+    const caught = await nested
+      .execute(
+        () => {
+          const error = new Error('offline')
+          errors.push(error)
+          throw error
+        },
+        { semantics },
+      )
+      .catch((error: unknown) => error)
+    if (!(caught instanceof AggregateError)) throw new Error('Expected outer aggregate')
+    expect(caught.errors.length).toBe(2)
+    const inner: unknown[] = caught.errors
+    const [first, second] = inner
+    if (!(first instanceof AggregateError && second instanceof AggregateError))
+      throw new Error('Expected inner aggregates')
+    expect(first.errors.length).toBe(2)
+    expect(second.errors.length).toBe(2)
+    expect(first.errors[0]).toBe(errors[0])
+    expect(first.errors[1]).toBe(errors[1])
+    expect(second.errors[0]).toBe(errors[2])
+    expect(second.errors[1]).toBe(errors[3])
+  }
+  await Promise.all([run(), run()])
+})
+
+it('aggregates only errors and keeps the last value when there are none', async () => {
+  const policy = retry({ schedule: immediate(), when: () => true, exhaustion: aggregateErrors() })
+  expect(await policy.execute(({ attempt }) => attempt.number, { semantics })).toBe(3)
+  const caught = await policy
+    .execute(
+      ({ attempt }) => {
+        if (attempt.number === 1) throw fail
+        if (attempt.number === 2) throw 'offline'
+        return 503
+      },
+      { semantics },
+    )
+    .catch((error: unknown) => error)
+  if (!(caught instanceof AggregateError)) throw new Error('Expected aggregate')
+  expect(caught.errors.length).toBe(1)
+  expect(caught.errors[0]).toBe(fail)
+})
+
+it('distinguishes asynchronous domain errors from unexpected handler exceptions', async () => {
+  const domain = new Error('service unavailable')
+  const resolved = Promise.resolve(domain)
+  // oxlint-disable-next-line unicorn/no-thenable -- Foreign callback result.
+  for (const result of [resolved, { then: resolved.then.bind(resolved) }]) {
+    const outcome = await retry({ maxAttempts: 1, exhaustion: () => result }).executeOutcome(
+      offline,
+      { semantics },
+    )
+    expect(outcome).toMatchObject({ failureSource: 'policy' })
+    if (outcome.kind === 'failure') expect(outcome.error).toBe(domain)
+  }
+  for (const exhaustion of [offline, () => Promise.reject(fail)]) {
+    const outcome = await retry({ maxAttempts: 1, exhaustion }).executeOutcome(offline, {
+      semantics,
+    })
+    expect(outcome).toMatchObject({ failureSource: 'policy-exception', error: fail })
+  }
+})
+
+it('preserves cancellation while waiting for an exhaustion handler', async () => {
+  const started = Promise.withResolvers<void>()
+  const pending = Promise.withResolvers<Error>()
+  const handle = retry({
+    maxAttempts: 1,
+    exhaustion() {
+      started.resolve()
+      return pending.promise
+    },
+  }).start(offline, { semantics })
+  await started.promise
+  const reason = new Error('cancelled')
+  handle.cancel(reason)
+  const outcome = await handle.outcome
+  expect(outcome.kind).toBe('cancelled')
+  if (outcome.kind === 'cancelled') expect(outcome.error).toBe(reason)
+  pending.resolve(fail)
+  await handle.quiescence
+})
+
+it('recognizes errors independently of their prototype chain', async () => {
+  const original = new Error('offline')
+  Object.setPrototypeOf(original, null)
+  const lookalike: unknown = Object.create(Error.prototype)
+  const caught = await retry({
+    schedule: immediate(),
+    maxAttempts: 2,
+    exhaustion: aggregateErrors(),
+  })
+    .execute(
+      ({ attempt }) => {
+        throw attempt.number === 1 ? original : lookalike
+      },
+      { semantics },
+    )
+    .catch((error: unknown) => error)
+  if (!(caught instanceof AggregateError)) throw new Error('Expected aggregate')
+  expect(caught.errors.length).toBe(1)
+  expect(caught.errors[0]).toBe(original)
 })
 
 describe('outstanding work', () => {
@@ -466,6 +623,63 @@ describe('outstanding work', () => {
       expect(retryEvents(recorder)).toEqual([])
       expect(time.pendingTimerCount).toBe(0)
     }
+  })
+
+  it('applies the exhaustion strategy only once the wait yields no late success', async () => {
+    const unavailable = new Error('unavailable')
+    for (const late of ['success', 'failure'] as const) {
+      const time = createVirtualClock()
+      const seen: unknown[] = []
+      const { submissions, work } = payment()
+      const mapped = retry({
+        onOutstanding: 'wait',
+        maxAttempts: 1,
+        exhaustion({ outcome, attempts }) {
+          seen.push([outcome.kind, attempts])
+          return unavailable
+        },
+      })
+      const result = compose(mapped, timeout('1s')).executeOutcome(work, {
+        semantics: idempotent(),
+        runtime: { time },
+      })
+      await time.advanceByAsync(second)
+      expect(seen).toEqual([])
+      if (late === 'success') submissions[0]?.resolve('paid')
+      else submissions[0]?.reject(fail)
+      expect(await result).toMatchObject(
+        late === 'success'
+          ? { kind: 'success', value: 'paid' }
+          : { kind: 'failure', error: unavailable },
+      )
+      expect(seen).toEqual(late === 'success' ? [] : [['timeout', 1]])
+    }
+  })
+
+  it('aggregates one timeout for each call that failed late', async () => {
+    const time = createVirtualClock()
+    const { submissions, work } = payment()
+    const collecting = retry({
+      onOutstanding: 'wait',
+      maxAttempts: 2,
+      schedule: immediate(),
+      exhaustion: aggregateErrors(),
+    })
+    const result = compose(collecting, timeout('1s')).executeOutcome(work, {
+      semantics: idempotent(),
+      runtime: { time },
+    })
+    await time.advanceByAsync(second)
+    submissions[0]?.reject(fail)
+    await time.advanceByAsync(second)
+    submissions[1]?.reject(fail)
+    const outcome = await result
+    if (outcome.kind !== 'failure' || !(outcome.error instanceof AggregateError))
+      throw new Error('Expected an aggregate')
+    expect(outcome.error.errors.map((error) => DeadlineExceededError.is(error))).toEqual([
+      true,
+      true,
+    ])
   })
 
   it('ends the wait quietly after a policy translated the timeout into a failure', async () => {

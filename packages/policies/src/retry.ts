@@ -1,8 +1,10 @@
 import {
   checkRepetition,
   definePolicy,
+  failure,
   type ClassifiedOutcome,
   type ExecutionContext,
+  type Outcome,
   type RepetitionDenialReason,
   type PolicyEvent,
 } from '@resilience/execution'
@@ -26,7 +28,27 @@ export type RetryEvent =
 
 const backoff = exponential('100ms').jittered(fullJitter())
 
+const aggregate = 'aggregateErrors'
+
+/** Collect errors in continuation call order, separately for each retry invocation. */
+export function aggregateErrors(): typeof aggregate {
+  return aggregate
+}
+
+interface Exhaustion<T> extends RetryProgress {
+  readonly outcome: ClassifiedOutcome<T>
+}
+
+type ExhaustionHandler = (
+  final: Exhaustion<unknown>,
+  context: ExecutionContext,
+) => Error | PromiseLike<Error>
+
+type InvocationStrategy = Error[] | ExhaustionHandler | undefined
+
 export interface RetryOptions {
+  /** Supply an error when the count or schedule prevents an otherwise eligible retry. */
+  readonly exhaustion?: typeof aggregate | ExhaustionHandler | undefined
   /** Replaces the default decision, including for fulfilled responses. Safety still applies. */
   readonly when?:
     | ((
@@ -56,11 +78,13 @@ export function retry(options: RetryOptions = {}): ExplicitExecutablePolicy {
     throw new TypeError('Expected retry options')
   const {
     instance,
+    exhaustion,
     when = isRetryable,
     maxAttempts = 3,
     schedule = backoff,
     onOutstanding = 'suppress',
   } = options
+  requireExhaustion(exhaustion)
   if (typeof when !== 'function') throw new TypeError('Expected when to be a function')
   if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1)
     throw new RangeError('Expected maxAttempts to be a positive safe integer')
@@ -75,6 +99,7 @@ export function retry(options: RetryOptions = {}): ExplicitExecutablePolicy {
       async wrap(context, next) {
         const driver = schedule.driver(context.runtime)
         const waits = shouldWait(onOutstanding, context)
+        const strategy = createStrategy(exhaustion)
         let attempts = 1
         let outcome = await next()
         while (!isInterrupted(context)) {
@@ -96,11 +121,12 @@ export function retry(options: RetryOptions = {}): ExplicitExecutablePolicy {
             )
             break
           }
+          collectError(strategy, outcome)
           const decision = attempts < maxAttempts ? driver.next(outcome) : undefined
           if (isInterrupted(context)) break
           if (decision === undefined || decision.type === 'stop') {
             context.emitEvent('policy.custom.retry.exhausted', () => Object.freeze({ attempts }))
-            break
+            return exhaust({ outcome, attempts }, { context, strategy })
           }
           context.emitEvent('policy.custom.retry.scheduled', () =>
             Object.freeze({ attempts, delay: decision.delay }),
@@ -134,4 +160,39 @@ function isRetryable(outcome: ClassifiedOutcome<unknown>): boolean {
     retryability === 'retryable' ||
     (retryability === 'unknown' && (outcome.kind === 'failure' || outcome.kind === 'timeout'))
   )
+}
+
+// Error.isError checks the internal brand across realms. ES2022 lacks its declaration.
+const errorConstructor: ErrorConstructor & { isError?: (value: unknown) => value is Error } = Error
+const isError =
+  errorConstructor.isError ??
+  ((value: unknown): value is Error => Object.prototype.toString.call(value) === '[object Error]')
+
+/** @throws {TypeError} if the exhaustion strategy is present but not one that retry accepts. */
+function requireExhaustion(exhaustion: unknown): void {
+  if (exhaustion !== undefined && exhaustion !== aggregate && typeof exhaustion !== 'function')
+    throw new TypeError('Expected an exhaustion handler')
+}
+
+/** Each invocation that aggregates needs a list of its own. */
+function createStrategy(exhaustion: RetryOptions['exhaustion']): InvocationStrategy {
+  return exhaustion === aggregate ? [] : exhaustion
+}
+
+function collectError(strategy: InvocationStrategy, outcome: ClassifiedOutcome<unknown>): void {
+  if (Array.isArray(strategy) && outcome.kind !== 'success' && isError(outcome.error))
+    strategy.push(outcome.error)
+}
+
+function exhaust<T>(
+  final: Exhaustion<T>,
+  { context, strategy }: { context: ExecutionContext; strategy: InvocationStrategy },
+): Outcome<T> | Promise<Outcome<T>> {
+  if (strategy === undefined || isInterrupted(context)) return final.outcome
+  if (Array.isArray(strategy))
+    return strategy.length === 0
+      ? final.outcome
+      : failure(new AggregateError(strategy, 'Retry exhausted'))
+  const supplied = inspectCallback(strategy(final, context), context)
+  return supplied.kind === 'ready' ? failure(supplied.value) : supplied.promise.then(failure)
 }
