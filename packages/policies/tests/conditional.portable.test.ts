@@ -12,9 +12,10 @@ import {
   type Policy,
 } from '@resilience/execution'
 import { createRecordingObserver, type RecordingObserver } from '@resilience/execution/testing'
+import { immediate } from '@resilience/schedule'
 import { Deadline, Duration } from '@resilience/time'
 import { createVirtualClock } from '@resilience/time/testing'
-import { fallback, timeout, when } from '../src/index.js'
+import { fallback, retry, timeout, when } from '../src/index.js'
 
 const second = Duration.seconds(1)
 const passing = (name: string): Policy => definePolicy({ name, wrap: (_context, next) => next() })
@@ -22,16 +23,7 @@ const failed = new Error('unavailable')
 const fail = (): never => {
   throw failed
 }
-/** Calls the rest of the pipeline until it succeeds, at most three times. */
-const retrying = definePolicy({
-  name: 'retrying',
-  requiresSemantics: true,
-  async wrap(_context, next) {
-    let outcome = await next()
-    for (let calls = 1; calls < 3 && outcome.kind !== 'success'; calls++) outcome = await next()
-    return outcome
-  },
-})
+const retrying = retry({ schedule: immediate() })
 const length = defineTransform<string, number>({
   name: 'length',
   async wrap(_context, next) {

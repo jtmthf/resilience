@@ -412,6 +412,9 @@ importers:
       '@resilience/execution':
         specifier: workspace:^
         version: link:../execution
+      '@resilience/schedule':
+        specifier: workspace:^
+        version: link:../schedule
       '@resilience/time':
         specifier: workspace:^
         version: link:../time

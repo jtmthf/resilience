@@ -20,7 +20,7 @@ it('composes a policy, schedules its waits and runs work with one import', async
   expect(attempts).toEqual([1, 2, 3])
 })
 
-it('stops when the schedule does and preserves the original error', async () => {
+it('stops at the attempt limit and preserves the original error', async () => {
   const errors: Error[] = []
   const result = fetchGreeting((attempt) => {
     const error = new Error(`unavailable ${attempt}`)

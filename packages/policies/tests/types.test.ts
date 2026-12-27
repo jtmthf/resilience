@@ -17,6 +17,7 @@ import { expect, expectTypeOf, it } from 'vitest'
 import {
   fallback,
   fallbackValue,
+  retry,
   timeout,
   when,
   type ExecutablePolicy,
@@ -201,19 +202,14 @@ it('infers the union of what either branch of a conditional returns', () => {
 })
 
 it('requires semantics for a conditional if either branch does', () => {
-  const repeating = definePolicy({
-    name: 'repeating',
-    requiresSemantics: true,
-    wrap: (_context, next) => next(),
-  })
   const length = defineTransform<string, number>({
     name: 'length',
     wrap: () => Promise.resolve(success(0)),
   })
   const text = () => 'value'
   const options = { semantics: readOnly() }
-  const first = when(() => true, { use: repeating })
-  const second = when(() => true, { use: length, otherwise: compose(repeating, fallback(null)) })
+  const first = when(() => true, { use: retry() })
+  const second = when(() => true, { use: length, otherwise: compose(retry(), fallback(null)) })
   const nested = compose(
     timeout('1s'),
     when(() => true, { use: timeout('1s'), otherwise: first }),
