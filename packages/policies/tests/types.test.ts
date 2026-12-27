@@ -25,6 +25,7 @@ import {
   retry,
   timeout,
   when,
+  type CollectingPolicy,
   type ExecutablePolicy,
   type ExplicitExecutablePolicy,
   type FallbackEvent,
@@ -295,6 +296,86 @@ it('requires one way to stop repeating and rejects conflicting options', () => {
   repeat({ until: () => 'yes' })
   // @ts-expect-error A misspelled option is not ignored.
   repeat({ times: 2, untl: predicate })
+})
+
+it('infers an array of collected results from the work', () => {
+  const policy = repeat({ times: 2, collect: true })
+  const options = { semantics: readOnly() }
+  expectTypeOf(policy).toEqualTypeOf<CollectingPolicy>()
+  expectTypeOf(policy.execute(user, options)).toEqualTypeOf<Promise<User[]>>()
+  expectTypeOf(policy.execute(() => 1, options)).toEqualTypeOf<Promise<number[]>>()
+  expectTypeOf(policy.executeOutcome(user, options)).toEqualTypeOf<
+    Promise<ClassifiedOutcome<User[]>>
+  >()
+  expectTypeOf(policy.start(operation(user, readOnly()))).toEqualTypeOf<ExecutionHandle<User[]>>()
+  const recent = repeat({ times: Infinity, collect: { limit: 2 } })
+  expectTypeOf(recent.execute(user, options)).toEqualTypeOf<Promise<User[]>>()
+  // Classifiers see each result and the array.
+  void policy.execute(() => 1, {
+    ...options,
+    classifiers: [
+      (outcome) => {
+        if (outcome.kind === 'success')
+          expectTypeOf(outcome.value).toEqualTypeOf<number | number[]>()
+        return undefined
+      },
+    ],
+  })
+  const invalid = () => {
+    // @ts-expect-error Repetition needs explicit semantics.
+    void policy.execute(user)
+    // @ts-expect-error Observation options do not replace them.
+    void policy.start(user, { name: 'read' })
+    // @ts-expect-error Composition keeps the requirement.
+    void compose(timeout('1s'), policy).executeOutcome(user)
+  }
+  expectTypeOf(invalid).returns.toEqualTypeOf<void>()
+})
+
+it('checks the stated type of collected results in a pipeline', () => {
+  const options = { semantics: readOnly() }
+  const users = repeat<User>({ times: 2, collect: true })
+  const pipeline = compose(fallback(null), users, timeout('1s'))
+  expectTypeOf(pipeline.execute(user, options)).toEqualTypeOf<Promise<User[] | null>>()
+  expectTypeOf(compose(users).start(user, options)).toEqualTypeOf<ExecutionHandle<User[]>>()
+  const nested = compose(repeat<User[]>({ times: 2, collect: true }), users)
+  expectTypeOf(nested.execute(user, options)).toEqualTypeOf<Promise<User[][]>>()
+  // The type of the work is unknown when the pipeline is built.
+  const unstated = compose(repeat({ times: 2, collect: true }))
+  expectTypeOf(unstated.execute(user, options)).toEqualTypeOf<Promise<unknown[]>>()
+  const chosen = when(() => true, { use: users })
+  expectTypeOf(chosen.execute(user, options)).toEqualTypeOf<Promise<User[] | User>>()
+  // Inline work can read its context.
+  const numbers = repeat<number>({ times: 2, collect: true })
+  expectTypeOf(numbers.execute(({ attempt }) => attempt.number, options)).toEqualTypeOf<
+    Promise<number[]>
+  >()
+  // Direct execution keeps a more specific type than the stated one.
+  const admin = () => ({ name: 'Ada', admin: true })
+  expectTypeOf(users.execute(admin, options)).toEqualTypeOf<
+    Promise<{ name: string; admin: boolean }[]>
+  >()
+  const invalid = () => {
+    // @ts-expect-error The work returns a number.
+    void users.execute(() => 1, options)
+    // @ts-expect-error The work returns a number.
+    void pipeline.execute(() => 1, options)
+    // @ts-expect-error The collected results can include null.
+    compose(users, fallback(null))
+  }
+  expectTypeOf(invalid).returns.toEqualTypeOf<void>()
+})
+
+it('requires collection to be bounded', () => {
+  const until = () => true
+  // @ts-expect-error Collecting every result needs a count.
+  expect(() => repeat({ until, collect: true })).toThrow(TypeError)
+  // @ts-expect-error A collection limit does not say when to stop.
+  expect(() => repeat({ collect: { limit: 2 } })).toThrow(TypeError)
+  // @ts-expect-error Collection is either on or absent.
+  expect(() => repeat({ times: 2, collect: false })).toThrow(TypeError)
+  // @ts-expect-error The predicates are exclusive.
+  expect(() => repeat({ times: 2, while: until, until, collect: true })).toThrow(TypeError)
 })
 
 it('types the payload of repeat events', () => {

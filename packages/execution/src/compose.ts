@@ -111,7 +111,9 @@ type Branch<P, T> =
       ? { result: Output; values: Values; accepts: [Awaited<T>] extends [Input] ? true : false }
       : never
 
-type Checked<P, T> = false extends Branch<P, T>['accepts'] ? never : unknown
+// No work that returns an unacceptable value matches Work<never>. Unlike never, it still
+// types the context of inline work, whose result is unknown until its parameters are.
+type Checked<P, T> = false extends Branch<P, T>['accepts'] ? Work<never> : unknown
 
 interface ExecutionResults<Result> {
   start: ExecutionHandle<Result>

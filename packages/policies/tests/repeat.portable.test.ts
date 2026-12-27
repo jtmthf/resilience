@@ -405,3 +405,164 @@ it('requires explicit semantics before starting work', () => {
   // @ts-expect-error JavaScript callers can omit the declaration.
   expect(() => repeat({ times: 2 }).start(() => 1)).toThrow(TypeError)
 })
+
+it('collects every result in order, including the one that stops it', async () => {
+  const policy = repeat({ times: 3, collect: true })
+  const recorder = createRecordingObserver()
+  const options = { semantics, observers: [recorder] }
+  expect(await policy.execute(({ attempt }) => attempt.number, options)).toEqual([1, 2, 3])
+  expect(repeatEvents(recorder).at(-1)).toEqual(['completed', { calls: 3 }])
+  expect(await compose(policy).execute(({ attempt }) => attempt.number, { semantics })).toEqual([
+    1, 2, 3,
+  ])
+  const early = repeat({ times: 5, until: (value) => value === 2, collect: true })
+  expect(await early.execute(({ attempt }) => attempt.number, { semantics })).toEqual([1, 2])
+})
+
+it('keeps only the latest results, in order, even without a limit on calls', async () => {
+  const collect = { limit: 3 }
+  for (const [calls, expected] of [
+    [2, [1, 2]],
+    [3, [1, 2, 3]],
+    [4, [2, 3, 4]],
+    [8, [6, 7, 8]],
+  ] as const) {
+    const policy = repeat({ times: Infinity, until: (value) => value === calls, collect })
+    expect(await policy.execute(({ attempt }) => attempt.number, { semantics })).toEqual(expected)
+  }
+  const latest = repeat({ schedule: immediate().limit(4), collect: { limit: 1 } })
+  expect(await latest.execute(({ attempt }) => attempt.number, { semantics })).toEqual([5])
+})
+
+it('discards collected results on failure and unsafe repetition', async () => {
+  const error = new Error('offline')
+  for (const collect of [true, { limit: 2 }] as const) {
+    const policy = repeat({ times: 4, collect })
+    const failed = await policy.executeOutcome(
+      ({ attempt }) => {
+        if (attempt.number === 3) throw error
+        return attempt.number
+      },
+      { semantics },
+    )
+    expect(failed).toMatchObject({ kind: 'failure', failureSource: 'application', error })
+    expect('value' in failed).toBe(false)
+    const refused = await policy.executeOutcome(() => 'paid', { semantics: nonIdempotent() })
+    expect(refusalIn(refused).reason).toBe('prior-completion')
+  }
+})
+
+it('discards collected results when cancelled or out of time', async () => {
+  for (const ending of ['cancelled', 'timeout'] as const) {
+    const time = createVirtualClock()
+    const reason = new Error('shutdown')
+    let calls = 0
+    const handle = repeat({ times: 5, interval: '2s', collect: true }).start(() => ++calls, {
+      semantics,
+      runtime: { time },
+      deadline: Deadline.after(Duration.seconds(3), time),
+    })
+    await time.advanceByAsync(Duration.milliseconds(2500))
+    expect(calls).toBe(2)
+    if (ending === 'cancelled') handle.cancel(reason)
+    await time.advanceByAsync(Duration.seconds(1))
+    const outcome = await handle.outcome
+    expect(outcome.kind).toBe(ending)
+    if (outcome.kind === 'cancelled') expect(outcome.error).toBe(reason)
+    expect('value' in outcome).toBe(false)
+    await handle.quiescence
+  }
+})
+
+it('discards collected results when the terminating call cancels the operation', async () => {
+  const controller = new AbortController()
+  const reason = new Error('shutdown')
+  const outcome = await repeat({ times: 2, collect: true }).executeOutcome(
+    ({ attempt }) => {
+      if (attempt.number === 2) controller.abort(reason)
+      return attempt.number
+    },
+    { semantics, signal: controller.signal },
+  )
+  expect(outcome.kind).toBe('cancelled')
+  if (outcome.kind === 'cancelled') expect(outcome.error).toBe(reason)
+})
+
+it('collects separately for each concurrent or nested invocation', async () => {
+  const time = createVirtualClock()
+  const policy = repeat({ times: 4, interval: '1s', collect: { limit: 2 } })
+  const run = (name: string) =>
+    policy.execute(({ attempt }) => `${name}${attempt.number}`, { semantics, runtime: { time } })
+  const all = Promise.all(['a', 'b', 'c'].map(run))
+  await time.advanceByAsync(Duration.seconds(3))
+  expect(await all).toEqual([
+    ['a3', 'a4'],
+    ['b3', 'b4'],
+    ['c3', 'c4'],
+  ])
+  const pairs = compose(
+    repeat<number[]>({ times: 2, collect: true }),
+    repeat<number>({ times: 2, collect: true }),
+  )
+  expect(await pairs.execute(({ attempt }) => attempt.number, { semantics })).toEqual([
+    [1, 2],
+    [3, 4],
+  ])
+})
+
+it('passes the array or the original failure to an outer policy', async () => {
+  const error = new Error('offline')
+  const pipeline = compose(
+    fallback(null, { when: (outcome) => outcome.kind === 'failure' && outcome.error === error }),
+    timeout('1s'),
+    repeat<number>({ times: 3, collect: true }),
+  )
+  expect(await pipeline.execute(({ attempt }) => attempt.number, { semantics })).toEqual([1, 2, 3])
+  const recovered = await pipeline.execute(
+    ({ attempt }) => {
+      if (attempt.number === 2) throw error
+      return attempt.number
+    },
+    { semantics },
+  )
+  expect(recovered).toBe(null)
+})
+
+it('collects one result for each call that an inner policy recovers', async () => {
+  const pipeline = compose(
+    repeat<number | string>({ times: 2, collect: true }),
+    fallback('cached'),
+    retry({ maxAttempts: 2, schedule: immediate() }),
+  )
+  const result = await pipeline.execute(
+    ({ attempt }) => {
+      if (attempt.number !== 2) throw new Error('offline')
+      return attempt.number
+    },
+    { semantics },
+  )
+  expect(result).toEqual([2, 'cached'])
+})
+
+it('rejects collection that is unbounded or invalid', () => {
+  const until = () => true
+  for (const options of [
+    { until, collect: true },
+    { schedule: immediate().limit(2), collect: true },
+    { collect: { limit: 2 } },
+    { interval: '1s', collect: { limit: 2 } },
+    { times: 2, collect: false },
+    { times: 2, collect: null },
+    { times: 2, collect: 2 },
+  ]) {
+    // @ts-expect-error JavaScript callers can supply invalid configuration.
+    expect(() => repeat(options)).toThrow(TypeError)
+  }
+  expect(() => repeat({ times: Infinity, collect: true })).toThrow(RangeError)
+  for (const limit of [0, -1, 1.5, Infinity, NaN, Number.MAX_SAFE_INTEGER + 1])
+    expect(() => repeat({ times: 2, collect: { limit } })).toThrow(RangeError)
+  // @ts-expect-error JavaScript callers can omit the limit.
+  expect(() => repeat({ times: 2, collect: {} })).toThrow(RangeError)
+  // @ts-expect-error An instance is a string.
+  expect(() => repeat({ times: 2, collect: true, instance: 2 })).toThrow(TypeError)
+})

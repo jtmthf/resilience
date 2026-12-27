@@ -203,6 +203,24 @@ void repeating.execute(user)
 // @ts-expect-error An interval does not say when to stop.
 core.repeat({ interval: '1s' })
 
+const collectingUsers = core.repeat<User>({ times: 2, collect: true })
+const collected = collectingUsers.execute(core.operation(user, core.readOnly()))
+const collectedOrNull = core
+  .compose(core.fallback(null), collectingUsers)
+  .execute(({ attempt }) => ({ name: `user ${attempt.number}` }), { semantics: core.readOnly() })
+const recentNumbers = core
+  .repeat({ times: Infinity, collect: { limit: 2 } })
+  .start(() => 1, { semantics: core.readOnly() })
+export const collections: true[] = [true, true, true] satisfies [
+  Equal<typeof collected, Promise<User[]>>,
+  Equal<typeof collectedOrNull, Promise<User[] | null>>,
+  Equal<typeof recentNumbers, ExecutionHandle<number[]>>,
+]
+// @ts-expect-error Collecting needs explicit semantics for ordinary work.
+void collectingUsers.execute(user)
+// @ts-expect-error Collecting every result needs a count.
+core.repeat({ until: () => true, collect: true })
+
 const polling = core.poll({ until: (value) => value !== null, maxObservations: 2 })
 export const polledUser: Promise<User> = polling.execute(core.operation(user, core.readOnly()))
 export const lastPolled = (error: unknown): unknown =>

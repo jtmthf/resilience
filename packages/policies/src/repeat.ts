@@ -1,7 +1,12 @@
 import {
   definePolicy,
+  defineTransform,
   rejected,
+  success,
   UnsafeRepetitionError,
+  type Continuation,
+  type Outcome,
+  type PolicyContext,
   type PolicyEvent,
 } from '@resilience/execution'
 import { immediate, type Schedule } from '@resilience/schedule'
@@ -12,6 +17,7 @@ import {
   serialCancellation,
   type ResultPredicate,
 } from './callback.js'
+import { collecting, type CollectingPolicy } from './collecting.js'
 import { executable, type ExplicitExecutablePolicy } from './executable.js'
 import { Pace, requireCallLimit, resolveSchedule } from './pace.js'
 
@@ -38,18 +44,32 @@ interface RepeatSettings {
   readonly schedule?: Schedule | undefined
 }
 
+type Exclusive = ({ readonly while?: undefined } | { readonly until?: undefined }) &
+  ({ readonly interval?: undefined } | { readonly schedule?: undefined })
+
+type Stops =
+  | { readonly times: number }
+  | { readonly while: ResultPredicate }
+  | { readonly until: ResultPredicate }
+  | { readonly schedule: Schedule }
+
 /**
  * Needs `times`, `while`, `until` or `schedule` to say when to stop. An interval alone does
  * not. Only one predicate, and only one of `interval` and `schedule`, can be present.
  */
-export type RepeatOptions = RepeatSettings &
-  ({ readonly while?: undefined } | { readonly until?: undefined }) &
-  ({ readonly interval?: undefined } | { readonly schedule?: undefined }) &
+export type RepeatOptions = RepeatSettings & Exclusive & Stops & { readonly collect?: undefined }
+
+interface CollectionLimit {
+  /** Positive safe integer. The oldest result is dropped to keep no more than this. */
+  readonly limit: number
+}
+
+/** Keeps every result, which needs a finite `times`, or only the latest `limit` of them. */
+export type RepeatCollectOptions = RepeatSettings &
+  Exclusive &
   (
-    | { readonly times: number }
-    | { readonly while: ResultPredicate }
-    | { readonly until: ResultPredicate }
-    | { readonly schedule: Schedule }
+    | { readonly collect: true | CollectionLimit; readonly times: number }
+    | (Stops & { readonly collect: CollectionLimit })
   )
 
 /**
@@ -57,53 +77,142 @@ export type RepeatOptions = RepeatSettings &
  * The first unsuccessful outcome ends the repetition and is returned unchanged. If another
  * call is due but would be unsafe, the outcome is a rejection with `UnsafeRepetitionError`.
  *
+ * With `collect`, returns an array of the results in the order of their calls instead. An
+ * unsuccessful outcome discards them. Direct execution infers the type of the array. In a
+ * pipeline, state the type of each result, as in `repeat<User>({ times: 3, collect: true })`.
+ *
  * @throws {TypeError} if the options conflict, are of the wrong type or never say when to stop.
- * @throws {RangeError} if `times` is neither a positive safe integer nor Infinity.
+ * @throws {RangeError} if `times` is neither a positive safe integer nor Infinity, `times` is
+ * infinite when collecting every result, or the collection limit is not a positive safe integer.
  */
-export function repeat(options: RepeatOptions): ExplicitExecutablePolicy {
+export function repeat(options: RepeatOptions): ExplicitExecutablePolicy
+export function repeat<Input = unknown>(options: RepeatCollectOptions): CollectingPolicy<Input>
+export function repeat(
+  options: RepeatOptions | RepeatCollectOptions,
+): ExplicitExecutablePolicy | CollectingPolicy {
   if (typeof options !== 'object' || Array.isArray(options))
     throw new TypeError('Expected repeat options')
-  const { instance, times = Infinity, while: whilst, until } = options
+  const { instance, times = Infinity, collect } = options
   requireStopOptions(options)
   requireCallLimit('times', times)
-  const schedule = resolveSchedule(options, immediate())
-  const predicate = whilst ?? until
-  return executable(
-    definePolicy({
-      name: 'repeat',
-      instance,
-      requiresSemantics: true,
+  const rule: RepeatRule = {
+    times,
+    schedule: resolveSchedule(options, immediate()),
+    condition: resolveCondition(options),
+  }
+  const definition = { name: 'repeat', instance, requiresSemantics: true } as const
+  if (collect === undefined)
+    return executable(
+      definePolicy({ ...definition, wrap: (context, next) => run(rule, { context, next }) }),
+    )
+  const limit = resolveCollectionLimit(collect, options.times)
+  // The policy accepts any value, so it also serves a caller who states a narrower Input.
+  return collecting(
+    defineTransform<unknown, unknown[]>({
+      ...definition,
       async wrap(context, next) {
-        const pace = new Pace(context, { limit: times, schedule })
-        const cancellation = serialCancellation(context)
-        let outcome = await next()
-        while (outcome.kind === 'success' && !isInterrupted(context)) {
-          const { calls } = pace
-          let repeats = !pace.isAtLimit
-          if (repeats && predicate) {
-            const result = inspectCallback(predicate(outcome.value, context), cancellation)
-            const accepted = result.kind === 'ready' ? result.value : await result.promise
-            repeats = until ? !accepted : accepted
-          }
-          const delay = repeats ? pace.next(outcome.value) : undefined
-          if (isInterrupted(context)) break
-          if (delay === undefined) {
-            context.emitEvent('policy.custom.repeat.completed', () => Object.freeze({ calls }))
-            break
-          }
-          const eligibility = next.checkRepetition()
-          if (!eligibility.eligible)
-            return rejected(new UnsafeRepetitionError(eligibility.reason, eligibility))
-          context.emitEvent('policy.custom.repeat.scheduled', () => Object.freeze({ calls, delay }))
-          if (isInterrupted(context)) break
-          const wait = pace.advance(delay)
-          if (wait) await wait
-          outcome = await next({ attemptType: 'repeat' })
-        }
-        return outcome
+        const kept: unknown[] = []
+        let oldest = 0
+        const outcome = await run(rule, {
+          context,
+          next,
+          onResult(value) {
+            if (kept.length < limit) {
+              kept.push(value)
+            } else {
+              kept[oldest] = value
+              oldest = (oldest + 1) % limit
+            }
+          },
+        })
+        if (outcome.kind !== 'success') return outcome
+        return success([...kept.slice(oldest), ...kept.slice(0, oldest)])
       },
     }),
   )
+}
+
+interface RepeatCondition {
+  readonly predicate: ResultPredicate
+  /** The answer that asks for another call. */
+  readonly repeatsWhen: boolean
+}
+
+interface RepeatRule {
+  readonly times: number
+  readonly schedule: Schedule
+  readonly condition: RepeatCondition | undefined
+}
+
+interface RepeatRun<T> {
+  readonly context: PolicyContext
+  readonly next: Continuation<T>
+  /** Receives each successful result before anything decides whether to repeat. */
+  readonly onResult?: (value: T) => void
+}
+
+async function run<T>(
+  { times, schedule, condition }: RepeatRule,
+  { context, next, onResult }: RepeatRun<T>,
+): Promise<Outcome<T>> {
+  const pace = new Pace(context, { limit: times, schedule })
+  const cancellation = serialCancellation(context)
+  let outcome = await next()
+  while (outcome.kind === 'success' && !isInterrupted(context)) {
+    onResult?.(outcome.value)
+    const { calls } = pace
+    let repeats = !pace.isAtLimit
+    if (repeats && condition) {
+      const result = inspectCallback(condition.predicate(outcome.value, context), cancellation)
+      const accepted = result.kind === 'ready' ? result.value : await result.promise
+      repeats = condition.repeatsWhen ? accepted : !accepted
+    }
+    const delay = repeats ? pace.next(outcome.value) : undefined
+    if (isInterrupted(context)) break
+    if (delay === undefined) {
+      context.emitEvent('policy.custom.repeat.completed', () => Object.freeze({ calls }))
+      break
+    }
+    const eligibility = next.checkRepetition()
+    if (!eligibility.eligible)
+      return rejected(new UnsafeRepetitionError(eligibility.reason, eligibility))
+    context.emitEvent('policy.custom.repeat.scheduled', () => Object.freeze({ calls, delay }))
+    if (isInterrupted(context)) break
+    const wait = pace.advance(delay)
+    if (wait) await wait
+    outcome = await next({ attemptType: 'repeat' })
+  }
+  return outcome
+}
+
+function resolveCondition({ while: whilst, until }: RepeatSettings): RepeatCondition | undefined {
+  if (whilst) return { predicate: whilst, repeatsWhen: true }
+  return until && { predicate: until, repeatsWhen: false }
+}
+
+/**
+ * The most results to keep. Collecting every result keeps one for each permitted call.
+ *
+ * @throws {TypeError} if `collect` is neither true nor an object, or is true without `times`.
+ * @throws {RangeError} if the limit is not a positive safe integer.
+ */
+function resolveCollectionLimit(
+  collect: RepeatCollectOptions['collect'],
+  times: number | undefined,
+): number {
+  if (collect === true) {
+    if (times === undefined)
+      throw new TypeError('Expected times when collecting every result, or a collection limit')
+    if (times === Infinity)
+      throw new RangeError('Expected finite times when collecting every result')
+    return times
+  }
+  if (typeof collect !== 'object')
+    throw new TypeError('Expected collect to be true or an object with a limit')
+  const { limit } = collect
+  if (!Number.isSafeInteger(limit) || limit < 1)
+    throw new RangeError('Expected the collection limit to be a positive safe integer')
+  return limit
 }
 
 /**

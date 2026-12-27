@@ -11,7 +11,7 @@ import { fetchGreeting } from './core-example.ts'
 import { readPlan } from './fallback-example.ts'
 import { pay } from './outstanding-example.ts'
 import { waitForJob } from './poll-example.ts'
-import { purgeExpired, reportHealth } from './repeat-example.ts'
+import { lastLines, purgeExpired, reportHealth, sampleLatency } from './repeat-example.ts'
 import { loadConfig, readReplica } from './retry-example.ts'
 
 it('stops unlimited configuration retries on worker shutdown', async () => {
@@ -194,6 +194,18 @@ it('deletes batches until one is empty, waiting after each', async () => {
   await clock.advanceByAsync(time.Duration.seconds(1))
   expect(await last).toBe(0)
   expect(starts).toEqual([0, 150, 300])
+})
+
+it('collects every sample, or only the last lines of a job', async () => {
+  const clock = createVirtualClock()
+  const options = { runtime: { time: clock } }
+  const latencies = [12, 9, 30, 11, 10]
+  const samples = sampleLatency(() => Promise.resolve(latencies.shift() ?? 0), options)
+  const lines = ['queued', 'building', 'testing', 'publishing', 'done']
+  const last = lastLines(() => Promise.resolve(lines.shift() ?? 'done'), options)
+  await clock.advanceByAsync(time.Duration.seconds(4))
+  expect(await samples).toEqual([12, 9, 30, 11, 10])
+  expect(await last).toEqual(['testing', 'publishing', 'done'])
 })
 
 it('stops unlimited health checks on shutdown', async () => {
