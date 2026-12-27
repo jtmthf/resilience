@@ -55,18 +55,19 @@ const shared = deadline(Deadline.after(Duration.seconds(5), systemTimeSource))
 await Promise.all([shared.execute(work), shared.execute(work)])
 ```
 
-| Policy               | Budget starts at              | Entering it again         |
-| -------------------- | ----------------------------- | ------------------------- |
-| `timeout('2s')`      | Each entry to the policy      | Starts a fresh budget     |
-| `deadline('10s')`    | The start of each operation   | Continues the same budget |
-| `deadline(existing)` | Wherever the `Deadline` began | Continues the same budget |
+| Policy               | Budget starts at                   | Entering it again         |
+| -------------------- | ---------------------------------- | ------------------------- |
+| `timeout('2s')`      | Each entry to the policy           | Starts a fresh budget     |
+| `deadline('10s')`    | The start of each operation        | Continues the same budget |
+| `deadline(existing)` | Not applicable, the limit is fixed | Keeps the same limit      |
 
 - Inherited deadlines and nested policies can only shorten the budget. The earliest limit applies.
 - A child operation measures `deadline('10s')` from its own start, within what its parent has left.
 - An entry with no time left times out without starting anything downstream, and so does
   `deadline('0s')`. A cancellation that came first keeps its reason.
-- An existing `Deadline` must use the same clock as the operation. Otherwise the operation fails with
-  a `RangeError` before any work starts. Convert a wall-clock target with `Deadline.at`.
+- An existing `Deadline` must use the same monotonic timeline as the operation. Otherwise the
+  operation fails with a `RangeError` before any work starts. Convert a wall-clock target with
+  `Deadline.at`.
 
 Expiry looks the same as for a timeout: the caller receives a `timeout` outcome at once, and work that
 ignores `signal` stays outstanding until it finishes.

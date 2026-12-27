@@ -8,6 +8,8 @@ import { deadline, timeout } from '../src/index.js'
 
 const seconds = (count: number) => Duration.seconds(count)
 const nowOn = (time: VirtualClock) => Number(time.monotonicNow().nanoseconds) / 1e9
+const secondsLeft = (context: { readonly deadline: Deadline }) =>
+  Number(context.deadline.remaining()?.nanoseconds) / 1e9
 /** The same limit as a duration from operation start and as an existing deadline. */
 const formsOf = (count: number, time: VirtualClock) => [
   deadline(seconds(count)),
@@ -26,7 +28,7 @@ describe('re-entering a time policy', () => {
       const entering = definePolicy({
         name: 'entering',
         wrap(context, next) {
-          observed.push(Number(context.deadline.remaining()?.nanoseconds) / 1e9)
+          observed.push(secondsLeft(context))
           return next()
         },
       })
@@ -98,11 +100,9 @@ describe('the total budget', () => {
     const remaining = limited.execute(
       async (parent) => {
         await time.sleep(seconds(1))
-        const left = (context: { readonly deadline: Deadline }) =>
-          Number(context.deadline.remaining()?.nanoseconds) / 1e9
         return [
-          await limited.execute(left, { parent }),
-          await deadline('2s').execute(left, { parent }),
+          await limited.execute(secondsLeft, { parent }),
+          await deadline('2s').execute(secondsLeft, { parent }),
         ]
       },
       { runtime: { time } },
@@ -149,6 +149,19 @@ describe('the total budget', () => {
   })
 })
 
+/** Time passes on the clock, but timers fire only when `timers` advances. */
+function delayedTimers() {
+  const clock = createVirtualClock()
+  const timers = createVirtualClock()
+  const time: TimeSource = {
+    monotonicNow: () => clock.monotonicNow(),
+    wallNow: () => clock.wallNow(),
+    schedule: timers.schedule.bind(timers),
+    sleep: timers.sleep.bind(timers),
+  }
+  return { clock, timers, time }
+}
+
 describe('expiry', () => {
   it('settles at once while uncooperative work stays outstanding', async () => {
     const time = createVirtualClock()
@@ -172,14 +185,7 @@ describe('expiry', () => {
   })
 
   it('applies before a delayed timer is delivered', async () => {
-    const clock = createVirtualClock()
-    const timers = createVirtualClock()
-    const time: TimeSource = {
-      monotonicNow: () => clock.monotonicNow(),
-      wallNow: () => clock.wallNow(),
-      schedule: timers.schedule.bind(timers),
-      sleep: timers.sleep.bind(timers),
-    }
+    const { clock, timers, time } = delayedTimers()
     for (const relative of [true, false]) {
       const limited = deadline(relative ? '1s' : Deadline.after(seconds(1), clock))
       let calls = 0
@@ -204,6 +210,64 @@ describe('expiry', () => {
       expect(calls).toBe(1)
       expect(timers.pendingTimerCount).toBe(0)
     }
+  })
+
+  it('settles once when its timer is delivered late', async () => {
+    for (const finishesFirst of [true, false]) {
+      const { clock, timers, time } = delayedTimers()
+      const handle = deadline('1s').start(() => clock.sleep(seconds(finishesFirst ? 2 : 5)), {
+        runtime: { time },
+      })
+      let kind: string | undefined
+      void handle.outcome.then((outcome) => {
+        kind = outcome.kind
+      })
+      await clock.advanceByAsync(seconds(3))
+      expect(kind).toBe(finishesFirst ? 'timeout' : undefined)
+      await timers.advanceByAsync(seconds(1))
+      expect(kind).toBe('timeout')
+      await clock.advanceByAsync(seconds(2))
+      await handle.quiescence
+      expect(timers.pendingTimerCount).toBe(0)
+    }
+  })
+
+  it('interrupts a wait between attempts and starts no other', async () => {
+    const time = createVirtualClock()
+    let calls = 0
+    const waiting = definePolicy({
+      name: 'waiting',
+      async wrap({ signal }, next) {
+        await next()
+        await time.sleep(seconds(5), signal)
+        return next({ attemptType: 'retry' })
+      },
+    })
+    const settling = compose(deadline('2s'), waiting)
+      .executeOutcome(() => ++calls, { runtime: { time }, semantics: readOnly() })
+      .then(({ kind }) => [kind, nowOn(time)])
+    await time.advanceByAsync(seconds(10))
+    expect(await settling).toEqual(['timeout', 2])
+    expect(calls).toBe(1)
+    expect(time.pendingTimerCount).toBe(0)
+  })
+
+  it('yields to a cancellation as a spent deadline is entered', async () => {
+    const reason = { stop: true }
+    const controller = new AbortController()
+    let calls = 0
+    const outcome = await deadline('0s').executeOutcome(() => ++calls, {
+      signal: controller.signal,
+      observers: [
+        {
+          onEvent({ type }) {
+            if (type === 'policy.entered') controller.abort(reason)
+          },
+        },
+      ],
+    })
+    expect(outcome.kind === 'cancelled' && outcome.error).toBe(reason)
+    expect(calls).toBe(0)
   })
 
   it('preserves an earlier cancellation and its reason', async () => {

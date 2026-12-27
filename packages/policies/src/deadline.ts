@@ -25,8 +25,8 @@ export function deadline(
   limit: DurationInput | Deadline,
   { instance }: DeadlineOptions = {},
 ): ExecutablePolicy {
-  const budget = typeof limit === 'string' ? Duration.parse(limit) : limit
-  if (!(budget instanceof Duration || budget instanceof Deadline)) {
+  const parsed = typeof limit === 'string' ? Duration.parse(limit) : limit
+  if (!(parsed instanceof Duration || parsed instanceof Deadline)) {
     throw new TypeError('Expected a Duration, duration text or a Deadline')
   }
   return executable(
@@ -36,9 +36,9 @@ export function deadline(
       wrap: ({ operation, runtime }, next) =>
         next({
           deadline:
-            budget instanceof Deadline
-              ? budget
-              : Deadline.from({ start: operation.startedAt, budget, clock: runtime.time }),
+            parsed instanceof Deadline
+              ? parsed
+              : Deadline.from({ start: operation.startedAt, budget: parsed, clock: runtime.time }),
         }),
     }),
   )

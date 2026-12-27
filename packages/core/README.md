@@ -59,9 +59,10 @@ import { timeout } from '@resilience/core'
 const response = await timeout('2s').execute(({ signal }) => fetch(url, { signal }))
 ```
 
-`deadline('10s')` works the same way but measures from the start of the operation, so retries share
-its budget. See [`@resilience/policies`](../policies/README.md) for the difference, inherited
-deadlines and work that ignores its signal.
+`deadline('10s')` works the same way but measures from the start of the operation. Placed outside
+a retry, it covers every attempt and the waits between them. See
+[`@resilience/policies`](../policies/README.md) for the difference, inherited deadlines and work that
+ignores its signal.
 
 ## What it includes
 
