@@ -96,7 +96,7 @@ export function launch({
   const onDiagnostic = readDiagnosticHandler(options)
   const parentScope = parent && scopeOf(parent)
   if (parent && !parentScope) throw new TypeError('Expected a parent execution context')
-  const { semantics, work } = resolveOperation(input, options.semantics)
+  const { semantics, work } = resolveOperation(input, { override: options.semantics, policies })
   const runtime = resolveRuntime(options.runtime, parent?.runtime)
   const operation = Object.freeze({
     id: runtime.generateId(),

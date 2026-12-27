@@ -16,6 +16,7 @@ import {
   success,
   start,
   type ExecutionHandle,
+  type ExecutionOptions,
   type AttemptContext,
   type AttemptSettledEvent,
   type AttemptStartedEvent,
@@ -137,7 +138,7 @@ it('infers attributes from the key and preserves attempt information', async () 
 })
 
 it('keeps policies generic over the result of the work', () => {
-  expectTypeOf(passThrough).toEqualTypeOf<Policy>()
+  expectTypeOf(passThrough).toExtend<Policy>()
   definePolicy({
     name: 'generic',
     wrap<T>(context: PolicyContext, next: Continuation<T>) {
@@ -292,4 +293,82 @@ it('ties idempotency keys to keyed semantics and reasons to denials', () => {
     { kind: 'non-idempotent', concurrencySafe: true },
   ]
   expectTypeOf(declarations).toEqualTypeOf<OperationSemantics[]>()
+})
+
+it('requires semantics when either alternative can repeat, preserving transformed results', () => {
+  const repeating = definePolicy({
+    name: 'repeat',
+    requiresSemantics: true,
+    wrap: (_, next) => next(),
+  })
+  const choose = (enabled: boolean) => (enabled ? compose(repeating) : compose(passThrough))
+  const pipeline = compose(passThrough, choose(true)).observe()
+  const length = defineTransform<string, number>({
+    name: 'length',
+    async wrap(_, next) {
+      const result = await next()
+      return result.kind === 'success' ? success(result.value.length) : result
+    },
+  })
+  const transformed = compose(length, compose(pipeline)).observe()
+  const work = async () => 'value'
+  const declared = operation(work, readOnly())
+  const options = { semantics: readOnly() }
+  expectTypeOf(pipeline.start(declared)).toEqualTypeOf<ExecutionHandle<string>>()
+  expectTypeOf(pipeline.execute(work, options)).toEqualTypeOf<Promise<string>>()
+  expectTypeOf(pipeline.executeOutcome(declared)).toEqualTypeOf<
+    Promise<ClassifiedOutcome<string>>
+  >()
+  expectTypeOf(transformed.start(work, options)).toEqualTypeOf<ExecutionHandle<number>>()
+  expectTypeOf(transformed.execute(declared)).toEqualTypeOf<Promise<number>>()
+  expectTypeOf(transformed.executeOutcome(work, options)).toEqualTypeOf<
+    Promise<ClassifiedOutcome<number>>
+  >()
+
+  const alternative = (enabled: boolean) => (enabled ? repeating : passThrough)
+  const maybeLength = (enabled: boolean) => (enabled ? length : repeating)
+  const mixed = compose(maybeLength(true))
+  expectTypeOf(mixed.execute(work, options)).toEqualTypeOf<Promise<number | string>>()
+  const select = (enabled: boolean) => (enabled ? pipeline : transformed)
+  const selected = select(true)
+  const optional: ExecutionOptions = {}
+  expectTypeOf(pipeline.execute(declared, optional)).toEqualTypeOf<Promise<string>>()
+  void pipeline.execute((context) => context.attempt.number, {
+    semantics: readOnly(),
+    classifiers: [
+      (outcome) => {
+        if (outcome.kind === 'success') expectTypeOf(outcome.value).toEqualTypeOf<number>()
+        return {}
+      },
+    ],
+  })
+  expectTypeOf(selected.execute(declared)).toEqualTypeOf<Promise<number> | Promise<string>>()
+  expectTypeOf(selected.execute(work, options)).toEqualTypeOf<Promise<number> | Promise<string>>()
+  const nested = compose(passThrough, transformed)
+  expectTypeOf(nested.execute(declared)).toEqualTypeOf<Promise<number>>()
+  const invalid = () => {
+    // @ts-expect-error Options must guarantee the presence of semantics.
+    void pipeline.execute(work, optional)
+    // @ts-expect-error Both possible pipelines require semantics.
+    void selected.execute(work)
+    // @ts-expect-error The inner transform requires a string.
+    void nested.execute(() => 42, options)
+    // @ts-expect-error A policy alternative can require semantics.
+    void compose(alternative(true)).execute(work)
+    // @ts-expect-error A transforming alternative cannot hide the requirement.
+    void mixed.execute(work)
+    // @ts-expect-error Either branch can require explicit semantics.
+    pipeline.start(work)
+    // @ts-expect-error An empty options object supplies no semantics.
+    void pipeline.execute(work, {})
+    // @ts-expect-error Undefined is not an explicit declaration.
+    void pipeline.executeOutcome(work, { semantics: undefined })
+    // @ts-expect-error The transform preserves the requirement.
+    transformed.start(work)
+    // @ts-expect-error The transform preserves the requirement.
+    void transformed.execute(work)
+    // @ts-expect-error The transform preserves the requirement.
+    void transformed.executeOutcome(work)
+  }
+  expectTypeOf(invalid).returns.toEqualTypeOf<void>()
 })

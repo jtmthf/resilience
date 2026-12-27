@@ -1,3 +1,4 @@
+import type { RuntimePolicy } from './policy-invocation.js'
 import {
   allowsOverlap,
   nonIdempotent,
@@ -19,8 +20,18 @@ export function operation<T>(work: Work<T>, semantics: OperationSemantics): Oper
 
 export function resolveOperation<T>(
   input: Work<T> | Operation<T>,
-  override: OperationSemantics | undefined,
+  {
+    override,
+    policies,
+  }: { override: OperationSemantics | undefined; policies: readonly RuntimePolicy[] },
 ): Operation<T> {
+  if (typeof input === 'function' && override === undefined) {
+    const policy = policies.find((candidate) => candidate.requiresSemantics === true)
+    if (policy)
+      throw new TypeError(
+        `Policy "${policy.name}" requires explicit semantics. Use operation(work, semantics) or pass { semantics } in execution options.`,
+      )
+  }
   if (typeof input === 'function')
     return {
       work: input,

@@ -11,7 +11,7 @@ import type { OperationStorage } from './storage.js'
 
 // The tuple check in compose establishes compatibility at each position.
 // Invoking a policy needs only the common calling convention.
-export interface RuntimePolicy extends Pick<Policy, 'name' | 'instance'> {
+export interface RuntimePolicy extends Pick<Policy, 'name' | 'instance' | 'requiresSemantics'> {
   readonly transform?: boolean
   wrap(context: PolicyContext, next: Continuation<unknown>): Promise<Outcome<unknown>>
 }
