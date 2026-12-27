@@ -54,8 +54,9 @@ export type {
   TransformPolicy,
   WaitLimits,
 } from '@resilience/execution'
-export { fallback, fallbackValue, retry, timeout } from '@resilience/policies'
+export { deadline, fallback, fallbackValue, retry, timeout } from '@resilience/policies'
 export type {
+  DeadlineOptions,
   ExecutablePolicy,
   ExplicitExecutablePolicy,
   RetryEvent,

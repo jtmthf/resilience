@@ -93,6 +93,8 @@ export function rejectedDeadlineUsage({
   Deadline.after(1000, clock)
   // @ts-expect-error a MonotonicInstant is not a wall-clock target
   Deadline.at(monotonic, clock)
+  // @ts-expect-error a budget starts at a monotonic instant, not a wall-clock one
+  Deadline.from({ start: clock.wallNow(), budget: Duration.zero, clock })
   // @ts-expect-error a plain object is not a Deadline
   deadline.constrain({})
   // @ts-expect-error deadlines are created through factories

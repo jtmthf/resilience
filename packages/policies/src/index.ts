@@ -1,3 +1,4 @@
+export { deadline, type DeadlineOptions } from './deadline.js'
 export type { ExecutablePolicy, ExplicitExecutablePolicy } from './executable.js'
 export { fallback, fallbackValue } from './fallback.js'
 export type { FallbackEvent, FallbackOptions, FallbackProvider } from './fallback.js'
