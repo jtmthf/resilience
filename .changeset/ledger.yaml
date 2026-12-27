@@ -1,0 +1,24 @@
+'@resiliencejs/cancellation@0.1.0':
+  dir: packages/cancellation
+  intents:
+    - initial-cancellation
+'@resiliencejs/core@0.1.0':
+  dir: packages/core
+  intents:
+    - initial-core
+'@resiliencejs/execution@0.1.0':
+  dir: packages/execution
+  intents:
+    - initial-execution
+'@resiliencejs/policies@0.1.0':
+  dir: packages/policies
+  intents:
+    - initial-policies
+'@resiliencejs/schedule@0.1.0':
+  dir: packages/schedule
+  intents:
+    - initial-schedule
+'@resiliencejs/time@0.1.0':
+  dir: packages/time
+  intents:
+    - initial-time
