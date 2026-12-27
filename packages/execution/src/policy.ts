@@ -1,8 +1,8 @@
 import type { CancellationScopeOptions } from '@resilience/cancellation'
-import type { Deadline } from '@resilience/time'
+import type { Deadline, Duration, MonotonicInstant } from '@resilience/time'
 import type { Attributes } from './attributes.js'
 import type { ClassifiedOutcome } from './classification.js'
-import type { PolicyContext } from './context.js'
+import type { ExecutionRuntime, PolicyContext } from './context.js'
 import type { AttemptType } from './identity.js'
 import type { Outcome } from './outcome.js'
 import type { RepetitionEligibility } from './repetition.js'
@@ -163,6 +163,102 @@ export interface Policy<Added = never> {
    * its reason through `wrap` without counting as a failure.
    */
   wrap<T>(context: PolicyContext, next: Continuation<T>): Promise<Outcome<T | Added>>
+  /** Present on a policy made by {@link defineReaction}, for which `wrap` does the same. */
+  readonly reaction?: Reaction<Added> | undefined
+}
+
+/** One invocation of a {@link Reaction}. Its properties are created when they are first read. */
+export interface ReactionCall<T = unknown> {
+  readonly context: PolicyContext
+  readonly runtime: ExecutionRuntime
+  /** Reads the time at which this policy was entered. Call it before anything else happens. */
+  readonly enteredAt: () => MonotonicInstant
+  /** The calls that the kernel made through `repeat`, if it handed over part way. */
+  readonly repetition: Repetition | undefined
+  /** Continues again. The call that every reaction starts with has already been made. */
+  readonly next: Continuation<T>
+}
+
+/** The calls that one invocation of a policy has made, and the pace at which it makes more. */
+export interface Repetition {
+  /** Calls made so far, including the first. */
+  readonly calls: number
+  /**
+   * The delay before another call, or undefined if there should be none. Once it stops or
+   * throws, it does the same every time.
+   */
+  next(outcome: ClassifiedOutcome<unknown>): Duration | undefined
+  /** Counts the next call and returns the wait before it, or undefined if it can follow at once. */
+  advance(delay: Duration, signal?: PolicyContext['signal']): Promise<void> | undefined
+}
+
+/**
+ * A policy that enters its continuation exactly once before it decides anything. The kernel
+ * can then run that call without waiting for a promise from the policy.
+ */
+export interface Reaction<Added = never> {
+  /**
+   * Whether no application code can see this policy's context or the outcomes it receives.
+   * The kernel can then skip recording details that nothing could read.
+   */
+  readonly isPrivate?: boolean | undefined
+  /** Changes what the first call receives. */
+  readonly begin?: ((call: ReactionCall) => ContinuationOverrides) | undefined
+  /**
+   * Decides from the outcome alone, without side effects, and returns undefined to leave the
+   * decision to `respond`. It must agree with `respond` and can be called more than once.
+   * The kernel skips it while anything observes the operation.
+   */
+  readonly answer?:
+    | (<T>(outcome: ClassifiedOutcome<T>) => Outcome<T | Added> | undefined)
+    | undefined
+  /**
+   * Lets the kernel make further calls itself after a failure of the work that `answer` left
+   * undecided, for as long as the repetition gives a delay and the operation can safely run
+   * again. It must agree with `respond`, which can take over at any point.
+   */
+  readonly repeat?: ((runtime: ExecutionRuntime) => Repetition) | undefined
+  /** Turns the result of the first call into this policy's outcome. Passes it on by default. */
+  readonly respond?:
+    | (<T>(
+        outcome: ClassifiedOutcome<T>,
+        call: ReactionCall<T>,
+      ) => Outcome<T | Added> | Promise<Outcome<T | Added>>)
+    | undefined
+}
+
+type ReactionDefinition<Added> = Omit<Policy<Added>, 'transform' | 'wrap' | 'reaction'> &
+  Reaction<Added>
+
+/**
+ * Creates an immutable policy from a {@link Reaction}. Prefer {@link definePolicy} unless
+ * the policy is entered so often that the cost of its promises matters.
+ */
+export function defineReaction(
+  definition: ReactionDefinition<never> & RequiresSemantics,
+): Policy & RequiresSemantics
+export function defineReaction<Added = never>(definition: ReactionDefinition<Added>): Policy<Added>
+export function defineReaction<Added>(definition: ReactionDefinition<Added>): Policy<Added> {
+  const { begin, answer, repeat, respond } = definition
+  return Object.freeze({
+    name: definition.name,
+    suppliesValue: definition.suppliesValue,
+    requiresSemantics: definition.requiresSemantics,
+    instance: definition.instance,
+    reaction: Object.freeze({ begin, answer, repeat, respond, isPrivate: definition.isPrivate }),
+    async wrap<T>(context: PolicyContext, next: Continuation<T>): Promise<Outcome<T | Added>> {
+      const { runtime } = context
+      const call: ReactionCall<T> = {
+        context,
+        next,
+        runtime,
+        enteredAt: () => runtime.time.monotonicNow(),
+        repetition: undefined,
+      }
+      const outcome = await next(begin?.({ ...call, next }))
+      return respond ? respond(outcome, call) : outcome
+    },
+  })
 }
 
 type OptionalSemantics = {

@@ -1,42 +1,61 @@
-import type { CancellationScope } from '@resilience/cancellation'
 import type { AttemptDelivery, AttemptHistory } from './attempts.js'
 import type { Attributes } from './attributes.js'
 import type { OperationClassification } from './classifier.js'
 import type { ExecutionRuntime, PolicyContext } from './context.js'
-import type { AttemptType, OperationInfo } from './identity.js'
+import type { Extent } from './extent.js'
+import type { AttemptInfo, AttemptType, OperationInfo, PolicyInfo } from './identity.js'
 import type { LifecyclePublisher } from './observation.js'
-import type { OpenScope, OperationScopes } from './operation-scopes.js'
-import type { Outcome } from './outcome.js'
-import type { Continuation, Policy } from './policy.js'
+import type { AttemptOutcome, Outcome } from './outcome.js'
+import type { Continuation, Policy, Reaction, Repetition } from './policy.js'
+import type { ExecutionScope, ScopeServices } from './scope.js'
+import type { Settling } from './settling.js'
+import type { OperationStorage } from './storage.js'
+import type { Reading } from './reading.js'
+import type { Work } from './work.js'
 
 /** What every layer of one operation shares. */
-export interface OperationServices {
+export interface OperationServices extends ScopeServices {
+  readonly work: Work<unknown>
   readonly operation: OperationInfo
   readonly runtime: ExecutionRuntime
   readonly publisher: LifecyclePublisher | undefined
-  readonly scopes: OperationScopes
   readonly history: AttemptHistory<unknown>
   readonly classifications: OperationClassification
+  readonly storage: OperationStorage
+  /** What a policy did before the operation was created around a later attempt. */
+  readonly repetition: Repetition | undefined
+  /** When an attempt that starts now did so, or undefined if nothing should ask. */
+  readStart(): Reading | undefined
+  rootOpened(scope: OperationScope): void
+  policyFailed(policy: PolicyInfo, error: unknown): void
+}
+
+export type OperationScope = ExecutionScope<OperationServices>
+
+export interface AttemptScope extends OperationScope {
+  readonly attempt: AttemptInfo
 }
 
 /** A policy invocation, as the layers below it see it. */
-export interface ParentPolicy {
-  readonly id: symbol
-  readonly openScope: OpenScope
+export interface Caller extends OperationScope {
+  readonly policy: PolicyInfo
+  /** Whether this and every enclosing policy invocation is still running. */
+  readonly isOpen: boolean
 }
 
 /** One call from a policy, or from the operation itself, to the layer below it. */
 export interface LayerCall {
+  readonly services: OperationServices
   /** The policy invocation that made this call, if any. */
-  readonly parentPolicy?: ParentPolicy | undefined
-  /** Bounds this call. It can end before that policy's scope does. */
-  readonly cancellation: CancellationScope
+  readonly caller: Caller | undefined
+  /** Bounds this call. It can end before the caller's scope does. */
+  readonly extent: Extent
+  /** Whether the kernel just found the extent active, so that its clock need not be read again. */
+  readonly isActive?: boolean
   readonly attributes: Attributes
-  readonly attemptType?: AttemptType | undefined
+  readonly attemptType: AttemptType | undefined
   /** Tracks the results that the nearest interruptible call would give up, if one encloses this. */
   readonly delivery: AttemptDelivery<unknown> | undefined
-  /** Whether every enclosing policy invocation is still running. */
-  readonly isOpen: () => boolean
 }
 
 // The tuple check in compose establishes compatibility at each position.
@@ -46,12 +65,34 @@ export interface RuntimePolicy extends Pick<
   'name' | 'instance' | 'requiresSemantics' | 'suppliesValue'
 > {
   readonly transform?: boolean
+  readonly reaction?: Reaction<unknown> | undefined
   wrap(context: PolicyContext, next: Continuation<unknown>): Promise<Outcome<unknown>>
+}
+
+/**
+ * Continues with a layer's outcome. Passing this inward, rather than returning a promise
+ * outward, lets one promise carry an outcome through every layer. It must not throw for an
+ * unsuccessful outcome, because the layers below would see a failure of their own.
+ */
+export type Complete<Result> = (outcome: Outcome<unknown>) => Settling<Result>
+
+/** An attempt whose work was invoked before the layers around it were entered. */
+export interface JoinedAttempt<Result> {
+  readonly attempt: AttemptScope
+  /** Records how the work finished and continues with the layers around it. */
+  readonly settle: (outcome: AttemptOutcome<unknown>) => Settling<Result>
 }
 
 /** The policies and work downstream of one position in a pipeline. */
 export interface Layer {
-  readonly run: (call: LayerCall) => Promise<Outcome<unknown>>
+  readonly run: <Result>(call: LayerCall, complete: Complete<Result>) => Settling<Result>
+  /**
+   * Enters the layers for a first attempt whose work is already running, and returns that
+   * attempt. Nothing may limit the calls on the way, because the work began without limits.
+   */
+  readonly join: <Result>(call: LayerCall, complete: Complete<Result>) => JoinedAttempt<Result>
+  /** Whether this is the innermost layer, which makes one attempt for each call. */
+  readonly isAttempt?: boolean
   /** Whether a policy within it can change or replace the values of the work. */
   readonly canReplaceValues: boolean
 }

@@ -66,9 +66,11 @@ interface PolicyEventEmission {
 }
 
 /** What the kernel knows about a policy invocation beyond its public identity. */
-export interface PolicyInvocation extends Caller {
+export interface PolicyInvocation {
   readonly policy: PolicyInfo
-  readonly attemptType?: AttemptType | undefined
+  /** The policy invocation that called this one. */
+  readonly parentPolicyId: symbol | undefined
+  readonly attemptType: AttemptType | undefined
 }
 
 type EventByType = { readonly [Event in LifecycleEvent as Event['type']]: Event }

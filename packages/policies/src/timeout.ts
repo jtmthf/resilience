@@ -1,4 +1,4 @@
-import { definePolicy } from '@resilience/execution'
+import { defineReaction } from '@resilience/execution'
 import { Deadline, Duration, type DurationInput } from '@resilience/time'
 import { executable, type ExecutablePolicy } from './executable.js'
 
@@ -23,10 +23,13 @@ export function timeout(
 ): ExecutablePolicy {
   const budget = duration instanceof Duration ? duration : Duration.parse(duration)
   return executable(
-    definePolicy({
+    defineReaction({
       name: 'timeout',
       instance,
-      wrap: ({ runtime }, next) => next({ deadline: Deadline.after(budget, runtime.time) }),
+      isPrivate: true,
+      begin: (call) => ({
+        deadline: Deadline.from({ start: call.enteredAt(), budget, clock: call.runtime.time }),
+      }),
     }),
   )
 }

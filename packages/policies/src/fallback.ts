@@ -1,14 +1,17 @@
 import {
-  definePolicy,
+  isInterrupted,
+  defineReaction,
   failure,
   success,
   UnsafeRepetitionError,
   type ClassifiedOutcome,
   type ExecutionContext,
+  type Outcome,
   type OutcomeKind,
+  type PolicyContext,
   type PolicyEvent,
 } from '@resilience/execution'
-import { inspectCallback, isInterrupted } from './callback.js'
+import { inspectCallback } from './callback.js'
 import { executable, type ExecutablePolicy } from './executable.js'
 
 /**
@@ -78,7 +81,7 @@ export function fallbackValue<Value>(
   value: Value,
   options?: FallbackOptions,
 ): ExecutablePolicy<Awaited<Value>> {
-  return recoverWith(() => value, options)
+  return recoverWith(() => value, { ...options, constant: { value } })
 }
 
 function isProvider(source: unknown): source is FallbackProvider<unknown> {
@@ -87,46 +90,83 @@ function isProvider(source: unknown): source is FallbackProvider<unknown> {
 
 function recoverWith<Value>(
   provider: FallbackProvider<Value>,
-  { instance, when = isRecoverable }: FallbackOptions = {},
+  {
+    instance,
+    when = isRecoverable,
+    constant,
+  }: FallbackOptions & { readonly constant?: { readonly value: Value } } = {},
 ): ExecutablePolicy<Awaited<Value>> {
   if (typeof when !== 'function') throw new TypeError('Expected when to be a function')
+  // Only a predicate or provider from the application could look at anything.
+  const isPrivate = constant !== undefined && when === isRecoverable
   return executable(
-    definePolicy<Awaited<Value>>({
+    defineReaction<Awaited<Value>>({
       name: 'fallback',
       instance,
       suppliesValue: true,
-      async wrap(context, next) {
-        const outcome = await next()
+      isPrivate,
+      answer(outcome) {
+        if (when !== isRecoverable) return undefined
+        if (!isRecoverable(outcome)) return outcome
+        return constant && isPlain(constant.value) ? success(constant.value) : undefined
+      },
+      respond(outcome, call) {
+        const { context } = call
         if (isInterrupted(context)) return outcome
         const decision = inspectCallback(when(outcome, context), context)
-        const isSelected = decision.kind === 'ready' ? decision.value : await decision.promise
-        if (!isSelected) return outcome
-
-        const report = (result: 'selected' | 'succeeded' | 'failed'): void =>
-          context.emitEvent(`policy.custom.fallback.${result}`, () =>
-            Object.freeze({ recovered: outcome.kind }),
-          )
-        report('selected')
-        // An observer or the predicate can end the operation before the provider runs.
-        if (isInterrupted(context)) return outcome
-        try {
-          const supplied = inspectCallback(provider(outcome, context), context)
-          const value = supplied.kind === 'ready' ? supplied.value : await supplied.promise
-          if (!isInterrupted(context)) report('succeeded')
-          return success(value)
-        } catch (error) {
-          if (isInterrupted(context)) {
-            const signal: { readonly reason: unknown } = context.signal
-            // The kernel recognizes a thrown reason as its own interruption.
-            if (error === signal.reason) throw error
-          } else {
-            report('failed')
-          }
-          return failure(error)
-        }
+        if (decision.kind === 'ready')
+          return decision.value ? supply(provider, { outcome, context }) : outcome
+        return decision.promise.then((isSelected) =>
+          isSelected ? supply(provider, { outcome, context }) : outcome,
+        )
       },
     }),
   )
+}
+
+/** Whether awaiting the value would give the same value. */
+function isPlain<Value>(value: Value): value is Value & Awaited<Value> {
+  return (
+    value === null ||
+    (typeof value !== 'object' && typeof value !== 'function') ||
+    !('then' in value)
+  )
+}
+
+/** Replaces an outcome with what the provider supplies, waiting only if it returned a promise. */
+function supply<T, Value>(
+  provider: FallbackProvider<Value>,
+  { outcome, context }: { readonly outcome: ClassifiedOutcome<T>; readonly context: PolicyContext },
+): Outcome<T | Awaited<Value>> | Promise<Outcome<T | Awaited<Value>>> {
+  const report = (result: 'selected' | 'succeeded' | 'failed'): void =>
+    context.emitEvent(`policy.custom.fallback.${result}`, () =>
+      Object.freeze({ recovered: outcome.kind }),
+    )
+  function succeed(value: Awaited<Value>): Outcome<Awaited<Value>> {
+    if (!isInterrupted(context)) report('succeeded')
+    return success(value)
+  }
+  function fail(error: unknown): Outcome<never> {
+    if (isInterrupted(context)) {
+      const signal: { readonly reason: unknown } = context.signal
+      // The kernel recognizes a thrown reason as its own interruption.
+      if (error === signal.reason) throw error
+    } else {
+      report('failed')
+    }
+    return failure(error)
+  }
+  report('selected')
+  // An observer or the predicate can end the operation before the provider runs.
+  if (isInterrupted(context)) return outcome
+  try {
+    const supplied = inspectCallback(provider(outcome, context), context)
+    return supplied.kind === 'ready'
+      ? succeed(supplied.value)
+      : supplied.promise.then(succeed, fail)
+  } catch (error) {
+    return fail(error)
+  }
 }
 
 function isRecoverable(outcome: ClassifiedOutcome<unknown>): boolean {

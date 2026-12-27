@@ -1,4 +1,4 @@
-import { definePolicy } from '@resilience/execution'
+import { defineReaction } from '@resilience/execution'
 import { Deadline, Duration, type DurationInput } from '@resilience/time'
 import { executable, type ExecutablePolicy } from './executable.js'
 
@@ -30,16 +30,15 @@ export function deadline(
     throw new TypeError('Expected a Duration, duration text or a Deadline')
   }
   return executable(
-    definePolicy({
+    defineReaction({
       name: 'deadline',
       instance,
-      wrap: ({ operation, runtime }, next) =>
-        next({
-          deadline:
-            parsed instanceof Deadline
-              ? parsed
-              : Deadline.from({ start: operation.startedAt, budget: parsed, clock: runtime.time }),
-        }),
+      begin: ({ context: { operation }, runtime }) => ({
+        deadline:
+          parsed instanceof Deadline
+            ? parsed
+            : Deadline.from({ start: operation.startedAt, budget: parsed, clock: runtime.time }),
+      }),
     }),
   )
 }

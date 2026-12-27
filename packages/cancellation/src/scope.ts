@@ -1,5 +1,5 @@
 import { createSubscriber } from '@resilience/subscription'
-import { Deadline, type TimerHandle, type TimeSource } from '@resilience/time'
+import { Deadline, Duration, type TimerHandle, type TimeSource } from '@resilience/time'
 import { CancellationError, DeadlineExceededError, ScopeDisposedError } from './errors.js'
 import type { DisposalHook, NativeSignal } from './host-types.js'
 
@@ -81,17 +81,59 @@ export interface CancellationScope extends DisposalHook {
   dispose(): void
 }
 
-function cancellationFrom(source: CancellationSource, reason: unknown): Cancellation {
-  return Object.freeze({ source, reason })
+/**
+ * A recorded cancellation. It creates its reason only once something reads it, because every
+ * scope is eventually disposed and an error that nobody sees would cost more than the rest of
+ * the scope.
+ */
+class Request {
+  readonly source: CancellationSource
+  readonly #createReason: () => unknown
+  #cancellation: Cancellation | undefined
+
+  constructor(source: CancellationSource, createReason: () => unknown) {
+    this.source = source
+    this.#createReason = createReason
+  }
+
+  /** The same object, and so the same reason, for every scope that the request reached. */
+  get cancellation(): Cancellation {
+    this.#cancellation ??= Object.freeze({ source: this.source, reason: this.#createReason() })
+    return this.#cancellation
+  }
 }
 
-function deadlineCancellation(): Cancellation {
-  return cancellationFrom('deadline', new DeadlineExceededError())
+function deadlineRequest(): Request {
+  return new Request('deadline', () => new DeadlineExceededError())
 }
 
-function externalCancellation(signal: AbortSignal): Cancellation {
-  return cancellationFrom('external', signal.reason)
+function externalRequest({ reason }: AbortSignal): Request {
+  return new Request('external', () => reason)
 }
+
+const errors: { stackTraceLimit?: number | undefined } = Error
+
+/**
+ * Every scope whose signal was read needs a reason when it ends. Its stack would only show
+ * who disposed it, and capturing one costs more than the rest of the scope.
+ */
+function createDisposalReason(): ScopeDisposedError {
+  const limit = errors.stackTraceLimit
+  try {
+    errors.stackTraceLimit = 0
+  } catch {
+    // A host that locks down its globals keeps the stack.
+    return new ScopeDisposedError()
+  }
+  try {
+    return new ScopeDisposedError()
+  } finally {
+    errors.stackTraceLimit = limit
+  }
+}
+
+/** Receives the source alone, so that a listener indifferent to the reason never creates it. */
+export type CancellationListener = (source: CancellationSource) => void
 
 /** A scope with an external signal, linked to the nearest ancestor that has one. */
 interface Follower {
@@ -106,18 +148,22 @@ interface Follower {
  * step, so nothing they do can replace a recorded source or reason.
  */
 class Scope implements CancellationScope {
-  readonly #controller = new AbortController()
+  /** Created when something first reads the signal, which most scopes never see. */
+  #controller: AbortController | undefined
+  #listeners: CancellationListener[] | undefined
   readonly #parent: Scope | undefined
   readonly #external: AbortSignal | undefined
   /** This scope if it has an external signal, otherwise its nearest ancestor that does. */
   readonly #follower: Follower | undefined
-  readonly #children = new Set<Scope>()
+  #children: Set<Scope> | undefined
   readonly #deadline: Deadline
   readonly #deadlineEnforcer: Scope
   readonly #time: DeadlineTimeSource | undefined
   #deadlineTimer: TimerHandle | undefined
   #detach: (() => void) | undefined
-  #cancellation: Cancellation | undefined
+  #request: Request | undefined
+  /** Whether listeners have been told of the request. */
+  #aborted = false
   #disposed = false
 
   constructor({
@@ -131,27 +177,32 @@ class Scope implements CancellationScope {
     this.#time = time ?? (parent === undefined ? undefined : parent.#time)
     const outer = parent === undefined ? undefined : parent.#follower
     this.#follower = external === undefined ? outer : { scope: this, external, outer }
-    this.#cancellation = Scope.#initialCancellation(parent, external)
+    this.#request = Scope.#initialRequest(parent, external)
     this.#deadline = this.#resolveDeadline(deadline)
     const ownsDeadline = parent === undefined || parent.#deadline !== this.#deadline
     this.#deadlineEnforcer = ownsDeadline ? this : parent.#deadlineEnforcer
 
     // Reading the signal of a scope that starts cancelled aborts it.
-    if (this.#cancellation !== undefined) return
+    if (this.#request !== undefined) return
     if (!this.#startDeadline(ownsDeadline)) return
     if (external !== undefined) this.#subscribeToExternal(external)
-    if (parent !== undefined) parent.#children.add(this)
+    if (parent !== undefined) parent.#adopt(this)
   }
 
-  static #initialCancellation(
+  #adopt(child: Scope): void {
+    this.#children ??= new Set()
+    this.#children.add(child)
+  }
+
+  static #initialRequest(
     parent: Scope | undefined,
     external: AbortSignal | undefined,
-  ): Cancellation | undefined {
-    const inherited = parent?.cancellation
+  ): Request | undefined {
+    const inherited = parent === undefined ? undefined : parent.#catchUp()
     // Checking expiry can run abort listeners that dispose the parent or an ancestor.
     if (Scope.isDisposed(parent)) throw new ScopeDisposedError()
     if (inherited !== undefined) return inherited
-    return external?.aborted === true ? externalCancellation(external) : undefined
+    return external?.aborted === true ? externalRequest(external) : undefined
   }
 
   #resolveDeadline(requested: Deadline): Deadline {
@@ -161,7 +212,7 @@ class Scope implements CancellationScope {
       return parent.#deadline.constrain(requested)
     } catch (error) {
       // Pre-aborted inputs take precedence over an incompatible requested deadline.
-      if (this.#cancellation === undefined || !(error instanceof RangeError)) throw error
+      if (this.#request === undefined || !(error instanceof RangeError)) throw error
       return parent.#deadline
     }
   }
@@ -173,11 +224,14 @@ class Scope implements CancellationScope {
     if (time !== undefined && !deadline.isAnchoredTo(time)) {
       throw new RangeError('Deadline must use the same monotonic timeline as the scope time source')
     }
-    if (this.#hasExpired) {
-      this.#cancellation = deadlineCancellation()
+    // Reading the parent already enforced a deadline that it shares.
+    if (!ownsDeadline) return true
+    const remaining = deadline.remaining()
+    if (remaining?.equals(Duration.zero) === true) {
+      this.#request = deadlineRequest()
       return false
     }
-    if (ownsDeadline) this.#armDeadline()
+    this.#armDeadline(remaining)
     return true
   }
 
@@ -194,12 +248,17 @@ class Scope implements CancellationScope {
   }
 
   get signal(): AbortSignal {
-    this.#catchUp()
+    const request = this.#catchUp()
+    if (this.#controller === undefined) {
+      this.#controller = new AbortController()
+      // Catching up has already told the listeners, so only the new signal is behind.
+      if (request !== undefined) this.#controller.abort(request.cancellation.reason)
+    }
     return this.#controller.signal
   }
 
   get cancellation(): Cancellation | undefined {
-    return this.#catchUp()
+    return this.#catchUp()?.cancellation
   }
 
   get deadline(): Deadline {
@@ -209,7 +268,7 @@ class Scope implements CancellationScope {
   /** Whether the scope or any of its ancestors was disposed. */
   static isDisposed(scope: Scope | undefined): boolean {
     // Disposal reaches every attached descendant, so an active scope has no disposed ancestor.
-    if (scope === undefined || scope.#cancellation === undefined) return false
+    if (scope === undefined || scope.#request === undefined) return false
     for (let current: Scope | undefined = scope; current; current = current.#parent) {
       if (current.#disposed) return true
     }
@@ -217,13 +276,29 @@ class Scope implements CancellationScope {
   }
 
   cancel(reason: unknown = new CancellationError()): void {
-    this.#request(cancellationFrom('explicit', reason))
+    this.#apply(new Request('explicit', () => reason))
+  }
+
+  /** Cancels with a reason that is created only if something reads it. */
+  static cancelLazily(scope: Scope, createReason: () => unknown): void {
+    scope.#apply(new Request('explicit', createReason))
+  }
+
+  /** Calls back once an active scope is cancelled, before its signal aborts. */
+  static listen(scope: Scope, listener: CancellationListener): boolean {
+    // A deadline that is already overdue calls back once something enforces it.
+    const top = scope.#recordExternal() ?? scope
+    if (top.#request !== undefined) top.#abort()
+    if (scope.#request !== undefined) return false
+    if (scope.#listeners === undefined) scope.#listeners = [listener]
+    else scope.#listeners.push(listener)
+    return true
   }
 
   dispose(): void {
     if (this.#disposed) return
     this.#disposed = true
-    this.#request(cancellationFrom('disposal', new ScopeDisposedError()))
+    this.#apply(new Request('disposal', createDisposalReason))
   }
 
   [Symbol.dispose](): void {
@@ -231,41 +306,36 @@ class Scope implements CancellationScope {
   }
 
   /** Cancels the subtree unless an earlier cancellation already won. */
-  #request(cancellation: Cancellation): void {
+  #apply(request: Request): void {
     if (this.#catchUp() !== undefined) return
-    this.#record(cancellation)
+    this.#record(request)
     this.#abort()
   }
 
   /** Applies any cancellation whose notification has yet to reach this scope. */
-  #catchUp(): Cancellation | undefined {
+  #catchUp(): Request | undefined {
     const top = this.#recordExternal() ?? this
-    if (top.#cancellation !== undefined) top.#abort()
-    if (this.#cancellation === undefined) this.#deadlineEnforcer.#expireIfDue()
-    return this.#cancellation
-  }
-
-  get #hasExpired(): boolean {
-    return this.#deadline.remaining()?.nanoseconds === 0n
+    if (top.#request !== undefined) top.#abort()
+    if (this.#request === undefined) this.#deadlineEnforcer.#expireIfDue()
+    return this.#request
   }
 
   /** Cancels the subtree of the scope enforcing a deadline once monotonic time reaches it. */
   #expireIfDue(): void {
-    if (!this.#hasExpired) return
-    this.#record(deadlineCancellation())
+    if (!this.#deadline.hasExpired) return
+    this.#record(deadlineRequest())
     this.#abort()
   }
 
   #deadlineFired(): void {
     this.#deadlineTimer = undefined
     // A faulty timer can call back while released, before descendants are recorded.
-    if (this.#cancellation !== undefined) return
+    if (this.#request !== undefined) return
     // A timer can fire before monotonic time reaches the deadline.
-    if (this.#catchUp() === undefined) this.#armDeadline()
+    if (this.#catchUp() === undefined) this.#armDeadline(this.#deadline.remaining())
   }
 
-  #armDeadline(): void {
-    const remaining = this.#deadline.remaining()
+  #armDeadline(remaining: Duration | undefined): void {
     if (remaining === undefined) return
     const time = this.#time
     if (time === undefined) {
@@ -295,14 +365,14 @@ class Scope implements CancellationScope {
    * have already recorded it here.
    */
   #recordExternal(notifying?: AbortSignal): Scope | undefined {
-    if (this.#cancellation !== undefined) return undefined
+    if (this.#request !== undefined) return undefined
     let outermost: Follower | undefined
     for (let follower = this.#follower; follower; follower = follower.outer) {
       if (follower.external.aborted) outermost = follower
     }
     if (outermost === undefined) return undefined
     const { scope, external } = outermost
-    scope.#record(scope.#winner(externalCancellation(external)), notifying)
+    scope.#record(scope.#winner(externalRequest(external)), notifying)
     return scope
   }
 
@@ -311,45 +381,86 @@ class Scope implements CancellationScope {
    * aborted or a descendant's own deadline expired earlier. Callers check this
    * scope's own deadline first.
    */
-  #record(cancellation: Cancellation, notifying?: AbortSignal): void {
-    this.#cancellation = cancellation
+  #record(request: Request, notifying?: AbortSignal): void {
+    this.#request = request
+    this.#release()
+    if (this.#children === undefined) return
     const recorded: Scope[] = [this]
     for (const scope of recorded) {
-      if (scope.#detach !== undefined) scope.#detach()
-      scope.#detach = undefined
-      scope.#releaseDeadlineTimer()
-      for (const child of scope.#children) {
-        if (child.#cancellation !== undefined) continue
+      for (const child of scope.#children ?? []) {
+        if (child.#request !== undefined) continue
         const external = child.#external
         if (external?.aborted === true && external !== notifying) {
-          child.#cancellation = child.#winner(externalCancellation(external))
-        } else if (child.#deadline !== scope.#deadline && scope.#cancellation !== undefined) {
-          child.#cancellation = child.#winner(scope.#cancellation)
+          child.#request = child.#winner(externalRequest(external))
+        } else if (child.#deadline !== scope.#deadline && scope.#request !== undefined) {
+          child.#request = child.#winner(scope.#request)
         } else {
-          child.#cancellation = scope.#cancellation
+          child.#request = scope.#request
         }
+        child.#release()
         recorded.push(child)
       }
     }
   }
 
+  /** Stops following the external signal and the deadline, which can no longer matter. */
+  #release(): void {
+    if (this.#detach !== undefined) this.#detach()
+    this.#detach = undefined
+    this.#releaseDeadlineTimer()
+  }
+
   // Pre-aborted inputs win at construction. A live request can arrive after a
   // deadline whose timer is still waiting for delivery, which must win whether
   // or not anything read the scope in between.
-  #winner(request: Cancellation): Cancellation {
-    return this.#hasExpired ? deadlineCancellation() : request
+  #winner(request: Request): Request {
+    return this.#deadline.hasExpired ? deadlineRequest() : request
   }
 
   /** Aborts the recorded subtree's signals, descendants first, and releases it. */
   #abort(): void {
-    if (this.#controller.signal.aborted) return
+    if (this.#aborted) return
+    if (this.#children === undefined) return this.#notify()
     const scopes: Scope[] = [this]
-    for (const scope of scopes) for (const child of scope.#children) scopes.push(child)
-    for (const scope of scopes.reverse()) {
-      if (scope.#parent !== undefined) scope.#parent.#children.delete(scope)
-      if (scope.#cancellation !== undefined) scope.#controller.abort(scope.#cancellation.reason)
-    }
+    for (const scope of scopes) for (const child of scope.#children ?? []) scopes.push(child)
+    for (const scope of scopes.reverse()) scope.#notify()
   }
+
+  #notify(): void {
+    if (this.#parent !== undefined) this.#parent.#children?.delete(this)
+    const request = this.#request
+    if (this.#aborted || request === undefined) return
+    this.#aborted = true
+    const listeners = this.#listeners
+    this.#listeners = undefined
+    if (listeners !== undefined) for (const listener of listeners) listener(request.source)
+    this.#controller?.abort(request.cancellation.reason)
+  }
+}
+
+/**
+ * Calls back when a live scope is cancelled, before its signal aborts and after its
+ * descendants are told. Returns false for a scope that is already cancelled, which never
+ * calls back.
+ *
+ * @throws {TypeError} if the scope was not created by this package.
+ */
+export function whenCancelled(scope: CancellationScope, listener: CancellationListener): boolean {
+  return Scope.listen(requireScope(scope), listener)
+}
+
+/**
+ * Cancels a scope as `cancel()` does, but creates the reason only if something reads it.
+ *
+ * @throws {TypeError} if the scope was not created by this package.
+ */
+export function cancelLazily(scope: CancellationScope, createReason: () => unknown): void {
+  Scope.cancelLazily(requireScope(scope), createReason)
+}
+
+function requireScope(scope: CancellationScope): Scope {
+  if (scope instanceof Scope) return scope
+  throw new TypeError('Expected a scope created by createCancellationScope()')
 }
 
 /**

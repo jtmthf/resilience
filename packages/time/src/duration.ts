@@ -1,4 +1,5 @@
 import { decimalValue, type Rational } from '@resilience/decimal'
+import { difference, sum, toCount, type Count } from './count.js'
 import { describeType } from './describe-type.js'
 import { divideRounding, type RoundingOptions } from './rounding.js'
 import { requireTemporal, type TemporalValue, type TemporalReceiver } from './temporal.js'
@@ -16,6 +17,23 @@ const MAX_TEMPORAL_DURATION_NANOSECONDS = 2n ** 53n * NANOSECONDS_PER.second
 
 type TemporalDuration = TemporalValue<'Duration'>
 
+let construct: (count: Count) => Duration = () => {
+  throw new Error('Duration is not initialized')
+}
+let read: (value: unknown) => Count = () => {
+  throw new Error('Duration is not initialized')
+}
+
+/** Creates a Duration from a count already known to be non-negative. */
+export function durationOf(count: Count): Duration {
+  return construct(count)
+}
+
+/** Reads a Duration's count, rejecting anything else. */
+export function countOf(value: unknown): Count {
+  return read(value)
+}
+
 /**
  * A finite, non-negative amount of elapsed time, held exactly as whole
  * nanoseconds. Durations are immutable and compare by value.
@@ -28,25 +46,27 @@ type TemporalDuration = TemporalValue<'Duration'>
  * not resolve to whole nanoseconds is rejected.
  */
 export class Duration {
-  readonly #nanoseconds: bigint
+  readonly #count: Count
 
   /** A Duration of no elapsed time. */
-  static readonly zero: Duration = new Duration(CONSTRUCT, 0n)
+  static readonly zero: Duration = new Duration(CONSTRUCT, 0)
 
-  private constructor(token: typeof CONSTRUCT, nanoseconds: bigint) {
+  private constructor(token: typeof CONSTRUCT, count: Count) {
     if (token !== CONSTRUCT) {
       throw new TypeError('Construct a Duration with a unit factory such as Duration.seconds()')
     }
-    this.#nanoseconds = nanoseconds
+    this.#count = count
     Object.freeze(this)
   }
 
-  /** Reads another Duration's nanoseconds, rejecting anything else. */
-  static #nanosecondsOf(value: unknown): bigint {
-    if (typeof value !== 'object' || value === null || !(#nanoseconds in value)) {
-      throw new TypeError(`Expected a Duration, received ${describeType(value)}`)
+  static {
+    construct = (count: Count): Duration => new Duration(CONSTRUCT, count)
+    read = (value: unknown): Count => {
+      if (typeof value !== 'object' || value === null || !(#count in value)) {
+        throw new TypeError(`Expected a Duration, received ${describeType(value)}`)
+      }
+      return value.#count
     }
-    return value.#nanoseconds
   }
 
   /** Converts a native Temporal.Duration without rounding. */
@@ -86,7 +106,7 @@ export class Duration {
   /** Converts to a native Temporal.Duration when available. */
   toTemporal(this: TemporalReceiver<Duration, TemporalDuration>): TemporalDuration {
     const temporal = requireTemporal()
-    const nanoseconds = this.#nanoseconds
+    const { nanoseconds } = this
     if (nanoseconds >= MAX_TEMPORAL_DURATION_NANOSECONDS) {
       throw new RangeError('Duration is out of range for Temporal.Duration')
     }
@@ -100,9 +120,10 @@ export class Duration {
 
   /** Orders two Durations by length: -1, 0 or 1. Usable as a sort comparator. */
   static compare(this: void, left: Duration, right: Duration): -1 | 0 | 1 {
-    const difference = Duration.#nanosecondsOf(left) - Duration.#nanosecondsOf(right)
-    if (difference < 0n) return -1
-    if (difference > 0n) return 1
+    const leftCount = countOf(left)
+    const rightCount = countOf(right)
+    if (leftCount < rightCount) return -1
+    if (leftCount > rightCount) return 1
     return 0
   }
 
@@ -111,7 +132,7 @@ export class Duration {
    * fractions are allowed only on the last field. Use compact d and w for
    * fixed days and weeks. */
   static parse(text: string): Duration {
-    return new Duration(CONSTRUCT, parseDuration(text))
+    return new Duration(CONSTRUCT, toCount(parseDuration(text)))
   }
 
   static nanoseconds(quantity: number | bigint): Duration {
@@ -148,12 +169,12 @@ export class Duration {
 
   static #of(quantity: number | bigint, unit: bigint): Duration {
     const value = nonNegativeValue(quantity, 'Duration quantity')
-    return new Duration(CONSTRUCT, exactNanoseconds(value, unit))
+    return new Duration(CONSTRUCT, toCount(exactNanoseconds(value, unit)))
   }
 
   /** The exact length in whole nanoseconds. */
   get nanoseconds(): bigint {
-    return this.#nanoseconds
+    return BigInt(this.#count)
   }
 
   /** Returns a whole unit count. Supply a roundingMode if any remainder is possible. */
@@ -162,7 +183,7 @@ export class Duration {
       throw new RangeError('Unsupported Duration unit')
     }
     return divideRounding({
-      numerator: this.#nanoseconds,
+      numerator: this.nanoseconds,
       denominator: NANOSECONDS_PER[unit],
       options,
       operation: 'Duration conversion',
@@ -172,7 +193,7 @@ export class Duration {
 
   /** Lossless ISO elapsed time, with days and weeks expressed in hours. */
   toString(): string {
-    return formatDuration(this.#nanoseconds)
+    return formatDuration(this.nanoseconds)
   }
 
   toJSON(): string {
@@ -181,29 +202,29 @@ export class Duration {
 
   /** Whether both Durations have the same length. */
   equals(other: Duration): boolean {
-    return this.#nanoseconds === Duration.#nanosecondsOf(other)
+    return this.#count === countOf(other)
   }
 
   /** The sum of both Durations. */
   add(other: Duration): Duration {
-    return new Duration(CONSTRUCT, this.#nanoseconds + Duration.#nanosecondsOf(other))
+    return new Duration(CONSTRUCT, sum(this.#count, countOf(other)))
   }
 
   /** The difference between both Durations. Throws a RangeError if `other` is longer. */
   subtract(other: Duration): Duration {
-    const difference = this.#nanoseconds - Duration.#nanosecondsOf(other)
-    if (difference < 0n) {
+    const rest = difference(this.#count, countOf(other))
+    if (rest < 0) {
       throw new RangeError(
         'Duration subtraction underflowed; use saturatingSubtract() to clamp at zero',
       )
     }
-    return new Duration(CONSTRUCT, difference)
+    return new Duration(CONSTRUCT, rest)
   }
 
   /** The difference between both Durations, or zero if `other` is longer. */
   saturatingSubtract(other: Duration): Duration {
-    const difference = this.#nanoseconds - Duration.#nanosecondsOf(other)
-    return difference > 0n ? new Duration(CONSTRUCT, difference) : Duration.zero
+    const rest = difference(this.#count, countOf(other))
+    return rest > 0 ? new Duration(CONSTRUCT, rest) : Duration.zero
   }
 
   /**
@@ -215,12 +236,14 @@ export class Duration {
     const { numerator, denominator } = nonNegativeValue(factor, 'Duration factor')
     return new Duration(
       CONSTRUCT,
-      divideRounding({
-        numerator: this.#nanoseconds * numerator,
-        denominator,
-        options,
-        operation: 'Duration multiplication',
-      }),
+      toCount(
+        divideRounding({
+          numerator: this.nanoseconds * numerator,
+          denominator,
+          options,
+          operation: 'Duration multiplication',
+        }),
+      ),
     )
   }
 
@@ -236,12 +259,14 @@ export class Duration {
     }
     return new Duration(
       CONSTRUCT,
-      divideRounding({
-        numerator: this.#nanoseconds * denominator,
-        denominator: numerator,
-        options,
-        operation: 'Duration division',
-      }),
+      toCount(
+        divideRounding({
+          numerator: this.nanoseconds * denominator,
+          denominator: numerator,
+          options,
+          operation: 'Duration division',
+        }),
+      ),
     )
   }
 

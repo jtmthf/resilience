@@ -1,4 +1,6 @@
 import {
+  isInterrupted,
+  signalIfInterruptible,
   definePolicy,
   type ExecutionContext,
   defineTransform,
@@ -12,12 +14,7 @@ import {
 } from '@resilience/execution'
 import { immediate, type Schedule } from '@resilience/schedule'
 import type { Duration, DurationInput } from '@resilience/time'
-import {
-  inspectCallback,
-  isInterrupted,
-  serialCancellation,
-  type ResultPredicate,
-} from './callback.js'
+import { inspectCallback, serialCancellation, type ResultPredicate } from './callback.js'
 import { collecting, type CollectingPolicy } from './collecting.js'
 import {
   executable,
@@ -217,7 +214,7 @@ async function run<T>(
   { times, schedule, condition }: RepeatRule,
   { context, next, onResult }: RepeatRun<T>,
 ): Promise<Outcome<T>> {
-  const pace = new Pace(context, { limit: times, schedule })
+  const pace = new Pace(context.runtime, { limit: times, schedule })
   const cancellation = serialCancellation(context)
   let outcome = await next()
   while (outcome.kind === 'success' && !isInterrupted(context)) {
@@ -242,7 +239,7 @@ async function run<T>(
       return rejected(new UnsafeRepetitionError(eligibility.reason, eligibility))
     context.emitEvent('policy.custom.repeat.scheduled', () => Object.freeze({ calls, delay }))
     if (isInterrupted(context)) break
-    const wait = pace.advance(delay)
+    const wait = pace.advance(delay, signalIfInterruptible(context))
     if (wait) await wait
     outcome = await next({ attemptType: 'repeat' })
   }

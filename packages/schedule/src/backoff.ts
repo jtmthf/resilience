@@ -2,7 +2,7 @@ import { decimalValue, type Rational } from '@resilience/decimal'
 import { Duration, type DurationInput } from '@resilience/time'
 import { describeType } from './describe-type.js'
 import { normalizeDuration } from './require-duration.js'
-import { createSchedule, type Schedule } from './schedule.js'
+import { defineSchedule, type Schedule } from './schedule.js'
 
 export interface BackoffOptions {
   /**
@@ -81,10 +81,11 @@ function growing(
 ): Schedule {
   if (maximum === undefined) requirePositive(initial, 'Initial delay')
   else requireBackoffBounds({ initial, maximum })
-  return createSchedule(
-    () => (maximum === undefined ? progression() : saturating(progression(), maximum)),
-    (terms) => ({ type: 'continue', delay: terms.next().value }),
-  )
+  return defineSchedule({
+    initialize: () => (maximum === undefined ? progression() : saturating(progression(), maximum)),
+    step: (terms) => ({ type: 'continue', delay: terms.next().value }),
+    ignoresElapsed: true,
+  })
 }
 
 /** Abandons the progression at its first term to reach the maximum, so no later term is computed. */

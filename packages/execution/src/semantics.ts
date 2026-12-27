@@ -21,10 +21,24 @@ interface OverlapOptions {
   readonly concurrencySafe?: boolean | undefined
 }
 
+// Everything this package freezes is already a valid copy.
+const resolved = new WeakSet<OperationSemantics>()
+
+/** The last one found there. Operations usually share a few declarations, and this is cheaper. */
+let latest: OperationSemantics | undefined
+
+function remember<Semantics extends OperationSemantics>(semantics: Semantics): Semantics {
+  Object.freeze(semantics)
+  resolved.add(semantics)
+  return semantics
+}
+
+const NON_IDEMPOTENT = remember({ kind: 'non-idempotent' as const })
+
 export function readOnly(
   options: OverlapOptions = {},
 ): Extract<OperationSemantics, { kind: 'read-only' }> {
-  return Object.freeze({
+  return remember({
     kind: 'read-only',
     concurrencySafe: validateOverlap(options.concurrencySafe),
   })
@@ -33,7 +47,7 @@ export function readOnly(
 export function idempotent(
   options: OverlapOptions = {},
 ): Extract<OperationSemantics, { kind: 'idempotent' }> {
-  return Object.freeze({
+  return remember({
     kind: 'idempotent',
     concurrencySafe: validateOverlap(options.concurrencySafe),
   })
@@ -43,7 +57,7 @@ export function keyedIdempotent(
   key: string,
   options: OverlapOptions = {},
 ): Extract<OperationSemantics, { kind: 'keyed-idempotent' }> {
-  return Object.freeze({
+  return remember({
     kind: 'keyed-idempotent',
     key: validateKey(key),
     concurrencySafe: validateOverlap(options.concurrencySafe),
@@ -51,7 +65,7 @@ export function keyedIdempotent(
 }
 
 export function nonIdempotent(): Extract<OperationSemantics, { kind: 'non-idempotent' }> {
-  return Object.freeze({ kind: 'non-idempotent' })
+  return NON_IDEMPOTENT
 }
 
 function validateKey(key: unknown): string {
@@ -70,17 +84,21 @@ function validateOverlap(concurrencySafe: unknown): boolean | undefined {
 
 /** Copies a valid declaration so that later mutation cannot weaken its safeguards. */
 export function resolveSemantics(declared: OperationSemantics): OperationSemantics {
+  if (declared === latest || resolved.has(declared)) {
+    latest = declared
+    return declared
+  }
   const semantics: Readonly<Record<string, unknown>> = { ...declared }
   const { kind, key, concurrencySafe: overlap } = semantics
   const concurrencySafe = validateOverlap(overlap)
   if (kind === 'keyed-idempotent') {
-    return Object.freeze({ kind, key: validateKey(key), concurrencySafe })
+    return remember({ kind, key: validateKey(key), concurrencySafe })
   }
   if (key !== undefined) {
     throw new TypeError('Only keyed-idempotent semantics accept an idempotency key')
   }
   if (kind === 'read-only' || kind === 'idempotent') {
-    return Object.freeze({ kind, concurrencySafe })
+    return remember({ kind, concurrencySafe })
   }
   if (kind !== 'non-idempotent') throw new TypeError('Expected known operation semantics')
   if (concurrencySafe === true) {

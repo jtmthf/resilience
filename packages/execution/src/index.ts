@@ -10,6 +10,7 @@ export type {
   PartialClassification,
   Retryability,
 } from './classification.js'
+export { isInterrupted, signalIfInterruptible } from './context-view.js'
 export { classifyOutcome } from './classifier.js'
 export type { ClassifyOutcomeOptions, OutcomeClassifier } from './classifier.js'
 export { compose, execute, executeOutcome, start } from './compose.js'
@@ -70,12 +71,15 @@ export { UnsafeRepetitionError } from './errors.js'
 export { ContinuationClosedError, RejectionError } from './rejection.js'
 export { failure, rejected, success } from './outcome.js'
 export type { AttemptOutcome, FailureSource, Outcome, OutcomeKind } from './outcome.js'
-export { definePolicy, defineTransform } from './policy.js'
+export { definePolicy, defineReaction, defineTransform } from './policy.js'
 export type {
   Continuation,
   ContinuationEligibility,
   ContinuationOverrides,
   Policy,
+  Reaction,
+  ReactionCall,
+  Repetition,
   ShouldRepeatOptions,
   TransformPolicy,
   WaitLimits,

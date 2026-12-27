@@ -1,0 +1,5 @@
+# Create an operation only when something needs it
+
+Most operations succeed at their first attempt without reading their context. Identities, scopes, abort signals and policy invocations then cost far more than the work's own promise, and nobody sees them. The kernel therefore calls the work first and creates the operation around that attempt only when the work reads its context or a policy has to act. This applies only when nothing outside could tell: `execute` without observers, a classifier, a parent, a signal, a deadline or a custom runtime, through policies that declare how to answer from an outcome alone. Every other execution creates its operation up front, so observed behavior stays the reference for both paths.
+
+The consequences are that contexts read their members on demand and cannot be copied with a spread, that a policy opts in through `defineReaction` rather than having its `wrap` inspected, and that an attempt can join its operation after earlier ones have failed, which requires the kernel to carry their number, their uncertainty and the state of the policy that repeated them.

@@ -4,7 +4,6 @@ import type { AttributeKey, Attributes } from './attributes.js'
 import type { AttemptInfo, OperationInfo, PolicyInfo } from './identity.js'
 import type { LifecycleObserver, PolicyEventType } from './events.js'
 import type { ExecutionResources } from './resources.js'
-import type { ExecutionScope } from './scope.js'
 import type { OperationStorage } from './storage.js'
 
 export interface ExecutionRuntime {
@@ -17,7 +16,10 @@ export interface ExecutionRuntime {
   readonly observers?: readonly LifecycleObserver[] | undefined
 }
 
-/** Shared operation metadata and branch-local attribute bindings. */
+/**
+ * Shared operation metadata and branch-local attribute bindings. Its members are created when
+ * they are first read. Destructure the ones that work needs, because a spread copies none.
+ */
 export interface ExecutionContext
   extends ExecutionResources, Pick<CancellationScope, 'signal' | 'deadline'> {
   readonly attributes: Attributes
@@ -41,44 +43,4 @@ export interface PolicyContext extends ExecutionContext {
   ): void
   /** Mutable state shared by every policy invocation in this operation. */
   readonly storage: OperationStorage
-}
-
-type BoundContext<Fields> = Fields &
-  ExecutionResources &
-  Pick<CancellationScope, 'signal' | 'deadline'> & {
-    readonly attributes: Attributes
-    withAttribute<T>(key: AttributeKey<T>, value: T): BoundContext<Fields>
-  }
-
-const scopes = new WeakMap<object, ExecutionScope>()
-
-/** Returns the scope of a context this package created, so that children can attach to it. */
-export function scopeOf(context: ExecutionContext): ExecutionScope | undefined {
-  return scopes.get(context)
-}
-
-interface ContextSource<Fields> {
-  /** The fields that every derived context shares. */
-  readonly fields: Fields
-  readonly scope: ExecutionScope
-}
-
-export function createContext<Fields extends object>(
-  source: ContextSource<Fields>,
-  attributes: Attributes,
-): BoundContext<Fields> {
-  const { fields, scope } = source
-  const context = {
-    ...fields,
-    ...scope.resources,
-    signal: scope.cancellation.signal,
-    deadline: scope.cancellation.deadline,
-    attributes,
-    withAttribute<T>(key: AttributeKey<T>, value: T): BoundContext<Fields> {
-      return createContext(source, attributes.with(key, value))
-    },
-  }
-  Object.freeze(context)
-  scopes.set(context, scope)
-  return context
 }

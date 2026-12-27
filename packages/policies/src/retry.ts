@@ -1,16 +1,23 @@
 import {
+  isInterrupted,
   checkRepetition,
   definePolicy,
+  defineReaction,
   failure,
   type ClassifiedOutcome,
+  type Continuation,
+  signalIfInterruptible,
   type ExecutionContext,
+  type ExecutionRuntime,
+  type Repetition,
   type Outcome,
   type RepetitionDenialReason,
+  type PolicyContext,
   type PolicyEvent,
 } from '@resilience/execution'
 import { exponential, fullJitter, type Schedule } from '@resilience/schedule'
 import type { Duration } from '@resilience/time'
-import { inspectCallback, isInterrupted, serialCancellation } from './callback.js'
+import { inspectCallback, serialCancellation } from './callback.js'
 import { executable, type ExplicitExecutablePolicy } from './executable.js'
 import { Pace, requireCallLimit, requireSchedule } from './pace.js'
 
@@ -91,56 +98,95 @@ export function retry(options: RetryOptions = {}): ExplicitExecutablePolicy {
   requireSchedule(schedule)
   if (!['suppress', 'wait'].includes(onOutstanding))
     throw new TypeError("Expected onOutstanding to be 'suppress' or 'wait'")
+  const rule: RetryRule = { exhaustion, when, onOutstanding }
+  const definition = { name: 'retry', instance, requiresSemantics: true } as const
+  const paceOptions = { limit: maxAttempts, schedule }
+  const createPace = (runtime: ExecutionRuntime): Repetition => new Pace(runtime, paceOptions)
+  // Without anything to report or collect, only the schedule decides about another call.
+  const isAutomatic = when === isRetryable && exhaustion === undefined
+  // The first call can run before anything is prepared unless the schedule measures from it.
+  if (schedule.ignoresElapsed === true)
+    return executable(
+      defineReaction({
+        ...definition,
+        isPrivate: when === isRetryable && typeof exhaustion !== 'function',
+        answer: (outcome) => (when === isRetryable && !isRetryable(outcome) ? outcome : undefined),
+        repeat: isAutomatic ? createPace : undefined,
+        respond(outcome, call) {
+          const { context, next } = call
+          const pace = call.repetition ?? createPace(context.runtime)
+          return recover(rule, { context, next, pace, first: outcome })
+        },
+      }),
+    )
   return executable(
     definePolicy({
-      name: 'retry',
-      instance,
-      requiresSemantics: true,
+      ...definition,
       async wrap(context, next) {
-        const pace = new Pace(context, { limit: maxAttempts, schedule })
-        const cancellation = serialCancellation(context)
-        const waits = shouldWait(onOutstanding, context)
-        const strategy = createStrategy(exhaustion)
-        let outcome = await next()
-        while (!isInterrupted(context)) {
-          const result = inspectCallback(when(outcome, context), cancellation)
-          const selected = result.kind === 'ready' ? result.value : await result.promise
-          if (!selected) break
-          // The attempt may have finished already, so its result can be ready even
-          // though nothing is outstanding.
-          const late = waits ? await next.waitForOutstanding() : undefined
-          if (isInterrupted(context)) break
-          if (late?.kind === 'success') {
-            outcome = late
-            continue
-          }
-          const { calls: attempts } = pace
-          const eligibility = next.checkRepetition()
-          if (!eligibility.eligible) {
-            context.emitEvent('policy.custom.retry.suppressed', () =>
-              Object.freeze({ attempts, reason: eligibility.reason }),
-            )
-            break
-          }
-          collectError(strategy, outcome)
-          const delay = pace.next(outcome)
-          if (isInterrupted(context)) break
-          if (delay === undefined) {
-            context.emitEvent('policy.custom.retry.exhausted', () => Object.freeze({ attempts }))
-            return exhaust({ outcome, attempts }, { context, strategy })
-          }
-          context.emitEvent('policy.custom.retry.scheduled', () =>
-            Object.freeze({ attempts, delay }),
-          )
-          if (isInterrupted(context)) break
-          const wait = pace.advance(delay)
-          if (wait) await wait
-          outcome = await next({ attemptType: 'retry' })
-        }
-        return outcome
+        const pace = createPace(context.runtime)
+        return recover(rule, { context, next, pace, first: await next() })
       },
     }),
   )
+}
+
+interface RetryRule {
+  readonly exhaustion: RetryOptions['exhaustion']
+  readonly when: NonNullable<RetryOptions['when']>
+  readonly onOutstanding: RetryOptions['onOutstanding']
+}
+
+interface Recovery<T> {
+  readonly context: PolicyContext
+  readonly next: Continuation<T>
+  readonly pace: Repetition
+  /** The outcome of the first call. */
+  readonly first: ClassifiedOutcome<T>
+}
+
+/** Repeats the calls until an outcome is final and returns it. */
+async function recover<T>(
+  { exhaustion, when, onOutstanding }: RetryRule,
+  { context, next, pace, first }: Recovery<T>,
+): Promise<Outcome<T>> {
+  const cancellation = serialCancellation(context)
+  const waits = shouldWait(onOutstanding, context)
+  const strategy = createStrategy(exhaustion)
+  let outcome = first
+  while (!isInterrupted(context)) {
+    const result = inspectCallback(when(outcome, context), cancellation)
+    const selected = result.kind === 'ready' ? result.value : await result.promise
+    if (!selected) break
+    // The attempt may have finished already, so its result can be ready even
+    // though nothing is outstanding.
+    const late = waits ? await next.waitForOutstanding() : undefined
+    if (isInterrupted(context)) break
+    if (late?.kind === 'success') {
+      outcome = late
+      continue
+    }
+    const { calls: attempts } = pace
+    const eligibility = next.checkRepetition()
+    if (!eligibility.eligible) {
+      context.emitEvent('policy.custom.retry.suppressed', () =>
+        Object.freeze({ attempts, reason: eligibility.reason }),
+      )
+      break
+    }
+    collectError(strategy, outcome)
+    const delay = pace.next(outcome)
+    if (isInterrupted(context)) break
+    if (delay === undefined) {
+      context.emitEvent('policy.custom.retry.exhausted', () => Object.freeze({ attempts }))
+      return exhaust({ outcome, attempts }, { context, strategy })
+    }
+    context.emitEvent('policy.custom.retry.scheduled', () => Object.freeze({ attempts, delay }))
+    if (isInterrupted(context)) break
+    const wait = pace.advance(delay, signalIfInterruptible(context))
+    if (wait) await wait
+    outcome = await next({ attemptType: 'retry' })
+  }
+  return outcome
 }
 
 /** Waiting only helps when the operation does not let attempts run at the same time. */
