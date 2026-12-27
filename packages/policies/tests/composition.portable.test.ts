@@ -132,6 +132,10 @@ const failingAfter =
     throw error
   }
 
+/** Compare with toBe, since matchers treat distinct errors with the same message as equal. */
+const errorOf = (outcome: ClassifiedOutcome<unknown> | undefined): unknown =>
+  outcome === undefined || outcome.kind === 'success' ? undefined : outcome.error
+
 const unavailable = new Error('unavailable')
 const retrying = retry({ schedule: fixed('1s') })
 const timeoutOutside = compose(timeout('2s'), retrying)
@@ -175,7 +179,7 @@ describe('the order of timeout and retry', () => {
       settledAt: 3.2,
       outstanding: 0,
     })
-    expect(inside.outcome).toMatchObject({ error: unavailable })
+    expect(errorOf(inside.outcome)).toBe(unavailable)
   })
 })
 
@@ -206,7 +210,7 @@ describe('a deadline around retry and timeout', () => {
     ]) {
       const result = await run(pipeline, { work, cancelAt: { seconds, reason } })
       expect(result.observed).toMatchObject({ kind: 'cancelled', starts: [0], settledAt: seconds })
-      expect(result.outcome.kind === 'cancelled' && result.outcome.error).toBe(reason)
+      expect(errorOf(result.outcome)).toBe(reason)
       expect(result.observed.outstanding).toBe(outstanding)
       expect(result.quiescentAt).toBe(quiescentAt)
       expect(result.pendingTimers).toBe(0)
@@ -232,7 +236,7 @@ describe('a deadline around retry and timeout', () => {
       settledAt: 4,
       outstanding: 0,
     })
-    expect(result.outcome).toMatchObject({ error: permanent })
+    expect(errorOf(result.outcome)).toBe(permanent)
     expect(result.suppressions).toEqual([])
   })
 })
@@ -305,13 +309,15 @@ describe('a fallback around retry and timeout', () => {
   }
 
   it('recovers once from the final error, a domain error or an aggregate', async () => {
+    const errors = [new Error('first'), new Error('second'), new Error('third')]
     const domain = new Error('catalog unavailable')
-    for (const { exhaustion, failureSource } of [
-      { exhaustion: undefined, failureSource: 'application' },
-      { exhaustion: () => domain, failureSource: 'policy' },
-      { exhaustion: aggregateErrors(), failureSource: 'policy' },
+    const errorsIn = (error: unknown): unknown[] =>
+      error instanceof AggregateError ? error.errors : [error]
+    for (const { exhaustion, failureSource, expected } of [
+      { exhaustion: undefined, failureSource: 'application', expected: errors.slice(2) },
+      { exhaustion: () => domain, failureSource: 'policy', expected: [domain] },
+      { exhaustion: aggregateErrors(), failureSource: 'policy', expected: errors },
     ]) {
-      const errors = [new Error('first'), new Error('second'), new Error('third')]
       const { pipeline, replaced } = recovering({ exhaustion })
       const result = await run(pipeline, {
         work({ attempt }) {
@@ -333,14 +339,9 @@ describe('a fallback around retry and timeout', () => {
         'fallback.succeeded',
       ])
       expect(replaced).toMatchObject([{ kind: 'failure', failureSource }])
-      const error = replaced[0]?.kind === 'failure' ? replaced[0].error : undefined
-      if (exhaustion === aggregateErrors()) {
-        if (!(error instanceof AggregateError)) throw new Error('Expected an aggregate')
-        expect(error.errors.length).toBe(3)
-        for (const [index, original] of errors.entries()) expect(error.errors[index]).toBe(original)
-      } else {
-        expect(error).toBe(exhaustion ? domain : errors[2])
-      }
+      const recovered = errorsIn(errorOf(replaced[0]))
+      expect(recovered.length).toBe(expected.length)
+      for (const [index, error] of expected.entries()) expect(recovered[index]).toBe(error)
     }
   })
 
@@ -375,7 +376,8 @@ describe('a fallback around retry and timeout', () => {
       const result = await run(pipeline, { ...scenario, work: failingAfter(1, unavailable) })
       expect(result.observed).toMatchObject({ kind: 'success', starts: [0], settledAt: 2 })
       expect(result.decisions).toEqual(decisions)
-      expect(replaced).toMatchObject([{ kind: 'failure', error: unavailable }])
+      expect(replaced.length).toBe(1)
+      expect(errorOf(replaced[0])).toBe(unavailable)
     }
     expect(exhaustions).toBe(0)
   })
@@ -403,7 +405,7 @@ describe('a fallback around retry and timeout', () => {
       settledAt: 3,
       outstanding: 1,
     })
-    expect(stopped.outcome.kind === 'cancelled' && stopped.outcome.error).toBe(reason)
+    expect(errorOf(stopped.outcome)).toBe(reason)
     expect(stopped.quiescentAt).toBe(20)
     expect(stopped.decisions).toEqual(['retry.scheduled'])
     expect([...expired.replaced, ...cancelled.replaced]).toEqual([])
@@ -462,8 +464,8 @@ describe('a conditional between two recovery strategies', () => {
 
   it('leaves a failure alone when the fallback is in the other branch', async () => {
     const result = await run(pipeline, { name: 'batch', work: failingAfter(1, unavailable) })
-    expect(result.outcome).toMatchObject({ kind: 'failure', error: unavailable })
-    expect(result.observed).toMatchObject({ starts: [0], settledAt: 1 })
+    expect(errorOf(result.outcome)).toBe(unavailable)
+    expect(result.observed).toMatchObject({ kind: 'failure', starts: [0], settledAt: 1 })
     expect(result.decisions).toEqual(['conditional.selected'])
   })
 })
@@ -526,7 +528,7 @@ describe('sustained repetition', () => {
       settledAt: 299.5,
       outstanding: 1,
     })
-    expect(result.outcome.kind === 'cancelled' && result.outcome.error).toBe(reason)
+    expect(errorOf(result.outcome)).toBe(reason)
     expect(result.quiescentAt).toBe(302)
     expect(result.pendingTimers).toBe(0)
   })
