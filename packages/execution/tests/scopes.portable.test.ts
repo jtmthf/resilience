@@ -231,6 +231,24 @@ it('reads a thenable once and keeps its scope open through fulfillment', async (
   expect(reads).toBe(1)
 })
 
+it('fails work whose promise throws from a `then` of its own', async () => {
+  const unusable = new Error('unusable')
+  const handle = start(() =>
+    Object.assign(Promise.resolve('value'), {
+      then() {
+        throw unusable
+      },
+    }),
+  )
+  expect(await handle.outcome).toMatchObject({
+    kind: 'failure',
+    failureSource: 'application',
+    error: unusable,
+  })
+  await handle.quiescence
+  expect(handle.outstandingWork).toBe(0)
+})
+
 /* oxlint-enable unicorn/no-thenable */
 
 it('continues cleanup if accessing the diagnostic handler throws', async () => {

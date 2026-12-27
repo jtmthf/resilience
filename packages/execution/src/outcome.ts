@@ -59,7 +59,7 @@ export type OutcomeKind = Outcome<unknown>['kind']
 /** How a physical attempt can end. A rejected call never becomes an attempt. */
 export type AttemptOutcome<T> = Success<T> | ApplicationFailure | Interrupted
 
-/** How work that was called can end. A success of its own names no policy. */
+/** How work that was called can end. Nothing about it came from a policy, so none is recorded. */
 export type WorkOutcome = Success<unknown> | ApplicationFailure
 
 /** Supplies a value in place of a downstream result, such as a cache hit. */

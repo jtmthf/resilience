@@ -97,13 +97,12 @@ describe('an interrupted wait', () => {
   }
 
   it.each([
-    { turns: 0, hasSettled: true },
-    { turns: 1, hasSettled: true },
-    { turns: 2, hasSettled: true },
-    { turns: 3, hasSettled: false },
-    { turns: 4, hasSettled: false },
-  ])('ends with work that stops after $turns turns settled: $hasSettled', async (expected) => {
-    const { turns, hasSettled } = expected
+    [0, true],
+    [1, true],
+    [2, true],
+    [3, false],
+    [4, false],
+  ])('ends with work that stops after %i turns settled: %s', async (turns, hasSettled) => {
     const controller = new AbortController()
     let eligible: boolean | undefined
     const limiting = definePolicy({
@@ -123,16 +122,12 @@ describe('an interrupted wait', () => {
     expect(eligible).toBe(hasSettled)
   })
 
-  const stopped = ['attempt.settled', 'policy.exited', 'operation.settled']
-  const abandoned = ['operation.settled', 'policy.exited', 'attempt.settled']
-
   it.each([
-    { turns: 0, order: stopped },
-    { turns: 1, order: stopped },
-    { turns: 2, order: abandoned },
-    { turns: 3, order: abandoned },
-  ])('settles its operation around work that stops after $turns turns', async (expected) => {
-    const { turns, order } = expected
+    [0, 'attempt.settled policy.exited operation.settled'],
+    [1, 'attempt.settled policy.exited operation.settled'],
+    [2, 'operation.settled policy.exited attempt.settled'],
+    [3, 'operation.settled policy.exited attempt.settled'],
+  ])('orders events for work that stops after %i turns: %s', async (turns, order) => {
     const controller = new AbortController()
     const recorder = createRecordingObserver()
     // A limit of its own makes the policy wait for its call.
@@ -147,6 +142,6 @@ describe('an interrupted wait', () => {
     controller.abort('stop')
     await handle.quiescence
     const types = recorder.events.map(({ type }) => type)
-    expect(types.filter((type) => order.includes(type))).toEqual(order)
+    expect(types.filter((type) => order.includes(type)).join(' ')).toBe(order)
   })
 })

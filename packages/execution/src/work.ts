@@ -5,9 +5,7 @@ export type Work<T> = (context: AttemptContext) => T
 
 /**
  * Calls the work and returns its promise, or its outcome if it returned a plain value or threw.
- * Nothing may join the attempt after an outcome, so the caller must close it. The attempt still
- * settles in a turn of its own, as it would after a promise, so that a caller can receive its
- * handle first.
+ * Nothing may join the attempt after an outcome, so the caller must close it.
  */
 export function callWork(
   work: Work<unknown>,

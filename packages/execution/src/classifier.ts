@@ -198,7 +198,10 @@ export function withClassification(
 
 export type ClassifiedWork = WorkOutcome & { readonly classification: Classification }
 
-/** Classifies the outcome of work that was called, as it is without classifiers. */
+/**
+ * Classifies the outcome of work that was called, as it is without classifiers. Every operation
+ * needs this, so it skips the checks that other outcomes need.
+ */
 export function classifyWork(outcome: WorkOutcome): ClassifiedWork {
   return outcome.kind === 'success'
     ? { kind: 'success', value: outcome.value, classification: COMPLETED }

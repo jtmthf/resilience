@@ -4,26 +4,34 @@ import { applicationFailure, success, type Outcome, type WorkOutcome } from './o
 import { promised, type Settling } from './settling.js'
 
 // What follows an interruption happens in this order, counted in microtasks. The functions here
-// each take a fixed number of them to keep that order, so change them together.
+// keep that order by how many each one takes, so change them together.
 //
 // 1. Work that stops at once settles its promise.
 // 2. Its attempt settles, and so does the operation if that was interrupted.
 // 3. The interrupted wait ends, and the policies around it act.
+const TURNS_TO_END = 3
 
-/** Settles an attempt one turn after its work does, or after the work returned an outcome. */
+/**
+ * Settles an attempt one turn after its work does. Work that finished at once also gets a turn
+ * of its own, so that a caller can receive its handle first.
+ */
 export function followWork<Result>(
   called: Promise<unknown> | WorkOutcome,
   settle: (outcome: WorkOutcome) => Settling<Result>,
 ): Promise<Result> {
-  return called instanceof Promise
-    ? called.then(
-        (value) => settle(success(value)),
-        (error: unknown) => settle(applicationFailure(error)),
-      )
-    : Promise.resolve(called).then(settle)
+  if (!(called instanceof Promise)) return Promise.resolve(called).then(settle)
+  try {
+    return called.then(
+      (value) => settle(success(value)),
+      (error: unknown) => settle(applicationFailure(error)),
+    )
+  } catch (error) {
+    // The work can replace the `then` of the promise that it returns.
+    return Promise.resolve(applicationFailure(error)).then(settle)
+  }
 }
 
-interface Settlement<Result> {
+interface SettlementSteps<Result> {
   readonly begin: () => void
   readonly answer: () => Settling<Outcome<unknown>>
   readonly settle: (outcome: Outcome<unknown>) => Result
@@ -32,12 +40,12 @@ interface Settlement<Result> {
 }
 
 /**
- * Settles an operation with the first of an answer from its layers and an interruption, two
- * turns after either.
+ * Settles an operation two turns after its layers answer or something interrupts it, or at once
+ * if it begins interrupted. An interruption wins over an answer until then.
  */
 export async function settleWithFirst<Result>(
   operation: Pick<Extent, 'cancellation' | 'interrupted'>,
-  { begin, answer, settle, end }: Settlement<Result>,
+  { begin, answer, settle, end }: SettlementSteps<Result>,
 ): Promise<Result> {
   try {
     begin()
@@ -61,6 +69,6 @@ export async function settleWithFirst<Result>(
 
 /** Ends an interrupted wait after everything above. Work that takes longer is left running. */
 export async function endInterruptedWait(end: () => void): Promise<void> {
-  for (let turn = 0; turn < 3; turn++) await Promise.resolve()
+  for (let turn = 0; turn < TURNS_TO_END; turn++) await Promise.resolve()
   end()
 }

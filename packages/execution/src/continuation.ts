@@ -164,8 +164,6 @@ function within<T, Result>(
         extent.close()
         return fail(error)
       })
-    // Work that stops at once settles before the layers decide whether to repeat it, and an
-    // interrupted operation settles before the policies inside it report that they ended.
     const stop = (): Promise<void> => endInterruptedWait(() => finish(undefined))
     const interrupt = (): void => {
       if (!isOver && !extent.hasLoanEnded) void stop()

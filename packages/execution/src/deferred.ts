@@ -173,8 +173,11 @@ class DeferredRun {
 
   /** Whether the work failed and the policy next to it has yet to decide what follows. */
   #canRepeat(outcome: ClassifiedWork): boolean {
+    const { innermostReaction } = this.plan
     return (
-      outcome.kind === 'failure' && this.plan.innermostReaction?.answer?.(outcome) === undefined
+      outcome.kind === 'failure' &&
+      innermostReaction !== undefined &&
+      answerOf(innermostReaction, outcome) === undefined
     )
   }
 
@@ -189,6 +192,7 @@ class DeferredRun {
       supplied = undefined
       const outcome = answerOf(reaction, received)
       if (outcome === undefined) return undefined
+      // Only a policy that acts can also pass on what it received earlier.
       if (outcome !== received) supplied = { outcome, policy }
     }
     return supplied ? supplied.outcome : received
