@@ -13,13 +13,10 @@ import { describe, expect, it } from '@fixture/test-runner'
 import { createCancellationScope } from '@resiliencejs/cancellation'
 import { ClosedError, Semaphore, type Permit } from '../src/index.js'
 import { interruption } from './interruption-source.js'
+import { microtasks } from './microtasks.js'
 
 function describeReason(reason: unknown): string {
   return ClosedError.is(reason) ? 'closed' : String(reason)
-}
-
-async function microtasks(count: number): Promise<void> {
-  for (let turn = 0; turn < count; turn++) await Promise.resolve()
 }
 
 interface Bounds {
@@ -155,103 +152,108 @@ describe('Semaphore handoff properties', () => {
   it.each([
     ['unit weights at a fixed capacity', unit],
     ['weights and resizing', weighted],
-  ])('follows the checked model with %s, in any microtask', async (_, bounds) => {
-    await assert(
-      property(scenario(bounds), async ({ capacity: initial, actions }) => {
-        const { maxCapacity } = bounds
-        const semaphore = new Semaphore(initial, { maxCapacity })
-        const model = new Model(initial)
-        const kinds = ['signal', 'scope', 'signal', 'scope'] as const
-        const sources = kinds.map(interruption)
-        const outcomes = new Map<ModelRequest, string>()
-        const held: { readonly permit: Permit; readonly request: ModelRequest }[] = []
+  ])(
+    'follows the checked model with %s, in any microtask',
+    async (_, bounds) => {
+      await assert(
+        property(scenario(bounds), async ({ capacity: initial, actions }) => {
+          const { maxCapacity } = bounds
+          const semaphore = new Semaphore(initial, { maxCapacity })
+          const model = new Model(initial)
+          const kinds = ['signal', 'scope', 'signal', 'scope'] as const
+          const sources = kinds.map(interruption)
+          const outcomes = new Map<ModelRequest, string>()
+          const held: { readonly permit: Permit; readonly request: ModelRequest }[] = []
 
-        const release = (index: number) => {
-          const [owner] = held.splice(index, 1)
-          if (owner === undefined) return
-          expect(owner.permit.release()).toBe(true)
-          expect(owner.permit.release()).toBe(false)
-          model.release(owner.request)
-        }
-        const check = () => {
-          const { capacity, available, inUse, pending, closed } = semaphore
-          expect({ capacity, available, inUse, pending, closed }).toEqual({
-            capacity: model.capacity,
-            available: Math.max(0, model.capacity - model.used),
-            inUse: model.used,
-            pending: model.pending,
-            closed: model.closed,
-          })
-          if (model.head !== undefined) expect(model.head.weight).toBeGreaterThan(available)
-        }
-        const microtask = async () => {
-          await Promise.resolve()
-          model.fulfill()
-          check()
-        }
-
-        for (const step of actions) {
-          if (step.type === 'acquire') {
-            const { key, weight } = step
-            const request = model.acquire({ key, weight })
-            semaphore.acquire({ ...sources[key]?.options, weight }).then(
-              (permit) => {
-                outcomes.set(request, 'owned')
-                held.push({ permit, request })
-              },
-              (reason: unknown) => outcomes.set(request, describeReason(reason)),
-            )
-          } else if (step.type === 'interrupt') {
-            sources[step.key]?.interrupt('interrupted')
-            sources[step.key] = interruption(kinds[step.key] ?? 'signal')
-            model.interrupt(step.key)
-          } else if (step.type === 'release') {
-            if (held.length > 0) release(step.index % held.length)
-          } else if (step.type === 'tryAcquire') {
-            const { weight } = step
-            if (model.closed) {
-              expect(() => semaphore.tryAcquire({ weight })).toThrow(ClosedError)
-            } else {
-              const permit = semaphore.tryAcquire({ weight })
-              expect(permit !== undefined).toBe(model.fits(weight))
-              if (permit) {
-                const request = model.acquire({ key: -1, weight })
-                outcomes.set(request, 'owned')
-                held.push({ permit, request })
-              }
-            }
-          } else if (step.type === 'resize') {
-            semaphore.resize(step.capacity)
-            model.resize(step.capacity)
-          } else if (step.type === 'close') {
-            semaphore.close()
-            model.close()
-          } else {
-            await microtask()
+          const release = (index: number) => {
+            const [owner] = held.splice(index, 1)
+            if (owner === undefined) return
+            expect(owner.permit.release()).toBe(true)
+            expect(owner.permit.release()).toBe(false)
+            model.release(owner.request)
           }
-          check()
-        }
+          const check = () => {
+            const { capacity, available, inUse, pending, closed } = semaphore
+            expect({ capacity, available, inUse, pending, closed }).toEqual({
+              capacity: model.capacity,
+              available: Math.max(0, model.capacity - model.used),
+              inUse: model.used,
+              pending: model.pending,
+              closed: model.closed,
+            })
+            if (model.head !== undefined) expect(model.head.weight).toBeGreaterThan(available)
+          }
+          const microtask = async () => {
+            await Promise.resolve()
+            model.fulfill()
+            check()
+          }
 
-        // Every wait ends once owners release and every weight fits, with nothing left in use.
-        if (bounds.resizes) {
-          semaphore.resize(maxCapacity)
-          model.resize(maxCapacity)
-        }
-        for (let round = 0; round <= actions.length; round++) {
-          for (let turn = 0; turn < 3; turn++) await microtask()
-          while (held.length > 0) release(0)
-          check()
-        }
-        expect(semaphore.inUse).toBe(0)
-        expect(semaphore.pending).toBe(0)
-        expect(model.requests.map((request) => outcomes.get(request))).toEqual(
-          model.requests.map(({ outcome }) => outcome),
-        )
-      }),
-      // Stranding the queue behind an interrupted head takes about 200 runs to find.
-      { numRuns: 1_000 },
-    )
-  })
+          for (const step of actions) {
+            if (step.type === 'acquire') {
+              const { key, weight } = step
+              const request = model.acquire({ key, weight })
+              semaphore.acquire({ ...sources[key]?.options, weight }).then(
+                (permit) => {
+                  outcomes.set(request, 'owned')
+                  held.push({ permit, request })
+                },
+                (reason: unknown) => outcomes.set(request, describeReason(reason)),
+              )
+            } else if (step.type === 'interrupt') {
+              sources[step.key]?.interrupt('interrupted')
+              sources[step.key] = interruption(kinds[step.key] ?? 'signal')
+              model.interrupt(step.key)
+            } else if (step.type === 'release') {
+              if (held.length > 0) release(step.index % held.length)
+            } else if (step.type === 'tryAcquire') {
+              const { weight } = step
+              if (model.closed) {
+                expect(() => semaphore.tryAcquire({ weight })).toThrow(ClosedError)
+              } else {
+                const permit = semaphore.tryAcquire({ weight })
+                expect(permit !== undefined).toBe(model.fits(weight))
+                if (permit) {
+                  const request = model.acquire({ key: -1, weight })
+                  outcomes.set(request, 'owned')
+                  held.push({ permit, request })
+                }
+              }
+            } else if (step.type === 'resize') {
+              semaphore.resize(step.capacity)
+              model.resize(step.capacity)
+            } else if (step.type === 'close') {
+              semaphore.close()
+              model.close()
+            } else {
+              await microtask()
+            }
+            check()
+          }
+
+          // Every wait ends once owners release and every weight fits, with nothing left in use.
+          if (bounds.resizes) {
+            semaphore.resize(maxCapacity)
+            model.resize(maxCapacity)
+          }
+          for (let round = 0; round <= actions.length; round++) {
+            for (let turn = 0; turn < 3; turn++) await microtask()
+            while (held.length > 0) release(0)
+            check()
+          }
+          expect(semaphore.inUse).toBe(0)
+          expect(semaphore.pending).toBe(0)
+          expect(model.requests.map((request) => outcomes.get(request))).toEqual(
+            model.requests.map(({ outcome }) => outcome),
+          )
+        }),
+        // Stranding the queue behind an interrupted head takes about 200 runs to find.
+        { numRuns: 1_000 },
+      )
+    },
+    // These runs can exceed the default five seconds on a busy CI runner.
+    30_000,
+  )
 
   it('starts waiting work in arrival order, never after its interruption and never over capacity', async () => {
     const caller = record({

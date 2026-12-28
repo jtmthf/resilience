@@ -9,8 +9,8 @@ import {
   type AttemptContext,
 } from '@resiliencejs/core'
 import { createCancellationScope } from '@resiliencejs/cancellation'
-import { AsyncSignal, Condition, Deferred, Semaphore } from '@resiliencejs/sync'
-import { Semaphore as AsyncMutexSemaphore } from 'async-mutex'
+import { AsyncSignal, Condition, Deferred, Mutex, Semaphore } from '@resiliencejs/sync'
+import { Mutex as AsyncMutex, Semaphore as AsyncMutexSemaphore } from 'async-mutex'
 import asyncRetry from 'async-retry'
 import { Sema } from 'async-sema'
 import * as cockatiel from 'cockatiel'
@@ -294,6 +294,7 @@ function conditionWake(blocked: number): Record<string, Run> {
 const slot = new Semaphore(1)
 const contendedSlot = new Semaphore(1)
 let busy = false
+const settled = Promise.resolve()
 
 /** The least code that hands one slot over in arrival order. */
 class HandWrittenQueue {
@@ -374,6 +375,9 @@ async function runWithSema(work: Run): Promise<string> {
     asyncSemaSlot.release()
   }
 }
+
+const mutex = new Mutex()
+const asyncMutex = new AsyncMutex()
 
 /** The least code that lets any caller leave a queue in constant time. Its one slot is never free. */
 class HandWrittenCancellableQueue {
@@ -560,6 +564,74 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
       'resilience (scope)': () => contendedSlot.run(succeed, { scope: liveScope }),
       'resilience (signal)': () => contendedSlot.run(succeed, { signal: liveSignal }),
       'async-mutex': () => asyncMutexSlot.runExclusive(succeed),
+      'async-sema': () => runWithSema(succeed),
+    },
+  },
+  mutex: {
+    description: 'Hold a free lock through one asynchronous callback.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'hand-written': () => handWrittenQueue.run(succeed),
+      resilience: () => mutex.runExclusive(succeed),
+      'resilience (Semaphore)': () => slot.run(succeed),
+      'async-mutex': () => asyncMutex.runExclusive(succeed),
+      'async-sema': () => runWithSema(succeed),
+    },
+  },
+  'mutex-acquire': {
+    description: 'Wait for a free lock, then release it explicitly.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'hand-written': async () => {
+        if (busy) throw new Error('Lock busy')
+        busy = true
+        await settled
+        workCalls++
+        busy = false
+        return VALUE
+      },
+      resilience: async () => {
+        const permit = await mutex.acquire()
+        workCalls++
+        permit.release()
+        return VALUE
+      },
+      'resilience (using)': async () => {
+        using _permit = await mutex.acquire()
+        workCalls++
+        return VALUE
+      },
+      'async-mutex': async () => {
+        const release = await asyncMutex.acquire()
+        workCalls++
+        release()
+        return VALUE
+      },
+      'async-sema': async () => {
+        await asyncSemaSlot.acquire()
+        workCalls++
+        asyncSemaSlot.release()
+        return VALUE
+      },
+    },
+  },
+  'mutex-contended': {
+    description:
+      'Hold a lock through an asynchronous callback, with 1,000 callers queued for it at once.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1_000,
+    libraries: {
+      'hand-written': () => handWrittenQueue.run(succeed),
+      resilience: () => mutex.runExclusive(succeed),
+      'resilience (scope)': () => mutex.runExclusive(succeed, { scope: liveScope }),
+      'resilience (signal)': () => mutex.runExclusive(succeed, { signal: liveSignal }),
+      'resilience (Semaphore)': () => slot.run(succeed),
+      'async-mutex': () => asyncMutex.runExclusive(succeed),
       'async-sema': () => runWithSema(succeed),
     },
   },

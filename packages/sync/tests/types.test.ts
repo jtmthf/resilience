@@ -4,6 +4,7 @@ import {
   AsyncSignal,
   ClosedError,
   Deferred,
+  Mutex,
   Semaphore,
   type AcquireOptions,
   type AsyncSignalOptions,
@@ -126,4 +127,30 @@ it('infers the result of interruptible work', () => {
   expectTypeOf(semaphore.acquire(options)).toEqualTypeOf<Promise<Permit>>()
   expectTypeOf(semaphore.run(() => 1, options)).toEqualTypeOf<Promise<number>>()
   expectTypeOf(semaphore.run(() => Promise.resolve('a'), options)).toEqualTypeOf<Promise<string>>()
+})
+
+export function rejectedExclusion(mutex: Mutex, controller: AbortController): void {
+  // @ts-expect-error a mutex has a single unit
+  new Mutex(2)
+  // @ts-expect-error a mutex has no weights
+  void mutex.acquire({ weight: 1 })
+  // @ts-expect-error a mutex has no weights
+  void mutex.runExclusive(() => 1, { weight: 1 })
+  // @ts-expect-error an immediate acquisition takes no options
+  mutex.tryAcquire({ signal: controller.signal })
+  // @ts-expect-error a signal belongs under a named option
+  void mutex.acquire(controller.signal)
+  // @ts-expect-error only close() closes a mutex
+  mutex.closed = true
+}
+
+it('infers the result of exclusive work without exposing a capacity', () => {
+  const mutex = new Mutex()
+  const options: WaitOptions = {}
+  expectTypeOf(mutex.acquire(options)).toEqualTypeOf<Promise<Permit>>()
+  expectTypeOf(mutex.tryAcquire()).toEqualTypeOf<Permit | undefined>()
+  expectTypeOf(mutex.runExclusive(() => 1, options)).toEqualTypeOf<Promise<number>>()
+  expectTypeOf(mutex.runExclusive(() => Promise.resolve('a'))).toEqualTypeOf<Promise<string>>()
+  expectTypeOf(mutex).not.toHaveProperty('resize')
+  expectTypeOf(mutex).not.toHaveProperty('capacity')
 })
