@@ -19,6 +19,7 @@ catalog:
   oxfmt: 0.83.0
   vitest: 5.1.2
   fast-check: 5.0.1
+  neverthrow: 8.2.0
   playwright: 1.66.1
 
 disallowWorkspaceCycles: true

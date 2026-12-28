@@ -13,10 +13,12 @@
     "@resiliencejs/cancellation": "workspace:^",
     "@resiliencejs/core": "workspace:^",
     "@resiliencejs/execution": "workspace:^",
+    "@resiliencejs/neverthrow": "workspace:^",
     "@resiliencejs/policies": "workspace:^",
     "@resiliencejs/schedule": "workspace:^",
     "@resiliencejs/sync": "workspace:^",
-    "@resiliencejs/time": "workspace:^"
+    "@resiliencejs/time": "workspace:^",
+    "neverthrow": "catalog:"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "catalog:",
