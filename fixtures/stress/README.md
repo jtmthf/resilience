@@ -33,17 +33,18 @@ A workload that uses randomness must take its source from `createSeededRandom(se
 Each workload records bounded actions in a `FailureTrace` ring buffer. A failure prints the invariant, the tail of the trace and a replay command with the exact seed:
 
 ```text
-FAIL cancellation-storm seed=161
+FAIL signal-waiters seed=0
 Error: Retained 64 waiter promises after quiescence (limit 32)
-Trace (last 4 of 100004 recorded actions):
-  #100001 interrupt position=99997 waiter=43119 source=scope
-  #100002 interrupt position=99998 waiter=1182 source=signal
-  #100003 interrupt position=99999 waiter=88401 source=scope
-  #100004 retained retained=64 limit=32
-Replay: pnpm check:stress cancellation-storm --seed 161
+Trace (last 5 of 5 recorded actions):
+  #1 queue waiters=100000
+  #2 set waiters=100000
+  #3 waiting remaining=100000
+  #4 quiescent fulfilled=100000 rejected=0 orderMismatches=0
+  #5 retained retained=64 limit=32
+Replay: pnpm check:stress signal-waiters --seed 0
 ```
 
-The seeded decision sequence and the final trace entries are reproducible. Host GC scheduling is not; a retention failure should be replayed before investigating. The fixture's own tests in `tests/harness.test.ts` cover seed parsing, shuffled replay, bounded traces and the replayable failure report.
+The seeded decision sequence and the final trace entries are reproducible. Host GC scheduling is not; a retention failure should be replayed before investigating. Each workload runs with a 60 s watchdog, so a lost wakeup or interruption reports a timeout trace instead of hanging the command. The fixture's own tests in `tests/harness.test.ts` cover seed parsing, shuffled replay, bounded traces, the watchdog and the replayable failure report.
 
 ## Portable and host-specific checks
 

@@ -1,3 +1,5 @@
+import { parseArgs } from 'node:util'
+
 export interface Selection {
   readonly names: readonly string[]
   readonly seed: bigint | undefined
@@ -18,27 +20,18 @@ export function parseSeed(text: string): bigint {
 }
 
 export function parseArguments(argv: readonly string[]): Selection {
-  const names: string[] = []
-  let seed: bigint | undefined
-  for (let index = 0; index < argv.length; index += 1) {
-    const argument = argv[index]
-    if (argument === undefined || argument === '--') continue
-    if (argument === '--help' || argument === '-h') return { names: [], seed, help: true }
-    if (argument === '--seed') {
-      if (seed !== undefined) throw new Error('--seed may only be given once')
-      const value = argv[index + 1]
-      if (value === undefined) throw new Error('--seed requires a value')
-      seed = parseSeed(value)
-      index += 1
-      continue
-    }
-    if (argument.startsWith('--seed=')) {
-      if (seed !== undefined) throw new Error('--seed may only be given once')
-      seed = parseSeed(argument.slice('--seed='.length))
-      continue
-    }
-    if (argument.startsWith('-')) throw new Error(`Unknown option ${argument}`)
-    names.push(argument)
+  const { values, positionals } = parseArgs({
+    args: [...argv],
+    options: {
+      seed: { type: 'string' },
+      help: { type: 'boolean', short: 'h' },
+    },
+    allowPositionals: true,
+    strict: true,
+  })
+  return {
+    names: positionals,
+    seed: values.seed === undefined ? undefined : parseSeed(values.seed),
+    help: values.help === true,
   }
-  return { names, seed, help: false }
 }

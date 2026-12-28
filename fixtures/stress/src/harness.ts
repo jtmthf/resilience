@@ -24,6 +24,52 @@ export interface WorkloadRunResult {
   readonly output: string
 }
 
+export interface WorkloadRunOptions {
+  readonly seed: bigint
+  readonly timeoutMs?: number
+}
+
+const DEFAULT_TIMEOUT_MS = 60_000
+
+function runWithWatchdog({
+  workload,
+  context,
+  timeoutMs,
+}: {
+  readonly workload: Workload
+  readonly context: WorkloadContext
+  readonly timeoutMs: number
+}): Promise<WorkloadReport> {
+  return new Promise<WorkloadReport>((resolve, reject) => {
+    let finished = false
+    const timer = setTimeout(() => {
+      if (finished) return
+      finished = true
+      reject(new Error(`Workload did not reach quiescence within ${timeoutMs}ms`))
+    }, timeoutMs)
+    const settle = (outcome: () => void): void => {
+      if (finished) return
+      finished = true
+      clearTimeout(timer)
+      outcome()
+    }
+    void Promise.resolve()
+      .then(() => workload.run(context))
+      .then(
+        (report) => {
+          settle(() => {
+            resolve(report)
+          })
+        },
+        (error: unknown) => {
+          settle(() => {
+            reject(error)
+          })
+        },
+      )
+  })
+}
+
 function formatSuccess({
   workload,
   seed,
@@ -67,11 +113,11 @@ function formatFailure({
 
 export async function executeWorkload(
   workload: Workload,
-  seed: bigint,
+  { seed, timeoutMs = DEFAULT_TIMEOUT_MS }: WorkloadRunOptions,
 ): Promise<WorkloadRunResult> {
   const trace = new FailureTrace()
   try {
-    const report = await workload.run({ seed, trace })
+    const report = await runWithWatchdog({ workload, context: { seed, trace }, timeoutMs })
     if (report.operations < workload.minimum) {
       throw new RangeError(
         `${report.operations} operations is below the minimum of ${workload.minimum}`,

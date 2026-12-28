@@ -1,8 +1,9 @@
 import { AsyncSignal } from '@resiliencejs/sync'
 import { describeValue } from '../describe.ts'
 import type { Workload } from '../harness.ts'
-import { createRetentionProbe, RETAINED_LIMIT } from '../retention.ts'
+import { createRetentionProbe } from '../retention.ts'
 import type { FailureTrace } from '../trace.ts'
+import { verifyRetained, verifySignalUsable } from '../verify.ts'
 
 const MINIMUM = 100_000
 
@@ -17,6 +18,9 @@ async function run({ trace }: { readonly trace: FailureTrace }): Promise<{
   let fulfilled = 0
   let rejected = 0
   let firstRejection: unknown
+  let nextExpected = 0
+  let orderMismatches = 0
+  let firstOrderMismatch: string | undefined
   const complete = (): void => {
     remaining -= 1
     if (remaining === 0) allSettled.resolve()
@@ -28,6 +32,11 @@ async function run({ trace }: { readonly trace: FailureTrace }): Promise<{
       probe.track(wait)
       void wait.then(
         () => {
+          if (index === nextExpected) nextExpected += 1
+          else {
+            orderMismatches += 1
+            firstOrderMismatch ??= `waiter ${index} woke while waiter ${nextExpected} was expected`
+          }
           fulfilled += 1
           complete()
         },
@@ -42,33 +51,19 @@ async function run({ trace }: { readonly trace: FailureTrace }): Promise<{
     if (remaining !== MINIMUM) throw new Error('A wait ended before the signal was set')
     trace.record('set', { waiters: MINIMUM })
     ready.set()
+    trace.record('waiting', { remaining })
     await allSettled.promise
-    if (fulfilled !== MINIMUM || rejected !== 0) {
-      const detail = rejected === 0 ? '' : ` (first rejection: ${describeValue(firstRejection)})`
+    if (fulfilled !== MINIMUM || rejected !== 0 || orderMismatches !== 0) {
+      const rejection = rejected === 0 ? '' : ` (first rejection: ${describeValue(firstRejection)})`
+      const order = orderMismatches === 0 ? '' : ` (first order mismatch: ${firstOrderMismatch})`
       throw new Error(
-        `Expected ${MINIMUM} fulfilled waits, received ${fulfilled} fulfilled and ${rejected} rejected${detail}`,
+        `Expected ${MINIMUM} fulfilled waits in arrival order, received ${fulfilled} fulfilled, ${rejected} rejected and ${orderMismatches} out of order${rejection}${order}`,
       )
     }
-    trace.record('quiescent', { fulfilled, rejected })
-    const retained = await probe.countRetained()
-    trace.record('retained', { retained, limit: RETAINED_LIMIT })
-    if (retained > RETAINED_LIMIT) {
-      throw new Error(
-        `Retained ${retained} waiter promises after quiescence (limit ${RETAINED_LIMIT})`,
-      )
-    }
+    trace.record('quiescent', { fulfilled, rejected, orderMismatches })
+    const retained = await verifyRetained({ probe, trace })
     await ready.wait()
-    ready.reset()
-    const afterReset = ready.wait()
-    const progress = { resumed: false }
-    void afterReset.then(() => {
-      progress.resumed = true
-    })
-    await Promise.resolve()
-    if (progress.resumed) throw new Error('A wait after reset resolved before the signal was set')
-    ready.set()
-    await afterReset
-    trace.record('progress', { resumed: true })
+    await verifySignalUsable({ ready, trace })
     return { operations: MINIMUM, retained }
   } finally {
     ready.close()

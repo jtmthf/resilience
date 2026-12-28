@@ -81,7 +81,7 @@ export async function runCli(argv: readonly string[], options: CliOptions = {}):
   let failed = false
   for (const workload of selected) {
     const seed = selection.seed ?? workload.seed
-    const result = await executeWorkload(workload, seed)
+    const result = await executeWorkload(workload, { seed })
     if (result.ok) environment.write(result.output)
     else {
       environment.writeError(result.output)

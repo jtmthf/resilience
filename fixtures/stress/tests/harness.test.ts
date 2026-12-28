@@ -1,10 +1,15 @@
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { createSeededRandom } from '@resiliencejs/schedule/testing'
+import { AsyncSignal } from '@resiliencejs/sync'
 import { describe, expect, it } from 'vitest'
 import { parseArguments, parseSeed } from '../src/args.ts'
 import { runCli } from '../src/cli.ts'
 import { executeWorkload, type Workload } from '../src/harness.ts'
+import { RETAINED_LIMIT } from '../src/retention.ts'
 import { shuffledIndexes } from '../src/shuffle.ts'
 import { FailureTrace } from '../src/trace.ts'
+import { verifyRetained, verifySignalUsable } from '../src/verify.ts'
 
 describe('stress arguments', () => {
   it('parses workload names and a seed override', () => {
@@ -25,8 +30,8 @@ describe('stress arguments', () => {
   )
 
   it('rejects unknown options and missing seed values', () => {
-    expect(() => parseArguments(['--unknown'])).toThrow('Unknown option --unknown')
-    expect(() => parseArguments(['--seed'])).toThrow('--seed requires a value')
+    expect(() => parseArguments(['--unknown'])).toThrow(/--unknown/)
+    expect(() => parseArguments(['--seed'])).toThrow(/--seed/)
   })
 })
 
@@ -66,7 +71,7 @@ describe('failure traces', () => {
         throw new Error(`failed at ${seed}`)
       },
     }
-    const result = await executeWorkload(workload, 123n)
+    const result = await executeWorkload(workload, { seed: 123n })
     expect(result.ok).toBe(false)
     expect(result.output).toContain('FAIL sample seed=123')
     expect(result.output).toContain('failed at 123')
@@ -86,9 +91,9 @@ describe('failure traces', () => {
         throw new Error(`failed with ${order.join(',')}`)
       },
     }
-    const first = await executeWorkload(workload, 99n)
-    const replay = await executeWorkload(workload, 99n)
-    const other = await executeWorkload(workload, 100n)
+    const first = await executeWorkload(workload, { seed: 99n })
+    const replay = await executeWorkload(workload, { seed: 99n })
+    const other = await executeWorkload(workload, { seed: 100n })
     expect(first.ok).toBe(false)
     expect(replay.output).toBe(first.output)
     expect(other.output).not.toBe(first.output)
@@ -104,9 +109,86 @@ describe('failure traces', () => {
         return Promise.resolve({ operations: 5 })
       },
     }
-    const result = await executeWorkload(workload, 1n)
+    const result = await executeWorkload(workload, { seed: 1n })
     expect(result.ok).toBe(false)
     expect(result.output).toContain('5 operations is below the minimum of 10')
+  })
+
+  it('fails a workload that never reaches quiescence with the same trace and replay', async () => {
+    const workload: Workload = {
+      name: 'stuck',
+      description: 'Never settles',
+      minimum: 0,
+      seed: 1n,
+      run({ trace }): Promise<never> {
+        trace.record('waiting', { remaining: 1 })
+        return new Promise<never>(() => {})
+      },
+    }
+    const result = await executeWorkload(workload, { seed: 1n, timeoutMs: 10 })
+    expect(result.ok).toBe(false)
+    expect(result.output).toContain('FAIL stuck seed=1')
+    expect(result.output).toContain('Workload did not reach quiescence within 10ms')
+    expect(result.output).toContain('  #1 waiting remaining=1')
+    expect(result.output).toContain('Replay: pnpm check:stress stuck --seed 1')
+  })
+})
+
+describe('verification helpers', () => {
+  it('collects tracked objects with GC and requires --expose-gc', () => {
+    const retention = fileURLToPath(new URL('../src/retention.ts', import.meta.url))
+    const success = `
+      import { createRetentionProbe } from ${JSON.stringify(retention)}
+      const probe = createRetentionProbe()
+      probe.track({ waiter: 1 })
+      const retained = await probe.countRetained()
+      if (retained !== 0) process.exit(1)
+      process.stdout.write('collected')
+    `
+    const collected = execFileSync(
+      process.execPath,
+      ['--expose-gc', '--input-type=module', '-e', success],
+      { encoding: 'utf8' },
+    )
+    expect(collected).toBe('collected')
+
+    const failure = `
+      import { createRetentionProbe } from ${JSON.stringify(retention)}
+      try {
+        await createRetentionProbe().countRetained()
+        process.exit(1)
+      } catch (error) {
+        process.stdout.write(error.message)
+      }
+    `
+    const missing = execFileSync(process.execPath, ['--input-type=module', '-e', failure], {
+      encoding: 'utf8',
+      env: { ...process.env, NODE_OPTIONS: '' },
+    })
+    expect(missing).toContain('--expose-gc')
+  })
+
+  it('reports retention limits and restores a signal after quiescence', async () => {
+    const trace = new FailureTrace()
+    const read = (retained: number) => ({
+      track(): void {},
+      countRetained(): Promise<number> {
+        return Promise.resolve(retained)
+      },
+    })
+    await expect(verifyRetained({ probe: read(0), trace })).resolves.toBe(0)
+    await expect(verifyRetained({ probe: read(RETAINED_LIMIT + 1), trace })).rejects.toThrow(
+      `limit ${RETAINED_LIMIT}`,
+    )
+    const ready = new AsyncSignal()
+    await verifySignalUsable({ ready, trace })
+    expect(trace.entries().map(({ action }) => action)).toEqual([
+      'retained',
+      'retained',
+      'progress-wait',
+      'progress',
+    ])
+    ready.close()
   })
 })
 
@@ -151,6 +233,6 @@ describe('stress command', () => {
     expect(terminal.output()).toContain('Unknown workload missing')
     const optionTerminal = capture()
     expect(await runCli(['--bogus'], { environment: optionTerminal, registry: [passing] })).toBe(1)
-    expect(optionTerminal.output()).toContain('Unknown option --bogus')
+    expect(optionTerminal.output()).toContain("Unknown option '--bogus'")
   })
 })
