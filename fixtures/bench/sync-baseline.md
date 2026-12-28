@@ -460,3 +460,19 @@ difference, 5% in the first `lock-write` run, was gone in the second. Reading an
 its free units whenever it hands some out, so its time grows with the number of readers it allows.
 
 The semaphore's source has not changed, so its scenarios were not measured again.
+
+## Exclusive resource borrowing (#175)
+
+Run `pnpm bench pool-use`. Measured on bd7e3da with the #175 changes,
+Node.js v26.15.1 on Apple M2, darwin 27.3.0 arm64. Each operation borrowed
+one warm resource, called its asynchronous method once and returned it.
+The hand-written stack assumes one caller and throws on exhaustion. Both
+pool paths enforce bounded ownership, wait on contention and guard released
+leases. This initial baseline covers uncontended reuse. Issue #180 covers
+the broader comparison with other pool implementations.
+
+| Path         | Median µs/op |       Range | Estimated KB/op |
+| ------------ | -----------: | ----------: | --------------: |
+| Hand-written |        0.087 | 0.086–0.094 |           0.537 |
+| Manual lease |        0.175 | 0.173–0.179 |           0.830 |
+| Callback     |        0.175 | 0.171–0.182 |           0.894 |
