@@ -290,3 +290,104 @@ describe('an interruptible wait', () => {
     expect(await outcomeOf(new AsyncSignal().wait({ scope }))).toBe(failure)
   })
 })
+
+describe('an interruptible wait with automatic reset', () => {
+  it('passes the indication on when the deadline of the oldest waiter is overdue', async () => {
+    const { time, advance } = lateClock()
+    const scope = createCancellationScope({ deadline: Deadline.after(second, time), time })
+    const ready = new AsyncSignal({ autoReset: true })
+    const overdue = ready.wait({ scope })
+    const next = ready.wait()
+    advance()
+    ready.set()
+    expect(await outcomeOf(overdue)).toBeInstanceOf(DeadlineExceededError)
+    expect(await outcomeOf(next)).toBe('ready')
+  })
+
+  it('remembers the indication when every waiter was interrupted', async () => {
+    const { time, advance } = lateClock()
+    const scope = createCancellationScope({ deadline: Deadline.after(second, time), time })
+    const controller = new AbortController()
+    const ready = new AsyncSignal({ autoReset: true })
+    const waits = [ready.wait({ signal: controller.signal }), ready.wait({ scope })]
+    controller.abort('stopped')
+    advance()
+    ready.set()
+    const [stopped, overdue] = await Promise.all(waits.map(outcomeOf))
+    expect(stopped).toBe('stopped')
+    expect(overdue).toBeInstanceOf(DeadlineExceededError)
+    await ready.wait()
+  })
+
+  it('leaves a remembered indication for others when a wait starts interrupted', async () => {
+    const ready = new AsyncSignal({ autoReset: true })
+    ready.set()
+    expect(await outcomeOf(ready.wait({ signal: AbortSignal.abort('stopped') }))).toBe('stopped')
+    await ready.wait()
+  })
+
+  it.each(['before', 'after'])(
+    'cannot restore an indication consumed %s the wait started',
+    async (order) => {
+      const ready = new AsyncSignal({ autoReset: true })
+      const controller = new AbortController()
+      if (order === 'before') ready.set()
+      const consumed = ready.wait({ signal: controller.signal })
+      if (order === 'after') ready.set()
+      // The promise has fulfilled, although nothing has resumed yet.
+      controller.abort('late')
+      const next = ready.wait()
+      ready.close()
+      expect(await outcomeOf(consumed)).toBe('ready')
+      expect(await outcomeOf(next)).toBeInstanceOf(ClosedError)
+    },
+  )
+
+  it('completes what the listener of an overdue deadline does before its own set', async () => {
+    const actions: [string, (ready: AsyncSignal) => void, string[]][] = [
+      ['set', (ready) => ready.set(), ['ready', 'ready', 'closed']],
+      ['reset', (ready) => ready.reset(), ['ready', 'closed', 'closed']],
+      ['close', (ready) => ready.close(), ['closed', 'closed', 'closed']],
+    ]
+    for (const [name, act, expected] of actions) {
+      const { time, advance } = lateClock()
+      const scope = createCancellationScope({ deadline: Deadline.after(second, time), time })
+      const ready = new AsyncSignal({ autoReset: true })
+      const waits = [ready.wait({ scope }), ready.wait(), ready.wait()]
+      scope.signal.addEventListener('abort', () => {
+        waits.push(ready.wait())
+        act(ready)
+      })
+      advance()
+      ready.set()
+      ready.close()
+      const [interrupted, ...others] = await Promise.all(waits.map(outcomeOf))
+      expect(interrupted).toBeInstanceOf(DeadlineExceededError)
+      expect([
+        name,
+        ...others.map((outcome) => (ClosedError.is(outcome) ? 'closed' : outcome)),
+      ]).toEqual([name, ...expected])
+    }
+  })
+
+  it('keeps the waiter and the indication usable after its clock fails', async () => {
+    const { time: working } = lateClock()
+    const failure = new Error('clock failed')
+    let failing = false
+    const time: TimeSource = {
+      ...working,
+      monotonicNow() {
+        if (failing) throw failure
+        return working.monotonicNow()
+      },
+    }
+    const scope = createCancellationScope({ deadline: Deadline.after(second, time), time })
+    const ready = new AsyncSignal({ autoReset: true })
+    const wait = ready.wait({ scope })
+    failing = true
+    expect(() => ready.set()).toThrow(failure)
+    failing = false
+    ready.set()
+    expect(await outcomeOf(wait)).toBe('ready')
+  })
+})

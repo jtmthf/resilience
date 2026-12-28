@@ -51,12 +51,12 @@ export class Waiter {
   readonly promise: Promise<void>
   readonly #resolve: () => void
   readonly #reject: (reason: unknown) => void
-  readonly #onInterrupted: (waiter: Waiter) => void
+  readonly #onInterrupted: () => void
   /** A child scope, so that the earliest of the signal, the scope and its deadline wins. */
   #interruption: CancellationScope | undefined
   #ended = false
 
-  constructor(options: WaitOptions | undefined, onInterrupted: (waiter: Waiter) => void) {
+  constructor(options: WaitOptions | undefined, onInterrupted: () => void) {
     const { promise, resolve, reject } = Promise.withResolvers<void>()
     this.promise = promise
     this.#resolve = resolve
@@ -109,7 +109,7 @@ export class Waiter {
   #interrupt(scope: CancellationScope): void {
     if (this.#ended) return
     this.#ended = true
-    this.#onInterrupted(this)
+    this.#onInterrupted()
     this.#reject(scope.cancellation?.reason)
   }
 }

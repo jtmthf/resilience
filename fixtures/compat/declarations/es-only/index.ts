@@ -35,6 +35,7 @@ import {
   Deferred,
   Permit,
   Semaphore,
+  type AsyncSignalOptions,
   type WaitOptions,
 } from '@resiliencejs/sync'
 import { Deadline, Duration, WallClockInstant, type Clock } from '@resiliencejs/time'
@@ -69,6 +70,8 @@ export const adoptedCommitted: boolean = adopted.resolve(Promise.resolve(user())
 export const emptyDeferred: Deferred<void> = new Deferred<void>()
 export const emptyResolveCommitted: boolean = emptyDeferred.resolve()
 const online = new AsyncSignal()
+const signalOptions: AsyncSignalOptions = { autoReset: true }
+export const oneAtATime: AsyncSignal = new AsyncSignal(signalOptions)
 const waitOptions: WaitOptions = { scope: createCancellationScope() }
 export const waited: Promise<void> = online.wait(waitOptions)
 export const closureOf = (error: unknown): ClosedError | undefined =>

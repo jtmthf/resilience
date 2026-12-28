@@ -89,8 +89,51 @@ runs on every supported host.
   signal was set. Later calls to any method except `wait()` have no effect.
 - Declare the signal with `using` to close it at the end of a block. Disposal is repeatable.
 
-A signal is not a queue or a lock. It neither counts how often it was set nor limits how many
-waiters proceed.
+A signal is not a queue or a lock. It never counts how often it was set.
+
+### Waking one waiter at a time
+
+With `autoReset`, each indication lets one wait through. `set()` wakes the caller that has waited
+longest. If nobody is waiting, the signal stays set until the next wait consumes it.
+
+```ts
+import { AsyncSignal, type WaitOptions } from '@resiliencejs/sync'
+
+/** Collects records for workers that each take everything added so far. */
+export class Outbox {
+  #records: string[] = []
+  readonly #added = new AsyncSignal({ autoReset: true })
+
+  add(record: string): void {
+    this.#records.push(record)
+    this.#added.set()
+  }
+
+  /** Lets workers take the records that are left, then rejects them. */
+  close(): void {
+    this.#added.close()
+  }
+
+  async takeBatch(options?: WaitOptions): Promise<readonly string[]> {
+    // Another worker can empty the outbox before this one resumes, so check again.
+    while (this.#records.length === 0) await this.#added.wait(options)
+    const batch = this.#records
+    this.#records = []
+    return batch
+  }
+}
+```
+
+The [tested example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/auto-reset-example.ts)
+runs on every supported host.
+
+- Sets coalesce while the signal is set, so two sets can wake a single caller. Take all the
+  available work after each wait, not one item. To admit a number of callers, use a semaphore.
+- An interrupted wait consumes nothing. `set()` passes over a waiter whose deadline has expired,
+  even if its timer is late, and wakes the next one or stays set.
+- A wait consumes the indication when its promise fulfills, even before the caller resumes.
+  Interrupting it afterwards does not set the signal again, so finish the work or call `set()`.
+- `reset()` clears an indication that nobody has consumed. It cannot take back a wake.
 
 ## Interrupting a wait
 

@@ -1,6 +1,12 @@
 import { expect, expectTypeOf, it } from 'vitest'
 import type { CancellationScope } from '@resiliencejs/cancellation'
-import { AsyncSignal, ClosedError, Deferred, type WaitOptions } from '../src/index.js'
+import {
+  AsyncSignal,
+  ClosedError,
+  Deferred,
+  type AsyncSignalOptions,
+  type WaitOptions,
+} from '../src/index.js'
 
 export function rejectedUsage(deferred: Deferred<string>): void {
   // @ts-expect-error a string slot does not accept a number
@@ -67,6 +73,23 @@ it('accepts a signal, a scope, both or neither as wait options', () => {
   expectTypeOf<{ signal: AbortSignal; scope: CancellationScope }>().toExtend<WaitOptions>()
   expectTypeOf<Record<never, never>>().toExtend<WaitOptions>()
   expectTypeOf(ready).toExtend<Disposable>()
+})
+
+export function rejectedSignalOptions(): void {
+  // @ts-expect-error automatic reset is a named option
+  new AsyncSignal(true)
+  // @ts-expect-error automatic reset is on or off
+  new AsyncSignal({ autoReset: 'always' })
+}
+
+it('accepts an optional automatic reset without changing the type of the signal', () => {
+  expectTypeOf<ConstructorParameters<typeof AsyncSignal>[0]>().toEqualTypeOf<
+    AsyncSignalOptions | undefined
+  >()
+  expectTypeOf<AsyncSignalOptions['autoReset']>().toEqualTypeOf<boolean | undefined>()
+  const ready = new AsyncSignal({ autoReset: true })
+  expectTypeOf(ready).toEqualTypeOf<AsyncSignal>()
+  expect(ready).toBeInstanceOf(AsyncSignal)
 })
 
 it('narrows a closure through its guard', () => {

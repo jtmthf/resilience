@@ -71,3 +71,16 @@ it.each(['set', 'close', 'dispose', 'interrupt'] as const)(
     await Promise.allSettled(waits)
   },
 )
+
+it('detaches from the signal of the one waiter that an automatic reset wakes', async () => {
+  const ready = new AsyncSignal({ autoReset: true })
+  const composed = [new AbortController().signal, new AbortController().signal]
+  const detached = composed.map((signal) => vi.spyOn(signal, 'removeEventListener'))
+  for (const signal of composed) host.compose.mockReturnValueOnce(signal)
+  const waits = composed.map(() => ready.wait({ signal: new AbortController().signal }))
+  ready.set()
+  expect(detached.map((spy) => spy.mock.calls.length)).toEqual([1, 0])
+  ready.set()
+  expect(detached.map((spy) => spy.mock.calls.length)).toEqual([1, 1])
+  await Promise.all(waits)
+})

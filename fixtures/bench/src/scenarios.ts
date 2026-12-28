@@ -192,6 +192,36 @@ async function handWrittenInterruptible(wait: Promise<void>, signal: AbortSignal
   }
 }
 
+/** The least code that wakes one waiter per set: a list of resolvers. */
+class HandWrittenAutoResetSignal {
+  readonly #waiters: (() => void)[] = []
+  #ready = false
+
+  set(): void {
+    const resolve = this.#waiters.shift()
+    if (resolve === undefined) this.#ready = true
+    else resolve()
+  }
+
+  wait(): Promise<void> {
+    if (this.#ready) {
+      this.#ready = false
+      return Promise.resolve()
+    }
+    const { promise, resolve } = Promise.withResolvers<void>()
+    this.#waiters.push(resolve)
+    return promise
+  }
+}
+
+/** Waits, then sets once every operation of the batch is waiting. */
+async function handOff(ready: Pick<Settable, 'set'>, wait: Promise<void>): Promise<string> {
+  workCalls++
+  queueMicrotask(() => ready.set())
+  await wait
+  return VALUE
+}
+
 interface Settable {
   set(): void
   reset(): void
@@ -221,6 +251,15 @@ const resilienceSet = new AsyncSignal()
 resilienceSet.set()
 const handWrittenSignal = new HandWrittenSignal()
 const resilienceSignal = new AsyncSignal()
+
+const handWrittenAutoReset = new HandWrittenAutoResetSignal()
+const resilienceAutoReset = new AsyncSignal({ autoReset: true })
+const autoResetLibraries: Scenario['libraries'] = {
+  'hand-written': () => handOff(handWrittenAutoReset, handWrittenAutoReset.wait()),
+  resilience: () => handOff(resilienceAutoReset, resilienceAutoReset.wait()),
+  'resilience (scope)': () =>
+    handOff(resilienceAutoReset, resilienceAutoReset.wait({ scope: liveScope })),
+}
 
 const slot = new Semaphore(1)
 let busy = false
@@ -407,5 +446,19 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
           resilienceSignal.wait({ signal: liveSignal, scope: liveScope }),
         ),
     },
+  },
+  'signal-auto-reset': {
+    description: 'Wait on an automatic-reset signal, then set it to wake the waiter.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: autoResetLibraries,
+  },
+  'signal-auto-reset-queue': {
+    description: 'Queue 10,000 waiters on an automatic-reset signal, then set it once for each.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 10_000,
+    libraries: autoResetLibraries,
   },
 }

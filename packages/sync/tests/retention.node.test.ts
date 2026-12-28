@@ -17,10 +17,15 @@ async function countRetained(references: readonly WeakRef<object>[]): Promise<nu
   return references.filter((reference) => reference.deref() !== undefined).length
 }
 
-it.each(['set', 'interrupt'] as const)(
-  'releases waits ended by %s while the signals and scope live on',
-  async (ending) => {
-    const ready = new AsyncSignal()
+it.each([
+  ['set', false],
+  ['set', true],
+  ['interrupt', false],
+  ['interrupt', true],
+] as const)(
+  'releases waits ended by %s while the signals and scope live on (autoReset: %s)',
+  async (ending, autoReset) => {
+    const ready = new AsyncSignal({ autoReset })
     const { signal } = new AbortController()
     const parent = createCancellationScope()
     const wait = () => {
@@ -34,7 +39,8 @@ it.each(['set', 'interrupt'] as const)(
     const references = waits.map(({ reference }) => reference)
     expect(await countRetained(references)).toBe(500)
 
-    if (ending === 'set') ready.set()
+    // Without automatic reset, the first set wakes them all.
+    if (ending === 'set') for (const _ of waits) ready.set()
     for (const { scope } of waits.splice(0)) scope.cancel()
     expect(await countRetained(references)).toBeLessThanOrEqual(2)
     // Keep the owners reachable until the count is taken.
