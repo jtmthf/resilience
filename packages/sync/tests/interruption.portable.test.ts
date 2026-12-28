@@ -4,11 +4,10 @@ import {
   DeadlineExceededError,
   type CancellationScope,
 } from '@resiliencejs/cancellation'
-import { Deadline, Duration, type TimeSource } from '@resiliencejs/time'
+import { Deadline, type TimeSource } from '@resiliencejs/time'
 import { createVirtualClock } from '@resiliencejs/time/testing'
 import { AsyncSignal, ClosedError, type WaitOptions } from '../src/index.js'
-
-const second = Duration.seconds(1)
+import { lateClock, second } from './late-clock.js'
 
 /** The rejection reason, or `ready` if the wait fulfills. */
 function outcomeOf(wait: Promise<void>): Promise<unknown> {
@@ -16,34 +15,6 @@ function outcomeOf(wait: Promise<void>): Promise<unknown> {
     () => 'ready',
     (reason: unknown) => reason,
   )
-}
-
-/** A clock whose timers never fire, so only reading the time reveals an expiry. */
-function lateClock(): {
-  readonly time: TimeSource
-  readonly advance: () => void
-  readonly advanceAfterNextRead: () => void
-} {
-  const clock = createVirtualClock()
-  let advancing = false
-  const time: TimeSource = {
-    wallNow: () => clock.wallNow(),
-    monotonicNow() {
-      const now = clock.monotonicNow()
-      if (advancing) clock.advanceBy(second)
-      advancing = false
-      return now
-    },
-    schedule: () => ({ cancel() {} }),
-    sleep: (delay, signal) => clock.sleep(delay, signal),
-  }
-  return {
-    time,
-    advance: () => clock.advanceBy(second),
-    advanceAfterNextRead: () => {
-      advancing = true
-    },
-  }
 }
 
 describe('an interruptible wait', () => {
@@ -286,7 +257,11 @@ describe('an interruptible wait', () => {
       },
     }
     const scope = createCancellationScope({ deadline: Deadline.after(second, time), time })
+    const ready = new AsyncSignal()
+    const waits = [ready.wait({ scope }), ready.wait()]
     failing = true
     expect(await outcomeOf(new AsyncSignal().wait({ scope }))).toBe(failure)
+    ready.set()
+    expect(await Promise.all(waits.map(outcomeOf))).toEqual([failure, 'ready'])
   })
 })

@@ -1,7 +1,7 @@
 import { array, assert, constantFrom, property } from 'fast-check'
 import { expect, it } from '@fixture/test-runner'
 import { createCancellationScope, DeadlineExceededError } from '@resiliencejs/cancellation'
-import { Deadline, Duration } from '@resiliencejs/time'
+import { Deadline, Duration, type TimeSource } from '@resiliencejs/time'
 import { createVirtualClock } from '@resiliencejs/time/testing'
 import { ClosedError, Condition } from '../src/index.js'
 
@@ -219,5 +219,35 @@ it.each(['immediate', 'queued', 'false'])(
     changed.close()
     await live
     expect(await failed).toBe(scope.cancellation?.reason)
+  },
+)
+
+it.each(['notifyOne', 'close'] as const)(
+  'on %s, ends only the wait whose clock fails and still reaches the others',
+  async (action) => {
+    const clock = createVirtualClock()
+    const failure = new Error('clock failed')
+    let failing = false
+    const time: TimeSource = {
+      wallNow: () => clock.wallNow(),
+      monotonicNow() {
+        if (failing) throw failure
+        return clock.monotonicNow()
+      },
+      schedule: (delay, callback) => clock.schedule(delay, callback),
+      sleep: (delay, signal) => clock.sleep(delay, signal),
+    }
+    const deadline = Deadline.after(Duration.seconds(1), time)
+    const scope = createCancellationScope({ deadline, time })
+    const changed = new Condition()
+    const failed = changed.wait({ scope }).catch((reason: unknown) => reason)
+    const other = changed.wait().then(
+      () => 'woken',
+      (reason: unknown) => (ClosedError.is(reason) ? 'closed' : reason),
+    )
+    failing = true
+    changed[action]()
+    expect(await failed).toBe(failure)
+    expect(await other).toBe(action === 'close' ? 'closed' : 'woken')
   },
 )
