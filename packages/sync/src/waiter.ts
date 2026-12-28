@@ -70,10 +70,12 @@ export class Waiter {
     return this.#ended
   }
 
-  /** Applies an interruption whose notification is late, returning whether one ended the wait. */
+  /** Applies a late interruption and reports whether the wait has ended. */
   catchUp(): boolean {
     // Reading the cancellation enforces an overdue deadline.
-    return this.#interruption?.cancellation !== undefined
+    // Enforcing the deadline can run listeners that end this wait another way.
+    if (this.#ended) return true
+    return this.#interruption?.cancellation !== undefined || this.ended
   }
 
   resolve(): void {
