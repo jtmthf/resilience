@@ -1,33 +1,33 @@
-import { ResultError } from './result-error.js'
 import type {
   LifecycleEvent,
   LifecycleObserver,
   Outcome,
   OutcomeClassifier,
+  PollEvent,
   RepetitionDenialReason,
   RetryEvent,
 } from '@resiliencejs/core'
 import type { Err } from 'neverthrow'
+import { ResultError } from './result-error.js'
 
-/** Why a retry returned an `err` that it would otherwise have tried again. */
+/** Why a retry or poll that wanted another call stopped without one. */
 export type Decision =
   | { readonly kind: 'exhausted' }
   | { readonly kind: 'unsafe'; readonly reason: RepetitionDenialReason }
+
+interface PolicyInvocation {
+  readonly parent: symbol | undefined
+  /** Whether what it received most recently from below came from an exception. */
+  hasThrown: boolean
+  decision: Decision | undefined
+}
 
 export interface ReceivedErr {
   /** The object that the work returned. */
   readonly result: Err<unknown, unknown>
   readonly isRetryable: boolean
-  /** Set by each retry that stops on this `err`, so the outermost one has the last word. */
-  decision?: Decision
-}
-
-/** One policy invocation that is still running. */
-interface Invocation {
-  readonly parent: symbol | undefined
-  /** How the latest attempt below this policy ended, if the work itself ended it. */
-  latest: ReceivedErr | 'thrown' | undefined
-  hasExhausted: boolean
+  /** The policies that were waiting for it, innermost first. */
+  readonly callers: readonly PolicyInvocation[]
 }
 
 type RecordedEvent =
@@ -36,14 +36,15 @@ type RecordedEvent =
       { readonly type: 'policy.entered' | 'policy.exited' | 'attempt.started' | 'attempt.settled' }
     >
   | Exclude<RetryEvent, { readonly type: 'policy.custom.retry.scheduled' }>
+  | Extract<PollEvent, { readonly type: 'policy.custom.poll.exhausted' }>
 
 /**
- * What the pipeline received from the work of one operation and what its retries decided.
+ * What the pipeline received from the work of one operation and why its policies stopped.
  *
- * A retry reports its decision only as an event, without the outcome that it concerns. The
- * record finds that outcome by following each attempt up to the policies that called it, so
- * retries that overlap in a custom policy stay apart. It keeps entries only for policies and
- * attempts that are still running.
+ * A retry or poll reports that it stopped only as an event, without the outcome it returns.
+ * Each `err` therefore keeps the policy invocations around it, which shows afterwards whether
+ * one of them stopped on it even if attempts overlapped. The record itself keeps entries only
+ * for policies and attempts that are still running.
  */
 export class OperationRecord implements LifecycleObserver<RecordedEvent> {
   readonly types = [
@@ -51,39 +52,43 @@ export class OperationRecord implements LifecycleObserver<RecordedEvent> {
     'policy.exited',
     'attempt.started',
     'attempt.settled',
+    'policy.custom.poll.exhausted',
     'policy.custom.retry.exhausted',
     'policy.custom.retry.suppressed',
   ] as const
 
   /** The last `err` that arrived while the pipeline was waiting for it. */
   lastErr: ReceivedErr | undefined
+  /** What `retryable` threw. */
+  bug: { readonly error: unknown } | undefined
   readonly #errs = new WeakMap<object, ReceivedErr>()
-  /** Errors that retries supplied in place of an outcome when they ran out. */
-  readonly #replacements = new WeakSet<object>()
-  readonly #invocations = new Map<symbol, Invocation>()
-  readonly #callers = new Map<symbol, symbol | undefined>()
+  /** Errors that policies supplied because they ran out of calls. */
+  readonly #exhaustions = new WeakSet<object>()
+  readonly #invocations = new Map<symbol, PolicyInvocation>()
+  readonly #attempts = new Map<symbol, { readonly parent: symbol | undefined }>()
 
   onEvent(event: RecordedEvent): void {
     switch (event.type) {
       case 'policy.entered':
         this.#invocations.set(event.policyId, {
           parent: event.parentPolicyId,
-          latest: undefined,
-          hasExhausted: false,
+          hasThrown: false,
+          decision: undefined,
         })
         break
       case 'policy.exited':
         this.#invocations.delete(event.policyId)
         break
-      case 'attempt.started':
-        this.#callers.set(event.attemptId, event.parentPolicyId)
-        // If this attempt times out, what an earlier one threw no longer matters.
-        for (const invocation of this.#callersOf(event.attemptId))
-          if (invocation.latest === 'thrown') invocation.latest = undefined
+      case 'attempt.started': {
+        const attempt = { parent: event.parentPolicyId }
+        this.#attempts.set(event.attemptId, attempt)
+        for (const caller of this.#callersOf(attempt)) caller.hasThrown = false
         break
+      }
       case 'attempt.settled':
-        this.#callers.delete(event.attemptId)
+        this.#attempts.delete(event.attemptId)
         break
+      case 'policy.custom.poll.exhausted':
       case 'policy.custom.retry.exhausted':
         this.#decide(event.policyId, { kind: 'exhausted' })
         break
@@ -93,27 +98,34 @@ export class OperationRecord implements LifecycleObserver<RecordedEvent> {
     }
   }
 
-  /** Classifies each `err` as the caller did. Also recognizes errors that retries supply. */
+  /** Classifies each `err` as the caller did, and notes where other failures came from. */
   readonly classify: OutcomeClassifier = (outcome) => {
     if (outcome.kind !== 'failure') return undefined
-    const { error, policy } = outcome
-    if (policy && this.#invocations.get(policy.id)?.hasExhausted === true && isObject(error))
-      this.#replacements.add(error)
-    const received = this.errOf(error)
+    this.#noteSource(outcome)
+    const received = this.errOf(outcome.error)
     return received && { retryability: received.isRetryable ? 'retryable' : 'non-retryable' }
   }
 
   /** Records an `err` and returns the error that stands for it in the pipeline. */
-  received(attemptId: symbol, err: ReceivedErr): ResultError {
-    const error = new ResultError(err.result.error)
-    this.#errs.set(error, err)
-    this.lastErr = err
-    this.#ended(attemptId, err)
+  received(
+    attemptId: symbol,
+    err: Pick<ReceivedErr, 'result' | 'isRetryable'> & { readonly isAbandoned: boolean },
+  ): ResultError {
+    const { result, isRetryable, isAbandoned } = err
+    const received = {
+      result,
+      isRetryable,
+      callers: this.#callersOf(this.#attempts.get(attemptId)),
+    }
+    const error = new ResultError(result.error)
+    // A custom policy can still wait for an abandoned attempt and return what it gets.
+    this.#errs.set(error, received)
+    if (!isAbandoned) this.lastErr = received
     return error
   }
 
   threw(attemptId: symbol): void {
-    this.#ended(attemptId, 'thrown')
+    for (const caller of this.#callersOf(this.#attempts.get(attemptId))) caller.hasThrown = true
   }
 
   /** The `err` that an error stands for in this operation. */
@@ -121,38 +133,47 @@ export class OperationRecord implements LifecycleObserver<RecordedEvent> {
     return isObject(error) ? this.#errs.get(error) : undefined
   }
 
-  /** Whether a retry supplied this failure because it ran out of calls. */
-  isReplacement(outcome: Outcome<unknown>): boolean {
+  /** Whether a retry or poll supplied this failure because it ran out of calls. */
+  isExhaustion(outcome: Outcome<unknown>): boolean {
     return (
       outcome.kind === 'failure' &&
       outcome.failureSource === 'policy' &&
       isObject(outcome.error) &&
-      this.#replacements.has(outcome.error)
+      this.#exhaustions.has(outcome.error)
     )
   }
 
-  #ended(attemptId: symbol, latest: ReceivedErr | 'thrown'): void {
-    for (const invocation of this.#callersOf(attemptId)) invocation.latest = latest
+  // The kernel classifies what a policy supplies before it reports that the policy exited.
+  #noteSource({ error, failureSource, policy }: Outcome<unknown> & { kind: 'failure' }): void {
+    const invocation = policy && this.#invocations.get(policy.id)
+    if (!invocation) return
+    if (failureSource === 'policy-exception') {
+      for (const caller of this.#callersOf(invocation)) caller.hasThrown = true
+      return
+    }
+    // An error that replaces an exception must reject as the exception would have.
+    const { decision, hasThrown } = invocation
+    if (decision?.kind === 'exhausted' && !hasThrown && isObject(error))
+      this.#exhaustions.add(error)
   }
 
   #decide(policyId: symbol, decision: Decision): void {
     const invocation = this.#invocations.get(policyId)
-    if (!invocation) return
-    const { latest } = invocation
-    // An error supplied after an exception belongs to the exception, which must reject.
-    invocation.hasExhausted = decision.kind === 'exhausted' && latest !== 'thrown'
-    if (typeof latest === 'object') latest.decision = decision
+    if (invocation) invocation.decision = decision
   }
 
-  /** The policies around an attempt, innermost first. */
-  *#callersOf(attemptId: symbol): Generator<Invocation, void, undefined> {
-    let policyId = this.#callers.get(attemptId)
-    while (policyId !== undefined) {
-      const invocation = this.#invocations.get(policyId)
-      if (!invocation) return
-      yield invocation
-      policyId = invocation.parent
+  /** The running policies that wait for an attempt or another policy, innermost first. */
+  #callersOf(
+    start: { readonly parent: symbol | undefined } | undefined,
+  ): readonly PolicyInvocation[] {
+    const callers: PolicyInvocation[] = []
+    let next = start
+    while (next?.parent !== undefined) {
+      const caller = this.#invocations.get(next.parent)
+      if (caller) callers.push(caller)
+      next = caller
     }
+    return callers
   }
 }
 

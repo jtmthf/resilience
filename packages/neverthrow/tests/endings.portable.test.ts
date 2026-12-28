@@ -20,6 +20,7 @@ import {
   retry,
   timeout,
   UnsafeRepetitionError,
+  type Policy,
 } from '@resiliencejs/core'
 import { createVirtualClock, type VirtualClock } from '@resiliencejs/time/testing'
 import { err, ok, type Result } from 'neverthrow'
@@ -153,6 +154,38 @@ describe('running out of calls', () => {
     expect(error).toMatchObject({ cause: supplied, lastErr: undefined })
   })
 
+  it('reports exhaustion when the timed-out attempt throws as it is aborted', async () => {
+    const time = createVirtualClock()
+    const supplied = new Error('gave up')
+    const pipeline = compose(
+      retry({ maxAttempts: 2, schedule: immediate(), exhaustion: () => supplied }),
+      timeout('10ms'),
+    )
+    let calls = 0
+    const result = executeResult(
+      ({ signal }) => {
+        calls += 1
+        if (calls === 1) return err('busy')
+        return new Promise<Reply>((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new Error('aborted')))
+        })
+      },
+      { pipeline, retryable: isBusy, semantics, runtime: runtimeOf(time) },
+    )
+    await time.advanceByAsync(Duration.milliseconds(10))
+    const error = errorOf(await result)
+    expect(ExhaustedError.is(error)).toBe(true)
+    expect(error).toMatchObject({ cause: supplied, lastErr: { error: 'busy' } })
+  })
+
+  it('reports exhaustion of a schedule', async () => {
+    const once = immediate().limit(1)
+    const { work } = replying(err('busy 1'), err('busy 2'))
+    const pipeline = retry({ maxAttempts: 9, schedule: once })
+    const error = errorOf(await executeResult(work, { pipeline, retryable: isBusy, semantics }))
+    expect(ExhaustedError.is(error) && error.lastErr).toEqual({ error: 'busy 2' })
+  })
+
   it('reports polling that ran out, with the last err if there was one', async () => {
     const pipeline = compose(
       poll({ until: (value) => value === 'ready', maxObservations: 2, interval: '0ms' }),
@@ -173,6 +206,23 @@ describe('running out of calls', () => {
 })
 
 describe('overlapping retries', () => {
+  it('reports exhaustion for whichever overlapping err the retry returned', async () => {
+    const hedge = definePolicy({
+      name: 'hedge',
+      requiresSemantics: true,
+      async wrap(_context, next) {
+        const [first] = await Promise.all([next(), next({ attemptType: 'hedge' })])
+        return first
+      },
+    })
+    for (const second of [err('missing'), new Error('offline')]) {
+      const { work } = replying(err('busy'), second)
+      const pipeline = compose(retry({ maxAttempts: 1 }), hedge)
+      const error = errorOf(await executeResult(work, { pipeline, retryable: isBusy, semantics }))
+      expect(ExhaustedError.is(error) && error.lastErr).toEqual({ error: 'busy' })
+    }
+  })
+
   it('matches each decision to the attempts of the retry that made it', async () => {
     // Returns the first branch, though the second one receives an err before it runs out.
     const both = definePolicy({
@@ -339,6 +389,31 @@ describe('running out of time', () => {
     expect({ calls, asked }).toEqual({ calls: 2, asked: [] })
   })
 
+  it('returns a late err that a policy chose to wait for', async () => {
+    const time = createVirtualClock()
+    const late: Reply = err('late')
+    const patient = definePolicy({
+      name: 'patient',
+      async wrap(_context, next) {
+        const outcome = await next()
+        return (await next.waitForOutstanding()) ?? outcome
+      },
+    })
+    const result = executeResult(
+      () =>
+        new Promise<Reply>((resolve) => {
+          time.schedule(Duration.milliseconds(30), () => resolve(late))
+        }),
+      {
+        pipeline: compose(patient, timeout('10ms')),
+        retryable: isBusy,
+        runtime: runtimeOf(time),
+      },
+    )
+    await time.advanceByAsync(Duration.milliseconds(30))
+    expect(await result).toBe(late)
+  })
+
   it('tells an err of undefined from no err', async () => {
     const error = errorOf(
       await executeResult(() => err(undefined), {
@@ -385,9 +460,9 @@ describe('rejecting', () => {
   it('rejects with what the work or a policy throws', async () => {
     const thrown = new DeadlineExceededError()
     const bug = new Error('bug')
-    const cases = [
+    const cases: readonly (readonly [Policy, readonly (Reply | Error)[], Error])[] = [
       [twice, [thrown, thrown], thrown],
-      [twice, [err('busy'), bug, bug].slice(0, 2), bug],
+      [twice, [err('busy'), bug], bug],
       [retry({ maxAttempts: 1, exhaustion: () => bug }), [new Error('offline')], bug],
       [
         retry({
@@ -406,9 +481,9 @@ describe('rejecting', () => {
         [err('missing')],
         bug,
       ],
-    ] as const
+    ]
     for (const [pipeline, replies, expected] of cases) {
-      const { work } = replying(...(replies as readonly (Reply | Error)[]))
+      const { work } = replying(...replies)
       expect(
         await rejectionOf(executeResult(work, { pipeline, retryable: isBusy, semantics })),
       ).toBe(expected)
@@ -426,6 +501,23 @@ describe('rejecting', () => {
     expect(await rejectionOf(executeResult(work, { pipeline, retryable: isBusy }))).toBe(other)
   })
 
+  it('rejects when a handler replaces an exception from a policy', async () => {
+    const supplied = new Error('gave up')
+    const pipeline = compose(
+      retry({ maxAttempts: 1, when: () => true, exhaustion: () => supplied }),
+      fallback(
+        () => {
+          throw new Error('bug')
+        },
+        { when: () => Promise.reject(new Error('bug')) },
+      ),
+    )
+    const { work } = replying(err('busy'))
+    expect(await rejectionOf(executeResult(work, { pipeline, retryable: isBusy, semantics }))).toBe(
+      supplied,
+    )
+  })
+
   it('rejects for any other reason a policy gives', async () => {
     const full = new RejectionError('full')
     const pipeline = definePolicy({ name: 'gate', wrap: () => Promise.resolve(rejected(full)) })
@@ -433,17 +525,19 @@ describe('rejecting', () => {
   })
 
   it('ends the operation when retryable throws, whatever the policies would do', async () => {
-    const bug = new Error('bug')
-    const { work } = replying(err('busy'))
     const pipeline = compose(fallback('cached'), retry({ when: () => true, schedule: immediate() }))
-    const result = executeResult(work, {
-      pipeline,
-      semantics,
-      retryable: () => {
-        throw bug
-      },
-    })
-    expect(await rejectionOf(result)).toBe(bug)
+    for (const bug of [new Error('bug'), undefined]) {
+      const script = replying(err('busy'))
+      const result = executeResult(script.work, {
+        pipeline,
+        semantics,
+        retryable: () => {
+          throw bug
+        },
+      })
+      expect(await rejectionOf(result)).toBe(bug)
+      expect(script.calls).toBe(1)
+    }
   })
 
   it('rejects invalid options before calling the work', async () => {

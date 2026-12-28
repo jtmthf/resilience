@@ -13,4 +13,4 @@ Optional integrations can depend on third-party libraries, as [runtime and infra
 
 A fallback also replaces an `err` that is a final answer, such as "not found", unless its `when` predicate excludes it. `ResultError` is public so that predicates can do so.
 
-Retry reports running out of calls, or suppressing one, only as a lifecycle event. The package depends on those events and on the kernel's record of which policy supplied an outcome.
+Retry and poll report running out of calls, and retry reports suppressing one, only as lifecycle events. The package depends on those events and on the kernel's record of which policy supplied an outcome.

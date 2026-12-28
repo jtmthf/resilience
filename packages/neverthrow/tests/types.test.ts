@@ -73,6 +73,20 @@ it('infers inline work that returns several results', () => {
   })
 })
 
+it('accepts a predicate declared elsewhere for work that reads its context', () => {
+  const read = (_signal: unknown) => loadAsync()
+  const result = executeResult(({ signal }) => read(signal), {
+    pipeline: timeout('1s'),
+    retryable,
+  })
+  expectTypeOf(result).toEqualTypeOf<Returns<User, Problem>>()
+  void executeResult(({ signal }) => read(signal), {
+    pipeline: timeout('1s'),
+    // @ts-expect-error The predicate must accept every error.
+    retryable: (problem: 'busy') => problem === 'busy',
+  })
+})
+
 it('adds values that policies supply and follows transforms', () => {
   const pipeline = compose(fallback(null), retry())
   expectTypeOf(executeResult(load, { pipeline, retryable, semantics })).toEqualTypeOf<

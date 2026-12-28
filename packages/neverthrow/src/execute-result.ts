@@ -1,7 +1,6 @@
 import {
   compose,
   operation,
-  PollingExhaustedError,
   UnsafeRepetitionError,
   type AttemptContext,
   type ExecutionOptions,
@@ -12,7 +11,6 @@ import {
 import { err, ok, type Result } from 'neverthrow'
 import { ExhaustedError, TimedOutError, UnsafeToRepeatError } from './errors.js'
 import { OperationRecord, type ReceivedErr } from './record.js'
-import { ResultError } from './result-error.js'
 import type {
   Accepted,
   Declaration,
@@ -32,7 +30,7 @@ interface Options extends ExecutionOptions {
  * Runs work that returns a `Result` through a policy or pipeline and returns a `Result`.
  *
  * Policies receive the value inside an `ok`. An `err` reaches them as a failure with a
- * {@link ResultError}, so they treat it as they would a thrown error. If a policy ends the
+ * `ResultError`, so they treat it as they would a thrown error. If a policy ends the
  * operation, the result is an `err` with an {@link ExhaustedError}, {@link UnsafeToRepeatError}
  * or {@link TimedOutError}. Any other final `err` is returned as the work returned it.
  *
@@ -59,16 +57,21 @@ export async function executeResult(
   const unwrap =
     (run: ResultWork) =>
     async (context: AttemptContext): Promise<unknown> => {
-      const result = await settle(run, { context, record })
+      const result = await callWork(run, { context, record })
       if (result.isOk()) return result.value
-      // Nobody receives what an abandoned attempt returns, so its err says nothing.
-      if (isAbandoned(context)) throw new ResultError(result.error)
-      throw record.received(context.attempt.id, { result, isRetryable: ask(result.error) })
+      // Nobody waits for what an abandoned attempt returns, so do not ask about it.
+      const abandoned = isAbandoned(context)
+      throw record.received(context.attempt.id, {
+        result,
+        isAbandoned: abandoned,
+        isRetryable: !abandoned && ask(result.error),
+      })
     }
   const ask = (error: unknown): boolean => {
     try {
       return Boolean(Reflect.apply(retryable, undefined, [error]))
     } catch (bug) {
+      record.bug = { error: bug }
       // Cancelling keeps every policy from retrying or replacing this.
       handle.cancel(bug)
       throw bug
@@ -86,14 +89,14 @@ export async function executeResult(
   return conclude(await handle.outcome, record)
 }
 
-async function settle(
+async function callWork(
   run: ResultWork,
   { context, record }: { readonly context: AttemptContext; readonly record: OperationRecord },
 ): Promise<Result<unknown, unknown>> {
   try {
     return await run(context)
   } catch (error) {
-    record.threw(context.attempt.id)
+    if (!isAbandoned(context)) record.threw(context.attempt.id)
     throw error
   }
 }
@@ -108,6 +111,8 @@ function isAbandoned(context: AttemptContext): boolean {
 /** Turns how the operation ended into a result, or throws what is not a result of the work. */
 function conclude(outcome: Outcome<unknown>, record: OperationRecord): Result<unknown, unknown> {
   if (outcome.kind === 'success') return ok(outcome.value)
+  // Cancelling with undefined would replace it with an error.
+  if (outcome.kind === 'cancelled' && record.bug) throw record.bug.error
   const { error } = outcome
   const lastErr = record.lastErr && { error: record.lastErr.result.error }
   if (outcome.kind === 'timeout') return err(new TimedOutError({ lastErr, cause: error }))
@@ -115,27 +120,18 @@ function conclude(outcome: Outcome<unknown>, record: OperationRecord): Result<un
     return err(new UnsafeToRepeatError({ reason: error.reason, lastErr, cause: error }))
   const received = record.errOf(error)
   if (received) return concludeErr(received)
-  if (record.isReplacement(outcome) || isExhaustedPoll(outcome))
-    return err(new ExhaustedError({ lastErr, cause: error }))
+  if (record.isExhaustion(outcome)) return err(new ExhaustedError({ lastErr, cause: error }))
   throw error
 }
 
-function concludeErr({ result, decision }: ReceivedErr): Result<unknown, unknown> {
+function concludeErr({ result, callers }: ReceivedErr): Result<unknown, unknown> {
+  // Each policy that stopped on this err passed it on, so the outermost had the last word.
+  const decision = callers.findLast((caller) => caller.decision)?.decision
   if (decision === undefined) return result
   const lastErr = { error: result.error }
   return decision.kind === 'exhausted'
     ? err(new ExhaustedError({ lastErr }))
     : err(new UnsafeToRepeatError({ reason: decision.reason, lastErr }))
-}
-
-/** A fallback can also fail with the error of a poll, but one from another operation. */
-function isExhaustedPoll(outcome: Outcome<unknown>): boolean {
-  return (
-    outcome.kind === 'failure' &&
-    outcome.failureSource === 'policy' &&
-    outcome.policy?.name === 'poll' &&
-    PollingExhaustedError.is(outcome.error)
-  )
 }
 
 function toPipeline(runnable: Runnable): Pipeline<unknown>

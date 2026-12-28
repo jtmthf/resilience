@@ -1,7 +1,6 @@
 import { ResilienceError, type RepetitionDenialReason } from '@resiliencejs/core'
+import { hasIdentifier, identify } from './identity.js'
 
-// Registered symbols are shared by every installed copy of the package. A
-// change to what an identifier guarantees requires a new identifier.
 const EXHAUSTED_ERROR = Symbol.for('@resiliencejs/ExhaustedError')
 const UNSAFE_TO_REPEAT_ERROR = Symbol.for('@resiliencejs/UnsafeToRepeatError')
 const TIMED_OUT_ERROR = Symbol.for('@resiliencejs/TimedOutError')
@@ -13,15 +12,6 @@ export interface LastErr<E> {
 
 interface PolicyErrorOptions<E> extends ErrorOptions {
   readonly lastErr: LastErr<E> | undefined
-}
-
-// Defined on the prototype so subclasses inherit it and instances stay clean.
-function identify(prototype: ResilienceError, identifier: symbol): void {
-  Object.defineProperty(prototype, identifier, { value: true })
-}
-
-function hasIdentifier(value: unknown, identifier: symbol): boolean {
-  return typeof value === 'object' && value !== null && identifier in value
 }
 
 /** A retry or poll ended because its limit or schedule permitted no more calls. */

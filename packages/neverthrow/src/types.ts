@@ -35,6 +35,11 @@ export type ValueOf<R> = Awaited<R> extends Result<infer T, unknown> ? Awaited<T
 /** The value inside an `err` that the work returns. */
 export type ErrorOf<R> = Awaited<R> extends Result<unknown, infer E> ? E : never
 
+// TypeScript checks a predicate declared elsewhere before it infers the result of work that
+// reads its context. R is then still its constraint, whose unknown errors would rule out any
+// predicate that expects specific ones.
+type AskedAbout<R> = [Returned] extends [R] ? never : ErrorOf<R>
+
 // Distributes over a choice between pipelines, as the execution methods in core do. A policy
 // that supplies nothing comes first, because one that omits `supplied` would infer unknown.
 type Route<P, T> =
@@ -82,7 +87,7 @@ export interface ExecuteResultOptions<R, P> extends ExecutionOptions<
    * Whether another attempt might help after an `err`. Asked once for each `err` that the
    * pipeline is still waiting for. If this throws, the operation ends and rejects with the error.
    */
-  readonly retryable: (error: ErrorOf<R>) => boolean
+  readonly retryable: (error: AskedAbout<R>) => boolean
 }
 
 /** What `executeResult` returns for work that returns `R`. */

@@ -1,5 +1,5 @@
 import { expect, it } from '@fixture/test-runner'
-import { immediate, readOnly, retry } from '@resiliencejs/core'
+import { compose, deadline, immediate, operation, readOnly, retry } from '@resiliencejs/core'
 import { createVirtualClock } from '@resiliencejs/time/testing'
 import { err, ok, okAsync, type Result, type ResultAsync } from 'neverthrow'
 import { executeResult } from '../src/index.js'
@@ -19,8 +19,15 @@ it('returns the value of an ok from each form of work', async () => {
     () => Promise.resolve(ok(1)),
   ]
   for (const work of forms) {
-    const result = await executeResult(work, options)
-    expect(result.isOk() && result.value).toBe(1)
+    for (const pipeline of [retry(), compose(deadline('1s'), retry())]) {
+      const result = await executeResult(work, { ...options, pipeline })
+      expect(result.isOk() && result.value).toBe(1)
+    }
+    const declared = await executeResult(operation(work, readOnly()), {
+      pipeline: retry(),
+      retryable: () => true,
+    })
+    expect(declared.isOk() && declared.value).toBe(1)
   }
 })
 

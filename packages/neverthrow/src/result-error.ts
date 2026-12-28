@@ -1,7 +1,6 @@
 import { ResilienceError } from '@resiliencejs/core'
+import { hasIdentifier, identify } from './identity.js'
 
-// Registered symbols are shared by every installed copy of the package. A
-// change to what an identifier guarantees requires a new identifier.
 const RESULT_ERROR = Symbol.for('@resiliencejs/ResultError')
 
 /**
@@ -21,11 +20,10 @@ export class ResultError extends ResilienceError {
   }
 
   static {
-    // Defined on the prototype so subclasses inherit it and instances stay clean.
-    Object.defineProperty(this.prototype, RESULT_ERROR, { value: true })
+    identify(this.prototype, RESULT_ERROR)
   }
 
   static override is(this: void, value: unknown): value is ResultError {
-    return typeof value === 'object' && value !== null && RESULT_ERROR in value
+    return hasIdentifier(value, RESULT_ERROR)
   }
 }

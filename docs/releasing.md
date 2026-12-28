@@ -13,7 +13,7 @@ A push to the repository alone never publishes.
 2. Create a GitHub Actions environment named `npm`. Restrict deployments to `main`
    and configure reviewers if desired. The prepare job needs permission to push a
    normal commit to `main`. Environment approval gates the npm upload after that commit.
-3. Run **preview**. Expect seven changelogs at 0.1.0. Review the summary and download
+3. Run **preview**. Expect a changelog for each package with a pending record. Review the summary and download
    the `npm-release` artifact. Confirm CI is green on the same commit.
 4. Create a short-lived [granular npm token](https://docs.npmjs.com/creating-and-viewing-access-tokens/).
    Under **Packages and scopes**, select **Read and write (stage only)** and limit it
@@ -38,11 +38,11 @@ pnpm change status
 
 Commit the generated Markdown file under `.changeset/`. Use `patch`, `minor` or
 `major` for the intended bump. CI validates pending records with `pnpm change check`.
-The initial records describe the seven unpublished packages. Leave them pending until launch.
+Leave records pending until the release that publishes them.
 
 ## Add a package
 
-Add it after its dependencies to the package lists in `scripts/check-pack.sh`, `scripts/publish.sh`,
+Add it to the [compat dependencies](../CONTRIBUTING.md#everyday-checks). Then add it after its dependencies to the package lists in `scripts/check-pack.sh`, `scripts/publish.sh`,
 `scripts/trust-publishers.sh` and `.github/workflows/release.yml`. A trusted publisher can only be
 configured for a package that exists on npm, so **stage** its first version with a token as in
 [Before the first release](#before-the-first-release).
