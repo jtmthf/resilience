@@ -290,7 +290,32 @@ function conditionWake(blocked: number): Record<string, Run> {
 }
 
 const slot = new Semaphore(1)
+const contendedSlot = new Semaphore(1)
 let busy = false
+
+/** The least code that hands one slot over in arrival order. */
+class HandWrittenQueue {
+  #busy = false
+  readonly #waiting: (() => void)[] = []
+
+  async run(work: Run): Promise<string> {
+    if (this.#busy) {
+      const { promise, resolve } = Promise.withResolvers<void>()
+      this.#waiting.push(resolve)
+      await promise
+    }
+    this.#busy = true
+    try {
+      return await work()
+    } finally {
+      const next = this.#waiting.shift()
+      if (next === undefined) this.#busy = false
+      else next()
+    }
+  }
+}
+
+const handWrittenQueue = new HandWrittenQueue()
 
 export const scenarios: Readonly<Record<string, Scenario>> = {
   retry: {
@@ -409,6 +434,19 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
         }
       },
       resilience: () => slot.run(succeed),
+    },
+  },
+  'semaphore-contended': {
+    description:
+      'Hold one slot through an asynchronous callback, with 1,000 callers queued for it at once.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1_000,
+    libraries: {
+      'hand-written': () => handWrittenQueue.run(succeed),
+      resilience: () => contendedSlot.run(succeed),
+      'resilience (scope)': () => contendedSlot.run(succeed, { scope: liveScope }),
+      'resilience (signal)': () => contendedSlot.run(succeed, { signal: liveSignal }),
     },
   },
   deferred: {

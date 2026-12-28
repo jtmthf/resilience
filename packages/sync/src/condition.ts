@@ -1,6 +1,6 @@
 import { ClosedError } from './errors.js'
 import type { DisposalHook } from './host-types.js'
-import { interruptionOf, Waiter, type WaitOptions } from './waiter.js'
+import { interruptionOf, nothing, Waiter, type WaitOptions } from './waiter.js'
 
 type Predicate = () => boolean
 
@@ -148,7 +148,7 @@ export class Condition {
         entry.checking = false
       }
       this.#remove(entry)
-      entry.waiter.resolve()
+      entry.waiter.resolve(nothing)
       entry.waiter.release()
       if (count === 'one') return
     }

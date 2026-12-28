@@ -1,6 +1,6 @@
 import { ClosedError } from './errors.js'
 import type { DisposalHook } from './host-types.js'
-import { interruptionOf, Waiter, type WaitOptions } from './waiter.js'
+import { interruptionOf, nothing, Waiter, type WaitOptions } from './waiter.js'
 
 export interface AsyncSignalOptions {
   /** Whether each {@link AsyncSignal.set} lets only one wait through. Defaults to false. */
@@ -46,13 +46,10 @@ export class AsyncSignal {
    * Wakes every waiter and lets later waits through until {@link reset}. With
    * `autoReset`, wakes the longest waiting caller or lets one later wait
    * through. Has no effect while the signal is already set or once it is closed.
-   *
-   * @throws whatever the clock behind a waiter's scope throws when its deadline
-   * is checked, before waking any waiter.
    */
   set(): void {
     if (this.#autoReset) this.#deliver()
-    else this.#commit('set', (waiter) => waiter.resolve())
+    else this.#commit('set', (waiter) => waiter.resolve(nothing))
   }
 
   /** Makes later waits pend until the next {@link set}. Waiters already woken still proceed. */
@@ -109,7 +106,7 @@ export class AsyncSignal {
         this.#oldestTicket++
       } else if (!waiter.catchUp()) {
         this.#waiters.delete(ticket)
-        waiter.resolve()
+        waiter.resolve(nothing)
         waiter.release()
         return
       }

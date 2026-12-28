@@ -4,7 +4,9 @@ import {
   AsyncSignal,
   ClosedError,
   Deferred,
+  Semaphore,
   type AsyncSignalOptions,
+  type Permit,
   type WaitOptions,
 } from '../src/index.js'
 
@@ -97,4 +99,21 @@ it('narrows a closure through its guard', () => {
   if (!ClosedError.is(error)) throw new Error('Expected a closure')
   expectTypeOf(error).toEqualTypeOf<ClosedError>()
   expectTypeOf<ClosedError['code']>().toEqualTypeOf<'ERR_CLOSED'>()
+})
+
+export function rejectedAcquisitions(semaphore: Semaphore, controller: AbortController): void {
+  // @ts-expect-error a signal belongs under a named option
+  void semaphore.acquire(controller.signal)
+  // @ts-expect-error the work comes first
+  void semaphore.run({ signal: controller.signal }, () => 1)
+  // @ts-expect-error an immediate acquisition cannot be interrupted
+  semaphore.tryAcquire({ signal: controller.signal })
+}
+
+it('infers the result of interruptible work', () => {
+  const semaphore = new Semaphore(1)
+  const options: WaitOptions = {}
+  expectTypeOf(semaphore.acquire(options)).toEqualTypeOf<Promise<Permit>>()
+  expectTypeOf(semaphore.run(() => 1, options)).toEqualTypeOf<Promise<number>>()
+  expectTypeOf(semaphore.run(() => Promise.resolve('a'), options)).toEqualTypeOf<Promise<string>>()
 })

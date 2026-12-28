@@ -39,6 +39,9 @@ export function interruptionOf(
   return signal?.aborted === true ? signal : undefined
 }
 
+/** The result of a wait that produces no value. */
+export const nothing = (): void => {}
+
 /**
  * One pending wait. It ends once, through its primitive or an interruption.
  *
@@ -47,17 +50,18 @@ export function interruptionOf(
  * together therefore catches all of them up before it changes its own state,
  * ends them all, and only then releases them.
  */
-export class Waiter {
-  readonly promise: Promise<void>
-  readonly #resolve: () => void
+export class Waiter<T = void> {
+  readonly promise: Promise<T>
+  readonly #resolve: (value: T | PromiseLike<T>) => void
   readonly #reject: (reason: unknown) => void
   readonly #onInterrupted: () => void
   /** A child scope, so that the earliest of the signal, the scope and its deadline wins. */
   #interruption: CancellationScope | undefined
   #ended = false
 
+  /** `onInterrupted` lets the primitive forget the waiter. It is not called for a wait that is over as it starts. */
   constructor(options: WaitOptions | undefined, onInterrupted: () => void) {
-    const { promise, resolve, reject } = Promise.withResolvers<void>()
+    const { promise, resolve, reject } = Promise.withResolvers<T>()
     this.promise = promise
     this.#resolve = resolve
     this.#reject = reject
@@ -70,18 +74,29 @@ export class Waiter {
     return this.#ended
   }
 
-  /** Applies a late interruption and reports whether the wait has ended. */
+  /**
+   * Applies a late interruption and reports whether the wait has ended. A clock
+   * that fails while checking the deadline ends the wait with its error.
+   */
   catchUp(): boolean {
-    // Reading the cancellation enforces an overdue deadline.
-    // Enforcing the deadline can run listeners that end this wait another way.
     if (this.#ended) return true
-    return this.#interruption?.cancellation !== undefined || this.ended
+    const scope = this.#interruption
+    try {
+      // Reading the cancellation enforces an overdue deadline, which can run
+      // listeners that end this wait another way.
+      if (scope?.cancellation !== undefined) this.#interrupt(scope)
+    } catch (error) {
+      if (!this.ended) this.#withdraw(error)
+      this.release()
+    }
+    return this.ended
   }
 
-  resolve(): void {
+  /** Ends the wait and then produces its result, so that producing it cannot interrupt the wait. */
+  resolve(produce: () => T | PromiseLike<T>): void {
     if (this.#ended) return
     this.#ended = true
-    this.#resolve()
+    this.#resolve(produce())
   }
 
   reject(reason: unknown): void {
@@ -95,9 +110,8 @@ export class Waiter {
     try {
       this.#interruption?.dispose()
     } catch {
-      // Disposal reads the clock of an inherited deadline. The wait is already over, so a
-      // failure must not make the primitive's change look undone or stop it releasing other
-      // waiters. A scope whose clock failed here stays attached until its parent or signal ends.
+      // The clock behind the deadline failed. The wait has already ended, so nobody is left to tell.
+      // The scope stays attached until its parent or signal ends.
     }
   }
 
@@ -105,7 +119,9 @@ export class Waiter {
     try {
       const scope = createCancellationScope({ parent, signal })
       this.#interruption = scope
-      if (!whenCancelled(scope, () => this.#interrupt(scope))) this.#interrupt(scope)
+      if (whenCancelled(scope, () => this.#interrupt(scope))) return
+      this.#ended = true
+      this.#reject(scope.cancellation?.reason)
     } catch (error) {
       this.#ended = true
       // The parent can expire and be disposed by its listeners while this scope is created.
@@ -115,9 +131,13 @@ export class Waiter {
   }
 
   #interrupt(scope: CancellationScope): void {
-    if (this.#ended) return
+    // Releasing the waiter also cancels its scope. Reading the reason would then create an unused error.
+    if (!this.#ended) this.#withdraw(scope.cancellation?.reason)
+  }
+
+  #withdraw(reason: unknown): void {
     this.#ended = true
     this.#onInterrupted()
-    this.#reject(scope.cancellation?.reason)
+    this.#reject(reason)
   }
 }

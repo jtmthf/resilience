@@ -21,7 +21,7 @@ A semaphore reserves capacity for a waiter until its promise fulfills. Here that
 | `Reset`     | `reset()` clears a remembered indication                                                                      |
 | `Close`     | `close()` rejects waiters and discards the indication                                                         |
 
-The model leaves out interruption reasons and waits rejected before they start, because neither consumes an indication. It also leaves out a clock that fails when `set()` checks a deadline, which makes `set()` throw without waking anyone.
+The model leaves out interruption reasons and waits rejected before they start, because neither consumes an indication. A clock that fails when `set()` checks a deadline rejects that wait, so it counts as an interruption.
 
 ## Properties
 

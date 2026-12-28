@@ -3,7 +3,7 @@ import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { createCancellationScope } from '@resiliencejs/cancellation'
 import { expect, it } from 'vitest'
-import { AsyncSignal } from '../src/index.js'
+import { AsyncSignal, Semaphore } from '../src/index.js'
 
 setFlagsFromString('--expose-gc')
 const collectGarbage = runInNewContext('gc') as () => void
@@ -46,5 +46,36 @@ it.each([
     // Keep the owners reachable until the count is taken.
     expect([signal.aborted, parent.signal.aborted]).toEqual([false, false])
     ready.close()
+  },
+)
+
+it.each(['fulfillment', 'interruption'] as const)(
+  'releases semaphore waits ended by %s while the semaphore, signal and scope live on',
+  async (ending) => {
+    const semaphore = new Semaphore(1)
+    const owner = await semaphore.acquire()
+    const { signal } = new AbortController()
+    const parent = createCancellationScope()
+    const wait = () => {
+      const scope = createCancellationScope({ parent })
+      const options = { signal, scope: ending === 'fulfillment' ? parent : scope }
+      const pending = semaphore.run(() => {}, options)
+      // Observe the rejection without keeping the promise.
+      pending.catch(() => {})
+      return { scope, reference: new WeakRef(pending) }
+    }
+    const waits = Array.from({ length: 500 }, wait)
+    const references = waits.map(({ reference }) => reference)
+    expect(await countRetained(references)).toBe(500)
+
+    if (ending === 'fulfillment') {
+      owner.release()
+      await semaphore.run(() => {})
+    }
+    for (const { scope } of waits.splice(0)) scope.cancel()
+    expect(await countRetained(references)).toBeLessThanOrEqual(2)
+    // Keep the owners reachable until the count is taken.
+    expect([signal.aborted, parent.signal.aborted]).toEqual([false, false])
+    expect(semaphore.inUse).toBe(ending === 'fulfillment' ? 0 : 1)
   },
 )

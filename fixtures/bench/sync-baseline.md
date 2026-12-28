@@ -187,3 +187,62 @@ reads to check selection cost.
 Scanning 32 predicates added 0.153 µs per operation for `Condition` with little
 change in allocation. Treat this as an initial baseline. The hand-written plain
 case varied from 0.250 to 0.150 µs between the development and committed runs.
+
+## Contended permits
+
+The `semaphore-contended` scenario starts 1,000 callers together on one slot. All but the first
+queue. The hand-written queue hands the slot over through an array of promise resolvers. It cannot
+close, and a caller cannot leave it. `Semaphore` reserves the slot for the next caller, checks for
+interruption before starting its work and removes interrupted callers in constant time. Every source
+stays live, so the scenario measures subscribing and detaching, not cancellation storms, which
+belong to [#165](https://github.com/jtmthf/resilience/issues/165).
+
+Revision e410b619aae1fb88f61ef12422bec4741bd051bd
+
+Node.js v26.15.1, Apple M2, darwin 27.3.0 arm64
+
+Each cell gives the first and second run. The machine was in use, with a load average above 7.
+
+| Library             |         µs/op |                     Range |         KB/op |
+| ------------------- | ------------: | ------------------------: | ------------: |
+| hand-written        | 0.217 / 0.185 | 0.212–0.224 / 0.184–0.193 | 1.035 / 1.035 |
+| resilience          | 0.260 / 0.221 | 0.219–0.261 / 0.219–0.228 | 1.785 / 1.785 |
+| resilience (scope)  | 0.416 / 0.437 | 0.413–0.557 / 0.411–0.479 | 2.312 / 2.326 |
+| resilience (signal) | 0.492 / 0.496 | 0.492–0.505 / 0.492–0.516 | 2.586 / 2.585 |
+
+The extra 0.04 µs and 0.75 KB pay for a queue entry that can leave from any position and for the
+separate reservation step.
+
+### Effect on established paths
+
+Four pairs compared this revision with 736338e60a46ef5f2d5adab7841e5cbc322a5484, alternating which
+ran first. Times are the median µs/op of the `resilience` row.
+
+| Scenario    | Pair | Before |       Range | After |       Range | Ratio |
+| ----------- | ---: | -----: | ----------: | ----: | ----------: | ----: |
+| `permit`    |    1 |  0.054 | 0.048–0.056 | 0.049 | 0.047–0.075 |  0.91 |
+| `permit`    |    2 |  0.051 | 0.050–0.070 | 0.055 | 0.054–0.062 |  1.08 |
+| `permit`    |    3 |  0.058 | 0.057–0.063 | 0.055 | 0.054–0.063 |  0.95 |
+| `permit`    |    4 |  0.053 | 0.052–0.056 | 0.053 | 0.052–0.055 |  1.00 |
+| `semaphore` |    1 |  0.098 | 0.092–0.126 | 0.108 | 0.093–0.116 |  1.10 |
+| `semaphore` |    2 |  0.130 | 0.098–0.139 | 0.105 | 0.100–0.108 |  0.81 |
+| `semaphore` |    3 |  0.110 | 0.105–0.115 | 0.111 | 0.103–0.112 |  1.01 |
+| `semaphore` |    4 |  0.103 | 0.098–0.106 | 0.106 | 0.104–0.110 |  1.03 |
+
+The median ratio is 0.97 for `permit` and 1.02 for `semaphore`. The first `semaphore` pair and the
+second `permit` pair crossed the 5% trigger, and the other pairs did not confirm either.
+Allocation stayed at 0.129–0.130 KB/op for `permit` and 0.578–0.580 KB/op for `semaphore`. Another
+pair was discarded because outside load slowed every row, including the hand-written ones. Repeat
+the comparison on an idle machine before relying on differences this small.
+
+The `signal-*` scenarios share the changed waiter. This is the first pair, with allocation before
+and after.
+
+| Scenario               | Library                       | Before |       Range | After |       Range |         KB/op |
+| ---------------------- | ----------------------------- | -----: | ----------: | ----: | ----------: | ------------: |
+| `signal-set`           | resilience                    |  0.088 | 0.088–0.102 | 0.091 | 0.088–0.091 | 0.602 / 0.602 |
+| `signal-set`           | resilience (signal and scope) |  0.091 | 0.086–0.093 | 0.092 | 0.084–0.095 | 0.602 / 0.603 |
+| `signal-wake`          | resilience                    |  0.188 | 0.170–0.193 | 0.178 | 0.160–0.210 | 1.211 / 1.209 |
+| `signal-interruptible` | resilience (scope)            |  0.293 | 0.288–0.315 | 0.301 | 0.290–0.340 | 1.792 / 1.792 |
+| `signal-interruptible` | resilience (signal)           |  0.509 | 0.477–0.523 | 0.486 | 0.485–0.590 | 2.596 / 2.599 |
+| `signal-interruptible` | resilience (signal and scope) |  0.583 | 0.561–0.744 | 0.557 | 0.525–0.661 | 2.746 / 2.756 |
