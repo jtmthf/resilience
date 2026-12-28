@@ -1,13 +1,8 @@
 import { describe, expect, it } from '@fixture/test-runner'
-import {
-  createCancellationScope,
-  DeadlineExceededError,
-  type CancellationScope,
-} from '@resiliencejs/cancellation'
-import { Deadline } from '@resiliencejs/time'
+import { createCancellationScope, DeadlineExceededError } from '@resiliencejs/cancellation'
 import { ClosedError, CountdownLatch, type WaitOptions } from '../src/index.js'
 import { interruption } from './interruption-source.js'
-import { lateClock, second } from './late-clock.js'
+import { lateScope } from './late-clock.js'
 import { microtasks } from './microtasks.js'
 
 /** The rejection reason, or `opened` if the wait fulfills. */
@@ -16,13 +11,6 @@ function outcomeOf(wait: Promise<void>): Promise<unknown> {
     () => 'opened',
     (reason: unknown) => reason,
   )
-}
-
-/** A scope whose deadline passes when told to, but whose timer never fires. */
-function lateScope(): { readonly scope: CancellationScope; readonly expire: () => void } {
-  const { time, advance } = lateClock()
-  const scope = createCancellationScope({ deadline: Deadline.after(second, time), time })
-  return { scope, expire: advance }
 }
 
 describe('CountdownLatch', () => {
@@ -150,6 +138,25 @@ describe('an interrupted wait for a CountdownLatch', () => {
       expire()
       latch[action]()
       expect(await outcomeOf(wait)).toBeInstanceOf(DeadlineExceededError)
+    },
+  )
+
+  it.each(['signal', 'scope'] as const)(
+    'keeps the reason of a %s whose own listener makes the last report',
+    async (kind) => {
+      const controller = new AbortController()
+      const scope = createCancellationScope()
+      const latch = new CountdownLatch(1)
+      const reports: boolean[] = []
+      const source = kind === 'signal' ? controller.signal : scope.signal
+      source.addEventListener('abort', () => reports.push(latch.countDown()))
+      const interrupted = latch.wait({ signal: controller.signal, scope })
+      const other = latch.wait()
+      if (kind === 'signal') controller.abort('stopped')
+      else scope.cancel('stopped')
+      expect(reports).toEqual([true])
+      expect(await outcomeOf(interrupted)).toBe('stopped')
+      await other
     },
   )
 

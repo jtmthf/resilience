@@ -1,9 +1,8 @@
 import { array, assert, constantFrom, nat, oneof, property, record } from 'fast-check'
 import { expect, it } from '@fixture/test-runner'
-import { createCancellationScope, DeadlineExceededError } from '@resiliencejs/cancellation'
-import { Deadline } from '@resiliencejs/time'
+import { DeadlineExceededError } from '@resiliencejs/cancellation'
 import { ClosedError, CountdownLatch } from '../src/index.js'
-import { lateClock, second } from './late-clock.js'
+import { lateScope } from './late-clock.js'
 
 const keys = [0, 1, 2, 3]
 /** What the abort listener of an expired scope does to the latch. */
@@ -93,20 +92,20 @@ it('counts each report once and ends every wait by its opening, closure or own i
       const latch = new CountdownLatch(total)
       const rules = new LatchRules(total)
       let accepted = 0
-      const use = {
+      const latchActions = {
         countDown: () => {
           if (latch.countDown()) accepted++
         },
         close: () => latch.close(),
       }
       const sources = keys.map((key) => {
-        const { time, advance } = lateClock()
-        const scope = createCancellationScope({ deadline: Deadline.after(second, time), time })
+        const { scope, expire } = lateScope()
         scope.signal.addEventListener('abort', () => {
           const reaction = reactions.get(key)
-          if (reaction !== undefined && scope.cancellation?.source === 'deadline') use[reaction]()
+          if (reaction !== undefined && scope.cancellation?.source === 'deadline')
+            latchActions[reaction]()
         })
-        return { scope, advance }
+        return { scope, expire }
       })
       const actual: Promise<string>[] = []
       const expectSameCount = () => {
@@ -121,7 +120,7 @@ it('counts each report once and ends every wait by its opening, closure or own i
           if (source === undefined) throw new Error('Expected a source for every key')
           rules[type](key)
           if (type === 'cancel') source.scope.cancel('cancel')
-          else if (type === 'elapse') source.advance()
+          else if (type === 'elapse') source.expire()
           else {
             actual.push(
               latch.wait({ scope: source.scope }).then(
@@ -135,7 +134,7 @@ it('counts each report once and ends every wait by its opening, closure or own i
           }
         } else if (step.type === 'resume') await Promise.resolve()
         else {
-          use[step.type]()
+          latchActions[step.type]()
           rules[step.type]()
         }
         expectSameCount()
