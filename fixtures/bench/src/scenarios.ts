@@ -15,6 +15,7 @@ import {
   Deferred,
   Mutex,
   ReadWriteLock,
+  ResourcePool,
   Semaphore,
 } from '@resiliencejs/sync'
 import { Mutex as AsyncMutex, Semaphore as AsyncMutexSemaphore } from 'async-mutex'
@@ -386,6 +387,8 @@ async function runWithSema(work: Run): Promise<string> {
 const mutex = new Mutex()
 const asyncMutex = new AsyncMutex()
 
+const resourcePool = new ResourcePool({ max: 1, create: (): { run: Run } => ({ run: succeed }) })
+const idleResources = [{ run: succeed }]
 const readWriteLock = new ReadWriteLock()
 // The other rows have no read-write lock, so a write takes every unit of a weighted semaphore. There are
 // just enough for every caller to read at once, because async-mutex loops over its free units.
@@ -659,6 +662,32 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
       'resilience (Semaphore)': () => slot.run(succeed),
       'async-mutex': () => asyncMutex.runExclusive(succeed),
       'async-sema': () => runWithSema(succeed),
+    },
+  },
+  'pool-use': {
+    description: 'Borrow one warm resource through an asynchronous callback.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'hand-written': async () => {
+        const resource = idleResources.pop()
+        if (!resource) throw new Error('Pool exhausted')
+        try {
+          return await resource.run()
+        } finally {
+          idleResources.push(resource)
+        }
+      },
+      resilience: () => resourcePool.use((resource) => resource.run()),
+      'resilience (lease)': async () => {
+        const lease = await resourcePool.acquire()
+        try {
+          return await lease.value.run()
+        } finally {
+          await lease.release()
+        }
+      },
     },
   },
   'lock-read': {

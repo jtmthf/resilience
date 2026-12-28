@@ -11,3 +11,11 @@ type DisposeSymbol = SymbolConstructor extends { readonly dispose: infer Dispose
 
 /** The `Symbol.dispose` method that `using` calls. */
 export type DisposalHook = { [Key in DisposeSymbol]: () => void }
+
+type AsyncDisposeSymbol = SymbolConstructor extends {
+  readonly asyncDispose: infer Dispose extends symbol
+}
+  ? Dispose
+  : never
+
+export type AsyncDisposalHook = { [Key in AsyncDisposeSymbol]: () => Promise<void> }
