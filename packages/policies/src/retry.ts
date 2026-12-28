@@ -211,7 +211,7 @@ function isRetryable(outcome: ClassifiedOutcome<unknown>): boolean {
   )
 }
 
-// Error.isError checks the internal brand across realms. ES2022 lacks its declaration.
+// Error.isError checks the internal brand across realms. ES2024 lacks its declaration.
 const errorConstructor: ErrorConstructor & { isError?: (value: unknown) => value is Error } = Error
 const isError =
   errorConstructor.isError ??
