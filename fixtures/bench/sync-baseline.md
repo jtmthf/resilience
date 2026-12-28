@@ -94,3 +94,43 @@ Wait on an unset signal with an interruption source that stays live, then set it
 | resilience (signal and scope) | 0.572 / 0.585 | 0.523–0.594 / 0.533–0.659 | 2.742 / 2.750 |
 
 A scope is cheaper than a signal because following one uses no host listener.
+
+## Uncontended permits
+
+Run `pnpm bench permit semaphore` with the same measurement settings described above.
+Both handwritten cases guard one slot with a boolean. The first clears it immediately
+and returns a resolved promise for the harness. The second uses `try/finally` around
+the same asynchronous callback as `Semaphore.run`. The semaphore additionally checks
+closure and issues a disposable permit with idempotent release. Each case reuses its
+slot across operations. Neither path needs a queue or subscriptions.
+
+Revision 27e846e69d7d3cd753c633061e9fe2af50539ca0
+
+Node.js v26.15.1, Apple M2, darwin 27.3.0 arm64
+
+### permit
+
+Claim one free slot, release it immediately and return the value.
+
+Checked a native promise resolving to `value` after 1 work call. Concurrency 1.
+
+| Library      | µs/op |       Range | KB/op |
+| ------------ | ----: | ----------: | ----: |
+| hand-written | 0.042 | 0.042–0.046 | 0.097 |
+| resilience   | 0.047 | 0.046–0.048 | 0.129 |
+
+### semaphore
+
+Hold a free slot through one asynchronous callback.
+
+Checked a native promise resolving to `value` after 1 work call. Concurrency 1.
+
+| Library      | µs/op |       Range | KB/op |
+| ------------ | ----: | ----------: | ----: |
+| hand-written | 0.086 | 0.084–0.090 | 0.529 |
+| resilience   | 0.096 | 0.088–0.099 | 0.578 |
+
+A repeat gave 0.042 vs 0.049 µs/op for explicit release and 0.086 vs 0.095 µs/op
+for the callback. Across both runs the extra allocation was about 32 bytes and
+48–49 bytes respectively. The handwritten paths have no transferable owner object.
+These are initial baselines for future revision comparisons.

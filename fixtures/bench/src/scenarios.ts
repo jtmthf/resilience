@@ -9,7 +9,7 @@ import {
   type AttemptContext,
 } from '@resiliencejs/core'
 import { createCancellationScope } from '@resiliencejs/cancellation'
-import { AsyncSignal, Deferred } from '@resiliencejs/sync'
+import { AsyncSignal, Deferred, Semaphore } from '@resiliencejs/sync'
 import asyncRetry from 'async-retry'
 import * as cockatiel from 'cockatiel'
 import { Effect, Schedule } from 'effect'
@@ -222,6 +222,9 @@ resilienceSet.set()
 const handWrittenSignal = new HandWrittenSignal()
 const resilienceSignal = new AsyncSignal()
 
+const slot = new Semaphore(1)
+let busy = false
+
 export const scenarios: Readonly<Record<string, Scenario>> = {
   retry: {
     description: 'Retry, up to 3 calls. The first succeeds.',
@@ -299,6 +302,46 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
       'exponential-backoff': () => backOff(recovering(), backOffOptions),
       effect: () =>
         Effect.runPromise(attemptWithoutSignal(recovering()).pipe(Effect.retry(effectRetry))),
+    },
+  },
+  permit: {
+    description: 'Claim one free slot, release it immediately and return the value.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'hand-written': () => {
+        if (busy) throw new Error('Slot busy')
+        busy = true
+        workCalls++
+        busy = false
+        return Promise.resolve(VALUE)
+      },
+      resilience: () => {
+        const permit = slot.tryAcquire()
+        if (!permit) throw new Error('Slot busy')
+        workCalls++
+        permit.release()
+        return Promise.resolve(VALUE)
+      },
+    },
+  },
+  semaphore: {
+    description: 'Hold a free slot through one asynchronous callback.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'hand-written': async () => {
+        if (busy) throw new Error('Slot busy')
+        busy = true
+        try {
+          return await succeed()
+        } finally {
+          busy = false
+        }
+      },
+      resilience: () => slot.run(succeed),
     },
   },
   deferred: {
