@@ -29,7 +29,14 @@ import {
   type Schedule,
 } from '@resiliencejs/schedule'
 import { createScriptedRandom, createSeededRandom } from '@resiliencejs/schedule/testing'
-import { Deferred, Permit, Semaphore } from '@resiliencejs/sync'
+import {
+  AsyncSignal,
+  ClosedError,
+  Deferred,
+  Permit,
+  Semaphore,
+  type WaitOptions,
+} from '@resiliencejs/sync'
 import { Deadline, Duration, WallClockInstant, type Clock } from '@resiliencejs/time'
 import { createVirtualClock, ExecutionLimitError } from '@resiliencejs/time/testing'
 
@@ -61,6 +68,11 @@ const adopted = new Deferred<User>()
 export const adoptedCommitted: boolean = adopted.resolve(Promise.resolve(user()))
 export const emptyDeferred: Deferred<void> = new Deferred<void>()
 export const emptyResolveCommitted: boolean = emptyDeferred.resolve()
+const online = new AsyncSignal()
+const waitOptions: WaitOptions = { scope: createCancellationScope() }
+export const waited: Promise<void> = online.wait(waitOptions)
+export const closureOf = (error: unknown): ClosedError | undefined =>
+  ClosedError.is(error) ? error : undefined
 const passThrough = definePolicy({ name: 'pass through', wrap: (_context, next) => next() })
 const nullable = defineTransform<User, User | null>({
   name: 'nullable',

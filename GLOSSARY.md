@@ -179,7 +179,7 @@ The origin of the winning **Cancellation** request. Descendants inherit that ori
 The lifetime within which work shares a **Cancellation** request and an effective **Deadline**. Cancellation flows from a parent to its descendants, and attached children cannot outlive their parent.
 
 **Interruption**:
-The end of a wait because its **Cancellation scope** was cancelled or its **Deadline** expired. The work being waited for can continue.
+The end of a wait because its abort signal or **Cancellation scope** was cancelled or its **Deadline** expired. The work being waited for can continue.
 
 ## Synchronization and resource ownership
 

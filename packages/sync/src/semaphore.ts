@@ -1,11 +1,8 @@
+import { ClosedError } from './errors.js'
+import type { DisposalHook } from './host-types.js'
+
 const issuer = Symbol()
 let issue: (restore: () => void) => Permit
-
-// Keep declarations usable without ESNext.Disposable, as for CancellationScope.
-type DisposeSymbol = SymbolConstructor extends { readonly dispose: infer Key extends symbol }
-  ? Key
-  : never
-type DisposalHook = { [Key in DisposeSymbol]: () => void }
 
 // The static block installs this hook on the prototype before any permit can be issued.
 /* oxlint-disable typescript/no-unsafe-declaration-merging */
@@ -44,13 +41,6 @@ export class Permit {
     this.#restore = undefined
     restore()
     return true
-  }
-}
-
-export class ClosedError extends Error {
-  constructor() {
-    super('The semaphore is closed')
-    this.name = 'ClosedError'
   }
 }
 
@@ -93,7 +83,7 @@ export class Semaphore {
   }
 
   tryAcquire(): Permit | undefined {
-    if (this.#closed) throw new ClosedError()
+    if (this.#closed) throw new ClosedError('The semaphore is closed')
     if (this.available === 0) return undefined
     this.#inUse++
     return issue(this.#restore)

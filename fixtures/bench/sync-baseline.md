@@ -13,6 +13,15 @@ whether the first `resolve` or `reject` won. Neither row uses cancellation, time
 The scenario does not exercise rejection or promise adoption; those paths delegate to the native
 resolver and promise, with only the flag check before it.
 
+The `signal-set`, `signal-wake` and `signal-interruptible` scenarios wait on a manual-reset signal
+and check that the wait fulfills after one work call. `AsyncSignal` gives each waiter its own
+promise, rejects waits on closure and removes an ended waiter at once. The hand-written signal
+shares one promise between waiters until reset. It cannot close, and callers that stop waiting
+leave their reactions on it. The hand-written interruptible wait adds one abort listener and
+removes it afterwards. Unlike `AsyncSignal`, it misses an abort when another listener stops
+propagation, accepts no scope and cannot tell whether an overdue deadline came before the set.
+Every source stays live, so the scenarios measure subscribing and detaching, not interruption.
+
 ## Measurements
 
 Time is the median of three round means with their minimum and maximum in µs/op.
@@ -38,6 +47,53 @@ A second run on the same revision gave 0.059 (0.058–0.059) and 0.337 KB/op for
 costs 0.004–0.005 µs and 0.056 KB (56 bytes) per operation more than the built-in for the added
 `resolved` state and boolean results. The promise itself dominates the measured path; the
 allocation difference is the controller's flag and class instance.
+
+### Asynchronous signals
+
+Revision 148aedf20569752c4143ddbb8721366f687c4405
+Node.js v26.15.1, Apple M2, darwin 27.3.0 arm64
+
+Each cell gives the first and second run. The machine was not idle, because a browser was using
+one core. Between these runs and two on an earlier revision, the unchanged hand-written rows
+varied by up to 13%, so treat smaller differences in time as noise and measure both revisions
+again before comparing against this table. Allocation varied by less than 1%.
+
+#### signal-set
+
+Wait on a signal that is already set.
+
+| Library                       |         µs/op |                     Range |         KB/op |
+| ----------------------------- | ------------: | ------------------------: | ------------: |
+| hand-written                  | 0.085 / 0.086 | 0.082–0.086 / 0.076–0.096 | 0.513 / 0.514 |
+| resilience                    | 0.090 / 0.089 | 0.085–0.097 / 0.084–0.095 | 0.602 / 0.602 |
+| resilience (signal and scope) | 0.088 / 0.087 | 0.086–0.098 / 0.084–0.092 | 0.602 / 0.602 |
+
+Passing a signal and scope allocates nothing more, because a wait that need not pend only checks
+them. The remaining allocation is a fresh promise for each wait.
+
+#### signal-wake
+
+Wait on an unset signal, then set it to wake the waiter.
+
+| Library      |         µs/op |                     Range |         KB/op |
+| ------------ | ------------: | ------------------------: | ------------: |
+| hand-written | 0.113 / 0.110 | 0.106–0.114 / 0.108–0.123 | 0.818 / 0.818 |
+| resilience   | 0.158 / 0.155 | 0.158–0.158 / 0.154–0.157 | 1.207 / 1.207 |
+
+The extra 0.045 µs and 0.39 KB pay for a waiter that can be removed or rejected individually.
+
+#### signal-interruptible
+
+Wait on an unset signal with an interruption source that stays live, then set it.
+
+| Library                       |         µs/op |                     Range |         KB/op |
+| ----------------------------- | ------------: | ------------------------: | ------------: |
+| resilience (scope)            | 0.271 / 0.278 | 0.271–0.395 / 0.268–0.299 | 1.792 / 1.797 |
+| hand-written (signal)         | 0.461 / 0.462 | 0.436–0.511 / 0.417–0.478 | 2.766 / 2.768 |
+| resilience (signal)           | 0.546 / 0.515 | 0.534–0.554 / 0.468–0.542 | 2.610 / 2.599 |
+| resilience (signal and scope) | 0.572 / 0.585 | 0.523–0.594 / 0.533–0.659 | 2.742 / 2.750 |
+
+A scope is cheaper than a signal because following one uses no host listener.
 
 ## Uncontended permits
 

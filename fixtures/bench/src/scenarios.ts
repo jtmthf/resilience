@@ -8,7 +8,8 @@ import {
   timeout,
   type AttemptContext,
 } from '@resiliencejs/core'
-import { Deferred, Semaphore } from '@resiliencejs/sync'
+import { createCancellationScope } from '@resiliencejs/cancellation'
+import { AsyncSignal, Deferred, Semaphore } from '@resiliencejs/sync'
 import asyncRetry from 'async-retry'
 import * as cockatiel from 'cockatiel'
 import { Effect, Schedule } from 'effect'
@@ -161,6 +162,66 @@ const effectPipeline = attempt(succeedWithSignal).pipe(
 // Opossum has no timeout on its own. This also pays for its circuit breaker and statistics.
 const breaker = new CircuitBreaker(() => succeedWithSignal(), { timeout: TIMEOUT_MS })
 
+/** The least code that remembers readiness: one shared promise, replaced on reset. */
+class HandWrittenSignal {
+  #ready = Promise.withResolvers<void>()
+
+  set(): void {
+    this.#ready.resolve()
+  }
+
+  reset(): void {
+    this.#ready = Promise.withResolvers()
+  }
+
+  wait(): Promise<void> {
+    return this.#ready.promise
+  }
+}
+
+/** Follows an abort signal directly for one wait. */
+async function handWrittenInterruptible(wait: Promise<void>, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted()
+  const interruption = Promise.withResolvers<never>()
+  const stop = (): void => interruption.reject(signal.reason)
+  signal.addEventListener('abort', stop, { once: true })
+  try {
+    await Promise.race([wait, interruption.promise])
+  } finally {
+    signal.removeEventListener('abort', stop)
+  }
+}
+
+interface Settable {
+  set(): void
+  reset(): void
+}
+
+/** Starts a wait on an unset signal, then sets it. */
+async function wake(ready: Settable, wait: () => Promise<void>): Promise<string> {
+  workCalls++
+  ready.reset()
+  const pending = wait()
+  ready.set()
+  await pending
+  return VALUE
+}
+
+async function passSet(wait: () => Promise<void>): Promise<string> {
+  workCalls++
+  await wait()
+  return VALUE
+}
+
+const { signal: liveSignal } = new AbortController()
+const liveScope = createCancellationScope()
+const handWrittenSet = new HandWrittenSignal()
+handWrittenSet.set()
+const resilienceSet = new AsyncSignal()
+resilienceSet.set()
+const handWrittenSignal = new HandWrittenSignal()
+const resilienceSignal = new AsyncSignal()
+
 const slot = new Semaphore(1)
 let busy = false
 
@@ -302,6 +363,49 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
         deferred.resolve(VALUE)
         return deferred.promise
       },
+    },
+  },
+  'signal-set': {
+    description: 'Wait on a signal that is already set.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'hand-written': () => passSet(() => handWrittenSet.wait()),
+      resilience: () => passSet(() => resilienceSet.wait()),
+      'resilience (signal and scope)': () =>
+        passSet(() => resilienceSet.wait({ signal: liveSignal, scope: liveScope })),
+    },
+  },
+  'signal-wake': {
+    description: 'Wait on an unset signal, then set it to wake the waiter.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'hand-written': () => wake(handWrittenSignal, () => handWrittenSignal.wait()),
+      resilience: () => wake(resilienceSignal, () => resilienceSignal.wait()),
+    },
+  },
+  'signal-interruptible': {
+    description:
+      'Wait on an unset signal with an interruption source that stays live, then set it.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'hand-written (signal)': () =>
+        wake(handWrittenSignal, () =>
+          handWrittenInterruptible(handWrittenSignal.wait(), liveSignal),
+        ),
+      'resilience (signal)': () =>
+        wake(resilienceSignal, () => resilienceSignal.wait({ signal: liveSignal })),
+      'resilience (scope)': () =>
+        wake(resilienceSignal, () => resilienceSignal.wait({ scope: liveScope })),
+      'resilience (signal and scope)': () =>
+        wake(resilienceSignal, () =>
+          resilienceSignal.wait({ signal: liveSignal, scope: liveScope }),
+        ),
     },
   },
 }

@@ -1,5 +1,6 @@
 import { createCancellationScope } from '@resiliencejs/cancellation'
 import { execute } from '@resiliencejs/execution'
+import { AsyncSignal } from '@resiliencejs/sync'
 import { Duration, MonotonicInstant, WallClockInstant, type TimeSource } from '@resiliencejs/time'
 import { systemTimeSource } from '@resiliencejs/time/system'
 import { createVirtualClock } from '@resiliencejs/time/testing'
@@ -12,6 +13,13 @@ export async function consumeWithUsing(signal: AbortSignal): Promise<void> {
   using scope = createCancellationScope({ signal })
   const child: AbortSignal = scope.signal
   await systemTimeSource.sleep(duration, child)
+}
+
+export async function waitWithUsing(signal: AbortSignal): Promise<void> {
+  using ready = new AsyncSignal()
+  using scope = createCancellationScope({ signal })
+  ready.set()
+  await ready.wait({ signal, scope })
 }
 
 // The built declarations accept native disposables and preserve their type.
