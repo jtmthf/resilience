@@ -2,16 +2,14 @@ import { array, assert, constant, constantFrom, nat, oneof, property, record } f
 import { expect, it } from '@fixture/test-runner'
 import { ClosedError, ReadWriteLock, type Permit } from '../src/index.js'
 import { interruption } from './interruption-source.js'
+import { modeOf, type Mode } from './lock-mode.js'
 import { microtasks } from './microtasks.js'
-
-type Mode = 'read' | 'write'
 
 /** A request in `models/semaphore/ReadWrite.tla`, where `owned` covers its fulfilled and holding states. */
 interface ModelRequest {
   readonly key: number
   readonly mode: Mode
-  state: 'waiting' | 'reserved' | 'owned' | 'ended'
-  outcome: 'pending' | 'owned' | 'interrupted' | 'closed'
+  state: 'waiting' | 'reserved' | 'owned' | 'released' | 'interrupted' | 'closed'
 }
 
 /** The rules of the lock in terms of its modes, without the units that the implementation counts. */
@@ -38,16 +36,14 @@ class Model {
   }
 
   request(key: number, mode: Mode): ModelRequest {
-    const free = this.free(mode)
-    const request: ModelRequest = this.closed
-      ? { key, mode, state: 'ended', outcome: 'closed' }
-      : { key, mode, state: free ? 'owned' : 'waiting', outcome: free ? 'owned' : 'pending' }
+    const state = this.free(mode) ? 'owned' : 'waiting'
+    const request: ModelRequest = { key, mode, state: this.closed ? 'closed' : state }
     this.requests.push(request)
     return request
   }
 
   release(request: ModelRequest): void {
-    request.state = 'ended'
+    request.state = 'released'
     this.#settle()
   }
 
@@ -66,16 +62,13 @@ class Model {
   /** A reservation becomes ownership in the microtask after it was made. */
   fulfill(): void {
     for (const request of this.requests) {
-      if (request.state !== 'reserved') continue
-      request.state = 'owned'
-      request.outcome = 'owned'
+      if (request.state === 'reserved') request.state = 'owned'
     }
   }
 
-  #end(request: ModelRequest, outcome: 'interrupted' | 'closed'): boolean {
+  #end(request: ModelRequest, state: 'interrupted' | 'closed'): boolean {
     if (request.state !== 'waiting' && request.state !== 'reserved') return false
-    request.state = 'ended'
-    request.outcome = outcome
+    request.state = state
     return true
   }
 
@@ -113,9 +106,6 @@ it(
         const own = (request: ModelRequest, permit: Permit) => {
           outcomes.set(request, 'owned')
           held.push({ permit, request })
-          // Whoever has resumed with a permit can use it, so writers must be alone.
-          const owners = held.map((owner) => owner.request.mode)
-          if (owners.includes('write')) expect(owners).toEqual(['write'])
         }
         const release = (index: number) => {
           const [owner] = held.splice(index, 1)
@@ -124,17 +114,18 @@ it(
           expect(owner.permit.release()).toBe(false)
           model.release(owner.request)
         }
-        const tryAcquire = (requested: Mode) =>
-          requested === 'read' ? lock.tryAcquireRead() : lock.tryAcquireWrite()
-        /** Probes both modes, which shows what the lock has admitted without changing it. */
+        /** Also probes both modes, which shows what the lock has admitted without changing it. */
         const check = () => {
           expect(lock.closed).toBe(model.closed)
+          const owners = held.map(({ request }) => request.mode)
+          if (owners.includes('write')) expect(owners).toEqual(['write'])
           for (const probed of ['read', 'write'] as const) {
+            const { tryAcquire } = modeOf(lock, probed)
             if (model.closed) {
-              expect(() => tryAcquire(probed)).toThrow(ClosedError)
+              expect(tryAcquire).toThrow(ClosedError)
               continue
             }
-            const permit = tryAcquire(probed)
+            const permit = tryAcquire()
             expect(permit !== undefined).toBe(model.free(probed))
             permit?.release()
           }
@@ -149,13 +140,13 @@ it(
           if (step.type === 'acquire') {
             const options = sources[step.key]?.options
             const request = model.request(step.key, step.mode)
-            const acquired =
-              step.mode === 'read' ? lock.acquireRead(options) : lock.acquireWrite(options)
-            acquired.then(
-              (permit) => own(request, permit),
-              (reason: unknown) =>
-                outcomes.set(request, ClosedError.is(reason) ? 'closed' : reason),
-            )
+            modeOf(lock, step.mode)
+              .acquire(options)
+              .then(
+                (permit) => own(request, permit),
+                (reason: unknown) =>
+                  outcomes.set(request, ClosedError.is(reason) ? 'closed' : reason),
+              )
           } else if (step.type === 'interrupt') {
             sources[step.key]?.interrupt('interrupted')
             sources[step.key] = interruption(kinds[step.key] ?? 'signal')
@@ -163,7 +154,7 @@ it(
           } else if (step.type === 'release') {
             if (held.length > 0) release(step.index % held.length)
           } else if (step.type === 'tryAcquire') {
-            const permit = model.closed ? undefined : tryAcquire(step.mode)
+            const permit = model.closed ? undefined : modeOf(lock, step.mode).tryAcquire()
             if (permit) own(model.request(-1, step.mode), permit)
           } else if (step.type === 'close') {
             lock.close()
@@ -180,9 +171,8 @@ it(
           while (held.length > 0) release(0)
           check()
         }
-        expect(model.requests.filter(({ state }) => state !== 'ended')).toEqual([])
         expect(model.requests.map((request) => outcomes.get(request))).toEqual(
-          model.requests.map(({ outcome }) => outcome),
+          model.requests.map(({ state }) => (state === 'released' ? 'owned' : state)),
         )
       }),
       { numRuns: 1_000 },
@@ -226,7 +216,7 @@ it('never overlaps a write and loses none, whatever fails or is interrupted', as
           if (fails) throw failure
           if (mode === 'write') written = [...before, index]
         }
-        const outcome = mode === 'read' ? lock.read(visit, options) : lock.write(visit, options)
+        const outcome = modeOf(lock, mode).run(visit, options)
         waits.push(
           outcome.then(
             () => {

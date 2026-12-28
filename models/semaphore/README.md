@@ -121,9 +121,10 @@ and a write takes them all, so the actions and fairness assumptions above stay t
 restates the rules for the two modes.
 
 [`ReadWriteLock`](../../packages/sync/src/read-write-lock.ts) delegates to a semaphore whose capacity is
-the largest safe integer. The model has one unit per task. In both, readers can never use up every unit,
-so only a writer makes a reader wait. Every transition is the one in the table above, reached through
-`read()` and `acquireRead()` with one unit or `write()` and `acquireWrite()` with all of them.
+the largest safe integer. The model has one unit per task. Neither runs out
+of units for another reader, so only a writer makes a reader wait. The transitions are those in the table
+above, except `Resize`, because the capacity is fixed. `read()`, `acquireRead()` and `tryAcquireRead()`
+request one unit. `write()`, `acquireWrite()` and `tryAcquireWrite()` request them all.
 
 | Property          | Meaning                                                                                    |
 | ----------------- | ------------------------------------------------------------------------------------------ |
@@ -141,8 +142,8 @@ does not cover it, and the documentation lists it as unsupported.
 The [property tests](../../packages/sync/tests/read-write-lock.property.portable.test.ts) replay random
 requests in both modes, interruptions, releases and closure against a transcription of these rules that
 counts no units, with microtasks run between any two actions. After every action they try to acquire
-the lock in both modes, which covers `WriterNotPassed` for new arrivals. Whoever resumes with a permit
-is checked against the other owners, which covers `Exclusion`, and the outcome of every request covers
+the lock in both modes, which covers `WriterNotPassed` for new arrivals. They also compare the modes of every
+owner, which covers `Exclusion`, and the outcome of every request covers
 the rest. A second property overlaps callbacks that fail or are interrupted and checks that no write
 overlaps anything or is lost.
 

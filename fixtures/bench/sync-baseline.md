@@ -427,7 +427,10 @@ holds the lock through an asynchronous callback, releasing it even if the callba
 of nine. No other library here has a read-write lock. The other rows build one from a weighted queue, in
 which a read takes one unit and a write takes all 1,000, just enough for every caller to read at once.
 The hand-written queue is the one from [Weighted permits](#weighted-permits). `resilience (Semaphore)`
-does the same with `new Semaphore(1_000)`, which shows what the lock adds.
+does the same with `new Semaphore(1_000)`, which shows what the lock adds. `ReadWriteLock`
+and `Semaphore` also close, interrupt individual callers and issue permits that can be released only once.
+The guarantees of `async-mutex` are listed under
+[Established libraries](#established-libraries-and-cancellation-storms).
 
 Revision 1780be43f92ea8a7a50d2109cf03d5d12e50f1de
 
@@ -452,8 +455,8 @@ Each cell gives the first and second run. The load average was about 3.
 | `lock-contended` | resilience (signal)    | 0.521 / 0.524 | 0.521–0.536 / 0.522–0.526 | 2.722 / 2.722 |
 | `lock-contended` | async-mutex            | 6.522 / 6.526 | 6.514–6.524 / 6.506–6.538 | 3.027 / 3.027 |
 
-The lock allocates the same as the semaphore behind it, and its times are within 5% of it. Reading and
-writing cost the same, because the number of units does not affect the work. `async-mutex` loops over
+The lock costs about the same as the semaphore behind it. Its allocation is within 2%, and its largest time
+difference, 5% in the first `lock-write` run, was gone in the second. Reading and writing cost the same, because the number of units does not affect the work. `async-mutex` loops over
 its free units whenever it hands some out, so its time grows with the number of readers it allows.
 
 The semaphore's source has not changed, so its scenarios were not measured again.

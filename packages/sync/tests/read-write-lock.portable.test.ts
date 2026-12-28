@@ -1,22 +1,8 @@
 import { describe, expect, it } from '@fixture/test-runner'
-import { ClosedError, ReadWriteLock, type AcquireOptions, type WaitOptions } from '../src/index.js'
+import { ClosedError, ReadWriteLock, type AcquireOptions } from '../src/index.js'
 import { interruption } from './interruption-source.js'
 import { microtasks } from './microtasks.js'
-
-/** The operations of one mode, so that a test can cover both. */
-function modeOf(lock: ReadWriteLock, mode: 'read' | 'write') {
-  return mode === 'read'
-    ? {
-        run: <T>(work: () => T, options?: WaitOptions) => lock.read(work, options),
-        acquire: (options?: WaitOptions) => lock.acquireRead(options),
-        tryAcquire: () => lock.tryAcquireRead(),
-      }
-    : {
-        run: <T>(work: () => T, options?: WaitOptions) => lock.write(work, options),
-        acquire: (options?: WaitOptions) => lock.acquireWrite(options),
-        tryAcquire: () => lock.tryAcquireWrite(),
-      }
-}
+import { modeOf } from './lock-mode.js'
 
 const modes = ['read', 'write'] as const
 
@@ -149,6 +135,23 @@ it('closes admission in both modes without revoking ownership', async () => {
     expect(started).toBe(false)
     expect(owner.release()).toBe(true)
   }
+})
+
+it.each(modes)('returns a lock already reserved for a %s when it closes', async (mode) => {
+  const lock = new ReadWriteLock()
+  const owner = await lock.acquireWrite()
+  const { run, acquire } = modeOf(lock, mode)
+  let started = false
+  const waits: Promise<unknown>[] = [
+    run(() => {
+      started = true
+    }),
+    acquire(),
+  ]
+  owner.release()
+  lock.close()
+  for (const wait of waits) await expect(wait).rejects.toBeInstanceOf(ClosedError)
+  expect(started).toBe(false)
 })
 
 for (const mode of modes) {
