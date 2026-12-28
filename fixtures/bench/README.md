@@ -29,7 +29,7 @@ an estimate from a separate run with a larger young generation.
 
 The [Phase 4 baseline](baseline.md) records all five execution scenarios. The
 [synchronization baseline](sync-baseline.md) records the `deferred` comparison with native
-`Promise.withResolvers()`. Use them to identify the work and guarantees to preserve. For a
+`Promise.withResolvers()` and the `signal-*` comparisons with hand-written signals. Use them to identify the work and guarantees to preserve. For a
 decision about a change, measure both revisions locally.
 
 1. Use clean checkouts of the base and candidate on the same idle machine, with the same Node
