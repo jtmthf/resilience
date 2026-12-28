@@ -102,17 +102,17 @@ Node.js v26.15.1, Apple M2, darwin 27.3.0 arm64
 
 Every operation waits, then sets the signal from a microtask, so a batch queues all its waiters
 before the first set. The hand-written signal keeps resolvers in an array. It wakes one waiter per
-set and remembers one indication, but it cannot close or drop a waiter that gives up. Each cell
-gives the median of three runs. Other work was running on the machine.
+set and remembers one indication, but it cannot close or drop a waiter that gives up. Each row
+gives the median of three runs, beside the fastest and slowest round of any run. Other work was running on the machine.
 
-| Scenario                  | Library            | µs/op | KB/op |
-| ------------------------- | ------------------ | ----: | ----: |
-| `signal-auto-reset`       | hand-written       | 0.170 | 1.044 |
-| `signal-auto-reset`       | resilience         | 0.234 | 1.262 |
-| `signal-auto-reset`       | resilience (scope) | 0.364 | 1.861 |
-| `signal-auto-reset-queue` | hand-written       | 0.233 | 1.048 |
-| `signal-auto-reset-queue` | resilience         | 0.549 | 1.358 |
-| `signal-auto-reset-queue` | resilience (scope) | 0.990 | 1.925 |
+| Scenario                  | Library            | µs/op |       Range | KB/op |
+| ------------------------- | ------------------ | ----: | ----------: | ----: |
+| `signal-auto-reset`       | hand-written       | 0.170 | 0.163–0.187 | 1.044 |
+| `signal-auto-reset`       | resilience         | 0.234 | 0.226–0.241 | 1.262 |
+| `signal-auto-reset`       | resilience (scope) | 0.364 | 0.347–0.392 | 1.861 |
+| `signal-auto-reset-queue` | hand-written       | 0.233 | 0.223–0.289 | 1.048 |
+| `signal-auto-reset-queue` | resilience         | 0.549 | 0.490–0.584 | 1.358 |
+| `signal-auto-reset-queue` | resilience (scope) | 0.990 | 0.889–1.107 | 1.925 |
 
 The queue scenario starts 10,000 waiters together. The extra time and allocation pay for removing
 any waiter in constant time when it is interrupted. In a separate probe on revision df4ff2b, each

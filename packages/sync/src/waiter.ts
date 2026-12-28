@@ -96,7 +96,8 @@ export class Waiter {
       this.#interruption?.dispose()
     } catch {
       // Disposal reads the clock of an inherited deadline. The wait is already over, so a
-      // failure must not make set() or close() look undone or keep other waiters attached.
+      // failure must not make the primitive's change look undone or stop it releasing other
+      // waiters. A scope whose clock failed here stays attached until its parent or signal ends.
     }
   }
 
