@@ -1,7 +1,7 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "lib": ["ES2022", "DOM", "ESNext.Disposable"],
+    "lib": ["ES2024", "DOM", "ESNext.Disposable"],
     "allowImportingTsExtensions": true,
     "declaration": false,
     "isolatedDeclarations": false

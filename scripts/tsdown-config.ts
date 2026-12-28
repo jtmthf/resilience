@@ -14,6 +14,7 @@ interface PackageBuildConfig {
   clean: true
   outDir: 'dist'
   platform: 'neutral'
+  target: 'es2024'
   fixedExtension: false
   deps: {
     onlyImport: string[]
@@ -46,6 +47,7 @@ export function packageConfig({ entry, imports }: PackageBuildOptions): PackageB
     clean: true,
     outDir: 'dist',
     platform: 'neutral',
+    target: 'es2024',
     fixedExtension: false,
     deps: {
       onlyImport: [...imports],

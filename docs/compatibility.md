@@ -17,6 +17,12 @@ We support the current Node.js LTS line and the preceding LTS line while it rema
 
 CI runs the portable suites on the minimum Node.js, Bun and Deno versions above. Bun and Deno minimums come from [`mise.toml`](../mise.toml), which CI reads. The workspace verification job runs on Node.js 26.15.1 and checks built declarations with both TypeScript versions. Runtime minimum-version assertions are not made at test time.
 
+## ECMAScript baseline
+
+All published packages compile, emit and type-check against **ES2024**. Consumers should set `target` to `ES2024` (or newer) and include `ES2024` in `lib` for their own code and the package declarations. Both supported TypeScript versions check this baseline.
+
+Host-independent imports need only `lib: ["ES2024"]` and `types: []`; they do not require `DOM`. Explicit resource management remains in `ESNext.Disposable`, and Temporal conversions remain optional behind `ESNext.Temporal`. Add those libraries when the consuming code uses disposal or Temporal APIs.
+
 ## Choosing a test
 
 Run `pnpm test` for the local Node.js suite. Run `pnpm check:compat` to build workspace dependencies and test production packages on the five hosts. The same files run directly from the workspace on every applicable host.
@@ -40,7 +46,7 @@ The [host capability probes](../fixtures/compat/tests/capabilities.portable.test
 
 - Native signal composition through `AbortSignal.any`, including first-reason preservation, falsy reasons and pre-aborted inputs.
 - Explicit resource management through the `Symbol.dispose` hook and through `using` in normal and throwing scopes.
-- `Promise.withResolvers` availability.
+- ES2024 `Promise.withResolvers` availability.
 - Monotonic `performance.now()` and host timers.
 - Temporal availability and conversions. Bun, Deno, Chromium and workerd implement Temporal, while Node.js 24 does not; hosts with Temporal round-trip values and hosts without it reject conversions at runtime.
 
@@ -71,13 +77,13 @@ Each feature is evaluated independently against the four portable-core checks:
 | ---------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
 | Temporal                     | Stage 4 (finished proposal; expected in ES2027) | **Fails:** Node.js 24.24.0 has no global `Temporal`; Bun 1.5.0, Deno 2.9.9, Chromium 161 and `workerd` 1.20261216.1 implement it | Passes: TypeScript 7.0.2 declares `Temporal` in `ESNext.Temporal`                | Progressive: hosts with Temporal match on conversions; Node.js 24 imports and runs ordinary behavior without Temporal                          | **Optional**    |
 | Explicit resource management | Stage 4 (finished proposal; expected in ES2027) | Passes: every minimum host supports `Symbol.dispose`, `DisposableStack` and `using`                                              | Passes: TypeScript 7.0.2 declares `ESNext.Disposable` and `using` syntax support | Passes: both the direct disposal hook and `using` for normal and throwing scopes match across all five host families                           | **Mandatory**   |
-| `Promise.withResolvers`      | Stage 4 (finished proposal; included in ES2024) | Passes: Node.js 24.24.0, Bun 1.5.0, Deno 2.9.9, Chromium 161 and `workerd` 1.20261216.1 implement it                             | Passes: TypeScript 7.0.2 declares it in `ES2024.Promise`                         | Passes: the execution suites use it for attempt completion and quiescence, and the host capability probe confirms it on all five host families | **Mandatory**   |
+| `Promise.withResolvers`      | Stage 4 (finished proposal; included in ES2024) | Passes: Node.js 24.24.0, Bun 1.5.0, Deno 2.9.9, Chromium 161 and `workerd` 1.20261216.1 implement it                             | Passes: TypeScript 7.0.2 declares it in `ES2024`                                 | Passes: the execution suites use it for attempt completion and quiescence, and the host capability probe confirms it on all five host families | **Mandatory**   |
 
 **Temporal is optional at launch.** `@resiliencejs/time` defines `fromTemporal()` and `toTemporal()` on Duration and wall-clock instants. Conditional types allow calls only when Temporal declarations are available. The fixture models the same shape with `fromTemporalDuration`, `fromTemporalInstant` and `toTemporal()` methods. Monotonic instants have no Temporal conversion. Consumers without Temporal declarations can import the values and perform ordinary Duration arithmetic; conversions check global availability at runtime and throw when Temporal is absent. The portable suite verifies round trips and rejects invalid inputs on hosts with Temporal. The host capability probe requires Temporal on Bun, Deno, Chromium and workerd, and verifies conversion fails on Node.js 24.
 
 **Explicit resource management is mandatory at launch.** Scopes expose a `dispose()` method and the `Symbol.dispose` hook delegates to it. The host capability probe verifies direct hook invocation and `using` consumption in normal and throwing scopes separately.
 
-**`Promise.withResolvers` is mandatory at launch.** The execution package uses it internally, so its source is compiled with `ES2024.Promise`. Its public declarations do not mention it, so ES-only consumers can keep `lib: ["ES2022"]`. The host capability probe and execution suites confirm it is available on all five hosts.
+**`Promise.withResolvers` is mandatory at launch.** All packages compile against the ES2024 library, and the execution package uses it internally for attempt completion and quiescence. Its public declarations do not mention it, but consumers follow the same ES2024 library baseline. The host capability probe and execution suites confirm it is available on all five hosts.
 
 The decisions about Temporal and explicit resource management are recorded in [ADR 0006](adr/0006-launch-capability-baseline.md).
 
@@ -85,8 +91,8 @@ The decisions about Temporal and explicit resource management are recorded in [A
 
 The compat package's `typecheck` task checks built declarations with `skipLibCheck: false` in three consumer configurations, each run with TypeScript 7.0.2 and 7.1.2.
 
-- `fixtures/compat/declarations/es-only` uses `lib: ["ES2022"]` and `types: []`, and imports only the host-independent public entry points. It also checks exact pipeline inference. It checks that values from `@resiliencejs/core` and direct imports can be mixed. This proves an ES-only consumer can import core values without adopting host ambient types.
-- `fixtures/compat/declarations/host` uses `DOM` plus `ESNext.Disposable` without Temporal declarations, imports the host-typed entry point, performs ordinary Duration arithmetic, consumes a disposable through `using` and asserts that Temporal conversion calls are rejected at compile time on Duration, wall-clock instants and monotonic instants. This proves optional Temporal declarations are not required to use the core values.
-- `fixtures/compat/declarations/capabilities` includes `ES2024.Promise`, `ESNext.Disposable` and `ESNext.Temporal`, checks the conversion round-trip types and asserts that all three features have declarations in the minimum compiler. This verifies the compiler half of the feature evaluation independently of runtime availability.
+- `fixtures/compat/declarations/es-only` uses `lib: ["ES2024"]` and `types: []`, and imports only the host-independent public entry points. It also checks exact pipeline inference. It checks that values from `@resiliencejs/core` and direct imports can be mixed. This proves an ES-only consumer can import core values without adopting host ambient types.
+- `fixtures/compat/declarations/host` uses `ES2024` plus `DOM` and `ESNext.Disposable` without Temporal declarations, imports the host-typed entry point, performs ordinary Duration arithmetic, consumes a disposable through `using` and asserts that Temporal conversion calls are rejected at compile time on Duration, wall-clock instants and monotonic instants. This proves optional Temporal declarations are not required to use the core values.
+- `fixtures/compat/declarations/capabilities` includes `ES2024`, `ESNext.Disposable` and `ESNext.Temporal`, checks the conversion round-trip types and asserts that the ES2024, disposal and Temporal declarations exist in the minimum compiler. This verifies the compiler half of the feature evaluation independently of runtime availability.
 
 Add examples here only for behavior that depends on the built declarations, compiler version or ambient libraries. Keep ordinary rejected usage cases in package type tests.
