@@ -2,9 +2,10 @@
 
 Each directory holds a bounded [TLA+](https://lamport.azurewebsites.net/tla/tla.html) model of one synchronization protocol, written before the implementation. [ADR 0028](../docs/adr/0028-model-synchronization-protocols-in-tla.md) records why we chose TLA+. The models are never published.
 
-| Protocol                         | Used by                                                                  |
-| -------------------------------- | ------------------------------------------------------------------------ |
-| [Semaphore](semaphore/README.md) | Permits, semaphores and the mutex. Automatic-reset signals specialize it |
+| Protocol                                   | Used by                                                             |
+| ------------------------------------------ | ------------------------------------------------------------------- |
+| [Semaphore](semaphore/README.md)           | Permits, semaphores and the mutex                                   |
+| [Automatic-reset signal](signal/README.md) | `AsyncSignal` with `autoReset`. Specializes the semaphore's handoff |
 
 ## Checking the models
 

@@ -54,13 +54,13 @@ export class Waiter<T = void> {
   readonly promise: Promise<T>
   readonly #resolve: (value: T | PromiseLike<T>) => void
   readonly #reject: (reason: unknown) => void
-  readonly #onInterrupted: (waiter: Waiter<T>) => void
+  readonly #onInterrupted: () => void
   /** A child scope, so that the earliest of the signal, the scope and its deadline wins. */
   #interruption: CancellationScope | undefined
   #ended = false
 
   /** `onInterrupted` lets the primitive forget the waiter. It is not called for a wait that is over as it starts. */
-  constructor(options: WaitOptions | undefined, onInterrupted: (waiter: Waiter<T>) => void) {
+  constructor(options: WaitOptions | undefined, onInterrupted: () => void) {
     const { promise, resolve, reject } = Promise.withResolvers<T>()
     this.promise = promise
     this.#resolve = resolve
@@ -111,6 +111,7 @@ export class Waiter<T = void> {
       this.#interruption?.dispose()
     } catch {
       // The clock behind the deadline failed. The wait has already ended, so nobody is left to tell.
+      // The scope stays attached until its parent or signal ends.
     }
   }
 
@@ -136,7 +137,7 @@ export class Waiter<T = void> {
 
   #withdraw(reason: unknown): void {
     this.#ended = true
-    this.#onInterrupted(this)
+    this.#onInterrupted()
     this.#reject(reason)
   }
 }

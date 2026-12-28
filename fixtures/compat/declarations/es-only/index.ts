@@ -36,6 +36,7 @@ import {
   Deferred,
   Permit,
   Semaphore,
+  type AsyncSignalOptions,
   type WaitOptions,
 } from '@resiliencejs/sync'
 import { Deadline, Duration, WallClockInstant, type Clock } from '@resiliencejs/time'
@@ -77,6 +78,8 @@ export const satisfied: Promise<void> = changed.waitUntil(() => true, {
 // @ts-expect-error predicates must return a synchronous boolean
 void changed.waitUntil(() => Promise.resolve(true))
 const online = new AsyncSignal()
+const signalOptions: AsyncSignalOptions = { autoReset: true }
+export const oneAtATime: AsyncSignal = new AsyncSignal(signalOptions)
 const waitOptions: WaitOptions = { scope: createCancellationScope() }
 export const waited: Promise<void> = online.wait(waitOptions)
 export const closureOf = (error: unknown): ClosedError | undefined =>

@@ -101,3 +101,64 @@ describe('AsyncSignal', () => {
     await wait
   })
 })
+
+describe('AsyncSignal with automatic reset', () => {
+  it('wakes one waiter per set in arrival order', async () => {
+    const ready = new AsyncSignal({ autoReset: true })
+    const waits = [track(ready.wait()), track(ready.wait()), track(ready.wait())]
+    const progress: string[][] = []
+    for (let sets = 0; sets < 3; sets += 1) {
+      ready.set()
+      await flush()
+      progress.push(waits.map((outcome) => outcome().kind))
+    }
+    expect(progress).toEqual([
+      ['ready', 'pending', 'pending'],
+      ['ready', 'ready', 'pending'],
+      ['ready', 'ready', 'ready'],
+    ])
+  })
+
+  it.each([1, 3])('remembers %i sets as one indication for the next wait', async (sets) => {
+    const ready = new AsyncSignal({ autoReset: true })
+    for (let set = 0; set < sets; set += 1) ready.set()
+    const waits = [track(ready.wait()), track(ready.wait())]
+    await flush()
+    expect(waits.map((outcome) => outcome().kind)).toEqual(['ready', 'pending'])
+  })
+
+  it('forgets a remembered indication on reset but keeps a wake', async () => {
+    const ready = new AsyncSignal({ autoReset: true })
+    const woken = track(ready.wait())
+    ready.set()
+    ready.set()
+    ready.reset()
+    const later = track(ready.wait())
+    await flush()
+    expect(woken()).toEqual({ kind: 'ready' })
+    expect(later()).toEqual({ kind: 'pending' })
+  })
+
+  it('discards a remembered indication on closing but keeps a wake', async () => {
+    const ready = new AsyncSignal({ autoReset: true })
+    const waits = [track(ready.wait()), track(ready.wait())]
+    ready.set()
+    ready.close()
+    ready.set()
+    await flush()
+    expect(waits.map((outcome) => outcome())).toMatchObject([
+      { kind: 'ready' },
+      { kind: 'rejected', reason: { code: 'ERR_CLOSED' } },
+    ])
+    const remembered = new AsyncSignal({ autoReset: true })
+    remembered.set()
+    remembered.close()
+    await expect(remembered.wait()).rejects.toBeInstanceOf(ClosedError)
+  })
+
+  it('rejects an autoReset option that is not a boolean', () => {
+    const autoReset = 'yes' as unknown as boolean
+    expect(() => new AsyncSignal({ autoReset })).toThrow(TypeError)
+    expect(new AsyncSignal({ autoReset: undefined })).toBeInstanceOf(AsyncSignal)
+  })
+})
