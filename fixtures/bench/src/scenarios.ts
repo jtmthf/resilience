@@ -9,7 +9,7 @@ import {
   type AttemptContext,
 } from '@resiliencejs/core'
 import { createCancellationScope } from '@resiliencejs/cancellation'
-import { AsyncSignal, Deferred, Semaphore } from '@resiliencejs/sync'
+import { AsyncSignal, Condition, Deferred, Semaphore } from '@resiliencejs/sync'
 import asyncRetry from 'async-retry'
 import * as cockatiel from 'cockatiel'
 import { Effect, Schedule } from 'effect'
@@ -222,8 +222,61 @@ resilienceSet.set()
 const handWrittenSignal = new HandWrittenSignal()
 const resilienceSignal = new AsyncSignal()
 
+function conditionWake(blocked: number): Record<string, Run> {
+  const condition = new Condition()
+  const pending: { predicate?: () => boolean; resolve: () => void }[] = []
+  const unavailable = (): boolean => false
+  for (let i = 0; i < blocked; i++) {
+    void condition.waitUntil(unavailable)
+    pending.push({ predicate: unavailable, resolve: Promise.withResolvers<void>().resolve })
+  }
+  return {
+    'hand-written': async (): Promise<string> => {
+      workCalls++
+      const { promise, resolve } = Promise.withResolvers<void>()
+      pending.push({ resolve })
+      const index = pending.findIndex((wait) => wait.predicate?.() ?? true)
+      pending.splice(index, 1)[0]?.resolve()
+      await promise
+      return VALUE
+    },
+    resilience: async (): Promise<string> => {
+      workCalls++
+      const wait = condition.wait()
+      condition.notifyOne()
+      await wait
+      return VALUE
+    },
+  }
+}
+
 const slot = new Semaphore(1)
+const contendedSlot = new Semaphore(1)
 let busy = false
+
+/** The least code that hands one slot over in arrival order. */
+class HandWrittenQueue {
+  #busy = false
+  readonly #waiting: (() => void)[] = []
+
+  async run(work: Run): Promise<string> {
+    if (this.#busy) {
+      const { promise, resolve } = Promise.withResolvers<void>()
+      this.#waiting.push(resolve)
+      await promise
+    }
+    this.#busy = true
+    try {
+      return await work()
+    } finally {
+      const next = this.#waiting.shift()
+      if (next === undefined) this.#busy = false
+      else next()
+    }
+  }
+}
+
+const handWrittenQueue = new HandWrittenQueue()
 
 export const scenarios: Readonly<Record<string, Scenario>> = {
   retry: {
@@ -344,6 +397,19 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
       resilience: () => slot.run(succeed),
     },
   },
+  'semaphore-contended': {
+    description:
+      'Hold one slot through an asynchronous callback, with 1,000 callers queued for it at once.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1_000,
+    libraries: {
+      'hand-written': () => handWrittenQueue.run(succeed),
+      resilience: () => contendedSlot.run(succeed),
+      'resilience (scope)': () => contendedSlot.run(succeed, { scope: liveScope }),
+      'resilience (signal)': () => contendedSlot.run(succeed, { signal: liveSignal }),
+    },
+  },
   deferred: {
     description:
       'Create a promise with its resolver kept separate, resolve it once and await the value.',
@@ -364,6 +430,20 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
         return deferred.promise
       },
     },
+  },
+  'condition-plain': {
+    description: 'Register one plain wait, notify one and await it.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: conditionWake(0),
+  },
+  'condition-mixed': {
+    description: 'Register a plain wait behind 32 false predicates, notify one and await it.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: conditionWake(32),
   },
   'signal-set': {
     description: 'Wait on a signal that is already set.',

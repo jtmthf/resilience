@@ -73,19 +73,34 @@ it('returns capacity and preserves synchronous throws and rejections', async () 
   expect(semaphore.available).toBe(1)
 })
 
-it('rejects unsupported waits without starting work or disturbing the owner', async () => {
+it('serves waiting callers in arrival order and never lets a newcomer in ahead', async () => {
   const semaphore = new Semaphore(1)
-  using owner = await semaphore.acquire()
-  let started = false
-  await expect(semaphore.acquire()).rejects.toBeInstanceOf(Error)
-  await expect(
-    semaphore.run(() => {
-      started = true
-    }),
-  ).rejects.toBeInstanceOf(Error)
-  expect(started).toBe(false)
-  expect(owner.released).toBe(false)
-  expect(semaphore.available).toBe(0)
+  const owner = await semaphore.acquire()
+  const started: string[] = []
+  const work = Promise.withResolvers<void>()
+  const first = semaphore.run(() => {
+    started.push('first')
+    return work.promise
+  })
+  const second = semaphore.acquire()
+  await Promise.resolve()
+  expect(started).toEqual([])
+
+  owner.release()
+  expect(semaphore.tryAcquire()).toBeUndefined()
+  const third = semaphore.run(() => started.push('third'))
+  await Promise.resolve()
+  expect(started).toEqual(['first'])
+  expect(semaphore.tryAcquire()).toBeUndefined()
+
+  work.resolve()
+  await first
+  const permit = await second
+  expect(started).toEqual(['first'])
+  permit.release()
+  await third
+  expect(started).toEqual(['first', 'third'])
+  expect(semaphore.available).toBe(1)
 })
 
 const operation = oneof(

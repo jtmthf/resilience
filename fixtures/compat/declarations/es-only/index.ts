@@ -31,6 +31,7 @@ import {
 import { createScriptedRandom, createSeededRandom } from '@resiliencejs/schedule/testing'
 import {
   AsyncSignal,
+  Condition,
   ClosedError,
   Deferred,
   Permit,
@@ -68,6 +69,13 @@ const adopted = new Deferred<User>()
 export const adoptedCommitted: boolean = adopted.resolve(Promise.resolve(user()))
 export const emptyDeferred: Deferred<void> = new Deferred<void>()
 export const emptyResolveCommitted: boolean = emptyDeferred.resolve()
+const changed = new Condition()
+export const notified: Promise<void> = changed.wait()
+export const satisfied: Promise<void> = changed.waitUntil(() => true, {
+  scope: createCancellationScope(),
+})
+// @ts-expect-error predicates must return a synchronous boolean
+void changed.waitUntil(() => Promise.resolve(true))
 const online = new AsyncSignal()
 const waitOptions: WaitOptions = { scope: createCancellationScope() }
 export const waited: Promise<void> = online.wait(waitOptions)

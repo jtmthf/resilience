@@ -1,6 +1,6 @@
 import { createCancellationScope } from '@resiliencejs/cancellation'
 import { execute } from '@resiliencejs/execution'
-import { AsyncSignal } from '@resiliencejs/sync'
+import { AsyncSignal, Condition } from '@resiliencejs/sync'
 import { Duration, MonotonicInstant, WallClockInstant, type TimeSource } from '@resiliencejs/time'
 import { systemTimeSource } from '@resiliencejs/time/system'
 import { createVirtualClock } from '@resiliencejs/time/testing'
@@ -17,6 +17,8 @@ export async function consumeWithUsing(signal: AbortSignal): Promise<void> {
 
 export async function waitWithUsing(signal: AbortSignal): Promise<void> {
   using ready = new AsyncSignal()
+  using changed = new Condition()
+  await changed.waitUntil(() => true, { signal })
   using scope = createCancellationScope({ signal })
   ready.set()
   await ready.wait({ signal, scope })

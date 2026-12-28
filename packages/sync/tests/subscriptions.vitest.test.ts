@@ -1,6 +1,6 @@
 import { createCancellationScope } from '@resiliencejs/cancellation'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { AsyncSignal } from '../src/index.js'
+import { AsyncSignal, Semaphore } from '../src/index.js'
 
 function spyOnHost() {
   return {
@@ -69,5 +69,46 @@ it.each(['set', 'close', 'dispose', 'interrupt'] as const)(
     endings[ending]()
     expect(unsubscribe).toHaveBeenCalledOnce()
     await Promise.allSettled(waits)
+  },
+)
+
+it('uses no host subscription or timer for a semaphore wait without a signal or that never pends', async () => {
+  const semaphore = new Semaphore(1)
+  const { signal } = new AbortController()
+  const scope = createCancellationScope()
+  const owner = await semaphore.acquire({ signal, scope })
+  const next = semaphore.acquire()
+  const scoped = semaphore.acquire({ scope })
+  owner.release()
+  ;(await next).release()
+  ;(await scoped).release()
+  await semaphore.run(() => {}, { signal, scope })
+  semaphore.close()
+  await expect(semaphore.acquire({ signal, scope })).rejects.toMatchObject({ code: 'ERR_CLOSED' })
+  expectHostUnused()
+})
+
+it.each(['fulfillment', 'close', 'interrupt'] as const)(
+  'detaches from the signal once a semaphore wait ends by %s',
+  async (ending) => {
+    const semaphore = new Semaphore(1)
+    const owner = await semaphore.acquire()
+    const { signal } = new AbortController()
+    const scope = createCancellationScope()
+    const composed = new AbortController().signal
+    host.compose.mockReturnValue(composed)
+    const subscribe = vi.spyOn(composed, 'addEventListener')
+    const unsubscribe = vi.spyOn(composed, 'removeEventListener')
+    const wait = semaphore.acquire({ signal, scope })
+    expect(subscribe).toHaveBeenCalledOnce()
+    expect(unsubscribe).not.toHaveBeenCalled()
+    if (ending === 'close') semaphore.close()
+    else if (ending === 'interrupt') scope.cancel()
+    else {
+      owner.release()
+      await wait
+    }
+    expect(unsubscribe).toHaveBeenCalledOnce()
+    await Promise.allSettled([wait])
   },
 )
