@@ -21,11 +21,11 @@ A semaphore reserves capacity for a waiter until its promise fulfills. Here that
 | `Reset`     | `reset()` clears a remembered indication                                                                      |
 | `Close`     | `close()` rejects waiters and discards the indication                                                         |
 
-The model leaves out interruption reasons and waits rejected before they start, because neither consumes an indication. It also leaves out a failing clock, which makes `set()` throw without changing the signal.
+The model leaves out interruption reasons and waits rejected before they start, because neither consumes an indication. It also leaves out a clock that fails when `set()` checks a deadline, which makes `set()` throw without waking anyone.
 
 ## Properties
 
-The [property test](../../packages/sync/tests/async-signal.property.portable.test.ts) runs random operations against the signal and a plain restatement of these rules, including nested sets. The [interruption tests](../../packages/sync/tests/interruption.portable.test.ts) replay the counterexamples below.
+The [property test](../../packages/sync/tests/async-signal.property.portable.test.ts) runs random operations against the signal and a plain restatement of these rules, including nested sets. The [interruption](../../packages/sync/tests/interruption.portable.test.ts) and [ordering](../../packages/sync/tests/async-signal.portable.test.ts) tests replay the counterexamples below.
 
 | Property           | Meaning                                                                                  | Test                                                               |
 | ------------------ | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
@@ -57,6 +57,7 @@ Each configuration breaks one rule and must produce a counterexample.
 | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- | ------------------------ |
 | [`lose-indication`](AutoReset.lose-indication.cfg)                                                       | Keep the indication when the chosen waiter has ended | `NoLoss`                 |
 | [`strand-next`](AutoReset.strand-next.cfg)                                                               | Offer it to the next waiter before remembering it    | `NoStrandedWaiter`       |
+| [`ignore-overdue`](AutoReset.ignore-overdue.cfg)                                                         | Check the oldest waiter's deadline before waking it  | `InterruptionWins`       |
 | [`restore-consumed`](AutoReset.restore-consumed.cfg)                                                     | Ignore interruption after fulfillment                | `NoDuplication`          |
 | [`keep-set`](AutoReset.keep-set.cfg)                                                                     | Clear the signal when a wait consumes it             | `NoDuplication`          |
 | [`newest-first`](AutoReset.newest-first.cfg), [`newest-first-served`](AutoReset.newest-first-served.cfg) | Wake the oldest waiter                               | `ArrivalOrder`, `Served` |

@@ -128,7 +128,7 @@ The [tested example](https://github.com/jtmthf/resilience/blob/main/fixtures/com
 runs on every supported host.
 
 - Sets coalesce while the signal is set, so two sets can wake a single caller. Take all the
-  available work after each wait, not one item. To admit a number of callers, use a semaphore.
+  available work after each wait, not one item.
 - An interrupted wait consumes nothing. `set()` passes over a waiter whose deadline has expired,
   even if its timer is late, and wakes the next one or stays set.
 - A wait consumes the indication when its promise fulfills, even before the caller resumes.

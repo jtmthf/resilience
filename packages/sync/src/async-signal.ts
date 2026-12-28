@@ -46,9 +46,12 @@ export class AsyncSignal {
    * Wakes every waiter and lets later waits through until {@link reset}. With
    * `autoReset`, wakes the longest waiting caller or lets one later wait
    * through. Has no effect while the signal is already set or once it is closed.
+   *
+   * @throws whatever the clock behind a waiter's scope throws when its deadline
+   * is checked, before waking any waiter.
    */
   set(): void {
-    if (this.#autoReset) this.#wakeOldest()
+    if (this.#autoReset) this.#deliver()
     else this.#commit('set', (waiter) => waiter.resolve())
   }
 
@@ -98,7 +101,7 @@ export class AsyncSignal {
    * and its listeners can use this signal, so each turn starts from the queue
    * as it then is.
    */
-  #wakeOldest(): void {
+  #deliver(): void {
     while (this.#waiters.size > 0) {
       const ticket = this.#oldestTicket
       const waiter = this.#waiters.get(ticket)

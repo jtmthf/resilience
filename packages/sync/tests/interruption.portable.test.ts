@@ -343,32 +343,31 @@ describe('an interruptible wait with automatic reset', () => {
     },
   )
 
-  it('completes what the listener of an overdue deadline does before its own set', async () => {
-    const actions: [string, (ready: AsyncSignal) => void, string[]][] = [
-      ['set', (ready) => ready.set(), ['ready', 'ready', 'closed']],
-      ['reset', (ready) => ready.reset(), ['ready', 'closed', 'closed']],
-      ['close', (ready) => ready.close(), ['closed', 'closed', 'closed']],
-    ]
-    for (const [name, act, expected] of actions) {
+  it.each([
+    ['set', 'ready,ready,closed'],
+    ['reset', 'ready,closed,closed'],
+    ['close', 'closed,closed,closed'],
+  ] as const)(
+    'completes a wait and %s by the listener of an overdue deadline before its own set',
+    async (action, expected) => {
       const { time, advance } = lateClock()
       const scope = createCancellationScope({ deadline: Deadline.after(second, time), time })
       const ready = new AsyncSignal({ autoReset: true })
       const waits = [ready.wait({ scope }), ready.wait(), ready.wait()]
       scope.signal.addEventListener('abort', () => {
         waits.push(ready.wait())
-        act(ready)
+        ready[action]()
       })
       advance()
       ready.set()
       ready.close()
       const [interrupted, ...others] = await Promise.all(waits.map(outcomeOf))
       expect(interrupted).toBeInstanceOf(DeadlineExceededError)
-      expect([
-        name,
-        ...others.map((outcome) => (ClosedError.is(outcome) ? 'closed' : outcome)),
-      ]).toEqual([name, ...expected])
-    }
-  })
+      expect(
+        others.map((outcome) => (ClosedError.is(outcome) ? 'closed' : outcome)).join(','),
+      ).toBe(expected)
+    },
+  )
 
   it('keeps the waiter and the indication usable after its clock fails', async () => {
     const { time: working } = lateClock()
@@ -389,5 +388,28 @@ describe('an interruptible wait with automatic reset', () => {
     failing = false
     ready.set()
     expect(await outcomeOf(wait)).toBe('ready')
+  })
+
+  it('reports a wake as done even if the clock fails while the waiter detaches', async () => {
+    const { time: working } = lateClock()
+    let readsLeft = Infinity
+    const time: TimeSource = {
+      ...working,
+      monotonicNow() {
+        if (readsLeft === 0) throw new Error('clock failed')
+        readsLeft -= 1
+        return working.monotonicNow()
+      },
+    }
+    const scope = createCancellationScope({ deadline: Deadline.after(second, time), time })
+    const ready = new AsyncSignal({ autoReset: true })
+    const woken = ready.wait({ scope })
+    const next = ready.wait()
+    // Enough to check the deadline before the wake, but not to read it again.
+    readsLeft = 1
+    ready.set()
+    ready.close()
+    expect(await outcomeOf(woken)).toBe('ready')
+    expect(await outcomeOf(next)).toBeInstanceOf(ClosedError)
   })
 })

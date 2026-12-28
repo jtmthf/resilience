@@ -90,7 +90,12 @@ export class Waiter {
 
   /** Stops following the signal and scope once the primitive has ended the wait. */
   release(): void {
-    this.#interruption?.dispose()
+    try {
+      this.#interruption?.dispose()
+    } catch {
+      // Disposal reads the clock of an inherited deadline. The wait is already over, so a
+      // failure must not make set() or close() look undone or keep other waiters attached.
+    }
   }
 
   #follow({ signal, scope: parent }: WaitOptions): void {

@@ -102,8 +102,7 @@ class AutoResetRules {
   readonly #aborted = new Set<number>()
   readonly #ended = new Map<number, string>()
   readonly #overdue = new Set<number>()
-  #remembered = false
-  #closed = false
+  #state: 'unset' | 'set' | 'closed' = 'unset'
 
   get #queue(): Expected[] {
     return this.waits.filter(({ outcome }) => outcome === 'pending')
@@ -126,9 +125,9 @@ class AutoResetRules {
     const wait = { key, outcome: 'pending' }
     const interrupted = this.#ended.get(key) ?? (this.#aborted.has(key) ? 'abort' : undefined)
     if (interrupted !== undefined) wait.outcome = interrupted
-    else if (this.#closed) wait.outcome = 'closed'
-    else if (this.#remembered) {
-      this.#remembered = false
+    else if (this.#state === 'closed') wait.outcome = 'closed'
+    else if (this.#state === 'set') {
+      this.#state = 'unset'
       wait.outcome = 'ready'
     }
     this.waits.push(wait)
@@ -158,18 +157,17 @@ class AutoResetRules {
       }
       this.#enforce(next.key)
     }
-    this.#remembered = !this.#closed
+    if (this.#state !== 'closed') this.#state = 'set'
   }
 
   reset(): void {
-    this.#remembered = false
+    if (this.#state === 'set') this.#state = 'unset'
   }
 
   close(): void {
     for (const wait of this.waits) if (wait.outcome === 'pending') this.#enforce(wait.key)
     for (const wait of this.#queue) wait.outcome = 'closed'
-    this.#remembered = false
-    this.#closed = true
+    this.#state = 'closed'
   }
 }
 

@@ -83,7 +83,7 @@ Deliver ==
           /\ remembered' = ~closed
           /\ UNCHANGED <<queue, st, overdue>>
      ELSE LET t == IF Bug = "newestFirst" THEN queue[Len(queue)] ELSE Head(queue) IN
-          IF t \in overdue
+          IF t \in overdue /\ Bug # "ignoreOverdue"
           THEN \* The interruption came first, so the call keeps the indication for the next waiter.
                /\ Leave(t)
                /\ calls' = IF Bug \in {"loseIndication", "strandNext"} THEN calls - 1 ELSE calls
@@ -91,7 +91,8 @@ Deliver ==
           ELSE /\ calls' = calls - 1
                /\ queue' = Without(queue, t)
                /\ st' = [st EXCEPT ![t] = "fulfilled"]
-               /\ UNCHANGED <<remembered, overdue>>
+               /\ overdue' = overdue \ {t}
+               /\ UNCHANGED remembered
 
 \* Reset forgets a remembered indication. A set() still in progress takes effect afterwards.
 Reset == /\ remembered
