@@ -1,4 +1,4 @@
-import { array, assert, integer, property } from 'fast-check'
+import { array, assert, constant, constantFrom, integer, oneof, property, record } from 'fast-check'
 import { expect, it } from '@fixture/test-runner'
 import { ClosedError, Permit, Semaphore } from '../src/index.js'
 
@@ -69,28 +69,48 @@ it('returns capacity and preserves synchronous throws and rejections', async () 
   expect(semaphore.available).toBe(1)
 })
 
+it('rejects unsupported waits without starting work or disturbing the owner', async () => {
+  const semaphore = new Semaphore(1)
+  using owner = await semaphore.acquire()
+  let started = false
+  await expect(semaphore.acquire()).rejects.toBeInstanceOf(Error)
+  await expect(
+    semaphore.run(() => {
+      started = true
+    }),
+  ).rejects.toBeInstanceOf(Error)
+  expect(started).toBe(false)
+  expect(owner.released).toBe(false)
+  expect(semaphore.available).toBe(0)
+})
+
+const operation = oneof(
+  record({ kind: constant('acquire') }),
+  record({ kind: constantFrom('release', 'dispose'), index: integer({ min: 0, max: 59 }) }),
+)
+
 it('conserves capacity across repeated releases and disposals', async () => {
   await assert(
     property(
       integer({ min: 1, max: 4 }),
-      array(integer({ min: 0, max: 9 }), { minLength: 10, maxLength: 60 }),
+      array(operation, { minLength: 10, maxLength: 60 }),
       async (capacity, actions) => {
         const semaphore = new Semaphore(capacity)
         const permits: Permit[] = []
         const owners = new Set<Permit>()
         for (const action of actions) {
-          if (action < 4) {
+          if (action.kind === 'acquire') {
             const permit = semaphore.tryAcquire()
             expect(permit === undefined).toBe(owners.size === capacity)
             if (permit) {
               permits.push(permit)
               owners.add(permit)
             }
-          } else {
-            const permit = permits.at(-((action % 3) + 1))
+          } else if (permits.length > 0) {
+            const permit = permits[action.index % permits.length]
             if (permit) {
               const held = owners.delete(permit)
-              if (action < 7) expect(permit.release()).toBe(held)
+              if (action.kind === 'release') expect(permit.release()).toBe(held)
               else permit[Symbol.dispose]()
               expect(permit.released).toBe(true)
             }
