@@ -369,13 +369,13 @@ yields to timers just as [unlimited retries](#unlimited-retries) do.
 
 Each way of ending without an accepted value has its own outcome:
 
-| What happened                                  | Outcome                                                             |
-| ---------------------------------------------- | ------------------------------------------------------------------- |
-| The limit or schedule left the condition unmet | `failure` with `PollingExhaustedError`                              |
-| An observation was unsuccessful                | That outcome, unchanged                                             |
-| Another observation is due but would be unsafe | `rejected` with `UnsafeRepetitionError`                             |
-| An enclosing deadline expired                  | `timeout` with the [last value](#the-last-outcome-before-a-timeout) |
-| The operation was cancelled                    | `cancelled` with the original reason                                |
+| What happened                                  | Outcome                                                                                 |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------- |
+| The limit or schedule left the condition unmet | `failure` with `PollingExhaustedError`                                                  |
+| An observation was unsuccessful                | That outcome, unchanged                                                                 |
+| Another observation is due but would be unsafe | `rejected` with `UnsafeRepetitionError`                                                 |
+| An enclosing deadline expired                  | `timeout`, with the [last outcome](#the-last-outcome-before-a-timeout) if there was one |
+| The operation was cancelled                    | `cancelled` with the original reason                                                    |
 
 - `PollingExhaustedError` has the code `ERR_POLLING_EXHAUSTED` and carries `lastValue`, `observations` and
   `elapsed`, the time since this policy was entered. The message omits the value, but a logger that prints
@@ -486,7 +486,7 @@ export async function connect(open: () => Promise<string>): Promise<string> {
     return await pipeline.execute(open, { semantics: readOnly() })
   } catch (error) {
     if (!RepetitionTimeoutError.is(error)) throw error
-    // The replica's own error, if the last attempt failed.
+    // The last attempt's error, which is a timeout if that attempt took too long.
     throw new Error('Gave up on the replica after 30 seconds', { cause: error.cause })
   }
 }

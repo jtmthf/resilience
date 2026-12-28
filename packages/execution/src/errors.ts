@@ -53,7 +53,7 @@ export class RepetitionTimeoutError extends DeadlineExceededError {
   /** The error of an unsuccessful last outcome becomes the `cause`. */
   constructor({ lastOutcome }: { readonly lastOutcome: Outcome<unknown> }) {
     super(
-      'The deadline was exceeded before the repeated calls succeeded',
+      'The deadline was exceeded during a retry or poll',
       lastOutcome.kind === 'success' ? undefined : { cause: lastOutcome.error },
     )
     this.name = 'RepetitionTimeoutError'

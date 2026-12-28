@@ -10,6 +10,7 @@ import {
   type ExecutionDiagnostic,
   type ExecutionOptions,
   type Outcome,
+  type Pipeline,
   type Policy,
 } from '@resiliencejs/execution'
 import { createRecordingObserver } from '@resiliencejs/execution/testing'
@@ -202,50 +203,40 @@ describe('every limit', () => {
     readonly outcome: Promise<Outcome<unknown>>
     readonly value: Promise<unknown>
   }
-  const through =
-    (limit: Policy): Run =>
-    (_time, options) => {
-      const pipeline = compose(limit, untilReady())
-      return {
-        outcome: pipeline.executeOutcome(work, options),
-        value: pipeline.execute(work, options),
-      }
-    }
-  const limits: Record<string, Run> = {
-    deadline: through(deadline('5s')),
-    timeout: through(timeout('5s')),
-    'a conditional branch': (_time, options) => {
-      const pipeline = compose(
-        deadline('5s'),
-        when(() => true, { use: untilReady() }),
-      )
-      return {
-        outcome: pipeline.executeOutcome(work, options),
-        value: pipeline.execute(work, options),
-      }
+  const runBoth = (
+    pipeline: Pipeline,
+    options: ExecutionOptions & { semantics: typeof semantics },
+  ): ReturnType<Run> => ({
+    outcome: pipeline.executeOutcome(work, options),
+    value: pipeline.execute(work, options),
+  })
+  const limits: Record<string, (repeating: Policy) => Run> = {
+    deadline: (repeating) => (_time, options) =>
+      runBoth(compose(deadline('5s'), repeating), options),
+    timeout: (repeating) => (_time, options) => runBoth(compose(timeout('5s'), repeating), options),
+    'a deadline around a conditional branch': (repeating) => (_time, options) =>
+      runBoth(
+        compose(
+          deadline('5s'),
+          when(() => true, { use: repeating }),
+        ),
+        options,
+      ),
+    'a limited continuation': (repeating) => (time, options) => {
+      const limiting = definePolicy({
+        name: 'limiting',
+        wrap: (_context, next) => next({ deadline: Deadline.after(seconds(5), time) }),
+      })
+      return runBoth(compose(limiting, repeating), options)
     },
-    'a limited continuation': (time, options) =>
-      through(
-        definePolicy({
-          name: 'limiting',
-          wrap: (_context, next) => next({ deadline: Deadline.after(seconds(5), time) }),
-        }),
-      )(time, options),
-    'the deadline option': (time, options) => {
-      const limited = { ...options, deadline: Deadline.after(seconds(5), time) }
-      return {
-        outcome: untilReady().executeOutcome(work, limited),
-        value: untilReady().execute(work, limited),
-      }
-    },
-    'the deadline of a parent': (_time, options) => {
+    'the deadline option': (repeating) => (time, options) =>
+      runBoth(compose(repeating), { ...options, deadline: Deadline.after(seconds(5), time) }),
+    'the deadline of a parent': (repeating) => (_time, options) => {
       const children = Promise.withResolvers<ReturnType<Run>>()
       void deadline('5s').executeOutcome(async (parent) => {
-        const child = { ...options, parent }
-        const outcome = untilReady().executeOutcome(work, child)
-        const value = untilReady().execute(work, child)
-        children.resolve({ outcome, value })
-        await outcome
+        const both = runBoth(compose(repeating), { ...options, parent })
+        children.resolve(both)
+        await both.outcome
       }, options)
       return {
         outcome: children.promise.then(({ outcome }) => outcome),
@@ -254,34 +245,48 @@ describe('every limit', () => {
     },
   }
 
-  for (const [name, run] of Object.entries(limits)) {
+  for (const [name, limit] of Object.entries(limits)) {
     it(`reports the last outcome under ${name}, observed or not`, async () => {
-      for (const observers of [undefined, [createRecordingObserver()]]) {
-        const time = createVirtualClock()
-        const { outcome, value } = run(time, { semantics, runtime: { time }, observers })
-        const thrown = value.catch((error: unknown) => error)
-        await time.advanceByAsync(seconds(5))
-        expect(lastOutcomeIn(await outcome)).toMatchObject(saw('pending'))
-        const error = await thrown
-        expect(RepetitionTimeoutError.is(error) && error.lastOutcome).toMatchObject(saw('pending'))
+      const again = retry({ when: () => true, maxAttempts: Infinity, schedule: fixed('2s') })
+      for (const repeating of [untilReady(), again]) {
+        for (const observers of [undefined, [createRecordingObserver()]]) {
+          const time = createVirtualClock()
+          const { outcome, value } = limit(repeating)(time, {
+            semantics,
+            runtime: { time },
+            observers,
+          })
+          const thrown = value.catch((error: unknown) => error)
+          await time.advanceByAsync(seconds(5))
+          expect(lastOutcomeIn(await outcome)).toMatchObject(saw('pending'))
+          const error = await thrown
+          expect(RepetitionTimeoutError.is(error) && error.lastOutcome).toMatchObject(
+            saw('pending'),
+          )
+        }
       }
     })
   }
 
   it('leaves the reason of a cancellation alone', async () => {
     for (const reason of ['stop', new DeadlineExceededError()]) {
-      const time = createVirtualClock()
-      const controller = new AbortController()
-      const result = compose(deadline('5s'), untilReady()).executeOutcome(work, {
-        semantics,
-        runtime: { time },
-        signal: controller.signal,
-      })
-      await time.advanceByAsync(seconds(1))
-      controller.abort(reason)
-      const outcome = await result
-      expect(outcome.kind).toBe('cancelled')
-      expect(outcome.kind === 'cancelled' && outcome.error).toBe(reason)
+      for (const { repeating, reply } of [
+        { repeating: untilReady(), reply: work },
+        { repeating: endlessRetry(), reply: createFailing() },
+      ]) {
+        const time = createVirtualClock()
+        const controller = new AbortController()
+        const result = compose(deadline('5s'), repeating).executeOutcome((): unknown => reply(), {
+          semantics,
+          runtime: { time },
+          signal: controller.signal,
+        })
+        await time.advanceByAsync(seconds(1))
+        controller.abort(reason)
+        const outcome = await result
+        expect(outcome.kind).toBe('cancelled')
+        expect(outcome.kind === 'cancelled' && outcome.error).toBe(reason)
+      }
     }
   })
 })
@@ -336,6 +341,109 @@ describe('nested policies', () => {
     ).execute(() => 'pending', { semantics, runtime: { time } })
     await time.advanceByAsync(seconds(5))
     expect(await result).toMatchObject(saw('pending'))
+  })
+})
+
+describe('limits that are overdue together', () => {
+  const both = [deadline('6s'), timeout('5s')] as const
+
+  it('reports the last outcome when timers are late', async () => {
+    for (const observers of [undefined, [createRecordingObserver()]]) {
+      const time = createVirtualClock()
+      const options = { semantics, runtime: { time }, observers }
+      const limited = { ...options, deadline: Deadline.after(seconds(6), time) }
+      const results = [
+        compose(...both, untilReady()).executeOutcome(() => 'pending', options),
+        compose(timeout('5s'), untilReady()).executeOutcome(() => 'pending', limited),
+      ]
+      await time.advanceByAsync(seconds(1))
+      // One jump passes both limits, as when something blocks the event loop.
+      time.advanceBy(seconds(9))
+      for (const result of results)
+        expect(lastOutcomeIn(await result)).toMatchObject(saw('pending'))
+    }
+  })
+
+  it('reports an inner retry when the poll around both has no value', async () => {
+    const time = createVirtualClock()
+    const result = compose(
+      deadline('6s'),
+      untilReady(),
+      timeout('5s'),
+      endlessRetry(),
+    ).executeOutcome(createFailing(), { semantics, runtime: { time } })
+    await time.advanceByAsync(seconds(1))
+    time.advanceBy(seconds(9))
+    expect(lastOutcomeIn(await result)).toMatchObject(failed(1))
+  })
+})
+
+describe('calls of a custom policy', () => {
+  /** Calls the layers below twice, a second apart, and waits for both. */
+  const overlapping = (time: VirtualClock) =>
+    definePolicy({
+      name: 'overlapping',
+      requiresSemantics: true,
+      async wrap(_context, next) {
+        const first = next()
+        await time.sleep(seconds(1))
+        const [outcome] = await Promise.all([first, next()])
+        return outcome
+      },
+    })
+
+  it('that overlap report the outermost outcome of either', async () => {
+    for (const lucky of [1, 2]) {
+      const time = createVirtualClock()
+      let calls = 0
+      const result = compose(
+        deadline('8s'),
+        overlapping(time),
+        untilReady(),
+        endlessRetry(),
+      ).executeOutcome(
+        () => {
+          if (++calls === lucky) return 'pending'
+          throw new Error('unreadable')
+        },
+        { semantics: readOnly({ concurrencySafe: true }), runtime: { time } },
+      )
+      await time.advanceByAsync(seconds(8))
+      expect(lastOutcomeIn(await result)).toMatchObject(saw('pending'))
+    }
+  })
+
+  it('that overlap report the latest of equally outer outcomes', async () => {
+    const time = createVirtualClock()
+    let calls = 0
+    // The calls happen at 0, 2 and 4, and at 1, 3 and 5.
+    const result = compose(deadline('5500ms'), overlapping(time), untilReady()).executeOutcome(
+      () => ++calls,
+      { semantics: readOnly({ concurrencySafe: true }), runtime: { time } },
+    )
+    await time.advanceByAsync(seconds(6))
+    expect(lastOutcomeIn(await result)).toMatchObject(saw(6))
+  })
+
+  it('that an earlier limit ended report nothing later', async () => {
+    const time = createVirtualClock()
+    let calls = 0
+    const again = definePolicy({
+      name: 'again',
+      requiresSemantics: true,
+      async wrap(_context, next) {
+        await next()
+        return next()
+      },
+    })
+    // The first poll sees a value and then hangs until its timeout. The second sees none.
+    const result = compose(deadline('5s'), again, timeout('3s'), untilReady()).executeOutcome(
+      () => (++calls === 1 ? 'pending' : new Promise<string>(() => {})),
+      { semantics: readOnly({ concurrencySafe: true }), runtime: { time } },
+    )
+    await time.advanceByAsync(seconds(5))
+    expect(calls).toBe(3)
+    expect(lastOutcomeIn(await result)).toBeUndefined()
   })
 })
 
@@ -436,6 +544,21 @@ describe('the error', () => {
     expect(RepetitionTimeoutError.is(error)).toBe(true)
     expect(RepetitionTimeoutError.is(new DeadlineExceededError())).toBe(false)
     expect(RepetitionTimeoutError.is(undefined)).toBe(false)
+  })
+
+  it('of an operation has the original error as its cause', async () => {
+    const time = createVirtualClock()
+    const cause = new Error('secret')
+    const result = compose(deadline('5s'), endlessRetry()).execute(() => Promise.reject(cause), {
+      semantics,
+      runtime: { time },
+    })
+    const thrown = result.catch((error: unknown) => error)
+    await time.advanceByAsync(seconds(5))
+    const error = await thrown
+    if (!RepetitionTimeoutError.is(error)) throw new Error('Expected a last outcome')
+    expect(error.cause).toBe(cause)
+    expect(error.message).not.toContain('secret')
   })
 
   it('has the last error as its cause and discloses nothing in its message', () => {

@@ -215,11 +215,14 @@ class PolicyInvocation
 
   begin(): void {
     this.open()
-    if (this.#layer.reportsLastOutcome && this.deadline !== Deadline.never) {
-      this.#lastOutcomes = this.services.lastOutcomes
-      this.#lastOutcomes.entered(this)
-    }
     this.services.publisher?.policyEntered(this)
+  }
+
+  /** Call once nothing can keep the policy from acting. */
+  #startReporting(): void {
+    if (!this.#layer.reportsLastOutcome || this.deadline === Deadline.never) return
+    this.#lastOutcomes = this.services.lastOutcomes
+    this.#lastOutcomes.entered(this)
   }
 
   /** Classifies a result from downstream for this policy, remembering where it came from. */
@@ -241,6 +244,7 @@ class PolicyInvocation
   async wrap(): Promise<Outcome<unknown>> {
     const cancelled = this.interrupted
     if (cancelled) return this.#end({ supplied: cancelled })
+    this.#startReporting()
     try {
       return this.#succeed(await this.#layer.policy.wrap(this.context, this.next))
     } catch (error) {
@@ -252,6 +256,7 @@ class PolicyInvocation
   react<Result>(reaction: Reaction<unknown>, complete: Complete<Result>): Settling<Result> {
     const cancelled = this.interrupted
     if (cancelled) return complete(this.#end({ supplied: cancelled }))
+    this.#startReporting()
     let overrides
     try {
       overrides = reaction.begin?.(this)
@@ -316,7 +321,8 @@ class PolicyInvocation
     const outcome = isReceived ? supplied : attribute(supplied, this.policy)
     const ended = this.#exit()
     if (!ended) return this.#end({ supplied: outcome })
-    // An interruption replaces any other result, but a policy can pass on the same one.
+    // An interruption replaces any other result, but a policy can pass on the same one. An error
+    // with the last outcome of a child counts as another, since only the child reports that.
     const isPassedOn = outcome.kind === ended.kind && outcome.error === ended.error
     return this.#end({ supplied: outcome, replacement: isPassedOn ? undefined : ended })
   }
@@ -339,7 +345,7 @@ class PolicyInvocation
   /** How the invocation was interrupted, if it was. Call it once there is nothing left to do. */
   #exit(): Interrupted | undefined {
     const { interrupted } = this
-    this.#lastOutcomes?.exited(this, interrupted)
+    this.#lastOutcomes?.exited(this)
     return interrupted
   }
 

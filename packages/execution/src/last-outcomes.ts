@@ -3,12 +3,15 @@ import { RepetitionTimeoutError } from './errors.js'
 import type { Extent } from './extent.js'
 import type { Interrupted, Outcome } from './outcome.js'
 
-/** What matters of a policy here, where nothing calls it. */
+/** A policy, of which only the identity of its `wrap` matters here. */
 interface Wrapping {
   readonly wrap: object
 }
 
-/** Identified by `wrap`, which copies of a policy keep unless they behave differently. */
+/**
+ * The `wrap` of each policy that reports. Copies of a policy keep it, while a policy that
+ * replaces or rebinds it is a different one and has to ask for itself.
+ */
 const reporting = new WeakSet<object>()
 
 /** Makes a timeout that ends this policy report the last outcome that the policy received. */
@@ -34,7 +37,7 @@ export function interruptionReason(error: unknown): unknown {
 
 /** The last outcomes of the retries and polls that are running in one operation. */
 export class LastOutcomes {
-  /** Every policy is entered before those within it, so the outermost come first. */
+  /** The latest to receive an outcome comes last. */
   readonly #running = new Map<Extent, Outcome<unknown> | undefined>()
   /** The error that replaces each deadline's own, which other operations can share. */
   readonly #errors = new WeakMap<DeadlineExceededError, RepetitionTimeoutError>()
@@ -45,13 +48,15 @@ export class LastOutcomes {
 
   received(invocation: Extent, outcome: Outcome<unknown>): void {
     // An interruption is not an outcome of the call that it ended.
-    if (this.#running.has(invocation) && !invocation.interrupted)
-      this.#running.set(invocation, outcome)
+    if (!this.#running.has(invocation) || invocation.interrupted) return
+    this.#running.delete(invocation)
+    this.#running.set(invocation, outcome)
   }
 
-  exited(invocation: Extent, interrupted: Interrupted | undefined): void {
-    // The policies around it have yet to pass the timeout on.
-    if (interrupted) this.addTo(interrupted)
+  exited(invocation: Extent): void {
+    // The limits that ended it have yet to report, so choose their errors while it is known.
+    if (this.#running.has(invocation))
+      for (const reason of reasonsToEnd(invocation)) this.#errorFor(reason)
     this.#running.delete(invocation)
   }
 
@@ -59,19 +64,60 @@ export class LastOutcomes {
   addTo(interrupted: Interrupted): Interrupted {
     const { kind, error: reason } = interrupted
     if (kind !== 'timeout' || !DeadlineExceededError.is(reason)) return interrupted
-    const error = this.#errors.get(reason) ?? this.#describe(reason)
+    const error = this.#errorFor(reason)
     return error ? { ...interrupted, error } : interrupted
   }
 
-  #describe(reason: DeadlineExceededError): RepetitionTimeoutError | undefined {
-    for (const [invocation, lastOutcome] of this.#running) {
-      // Every scope that a deadline reaches shares its reason.
-      if (lastOutcome === undefined || invocation.interrupted?.error !== reason) continue
-      const error = new RepetitionTimeoutError({ lastOutcome: Object.freeze(lastOutcome) })
-      this.#errors.set(reason, error)
-      reasons.set(error, reason)
-      return error
+  /**
+   * Like `addTo`, for a limit on one call of a policy. If that policy can continue, whatever
+   * still runs within the call is abandoned and no later timeout reports it.
+   */
+  endCall(interrupted: Interrupted, caller: Extent): Interrupted {
+    const result = this.addTo(interrupted)
+    if (this.#running.size !== 0 && !caller.interrupted) {
+      for (const invocation of this.#running.keys())
+        if (reasonsToEnd(invocation).includes(interrupted.error)) this.#running.delete(invocation)
     }
-    return undefined
+    return result
   }
+
+  #errorFor(reason: unknown): RepetitionTimeoutError | undefined {
+    if (!DeadlineExceededError.is(reason)) return undefined
+    const existing = this.#errors.get(reason)
+    if (existing) return existing
+    const lastOutcome = this.#outermostEndedBy(reason)
+    if (lastOutcome === undefined) return undefined
+    const error = new RepetitionTimeoutError({ lastOutcome: Object.freeze(lastOutcome) })
+    this.#errors.set(reason, error)
+    reasons.set(error, reason)
+    return error
+  }
+
+  /** The outcome of the least nested retry or poll that has one, or the latest of several. */
+  #outermostEndedBy(reason: unknown): Outcome<unknown> | undefined {
+    let outermost: Outcome<unknown> | undefined
+    let lowest = Infinity
+    for (const [invocation, outcome] of this.#running) {
+      if (outcome === undefined || !reasonsToEnd(invocation).includes(reason)) continue
+      const depth = invocation.path.filter((extent) => this.#running.has(extent)).length
+      if (depth > lowest) continue
+      outermost = outcome
+      lowest = depth
+    }
+    return outermost
+  }
+}
+
+/**
+ * The reasons of the timeouts that ended an invocation, or none if a cancellation did. Limits
+ * around one another have separate reasons if they were overdue together.
+ */
+function reasonsToEnd(invocation: Extent): readonly unknown[] {
+  const { interrupted } = invocation
+  if (interrupted === undefined) return []
+  const timeouts = invocation.path
+    .map((extent) => extent.interrupted)
+    .filter((ended) => ended?.kind === 'timeout')
+    .map((ended) => ended?.error)
+  return timeouts.includes(interrupted.error) ? timeouts : []
 }
