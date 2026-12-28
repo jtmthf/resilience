@@ -126,8 +126,8 @@ predicate without side effects. Async predicates are unsupported. A throwing pre
 rejects only its own wait, and selection continues.
 
 `notifyOne()` wakes the oldest eligible waiter. Plain waits are always eligible, so
-selection takes constant time for a plain queue. Mixed waits can require one linear
-scan. `notifyAll()` wakes all currently eligible waiters. A wakeup reserves nothing.
+selecting a live plain head takes constant time. If deadline timers are late,
+each overdue waiter skipped adds one cleanup step. Mixed waits can require one linear scan. `notifyAll()` wakes all currently eligible waiters. A wakeup reserves nothing.
 If other consumers can change the state before you resume, recheck before acting.
 
 Both waits accept `WaitOptions`. Calling `close()` or leaving a `using` block rejects

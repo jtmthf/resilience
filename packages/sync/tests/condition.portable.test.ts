@@ -174,4 +174,50 @@ it('does not consult deadlines behind the first plain waiter', async () => {
   changed.notifyAll()
   await Promise.all(rest)
   expect(reads).toBeGreaterThan(0)
+
+  const overdue = outcome(changed.wait({ scope }))
+  const live = changed.wait()
+  clock.advanceBy(Duration.seconds(1))
+  changed.notifyOne()
+  changed.close()
+  expect(await overdue).toBeInstanceOf(DeadlineExceededError)
+  await live
 })
+
+it.each(['immediate', 'queued', 'false'])(
+  'preserves a deadline that expires during a predicate check (%s)',
+  async (phase) => {
+    const clock = createVirtualClock()
+    const time = {
+      monotonicNow: clock.monotonicNow.bind(clock),
+      wallNow: clock.wallNow.bind(clock),
+      schedule: () => ({ cancel() {} }),
+      sleep: clock.sleep.bind(clock),
+    }
+    const budget = Duration.seconds(1)
+    using scope = createCancellationScope({ time, deadline: Deadline.after(budget, time) })
+    const changed = new Condition()
+    let checking = phase === 'immediate'
+    const failed = outcome(
+      changed.waitUntil(
+        () => {
+          if (!checking) return false
+          clock.advanceBy(budget)
+          if (phase === 'false') return false
+          throw new Error('too late')
+        },
+        { scope },
+      ),
+    )
+    const live = changed.wait()
+    checking = true
+    changed.notifyOne()
+    await Promise.resolve()
+    expect(await Promise.race([failed, Promise.resolve('pending')])).toBeInstanceOf(
+      DeadlineExceededError,
+    )
+    changed.close()
+    await live
+    expect(await failed).toBe(scope.cancellation?.reason)
+  },
+)

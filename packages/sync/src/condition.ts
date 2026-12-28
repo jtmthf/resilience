@@ -13,10 +13,6 @@ interface Entry {
   next: Entry | undefined
 }
 
-function pending(waiter: Waiter): boolean {
-  return !waiter.ended && !waiter.catchUp() && !waiter.ended
-}
-
 function eligible(predicate: Predicate): boolean {
   const result = predicate()
   if (typeof result !== 'boolean') throw new TypeError('Expected a synchronous boolean predicate')
@@ -65,8 +61,12 @@ export class Condition {
     try {
       this.#checkOpen(options)
       if (predicate) {
-        const ready = eligible(predicate)
-        this.#checkOpen(options)
+        let ready: boolean
+        try {
+          ready = eligible(predicate)
+        } finally {
+          this.#checkOpen(options)
+        }
         if (ready) return Promise.resolve()
       }
       // An interruption during construction has no queue entry to remove yet.
@@ -131,14 +131,15 @@ export class Condition {
     // Predicates and cancellation listeners may register new waits during the scan.
     const generation = this.#generation++
     for (let entry = this.#first; entry && entry.generation <= generation; entry = entry.next) {
-      if (entry.checking || !pending(entry.waiter)) continue
+      if (entry.checking || entry.waiter.catchUp()) continue
       try {
         if (entry.predicate) {
           entry.checking = true
-          if (!eligible(entry.predicate) || !pending(entry.waiter)) continue
+          const ready = eligible(entry.predicate)
+          if (entry.waiter.catchUp() || !ready) continue
         }
       } catch (error) {
-        if (entry.waiter.ended) continue
+        if (entry.waiter.catchUp()) continue
         this.#remove(entry)
         entry.waiter.reject(error)
         entry.waiter.release()

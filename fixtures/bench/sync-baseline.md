@@ -137,17 +137,21 @@ These are initial baselines for future revision comparisons.
 
 ### Conditions
 
-Run `pnpm bench condition-plain condition-mixed`. Measured on 736338e with the #160
-changes applied, Node.js v26.15.1, Apple M2, darwin 27.3.0 arm64. Each operation
-registers a plain wait, notifies one waiter and awaits completion. The mixed case
-leaves 32 false predicates ahead of the plain waiter. The hand-written array uses
-`findIndex` and `splice` and omits interruption, closure and predicate failure handling.
-The wide ranges make this an initial baseline only. Portable tests separately count
-predicate evaluations and clock reads to check selection cost.
+Run `pnpm bench condition-plain condition-mixed`. Measured on
+c4b83ffad5840a04db09cdd504963e2ce1e0a2fa, Node.js v26.15.1, Apple M2, darwin 27.3.0 arm64.
+Each operation registers a plain wait, notifies one waiter and awaits completion.
+The mixed case leaves 32 false predicates ahead of the plain waiter. The hand-written
+array uses `findIndex` and `splice` and omits interruption, closure and predicate
+failure handling. Portable tests separately count predicate evaluations and clock
+reads to check selection cost.
 
 | Scenario        | Library      | µs/op |       Range | KB/op |
 | --------------- | ------------ | ----: | ----------: | ----: |
-| condition-plain | hand-written | 0.250 | 0.161–0.257 | 1.041 |
-| condition-plain | resilience   | 0.140 | 0.133–0.143 | 1.037 |
-| condition-mixed | hand-written | 0.211 | 0.179–0.781 | 0.895 |
-| condition-mixed | resilience   | 0.302 | 0.275–0.334 | 1.040 |
+| condition-plain | hand-written | 0.150 | 0.142–0.187 | 1.049 |
+| condition-plain | resilience   | 0.137 | 0.136–0.139 | 1.035 |
+| condition-mixed | hand-written | 0.188 | 0.187–0.216 | 0.894 |
+| condition-mixed | resilience   | 0.290 | 0.289–0.328 | 1.037 |
+
+Scanning 32 predicates added 0.153 µs per operation for `Condition` with little
+change in allocation. Treat this as an initial baseline. The hand-written plain
+case varied from 0.250 to 0.150 µs between the development and committed runs.
