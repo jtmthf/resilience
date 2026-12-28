@@ -25,7 +25,7 @@ Work reaches `main` through a pull request, and merging it closes the ticket. Pu
 Opening a PR is done when:
 
 - every acceptance criterion it meets is ticked in the ticket body, and any it doesn't meet is named in the PR;
-- both CI jobs have finished on the latest commit and you have reported the result.
+- all triggered CI jobs have finished on the latest commit and you have reported the result.
 
 If commits after the last code review change behavior, including conflict resolutions, call the Skill tool with `code-review` from the last reviewed commit before the merge. For a merge of `main`, review how its conflicts were resolved and how the two sides interact, not the changes already reviewed on `main`.
 

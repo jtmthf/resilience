@@ -13,8 +13,8 @@ pnpm install --frozen-lockfile
 ```
 
 Bun and Deno are needed only for `pnpm check:compat`. With [mise](https://mise.jdx.dev),
-`mise install` provides the versions pinned in [`mise.toml`](mise.toml), which match the
-documented minimums. CI reads the same file for its minimum Bun and Deno versions.
+`mise install bun deno` provides the versions pinned in [`mise.toml`](mise.toml), which
+match the documented minimums. CI reads the same file for its minimum Bun and Deno versions.
 
 The workspace catalog pins shared tool versions. pnpm rejects workspace dependency
 cycles during installation. After changing dependencies, run `pnpm install` and
@@ -50,6 +50,12 @@ To replay a failing property, temporarily pass the reported `{ seed, path }` as 
 second argument to the failing `assert` call, for example in
 [the Duration properties](packages/time/tests/duration.property.portable.test.ts), and rerun that
 package's test command. Remove the replay options afterward.
+
+## Protocol models
+
+Synchronization protocols are modeled in TLA+ before they are implemented. Run
+`pnpm check:models` after changing `models/`, `packages/sync/` or `mise.toml`. It needs mise, which
+installs the pinned Java and TLC. See the [model guide](models/README.md).
 
 ## Packaging and compatibility
 

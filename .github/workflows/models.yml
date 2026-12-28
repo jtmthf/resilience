@@ -1,0 +1,33 @@
+name: Models
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - models/**
+      - packages/sync/**
+      - mise.toml
+      - package.json
+      - .github/workflows/models.yml
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+jobs:
+  models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: java http:tla2tools
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check:models
