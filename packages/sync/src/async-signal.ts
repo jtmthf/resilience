@@ -75,6 +75,6 @@ export class AsyncSignal {
     if (waiters.size === 0) return
     this.#waiters = new Set()
     for (const waiter of waiters) end(waiter)
-    for (const waiter of waiters) waiter.release()
+    for (const waiter of waiters) waiter.detach()
   }
 }

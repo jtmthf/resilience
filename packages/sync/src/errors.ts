@@ -4,7 +4,7 @@ import { ResilienceError } from '@resiliencejs/cancellation'
 // change to what an identifier guarantees requires a new identifier.
 const CLOSED_ERROR = Symbol.for('@resiliencejs/ClosedError')
 
-/** The reason a closed synchronization primitive rejects a wait. */
+/** The error a closed synchronization primitive reports instead of admitting a caller. */
 export class ClosedError extends ResilienceError {
   readonly code = 'ERR_CLOSED'
 

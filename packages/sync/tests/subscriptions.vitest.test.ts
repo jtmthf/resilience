@@ -1,4 +1,6 @@
 import { createCancellationScope } from '@resiliencejs/cancellation'
+import { Deadline, Duration, type TimeSource } from '@resiliencejs/time'
+import { createVirtualClock } from '@resiliencejs/time/testing'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AsyncSignal } from '../src/index.js'
 
@@ -71,3 +73,31 @@ it.each(['set', 'close', 'dispose', 'interrupt'] as const)(
     await Promise.allSettled(waits)
   },
 )
+
+it('detaches the other waits when a scope clock fails while setting', async () => {
+  const clock = createVirtualClock()
+  let reads = Infinity
+  const time: TimeSource = {
+    ...clock,
+    schedule: (delay, callback) => clock.schedule(delay, callback),
+    monotonicNow() {
+      reads -= 1
+      if (reads < 0) throw new Error('clock failed')
+      return clock.monotonicNow()
+    },
+  }
+  const scope = createCancellationScope({
+    deadline: Deadline.after(Duration.seconds(1), time),
+    time,
+  })
+  const composed = new AbortController().signal
+  host.compose.mockReturnValue(composed)
+  const unsubscribe = vi.spyOn(composed, 'removeEventListener')
+  const ready = new AsyncSignal()
+  const waits = [ready.wait({ scope }), ready.wait({ signal: new AbortController().signal })]
+  // The first read checks the deadline before the set. The second would detach.
+  reads = 1
+  ready.set()
+  expect(unsubscribe).toHaveBeenCalledOnce()
+  await Promise.all(waits)
+})

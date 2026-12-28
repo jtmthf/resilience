@@ -46,6 +46,33 @@ function lateClock(): {
   }
 }
 
+/** A scope whose clock can start to fail after a number of further reads. */
+function failingScope(): {
+  readonly scope: CancellationScope
+  readonly failure: Error
+  readonly failAfter: (reads: number) => void
+} {
+  const { time: working } = lateClock()
+  const failure = new Error('clock failed')
+  let remaining = Infinity
+  const time: TimeSource = {
+    ...working,
+    monotonicNow() {
+      if (remaining === 0) throw failure
+      remaining -= 1
+      return working.monotonicNow()
+    },
+  }
+  const scope = createCancellationScope({ deadline: Deadline.after(second, time), time })
+  return {
+    scope,
+    failure,
+    failAfter: (reads) => {
+      remaining = reads
+    },
+  }
+}
+
 describe('an interruptible wait', () => {
   it.each([false, null, 0, '', 'stopped'])(
     'rejects with the original reason %j from a signal or a scope',
@@ -275,18 +302,26 @@ describe('an interruptible wait', () => {
   )
 
   it('rejects when the time source of its scope fails', async () => {
-    const { time: working } = lateClock()
-    const failure = new Error('clock failed')
-    let failing = false
-    const time: TimeSource = {
-      ...working,
-      monotonicNow() {
-        if (failing) throw failure
-        return working.monotonicNow()
-      },
-    }
-    const scope = createCancellationScope({ deadline: Deadline.after(second, time), time })
-    failing = true
+    const { scope, failure, failAfter } = failingScope()
+    failAfter(0)
     expect(await outcomeOf(new AsyncSignal().wait({ scope }))).toBe(failure)
   })
+
+  it.each(['set', 'close'] as const)(
+    'fails only the wait whose time source fails before %s',
+    async (action) => {
+      const { scope, failure, failAfter } = failingScope()
+      const ready = new AsyncSignal()
+      const waits = [ready.wait(), ready.wait({ scope }), ready.wait()]
+      failAfter(0)
+      ready[action]()
+      const [first, failed, last] = await Promise.all(waits.map(outcomeOf))
+      expect(failed).toBe(failure)
+      for (const outcome of [first, last, await outcomeOf(ready.wait())]) {
+        expect(ClosedError.is(outcome) ? 'close' : outcome).toBe(
+          action === 'set' ? 'ready' : 'close',
+        )
+      }
+    },
+  )
 })

@@ -42,10 +42,10 @@ export function interruptionOf(
 /**
  * One pending wait. It ends once, through its primitive or an interruption.
  *
- * Catching up and releasing can run abort listeners, which can interrupt other
+ * Catching up and detaching can run abort listeners, which can interrupt other
  * waits or use the primitive again. A primitive that ends several waits
  * together therefore catches all of them up before it changes its own state,
- * ends them all, and only then releases them.
+ * ends them all, and only then detaches them.
  */
 export class Waiter {
   readonly promise: Promise<void>
@@ -70,10 +70,20 @@ export class Waiter {
     return this.#ended
   }
 
-  /** Applies an interruption whose notification is late, returning whether one ended the wait. */
+  /**
+   * Applies an interruption whose notification is late, returning whether the
+   * wait is over. A failing clock ends only this wait, not the caller.
+   */
   catchUp(): boolean {
-    // Reading the cancellation enforces an overdue deadline.
-    return this.#interruption?.cancellation !== undefined
+    try {
+      // Reading the cancellation enforces an overdue deadline.
+      return this.#interruption?.cancellation !== undefined
+    } catch (error) {
+      this.#onInterrupted(this)
+      this.reject(error)
+      this.detach()
+      return true
+    }
   }
 
   resolve(): void {
@@ -88,9 +98,14 @@ export class Waiter {
     this.#reject(reason)
   }
 
-  /** Stops following the signal and scope once the primitive has ended the wait. */
-  release(): void {
-    this.#interruption?.dispose()
+  /** Stops following the signal and scope once the wait has ended. */
+  detach(): void {
+    try {
+      this.#interruption?.dispose()
+    } catch {
+      // Disposal reads the clock of an inherited deadline. Its failure cannot
+      // change a wait that has ended, and must not keep others attached.
+    }
   }
 
   #follow({ signal, scope: parent }: WaitOptions): void {
