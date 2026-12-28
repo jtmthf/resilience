@@ -1,54 +1,14 @@
-import { createCancellationScope } from '@resiliencejs/cancellation'
 import { createSeededRandom } from '@resiliencejs/schedule/testing'
-import { AsyncSignal, type WaitOptions } from '@resiliencejs/sync'
+import { AsyncSignal } from '@resiliencejs/sync'
 import { describeValue } from '../describe.ts'
 import type { Workload } from '../harness.ts'
+import { createScopeSource, createSignalSource, type InterruptionSource } from '../interruption.ts'
 import { createRetentionProbe } from '../retention.ts'
 import { shuffledIndexes } from '../shuffle.ts'
 import type { FailureTrace } from '../trace.ts'
 import { verifyRetained, verifySignalUsable } from '../verify.ts'
 
 const MINIMUM = 100_000
-
-interface InterruptionSource {
-  readonly kind: 'signal' | 'scope'
-  readonly waitOptions: WaitOptions
-  interrupt(reason: number): void
-  applied(): boolean
-  dispose(): void
-}
-
-function createSignalSource(): InterruptionSource {
-  const controller = new AbortController()
-  return {
-    kind: 'signal',
-    waitOptions: { signal: controller.signal },
-    interrupt(reason: number): void {
-      controller.abort(reason)
-    },
-    applied(): boolean {
-      return controller.signal.aborted
-    },
-    dispose(): void {},
-  }
-}
-
-function createScopeSource(): InterruptionSource {
-  const scope = createCancellationScope()
-  return {
-    kind: 'scope',
-    waitOptions: { scope },
-    interrupt(reason: number): void {
-      scope.cancel(reason)
-    },
-    applied(): boolean {
-      return scope.cancellation !== undefined
-    },
-    dispose(): void {
-      scope.dispose()
-    },
-  }
-}
 
 async function run({
   seed,

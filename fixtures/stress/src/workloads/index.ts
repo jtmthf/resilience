@@ -1,5 +1,16 @@
 import type { Workload } from '../harness.ts'
 import { cancellationStorm } from './cancellation-storm.ts'
+import { semaphoreCycles } from './semaphore-cycles.ts'
+import { semaphoreStorm } from './semaphore-storm.ts'
+import { semaphoreTransitions } from './semaphore-transitions.ts'
+import { semaphoreWaiters } from './semaphore-waiters.ts'
 import { signalWaiters } from './signal-waiters.ts'
 
-export const workloads: readonly Workload[] = [signalWaiters, cancellationStorm]
+export const workloads: readonly Workload[] = [
+  signalWaiters,
+  cancellationStorm,
+  semaphoreCycles({ size: 1_000_000 }),
+  semaphoreTransitions({ size: 1_000_000 }),
+  semaphoreWaiters({ size: 100_000 }),
+  semaphoreStorm({ size: 100_000 }),
+]

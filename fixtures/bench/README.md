@@ -21,6 +21,9 @@ an estimate from a separate run with a larger young generation.
   and checks repetition safety. `p-timeout` and `opossum` give the work no abort signal here, and
   `opossum` always includes a circuit breaker.
 - `hand-written` is the least code that does the job, as a lower bound.
+- `async-mutex` and `async-sema` appear where they can do the same job. `async-sema` has no weights.
+  Neither can interrupt one waiting caller, and `async-mutex` can set its free units but tracks no
+  capacity, so `semaphore-resize` and `semaphore-cancellation` compare with hand-written code only.
 - `recovery` runs 1,000 operations at once, because one alone would mostly measure its 1 ms timers.
   Its time per operation is throughput, not latency.
 - Results from different machines or Node.js versions are not comparable.
@@ -29,7 +32,8 @@ an estimate from a separate run with a larger young generation.
 
 The [Phase 4 baseline](baseline.md) records all five execution scenarios. The
 [synchronization baseline](sync-baseline.md) records the `deferred` comparison with native
-`Promise.withResolvers()`, and the `signal-*` and semaphore comparisons with hand-written code. Use them to identify the work and guarantees to preserve. For a
+`Promise.withResolvers()`, the `signal-*` comparisons with hand-written code, and the
+semaphore comparisons with hand-written code, `async-mutex` and `async-sema`. Use them to identify the work and guarantees to preserve. For a
 decision about a change, measure both revisions locally.
 
 1. Use clean checkouts of the base and candidate on the same idle machine, with the same Node

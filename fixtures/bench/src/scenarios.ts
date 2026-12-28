@@ -10,7 +10,9 @@ import {
 } from '@resiliencejs/core'
 import { createCancellationScope } from '@resiliencejs/cancellation'
 import { AsyncSignal, Condition, Deferred, Semaphore } from '@resiliencejs/sync'
+import { Semaphore as AsyncMutexSemaphore } from 'async-mutex'
 import asyncRetry from 'async-retry'
+import { Sema } from 'async-sema'
 import * as cockatiel from 'cockatiel'
 import { Effect, Schedule } from 'effect'
 import { backOff } from 'exponential-backoff'
@@ -360,6 +362,57 @@ const handWrittenWeighted = new HandWrittenWeightedQueue(4)
 const handWrittenResized = new HandWrittenWeightedQueue(1)
 const weightedSlots = new Semaphore(4)
 const resizedSlots = new Semaphore(1, { maxCapacity: 2 })
+const asyncMutexSlot = new AsyncMutexSemaphore(1)
+const asyncMutexWeighted = new AsyncMutexSemaphore(4)
+const asyncSemaSlot = new Sema(1)
+
+async function runWithSema(work: Run): Promise<string> {
+  await asyncSemaSlot.acquire()
+  try {
+    return await work()
+  } finally {
+    asyncSemaSlot.release()
+  }
+}
+
+/** The least code that lets any caller leave a queue in constant time. Its one slot is never free. */
+class HandWrittenCancellableQueue {
+  readonly #waiting = new Set<() => void>()
+
+  acquire(signal: AbortSignal): Promise<void> {
+    const { promise, resolve, reject } = Promise.withResolvers<void>()
+    this.#waiting.add(resolve)
+    signal.addEventListener(
+      'abort',
+      () => {
+        this.#waiting.delete(resolve)
+        reject(signal.reason)
+      },
+      { once: true },
+    )
+    return promise
+  }
+}
+
+const handWrittenBlocked = new HandWrittenCancellableQueue()
+const blockedSlot = new Semaphore(1)
+blockedSlot.tryAcquire()
+const storm: (() => void)[] = []
+
+/** Waits, then interrupts one waiter, newest first, once every operation of the batch is waiting. */
+async function interruptWait(wait: Promise<unknown>, interrupt: () => void): Promise<string> {
+  storm.push(interrupt)
+  queueMicrotask(() => storm.pop()?.())
+  try {
+    await wait
+  } catch (reason) {
+    if (reason !== error) throw reason
+    workCalls++
+    return VALUE
+  }
+  throw new Error('Expected an interruption')
+}
+
 let nextWeight = 0
 
 /** Cycles through weights of 1 to 4, so that the first waiting caller often does not fit. */
@@ -467,6 +520,12 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
         permit.release()
         return Promise.resolve(VALUE)
       },
+      'async-sema': () => {
+        if (asyncSemaSlot.tryAcquire() === undefined) throw new Error('Slot busy')
+        workCalls++
+        asyncSemaSlot.release()
+        return Promise.resolve(VALUE)
+      },
     },
   },
   semaphore: {
@@ -485,6 +544,8 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
         }
       },
       resilience: () => slot.run(succeed),
+      'async-mutex': () => asyncMutexSlot.runExclusive(succeed),
+      'async-sema': () => runWithSema(succeed),
     },
   },
   'semaphore-contended': {
@@ -498,6 +559,33 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
       resilience: () => contendedSlot.run(succeed),
       'resilience (scope)': () => contendedSlot.run(succeed, { scope: liveScope }),
       'resilience (signal)': () => contendedSlot.run(succeed, { signal: liveSignal }),
+      'async-mutex': () => asyncMutexSlot.runExclusive(succeed),
+      'async-sema': () => runWithSema(succeed),
+    },
+  },
+  'semaphore-cancellation': {
+    description:
+      'Queue 10,000 callers, each with its own interruption source, then interrupt them all.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 10_000,
+    libraries: {
+      'hand-written (signal)': () => {
+        const controller = new AbortController()
+        return interruptWait(handWrittenBlocked.acquire(controller.signal), () =>
+          controller.abort(error),
+        )
+      },
+      'resilience (signal)': () => {
+        const controller = new AbortController()
+        return interruptWait(blockedSlot.acquire({ signal: controller.signal }), () =>
+          controller.abort(error),
+        )
+      },
+      'resilience (scope)': () => {
+        const scope = createCancellationScope()
+        return interruptWait(blockedSlot.acquire({ scope }), () => scope.cancel(error))
+      },
     },
   },
   'semaphore-weighted': {
@@ -508,6 +596,7 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
     libraries: {
       'hand-written': () => handWrittenWeighted.run(succeed, 2),
       resilience: () => weightedSlots.run(succeed, { weight: 2 }),
+      'async-mutex': () => asyncMutexWeighted.runExclusive(succeed, 2),
     },
   },
   'semaphore-weighted-contended': {
@@ -521,6 +610,7 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
       resilience: () => weightedSlots.run(succeed, { weight: mixedWeight() }),
       'resilience (scope)': () =>
         weightedSlots.run(succeed, { weight: mixedWeight(), scope: liveScope }),
+      'async-mutex': () => asyncMutexWeighted.runExclusive(succeed, mixedWeight()),
     },
   },
   'semaphore-resize': {
