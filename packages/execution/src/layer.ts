@@ -4,6 +4,7 @@ import type { OperationClassification } from './classifier.js'
 import type { ExecutionRuntime, PolicyContext } from './context.js'
 import type { Extent } from './extent.js'
 import type { AttemptInfo, AttemptType, OperationInfo, PolicyInfo } from './identity.js'
+import type { LastOutcomes } from './last-outcomes.js'
 import type { LifecyclePublisher } from './observation.js'
 import type { Outcome, WorkOutcome } from './outcome.js'
 import type { Continuation, Policy } from './policy.js'
@@ -23,6 +24,7 @@ export interface OperationServices extends ScopeServices {
   readonly history: AttemptHistory<unknown>
   readonly classifications: OperationClassification
   readonly storage: OperationStorage
+  readonly lastOutcomes: LastOutcomes
   /** The calls that the policy next to the work made before the operation existed. */
   readonly priorRepetition: Repetition | undefined
   /** Call before a policy continues again, after which time may have passed since the start. */

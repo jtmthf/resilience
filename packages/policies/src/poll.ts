@@ -5,7 +5,11 @@ import {
   UnsafeRepetitionError,
   type PolicyEvent,
 } from '@resiliencejs/execution'
-import { isInterrupted, signalIfInterruptible } from '@resiliencejs/execution/internal'
+import {
+  isInterrupted,
+  reportLastOutcome,
+  signalIfInterruptible,
+} from '@resiliencejs/execution/internal'
 import { fixed, type Schedule } from '@resiliencejs/schedule'
 import type { Duration, DurationInput } from '@resiliencejs/time'
 import { inspectCallback, serialCancellation, type ResultPredicate } from './callback.js'
@@ -59,48 +63,54 @@ export function poll(options: PollOptions): ExplicitExecutablePolicy {
   requireCallLimit('maxObservations', maxObservations)
   const schedule = resolveSchedule(options, everySecond)
   return executable(
-    definePolicy({
-      name: 'poll',
-      instance,
-      requiresSemantics: true,
-      async wrap(context, next) {
-        const { time } = context.runtime
-        const startedAt = time.monotonicNow()
-        const pace = new Pace(context.runtime, { limit: maxObservations, schedule })
-        const cancellation = serialCancellation(context)
-        let outcome = await next()
-        while (outcome.kind === 'success' && !isInterrupted(context)) {
-          const { calls: observations } = pace
-          const result = inspectCallback(until(outcome.value, context), cancellation)
-          const satisfied = result.kind === 'ready' ? result.value : await result.promise
-          if (isInterrupted(context)) break
-          if (satisfied) {
-            context.emitEvent('policy.custom.poll.satisfied', () => Object.freeze({ observations }))
-            break
-          }
-          const delay = pace.next(outcome.value)
-          if (isInterrupted(context)) break
-          if (delay === undefined) {
-            // Observers run synchronously, so read the clock before they can add to it.
-            const elapsed = time.monotonicNow().since(startedAt)
-            context.emitEvent('policy.custom.poll.exhausted', () => Object.freeze({ observations }))
-            return failure(
-              new PollingExhaustedError({ lastValue: outcome.value, observations, elapsed }),
+    reportLastOutcome(
+      definePolicy({
+        name: 'poll',
+        instance,
+        requiresSemantics: true,
+        async wrap(context, next) {
+          const { time } = context.runtime
+          const startedAt = time.monotonicNow()
+          const pace = new Pace(context.runtime, { limit: maxObservations, schedule })
+          const cancellation = serialCancellation(context)
+          let outcome = await next()
+          while (outcome.kind === 'success' && !isInterrupted(context)) {
+            const { calls: observations } = pace
+            const result = inspectCallback(until(outcome.value, context), cancellation)
+            const satisfied = result.kind === 'ready' ? result.value : await result.promise
+            if (isInterrupted(context)) break
+            if (satisfied) {
+              context.emitEvent('policy.custom.poll.satisfied', () =>
+                Object.freeze({ observations }),
+              )
+              break
+            }
+            const delay = pace.next(outcome.value)
+            if (isInterrupted(context)) break
+            if (delay === undefined) {
+              // Observers run synchronously, so read the clock before they can add to it.
+              const elapsed = time.monotonicNow().since(startedAt)
+              context.emitEvent('policy.custom.poll.exhausted', () =>
+                Object.freeze({ observations }),
+              )
+              return failure(
+                new PollingExhaustedError({ lastValue: outcome.value, observations, elapsed }),
+              )
+            }
+            const eligibility = next.checkRepetition()
+            if (!eligibility.eligible)
+              return rejected(new UnsafeRepetitionError(eligibility.reason, eligibility))
+            context.emitEvent('policy.custom.poll.scheduled', () =>
+              Object.freeze({ observations, delay }),
             )
+            if (isInterrupted(context)) break
+            const wait = pace.advance(delay, signalIfInterruptible(context))
+            if (wait) await wait
+            outcome = await next({ attemptType: 'repeat' })
           }
-          const eligibility = next.checkRepetition()
-          if (!eligibility.eligible)
-            return rejected(new UnsafeRepetitionError(eligibility.reason, eligibility))
-          context.emitEvent('policy.custom.poll.scheduled', () =>
-            Object.freeze({ observations, delay }),
-          )
-          if (isInterrupted(context)) break
-          const wait = pace.advance(delay, signalIfInterruptible(context))
-          if (wait) await wait
-          outcome = await next({ attemptType: 'repeat' })
-        }
-        return outcome
-      },
-    }),
+          return outcome
+        },
+      }),
+    ),
   )
 }

@@ -21,6 +21,7 @@ import type { LifecycleObserver } from './events.js'
 import { Extent } from './extent.js'
 import type { ExecutionHandle } from './handle.js'
 import { createId, type OperationInfo, type PolicyInfo, type ScopeSubject } from './identity.js'
+import { LastOutcomes } from './last-outcomes.js'
 import type { JoinedAttempt, LayerCall, OperationScope, OperationServices } from './layer.js'
 import {
   createLifecyclePublisher,
@@ -183,6 +184,7 @@ export class OperationRun extends Extent implements OperationServices {
   readonly #prior: PriorRun | undefined
   #info: OperationInfo | undefined
   #storage: OperationStorage | undefined
+  #lastOutcomes: LastOutcomes | undefined
   #children: OperationServices['children'] | undefined
   #quiescence: ReturnType<typeof createQuiescence> | undefined
   /** The outermost scope. Absent until the operation begins. */
@@ -254,6 +256,11 @@ export class OperationRun extends Extent implements OperationServices {
   get storage(): OperationStorage {
     this.#storage ??= new OperationStorage()
     return this.#storage
+  }
+
+  get lastOutcomes(): LastOutcomes {
+    this.#lastOutcomes ??= new LastOutcomes()
+    return this.#lastOutcomes
   }
 
   get children(): OperationServices['children'] {
@@ -379,7 +386,10 @@ export class OperationRun extends Extent implements OperationServices {
         publisher.operationStarted()
       },
       answer: () => this.#runLayers((outcome) => outcome),
-      settle: (outcome) => Object.freeze(this.#classify(outcome)),
+      settle: (outcome) =>
+        Object.freeze(
+          this.#classify(outcome.kind === 'timeout' ? this.lastOutcomes.addTo(outcome) : outcome),
+        ),
       end: () => this.#settlementEnded(),
     })
   }

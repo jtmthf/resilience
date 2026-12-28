@@ -267,9 +267,9 @@ it('ends polling at the deadline when each check is slow', async () => {
       return 'running'
     },
     { runtime: { time: clock } },
-  ).catch((error: unknown) => error)
+  )
   await clock.advanceByAsync(time.Duration.minutes(3))
-  expect(core.DeadlineExceededError.is(await result)).toBe(true)
+  expect(await result).toBe('still running when time ran out')
 })
 
 it('shows how two layers of retry multiply calls to an unavailable dependency', async () => {

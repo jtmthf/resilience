@@ -66,7 +66,7 @@ export function runDownstream<Result>(
         if ('result' in answer) return complete(answer.result)
         // The interruption replaced any result that an inner policy already held.
         services.history.abandon(delivery.result)
-        return complete(answer.interrupted)
+        return complete(services.lastOutcomes.addTo(answer.interrupted))
       },
       fail,
     },

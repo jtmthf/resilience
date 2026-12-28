@@ -14,6 +14,7 @@ import {
 import {
   isInterrupted,
   defineReaction,
+  reportLastOutcome,
   signalIfInterruptible,
   type Repetition,
 } from '@resiliencejs/execution/internal'
@@ -110,26 +111,31 @@ export function retry(options: RetryOptions = {}): ExplicitExecutablePolicy {
   // The first call can run before anything is prepared unless the schedule measures from it.
   if (ignoresElapsed(schedule))
     return executable(
-      defineReaction({
-        ...definition,
-        isPrivate: when === isRetryable && typeof exhaustion !== 'function',
-        answer: (outcome) => (when === isRetryable && !isRetryable(outcome) ? outcome : undefined),
-        repeat: isAutomatic ? createPace : undefined,
-        respond(outcome, call) {
-          const { context, next } = call
-          const pace = call.repetition ?? createPace(context.runtime)
-          return recover(rule, { context, next, pace, first: outcome })
-        },
-      }),
+      reportLastOutcome(
+        defineReaction({
+          ...definition,
+          isPrivate: when === isRetryable && typeof exhaustion !== 'function',
+          answer: (outcome) =>
+            when === isRetryable && !isRetryable(outcome) ? outcome : undefined,
+          repeat: isAutomatic ? createPace : undefined,
+          respond(outcome, call) {
+            const { context, next } = call
+            const pace = call.repetition ?? createPace(context.runtime)
+            return recover(rule, { context, next, pace, first: outcome })
+          },
+        }),
+      ),
     )
   return executable(
-    definePolicy({
-      ...definition,
-      async wrap(context, next) {
-        const pace = createPace(context.runtime)
-        return recover(rule, { context, next, pace, first: await next() })
-      },
-    }),
+    reportLastOutcome(
+      definePolicy({
+        ...definition,
+        async wrap(context, next) {
+          const pace = createPace(context.runtime)
+          return recover(rule, { context, next, pace, first: await next() })
+        },
+      }),
+    ),
   )
 }
 

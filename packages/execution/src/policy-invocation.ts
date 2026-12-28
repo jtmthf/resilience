@@ -1,5 +1,5 @@
 import { CancellationError } from '@resiliencejs/cancellation'
-import type { MonotonicInstant } from '@resiliencejs/time'
+import { Deadline, type MonotonicInstant } from '@resiliencejs/time'
 import type { Attributes } from './attributes.js'
 import { PolicyContextView, type PolicyScope } from './context-view.js'
 import { createContinuation, runDownstream } from './continuation.js'
@@ -14,9 +14,10 @@ import type {
   OperationServices,
   RuntimePolicy,
 } from './layer.js'
+import { interruptionReason, reportsLastOutcome, type LastOutcomes } from './last-outcomes.js'
 import type { ObservedInvocation } from './observation.js'
 import type { ClassifiedOutcome } from './classification.js'
-import { success, type Outcome } from './outcome.js'
+import { success, type Interrupted, type Outcome } from './outcome.js'
 import type { Continuation } from './policy.js'
 import {
   answerOf,
@@ -60,11 +61,13 @@ class PolicyLayer implements Layer {
   readonly reaction: Reaction<unknown> | undefined
   readonly downstream: Layer
   readonly canReplaceValues: boolean
+  readonly reportsLastOutcome: boolean
 
   constructor(policy: RuntimePolicy, downstream: Layer) {
     this.policy = policy
     this.reaction = reactionOf(policy)
     this.downstream = downstream
+    this.reportsLastOutcome = reportsLastOutcome(policy)
     this.canReplaceValues =
       downstream.canReplaceValues || policy.transform === true || policy.suppliesValue === true
   }
@@ -107,6 +110,8 @@ class PolicyInvocation
   #context: PolicyContextView | undefined
   #next: Continuation<unknown> | undefined
   repetition: Repetition | undefined
+  /** Present if a deadline could end this policy and has to report what it last received. */
+  #lastOutcomes: LastOutcomes | undefined
   /** The latest result that the continuation supplied. Earlier ones spill into a set. */
   #received: Outcome<unknown> | undefined
   #receivedEarlier: WeakSet<Outcome<unknown>> | undefined
@@ -210,6 +215,10 @@ class PolicyInvocation
 
   begin(): void {
     this.open()
+    if (this.#layer.reportsLastOutcome && this.deadline !== Deadline.never) {
+      this.#lastOutcomes = this.services.lastOutcomes
+      this.#lastOutcomes.entered(this)
+    }
     this.services.publisher?.policyEntered(this)
   }
 
@@ -224,6 +233,7 @@ class PolicyInvocation
       this.#receivedEarlier.add(this.#received)
     }
     this.#received = classified
+    this.#lastOutcomes?.received(this, classified)
     return classified
   }
 
@@ -304,7 +314,7 @@ class PolicyInvocation
       (this.#received !== undefined && this.#received === supplied) ||
       this.#receivedEarlier?.has(supplied) === true
     const outcome = isReceived ? supplied : attribute(supplied, this.policy)
-    const ended = this.interrupted
+    const ended = this.#exit()
     if (!ended) return this.#end({ supplied: outcome })
     // An interruption replaces any other result, but a policy can pass on the same one.
     const isPassedOn = outcome.kind === ended.kind && outcome.error === ended.error
@@ -312,9 +322,9 @@ class PolicyInvocation
   }
 
   #fail(error: unknown): Outcome<unknown> {
-    const ended = this.interrupted
+    const ended = this.#exit()
     // Passing on the reason for its own interruption is not a defect.
-    if (ended && ended.error === error) return this.#end({ supplied: ended })
+    if (ended && ended.error === interruptionReason(error)) return this.#end({ supplied: ended })
     const { policy } = this
     this.services.policyFailed(policy, error)
     const outcome: Outcome<never> = {
@@ -324,6 +334,13 @@ class PolicyInvocation
       policy,
     }
     return this.#end({ supplied: outcome, replacement: ended })
+  }
+
+  /** How the invocation was interrupted, if it was. Call it once there is nothing left to do. */
+  #exit(): Interrupted | undefined {
+    const { interrupted } = this
+    this.#lastOutcomes?.exited(this, interrupted)
+    return interrupted
   }
 
   /** Ends the invocation and returns what the next outer layer receives. */
