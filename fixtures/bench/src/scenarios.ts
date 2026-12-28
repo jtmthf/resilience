@@ -8,6 +8,7 @@ import {
   timeout,
   type AttemptContext,
 } from '@resiliencejs/core'
+import { Deferred } from '@resiliencejs/sync'
 import asyncRetry from 'async-retry'
 import * as cockatiel from 'cockatiel'
 import { Effect, Schedule } from 'effect'
@@ -237,6 +238,27 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
       'exponential-backoff': () => backOff(recovering(), backOffOptions),
       effect: () =>
         Effect.runPromise(attemptWithoutSignal(recovering()).pipe(Effect.retry(effectRetry))),
+    },
+  },
+  deferred: {
+    description:
+      'Create a promise with its resolver kept separate, resolve it once and await the value.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'Promise.withResolvers()': () => {
+        workCalls++
+        const { promise, resolve } = Promise.withResolvers<string>()
+        resolve(VALUE)
+        return promise
+      },
+      resilience: () => {
+        workCalls++
+        const deferred = new Deferred<string>()
+        deferred.resolve(VALUE)
+        return deferred.promise
+      },
     },
   },
 }

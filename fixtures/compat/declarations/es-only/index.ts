@@ -29,6 +29,7 @@ import {
   type Schedule,
 } from '@resiliencejs/schedule'
 import { createScriptedRandom, createSeededRandom } from '@resiliencejs/schedule/testing'
+import { Deferred } from '@resiliencejs/sync'
 import { Deadline, Duration, WallClockInstant, type Clock } from '@resiliencejs/time'
 import { createVirtualClock, ExecutionLimitError } from '@resiliencejs/time/testing'
 
@@ -51,6 +52,15 @@ type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
 const user = () => Promise.resolve({ name: 'Ada' })
 type User = { name: string }
+const deferred = new Deferred<User>()
+export const deferredInstance: Deferred<User> = deferred
+export const deferredPromise: Promise<User> = deferred.promise
+export const deferredResolved: boolean = deferred.resolved
+export const deferredResolveCommitted: boolean = deferred.resolve(user())
+const adopted = new Deferred<User>()
+export const adoptedCommitted: boolean = adopted.resolve(Promise.resolve(user()))
+export const emptyDeferred: Deferred<void> = new Deferred<void>()
+export const emptyResolveCommitted: boolean = emptyDeferred.resolve()
 const passThrough = definePolicy({ name: 'pass through', wrap: (_context, next) => next() })
 const nullable = defineTransform<User, User | null>({
   name: 'nullable',

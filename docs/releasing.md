@@ -13,7 +13,7 @@ A push to the repository alone never publishes.
 2. Create a GitHub Actions environment named `npm`. Restrict deployments to `main`
    and configure reviewers if desired. The prepare job needs permission to push a
    normal commit to `main`. Environment approval gates the npm upload after that commit.
-3. Run **preview**. Expect six changelogs at 0.1.0. Review the summary and download
+3. Run **preview**. Expect seven changelogs at 0.1.0. Review the summary and download
    the `npm-release` artifact. Confirm CI is green on the same commit.
 4. Create a short-lived [granular npm token](https://docs.npmjs.com/creating-and-viewing-access-tokens/).
    Under **Packages and scopes**, select **Read and write (stage only)** and limit it
@@ -24,7 +24,7 @@ A push to the repository alone never publishes.
 6. In npm account settings open **Staged Packages**. Verify names, versions, the
    `latest` tag, publishers and checksums against the workflow artifact. Approve with
    2FA in dependency order, starting with time, then cancellation, schedule, execution,
-   policies and finally core. See [npm staged publishing](https://docs.npmjs.com/staged-publishing/).
+   policies, sync and finally core. See [npm staged publishing](https://docs.npmjs.com/staged-publishing/).
 
 ## Record a change
 
@@ -38,7 +38,7 @@ pnpm change status
 
 Commit the generated Markdown file under `.changeset/`. Use `patch`, `minor` or
 `major` for the intended bump. CI validates pending records with `pnpm change check`.
-The initial records describe the six unpublished packages. Leave them pending until launch.
+The initial records describe the seven unpublished packages. Leave them pending until launch.
 
 ## What the workflow does
 
@@ -62,7 +62,7 @@ Revoke the staging token and delete `NPM_STAGE_TOKEN` from GitHub. Before the ne
 configure [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) on each
 package being released. Use GitHub Actions, owner `jtmthf`, repository `resilience`,
 workflow `release.yml`, environment `npm` and permission to publish. Run
-`bash scripts/trust-publishers.sh` from a logged-in npm CLI session to configure all six
+`bash scripts/trust-publishers.sh` from a logged-in npm CLI session to configure all seven
 packages; npm asks for one browser 2FA approval. Set up the publishers shortly before
 their first OIDC upload so the configurations stay valid. If they expire, delete them and
 run the script again before publishing.
