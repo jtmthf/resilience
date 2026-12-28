@@ -15,7 +15,7 @@ import {
 import { createRecordingObserver } from '@resiliencejs/execution/testing'
 import { fixed, immediate } from '@resiliencejs/schedule'
 import { createSeededRandom } from '@resiliencejs/schedule/testing'
-import { Duration } from '@resiliencejs/time'
+import { Duration, type TimeSource } from '@resiliencejs/time'
 import { createVirtualClock, type VirtualClock } from '@resiliencejs/time/testing'
 import {
   aggregateErrors,
@@ -514,6 +514,50 @@ it('gives simultaneous operations the results they would have alone', async () =
 })
 
 describe('sustained repetition', () => {
+  it('bounds timer registrations per attempt and releases them at quiescence', async () => {
+    const clock = createVirtualClock()
+    let registrations = 0
+    const time: TimeSource = {
+      monotonicNow: () => clock.monotonicNow(),
+      wallNow: () => clock.wallNow(),
+      schedule(delay, callback) {
+        registrations++
+        return clock.schedule(delay, callback)
+      },
+      sleep(delay, signal) {
+        registrations++
+        return clock.sleep(delay, signal)
+      },
+    }
+    const maxAttempts = 64
+    const pipeline = compose(
+      fallback('fallback'),
+      retry({ maxAttempts, schedule: fixed('1ms') }),
+      timeout('10s'),
+    )
+    for (const attempts of [1, 3, maxAttempts]) {
+      registrations = 0
+      let calls = 0
+      const handle = pipeline.start(
+        ({ signal }) => {
+          signal.throwIfAborted()
+          calls++
+          if (calls < attempts) throw unavailable
+          return 'value'
+        },
+        { semantics: readOnly(), runtime: { time, random: createSeededRandom(0) } },
+      )
+      await clock.advanceByAsync(Duration.milliseconds(attempts - 1))
+      expect(await handle.outcome).toMatchObject({ kind: 'success', value: 'value' })
+      await handle.quiescence
+      expect(calls).toBe(attempts)
+      // One timeout per attempt and one sleep between attempts.
+      expect(registrations).toBeLessThanOrEqual(2 * attempts - 1)
+      expect(clock.pendingTimerCount).toBe(0)
+      expect(handle.outstandingWork).toBe(0)
+    }
+  })
+
   it('retries timeouts until cancelled, leaving only the last call to finish', async () => {
     const reason = { stop: true }
     const unlimited = retry({ maxAttempts: Infinity, schedule: fixed('1s') })

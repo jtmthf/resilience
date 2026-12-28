@@ -1,6 +1,6 @@
 // Compares the libraries in every scenario, or in those named as arguments.
 import { execFileSync } from 'node:child_process'
-import { cpus } from 'node:os'
+import { cpus, release } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { scenarios } from './scenarios.ts'
 
@@ -42,9 +42,12 @@ function shuffled<T>(items: readonly T[]): T[] {
 }
 
 function microseconds(nanoseconds: number): string {
-  return (nanoseconds / 1_000).toFixed(2)
+  return (nanoseconds / 1_000).toFixed(3)
 }
 
+const revision = execFileSync('git', ['describe', '--always', '--abbrev=40', '--dirty'], {
+  encoding: 'utf8',
+}).trim()
 const requested = process.argv.slice(2).filter((argument) => argument !== '--')
 const unknown = requested.filter((name) => !Object.hasOwn(scenarios, name))
 if (unknown.length > 0) {
@@ -65,9 +68,15 @@ for (let round = 0; round < ROUNDS; round++) {
   }
 }
 
-console.log(`Node.js ${process.version}, ${cpus()[0]?.model}, ${process.platform} ${process.arch}`)
-for (const [name, { description }] of selected) {
+console.log(`Revision ${revision}\n`)
+console.log(
+  `Node.js ${process.version}, ${cpus()[0]?.model}, ${process.platform} ${release()} ${process.arch}`,
+)
+for (const [name, { description, expected, calls, concurrency }] of selected) {
   console.log(`\n### ${name}\n\n${description}\n`)
+  console.log(
+    `Checked a native promise resolving to \`${expected}\` after ${calls} work call${calls === 1 ? '' : 's'}. Concurrency ${concurrency}.\n`,
+  )
   console.log('| Library | µs/op | Range | KB/op |\n| --- | ---: | ---: | ---: |')
   const rows = cases
     .filter(({ scenario }) => scenario === name)
@@ -80,7 +89,7 @@ for (const [name, { description }] of selected) {
   for (const { library, fastest, median, slowest, bytes } of rows) {
     const range = `${microseconds(fastest)}–${microseconds(slowest)}`
     console.log(
-      `| ${library} | ${microseconds(median)} | ${range} | ${(bytes / 1_000).toFixed(1)} |`,
+      `| ${library} | ${microseconds(median)} | ${range} | ${(bytes / 1_000).toFixed(3)} |`,
     )
   }
 }
