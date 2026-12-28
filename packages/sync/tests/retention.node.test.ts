@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
-import { createCancellationScope } from '@resiliencejs/cancellation'
+import { createCancellationScope, type CancellationScope } from '@resiliencejs/cancellation'
 import { expect, it } from 'vitest'
 import { AsyncSignal, Semaphore } from '../src/index.js'
 
@@ -48,6 +48,44 @@ it.each([
     ready.close()
   },
 )
+
+it('releases a cancellation storm while the signal and interruption sources live on', async () => {
+  const ready = new AsyncSignal()
+  const references: WeakRef<object>[] = []
+  const sources: { readonly interrupt: () => void }[] = []
+  const count = 1_000
+  for (let index = 0; index < count; index += 1) {
+    let pending: Promise<void>
+    let source: { readonly interrupt: () => void }
+    if (index % 2 === 0) {
+      const controller = new AbortController()
+      pending = ready.wait({ signal: controller.signal })
+      source = {
+        interrupt: () => {
+          controller.abort(index)
+        },
+      }
+    } else {
+      const scope: CancellationScope = createCancellationScope()
+      pending = ready.wait({ scope })
+      source = {
+        interrupt: () => {
+          scope.cancel(index)
+        },
+      }
+    }
+    pending.catch(() => {})
+    references.push(new WeakRef(pending))
+    sources.push(source)
+  }
+  for (const source of sources) source.interrupt()
+  expect(await countRetained(references)).toBeLessThanOrEqual(2)
+  // Keep the owners reachable until the count is taken.
+  expect(sources).toHaveLength(count)
+  ready.set()
+  await ready.wait()
+  ready.close()
+})
 
 it.each(['fulfillment', 'interruption'] as const)(
   'releases semaphore waits ended by %s while the semaphore, signal and scope live on',

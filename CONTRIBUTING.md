@@ -51,6 +51,10 @@ second argument to the failing `assert` call, for example in
 [the Duration properties](packages/time/tests/duration.property.portable.test.ts), and rerun that
 package's test command. Remove the replay options afterward.
 
+## Concurrency stress
+
+Run `pnpm check:stress` after changing synchronization primitives or wait interruption. It runs the extended concurrency workloads with fixed replayable seeds, checks progress and host-specific retention after quiescence, and prints a failure trace and replay command when a workload fails. Smaller deterministic regression cases run in `pnpm check`. See the [stress guide](fixtures/stress/README.md) for the workloads and how to add one.
+
 ## Protocol models
 
 Synchronization protocols are modeled in TLA+ before they are implemented. Run
