@@ -1,4 +1,4 @@
-// The Quint side of the comparison in ADR 0028. It mirrors Permit.tla and is not checked in CI.
+// The Quint side of the comparison in ADR 0028. A frozen snapshot, not checked in CI.
 module permit {
   const TASKS: Set[str]
   const CAPACITIES: Set[int]
@@ -92,7 +92,7 @@ module permit {
     s' = leave(s, t, if (BUG == "loseGrant") 0 else s.weight.get(t), Idle),
   }
 
-  action revokeOwner(t: str): bool = all {
+  action interruptFulfilled(t: str): bool = all {
     BUG == "revokeOwner",
     s.st.get(t) == Fulfilled,
     s' = leave(s, t, s.weight.get(t), Idle),
@@ -112,10 +112,17 @@ module permit {
       Idle),
   }
 
+  pure def revokeReserved(m: Semaphore): Semaphore = { ...m,
+    used: m.used - m.sumWeights(TASKS.filter(t => m.st.get(t) == Reserved)),
+    st: TASKS.mapBy(t => if (m.st.get(t) == Reserved) Idle else m.st.get(t)),
+    weight: TASKS.mapBy(t => if (m.st.get(t) == Reserved) 0 else m.weight.get(t)),
+  }
+
   action resize(c: int): bool = all {
     not(s.closed),
     c != s.capacity,
-    s' = settle({ ...s, capacity: c }),
+    s' = if (BUG == "resizeRevokes" and c < s.capacity) { ...revokeReserved(s), capacity: c }
+         else settle({ ...s, capacity: c }),
   }
 
   action close = all {
@@ -140,7 +147,7 @@ module permit {
       resume(t),
       interruptWaiting(t),
       interruptReserved(t),
-      revokeOwner(t),
+      interruptFulfilled(t),
       release(t),
       dispose(t),
       resize(c),
@@ -176,7 +183,7 @@ module permit {
     ).orKeep(Set(s))
   )
 
-  temporal resizeKeepsGrants = always(
+  temporal resizeRevokesNothing = always(
     (next(s.capacity) != s.capacity implies
       TASKS.forall(t => isCounted(s.st.get(t)) implies next(s.st.get(t)) == s.st.get(t))
     ).orKeep(Set(s))
@@ -188,7 +195,7 @@ module permit {
     (release(t) or dispose(t)).weakFair(Set(s)),
   })
 
-  temporal served = (fairness and always(eventually(WEIGHTS.forall(w => w <= s.capacity)))) implies
+  temporal served = (fairness and always(eventually(s.queue == [] or s.weight.get(s.queue.head()) <= s.capacity))) implies
     TASKS.forall(t => (s.st.get(t) == Waiting) leadsTo (not(isPending(s.st.get(t)))))
 }
 
@@ -201,7 +208,7 @@ module weighted {
 }
 
 module loseGrant {
-  import permit(TASKS = Set("a", "b", "c"), CAPACITIES = Set(0, 1, 2), WEIGHTS = Set(1, 2), BUG = "loseGrant").*
+  import permit(TASKS = Set("a", "b", "c"), CAPACITIES = Set(2), WEIGHTS = Set(1), BUG = "loseGrant").*
 }
 
 module strandNext {
@@ -212,10 +219,14 @@ module barge {
   import permit(TASKS = Set("a", "b", "c"), CAPACITIES = Set(0, 1, 2), WEIGHTS = Set(1, 2), BUG = "barge").*
 }
 
-module revoke {
+module revokeOwner {
   import permit(TASKS = Set("a", "b", "c"), CAPACITIES = Set(0, 1, 2), WEIGHTS = Set(1, 2), BUG = "revokeOwner").*
 }
 
 module releaseTwice {
   import permit(TASKS = Set("a", "b", "c"), CAPACITIES = Set(0, 1, 2), WEIGHTS = Set(1, 2), BUG = "releaseTwice").*
+}
+
+module resizeRevokes {
+  import permit(TASKS = Set("a", "b", "c"), CAPACITIES = Set(0, 1, 2), WEIGHTS = Set(1, 2), BUG = "resizeRevokes").*
 }

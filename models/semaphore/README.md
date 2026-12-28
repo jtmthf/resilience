@@ -16,7 +16,7 @@ The implementation arrives with [#162](https://github.com/jtmthf/resilience/issu
 | `Fulfill`    | The final interruption check passes and the promise fulfills                                            |
 | `Resume`     | The caller's continuation runs in a later microtask                                                     |
 | `Interrupt`  | A signal, cancellation or deadline ends a pending request. A deadline noticed at the final check counts |
-| `Release`    | The first `release()`. Later calls return false and change nothing                                      |
+| `Release`    | The first `release()`. Later calls return false and change nothing, so the model omits them             |
 | `Dispose`    | The permit's scope ends, releasing it if the caller has not                                             |
 | `Resize`     | `resize()` keeps every owner and reservation, even above the new capacity                               |
 | `Close`      | `close()` rejects waiters and reclaims reservations. Owners keep their permits                          |
@@ -27,18 +27,18 @@ The model leaves out interruption reasons, argument validation and requests reje
 
 These are the properties to test against the implementation with fast-check.
 
-| Property            | Meaning                                                                   |
-| ------------------- | ------------------------------------------------------------------------- |
-| `Conserved`         | Used capacity equals the weight reserved and owned                        |
-| `NoIdlePermit`      | With unit weights, nobody waits while a permit is available               |
-| `NoStrandedHead`    | With any weights, the first waiter needs more than the available capacity |
-| `ArrivalOrder`      | A request gets capacity only once everyone ahead has left the queue       |
-| `NoOveradmission`   | Only resizing can overcommit the semaphore                                |
-| `OwnershipKept`     | Only release or disposal ends ownership                                   |
-| `ResizeKeepsGrants` | Resizing leaves reservations and owners alone                             |
-| `Served`            | Every wait ends in ownership or in interruption or closure                |
+| Property               | Meaning                                                                   |
+| ---------------------- | ------------------------------------------------------------------------- |
+| `Conserved`            | Used capacity equals the weight reserved and owned                        |
+| `NoIdlePermit`         | With unit weights, nobody waits while a permit is available               |
+| `NoStrandedHead`       | With any weights, the first waiter needs more than the available capacity |
+| `ArrivalOrder`         | A request gets capacity only once everyone ahead has left the queue       |
+| `NoOveradmission`      | Only resizing can overcommit the semaphore                                |
+| `OwnershipKept`        | Only release or disposal ends ownership                                   |
+| `ResizeRevokesNothing` | Resizing leaves reservations and owners alone                             |
+| `Served`               | Every wait ends in ownership or in interruption or closure                |
 
-`Served` assumes that the host keeps running microtasks, every owner eventually releases, and capacity keeps returning to a level that fits any allowed weight. Without the last assumption, a semaphore paused at zero makes its callers wait forever.
+`Served` assumes that the host keeps running microtasks, every owner eventually releases, and no waiter stays at the head with a weight above the capacity forever. Without the last assumption, a semaphore paused at zero makes its callers wait forever.
 
 ## Explored bounds
 
@@ -50,7 +50,7 @@ Tasks request again after they finish, so waits face endless competition. Every 
 | [`Permit.weighted.cfg`](Permit.weighted.cfg) |     3 | 0–2        | 1–2     |           1,776 |     9 |
 | [`Permit.large.cfg`](Permit.large.cfg)       |     4 | 0–3        | 1–3     |          73,812 |    11 |
 
-The large configuration takes about 20 seconds on eight cores. The original trial also passes, with the 190 states reported in #140.
+The large configuration takes under 30 seconds on eight cores. It uses several workers, so TLC can report a slightly different depth. The original trial also passes, with the 190 states reported in #140.
 
 ## Broken rules
 
@@ -58,10 +58,11 @@ Each configuration breaks one rule and must produce a counterexample.
 
 | Configuration                                                                              | Broken rule                               | Violated property        |
 | ------------------------------------------------------------------------------------------ | ----------------------------------------- | ------------------------ |
-| [`lose-grant`](Permit.lose-grant.cfg), [`lose-grant-served`](Permit.lose-grant-served.cfg) | Return a cancelled reservation            | `Conserved`, `Served`    |
+| [`lose-grant`](Permit.lose-grant.cfg), [`lose-grant-served`](Permit.lose-grant-served.cfg) | Return an interrupted grant               | `Conserved`, `Served`    |
 | [`release-twice`](Permit.release-twice.cfg)                                                | Count only the first release              | `Conserved`              |
 | [`strand-next`](Permit.strand-next.cfg)                                                    | Reconsider the queue when its head leaves | `NoStrandedHead`         |
 | [`revoke-owner`](Permit.revoke-owner.cfg)                                                  | Ignore interruption after fulfillment     | `OwnershipKept`          |
+| [`resize-revokes`](Permit.resize-revokes.cfg)                                              | Keep reservations when capacity shrinks   | `ResizeRevokesNothing`   |
 | [`barge`](Permit.barge.cfg), [`barge-served`](Permit.barge-served.cfg)                     | Make arrivals wait behind the queue       | `ArrivalOrder`, `Served` |
 
 [`overcommit`](Permit.overcommit.cfg) breaks nothing. Its violation shows that the weighted case reaches overcommitment.
@@ -85,13 +86,13 @@ Each configuration breaks one rule and must produce a counterexample.
 
 ## Quint comparison
 
-[`permit.qnt`](permit.qnt) mirrors the TLA+ model for the comparison in [ADR 0028](../../docs/adr/0028-model-synchronization-protocols-in-tla.md). Run it from a scratch directory, because it writes `_apalache-out` there. It needs Java 17 or later and downloads Apalache 0.62.4 to `~/.quint`.
+[`permit.qnt`](permit.qnt) is a frozen snapshot from the comparison in [ADR 0028](../../docs/adr/0028-model-synchronization-protocols-in-tla.md). Run it from a scratch directory, because it writes `_apalache-out` there. It needs Java 17 or later and downloads Apalache 0.62.4 to `~/.quint`.
 
 ```sh
 pnpm dlx @informalsystems/quint@0.35.1 verify --backend tlc --main weighted \
   --invariants conserved noStrandedHead \
-  --temporal noOveradmission,arrivalOrder,ownershipKept,resizeKeepsGrants,served \
+  --temporal noOveradmission,arrivalOrder,ownershipKept,resizeRevokesNothing,served \
   <workspace>/models/semaphore/permit.qnt
 ```
 
-Use `--main unit` for the unit case. The modules `loseGrant`, `releaseTwice`, `strandNext`, `revoke` and `barge` break the same rules.
+Use `--main unit` for the unit case. The modules `loseGrant`, `releaseTwice`, `strandNext`, `revokeOwner`, `resizeRevokes` and `barge` break the same rules.

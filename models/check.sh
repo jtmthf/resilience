@@ -5,7 +5,7 @@
 set -euo pipefail
 
 check() {
-  local cfg=$1 verbose=$2 dir name module workers=1 tmp output code=0 result=FAIL expected=''
+  local cfg=$1 output_mode=$2 dir name module workers=1 tmp output code=0 result=FAIL expected=''
   dir=$(dirname "$cfg") name=$(basename "$cfg")
   module=${name%%.*}
   # One worker always finds the same shortest counterexample.
@@ -24,7 +24,7 @@ check() {
     result=pass
   fi
 
-  if [[ $verbose == 1 || $result == FAIL ]]; then echo "$output"; fi
+  if [[ $output_mode == verbose || $result == FAIL ]]; then echo "$output"; fi
   echo "$result $cfg$expected: $(grep 'distinct states found' <<<"$output" | tail -1)"
   [[ $result == pass ]]
 }
@@ -34,8 +34,10 @@ TLA2TOOLS="$(mise where http:tla2tools)/tla2tools.jar"
 export TLA2TOOLS
 
 if (($#)); then
-  for cfg in "$@"; do check "$cfg" 1; done
+  status=0
+  for cfg in "$@"; do check "$cfg" verbose || status=1; done
+  exit "$status"
 else
   find models -name '*.cfg' ! -name '*.large.cfg' -print0 | sort -z |
-    xargs -0 -n 1 -P 4 bash -euo pipefail -c 'check "$1" 0' _
+    xargs -0 -n 1 -P 4 bash -euo pipefail -c 'check "$1" quiet' _
 fi

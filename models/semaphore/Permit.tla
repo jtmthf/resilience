@@ -102,10 +102,17 @@ Dispose(t) ==
   \/ st[t] = "holding" /\ Leave(t, weight[t], "idle")
   \/ st[t] = "released" /\ Leave(t, IF Bug = "releaseTwice" /\ used > 0 THEN 1 ELSE 0, "idle")
 
+\* The "resizeRevokes" bug.
+RevokeReserved ==
+  /\ used' = used - Sum(weight, {t \in Tasks : st[t] = "reserved"})
+  /\ st' = [t \in Tasks |-> IF st[t] = "reserved" THEN "idle" ELSE st[t]]
+  /\ weight' = [t \in Tasks |-> IF st[t] = "reserved" THEN 0 ELSE weight[t]]
+
 Resize(c) == /\ ~closed /\ c # capacity
              /\ capacity' = c
-             /\ Settle(c, used, queue, st)
-             /\ UNCHANGED <<weight, closed>>
+             /\ IF Bug = "resizeRevokes" /\ c < capacity THEN RevokeReserved /\ UNCHANGED queue
+                ELSE Settle(c, used, queue, st) /\ UNCHANGED weight
+             /\ UNCHANGED closed
 
 \* Closing rejects waiters and reclaims reservations. Owners keep their permits.
 Close == /\ ~closed
@@ -164,7 +171,7 @@ OwnershipKept ==
   [][\A t \in Tasks : st[t] \in Owned /\ st'[t] \notin Owned => Release(t) \/ Dispose(t)]_vars
 
 \* Resizing keeps reservations as well as owners.
-ResizeKeepsGrants ==
+ResizeRevokesNothing ==
   [][capacity' # capacity => \A t \in Tasks : st[t] \in Owned \cup {"reserved"} => st'[t] = st[t]]_vars
 
 \* Expected to fail, which shows that overcommitment is explored.
@@ -172,7 +179,7 @@ NeverOvercommitted == used <= capacity
 
 \* Liveness
 
-\* Every wait ends in ownership or interruption if enough capacity for any request keeps returning.
-Served == []<>(\A w \in Weights : w <= capacity)
+\* Every wait ends in ownership or interruption if no head stays too heavy for the capacity forever.
+Served == []<>(queue = <<>> \/ weight[Head(queue)] <= capacity)
           => \A t \in Tasks : (st[t] = "waiting") ~> (st[t] \notin Pending)
 =============================================================================
