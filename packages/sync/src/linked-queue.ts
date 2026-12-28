@@ -4,7 +4,12 @@ export interface Linked<Entry> {
   next: Entry | undefined
 }
 
-/** A queue in arrival order. An entry belongs to at most one queue at a time. */
+/**
+ * A queue in arrival order. An entry belongs to at most one queue at a time.
+ *
+ * A Set also deletes in constant time, but finding its first entry can scan
+ * those deleted before it, which makes draining a long queue quadratic.
+ */
 export class LinkedQueue<Entry extends Linked<Entry>> {
   #first: Entry | undefined
   #last: Entry | undefined

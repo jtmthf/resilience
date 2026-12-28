@@ -126,7 +126,7 @@ export class Semaphore {
   acquire(options?: WaitOptions): Promise<Permit> {
     try {
       const permit = this.#take(options)
-      return permit ? Promise.resolve(permit) : this.#enqueue((granted) => granted, options)
+      return permit ? Promise.resolve(permit) : this.#enqueue((owned) => owned, options)
     } catch (error) {
       return Promise.reject(error)
     }
@@ -142,7 +142,7 @@ export class Semaphore {
     try {
       const permit = this.#take(options)
       if (permit) return hold(permit, work)
-      return this.#enqueue((granted) => hold(granted, work), options)
+      return this.#enqueue((owned) => hold(owned, work), options)
     } catch (error) {
       return Promise.reject(error)
     }

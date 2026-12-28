@@ -1,24 +1,8 @@
 import { array, assert, constantFrom, integer, nat, oneof, property, record } from 'fast-check'
 import { describe, expect, it } from '@fixture/test-runner'
 import { createCancellationScope } from '@resiliencejs/cancellation'
-import { ClosedError, Semaphore, type Permit, type WaitOptions } from '../src/index.js'
-
-interface Source {
-  readonly options: WaitOptions
-  readonly interrupt: () => void
-}
-
-function createSource(kind: 'signal' | 'scope'): Source {
-  if (kind === 'signal') {
-    const controller = new AbortController()
-    return {
-      options: { signal: controller.signal },
-      interrupt: () => controller.abort('interrupted'),
-    }
-  }
-  const scope = createCancellationScope()
-  return { options: { scope }, interrupt: () => scope.cancel('interrupted') }
-}
+import { ClosedError, Semaphore, type Permit } from '../src/index.js'
+import { interruption } from './interruption-source.js'
 
 function describeReason(reason: unknown): string {
   return ClosedError.is(reason) ? 'closed' : String(reason)
@@ -37,11 +21,13 @@ const action = oneof(
   { weight: 1, arbitrary: record({ type: constantFrom('close') }) },
 )
 
+type Outcome = 'pending' | 'owned' | 'interrupted' | 'closed'
+
 /** A request in `models/semaphore/Permit.tla`, where `owned` covers its fulfilled and holding states. */
 interface ModelRequest {
   readonly key: number
   state: 'waiting' | 'reserved' | 'owned' | 'ended'
-  outcome: string
+  outcome: Outcome
 }
 
 /** The rules of the model with unit weights, written without regard for efficiency. */
@@ -95,7 +81,7 @@ class Model {
     }
   }
 
-  #end(matches: (request: ModelRequest) => boolean, outcome: string): void {
+  #end(matches: (request: ModelRequest) => boolean, outcome: Outcome): void {
     for (const request of this.requests) {
       const pending = request.state === 'waiting' || request.state === 'reserved'
       if (!pending || !matches(request)) continue
@@ -123,7 +109,7 @@ describe('Semaphore handoff properties', () => {
           const semaphore = new Semaphore(capacity)
           const model = new Model(capacity)
           const kinds = ['signal', 'scope', 'signal', 'scope'] as const
-          const sources = kinds.map(createSource)
+          const sources = kinds.map(interruption)
           const outcomes = new Map<ModelRequest, string>()
           const held: { readonly permit: Permit; readonly request: ModelRequest }[] = []
 
@@ -154,8 +140,8 @@ describe('Semaphore handoff properties', () => {
                 (reason: unknown) => outcomes.set(request, describeReason(reason)),
               )
             } else if (step.type === 'interrupt') {
-              sources[step.key]?.interrupt()
-              sources[step.key] = createSource(kinds[step.key] ?? 'signal')
+              sources[step.key]?.interrupt('interrupted')
+              sources[step.key] = interruption(kinds[step.key] ?? 'signal')
               model.interrupt(step.key)
             } else if (step.type === 'release') {
               if (held.length > 0) release(step.index % held.length)
@@ -202,7 +188,7 @@ describe('Semaphore handoff properties', () => {
     const caller = record({
       arrival: nat(4),
       work: nat(6),
-      interruption: nat(24),
+      interruptedAfter: nat(24),
       kind: constantFrom('signal', 'scope'),
     })
     await assert(
@@ -216,9 +202,9 @@ describe('Semaphore handoff properties', () => {
           const interrupted = new Set<number>()
           const waits: Promise<unknown>[] = []
           let active = 0
-          for (const [index, { arrival, work, interruption, kind }] of callers.entries()) {
+          for (const [index, { arrival, work, interruptedAfter, kind }] of callers.entries()) {
             await microtasks(arrival)
-            const { options, interrupt } = createSource(kind)
+            const { options, interrupt } = interruption(kind)
             const { available } = semaphore
             const outcome = semaphore.run(async () => {
               expect(interrupted.has(index)).toBe(false)
@@ -240,9 +226,9 @@ describe('Semaphore handoff properties', () => {
                   expect(started).not.toContain(index)
                 },
               ),
-              microtasks(interruption).then(() => {
+              microtasks(interruptedAfter).then(() => {
                 interrupted.add(index)
-                interrupt()
+                interrupt('interrupted')
               }),
             )
           }

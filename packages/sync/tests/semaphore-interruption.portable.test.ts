@@ -6,6 +6,7 @@ import {
 } from '@resiliencejs/cancellation'
 import { Deadline, type TimeSource } from '@resiliencejs/time'
 import { ClosedError, Semaphore, type Permit, type WaitOptions } from '../src/index.js'
+import { interruption } from './interruption-source.js'
 import { lateClock, second } from './late-clock.js'
 
 function reasonOf(wait: Promise<unknown>): Promise<unknown> {
@@ -21,22 +22,6 @@ function busy(): { readonly semaphore: Semaphore; readonly owner: Permit } {
   const owner = semaphore.tryAcquire()
   if (!owner) throw new Error('Expected a free permit')
   return { semaphore, owner }
-}
-
-/** One way to interrupt a wait. */
-function interruption(kind: 'signal' | 'scope'): {
-  readonly options: WaitOptions
-  readonly interrupt: (reason: unknown) => void
-} {
-  if (kind === 'signal') {
-    const controller = new AbortController()
-    return {
-      options: { signal: controller.signal },
-      interrupt: (reason) => controller.abort(reason),
-    }
-  }
-  const scope = createCancellationScope()
-  return { options: { scope }, interrupt: (reason) => scope.cancel(reason) }
 }
 
 for (const kind of ['signal', 'scope'] as const) {

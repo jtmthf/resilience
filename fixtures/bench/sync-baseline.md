@@ -160,17 +160,36 @@ Each cell gives the first and second run. The machine was in use, with a load av
 The extra 0.04 µs and 0.75 KB pay for a queue entry that can leave from any position and for the
 separate reservation step.
 
-### Effect on uncontended permits
+### Effect on established paths
 
-Adding the queue left the uncontended allocation unchanged. Four pairs compared this revision with
-736338e60a46ef5f2d5adab7841e5cbc322a5484, alternating which ran first. Each cell gives the median
-µs/op of the `resilience` row before and after.
+Four pairs compared this revision with 736338e60a46ef5f2d5adab7841e5cbc322a5484, alternating which
+ran first. Times are the median µs/op of the `resilience` row.
 
-| Scenario    |        Pair 1 |        Pair 2 |        Pair 3 |        Pair 4 | Median ratio |       KB/op |
-| ----------- | ------------: | ------------: | ------------: | ------------: | -----------: | ----------: |
-| `permit`    | 0.054 / 0.049 | 0.051 / 0.055 | 0.058 / 0.055 | 0.053 / 0.053 |         0.97 |       0.129 |
-| `semaphore` | 0.098 / 0.108 | 0.130 / 0.105 | 0.110 / 0.111 | 0.103 / 0.106 |         1.02 | 0.578–0.580 |
+| Scenario    | Pair | Before |       Range | After |       Range | Ratio |
+| ----------- | ---: | -----: | ----------: | ----: | ----------: | ----: |
+| `permit`    |    1 |  0.054 | 0.048–0.056 | 0.049 | 0.047–0.075 |  0.91 |
+| `permit`    |    2 |  0.051 | 0.050–0.070 | 0.055 | 0.054–0.062 |  1.08 |
+| `permit`    |    3 |  0.058 | 0.057–0.063 | 0.055 | 0.054–0.063 |  0.95 |
+| `permit`    |    4 |  0.053 | 0.052–0.056 | 0.053 | 0.052–0.055 |  1.00 |
+| `semaphore` |    1 |  0.098 | 0.092–0.126 | 0.108 | 0.093–0.116 |  1.10 |
+| `semaphore` |    2 |  0.130 | 0.098–0.139 | 0.105 | 0.100–0.108 |  0.81 |
+| `semaphore` |    3 |  0.110 | 0.105–0.115 | 0.111 | 0.103–0.112 |  1.01 |
+| `semaphore` |    4 |  0.103 | 0.098–0.106 | 0.106 | 0.104–0.110 |  1.03 |
 
-The first `semaphore` pair crossed the 5% trigger and the repeats did not confirm it. Another pair
-was discarded because outside load slowed every row, including the hand-written ones. The `signal-*`
-scenarios, which share the waiter, kept their allocation and stayed within the noise of this machine.
+The median ratio is 0.97 for `permit` and 1.02 for `semaphore`. The first `semaphore` pair and the
+second `permit` pair crossed the 5% trigger, and the other pairs did not confirm either.
+Allocation stayed at 0.129–0.130 KB/op for `permit` and 0.578–0.580 KB/op for `semaphore`. Another
+pair was discarded because outside load slowed every row, including the hand-written ones. Repeat
+the comparison on an idle machine before relying on differences this small.
+
+The `signal-*` scenarios share the changed waiter. This is the first pair, with allocation before
+and after.
+
+| Scenario               | Library                       | Before |       Range | After |       Range |         KB/op |
+| ---------------------- | ----------------------------- | -----: | ----------: | ----: | ----------: | ------------: |
+| `signal-set`           | resilience                    |  0.088 | 0.088–0.102 | 0.091 | 0.088–0.091 | 0.602 / 0.602 |
+| `signal-set`           | resilience (signal and scope) |  0.091 | 0.086–0.093 | 0.092 | 0.084–0.095 | 0.602 / 0.603 |
+| `signal-wake`          | resilience                    |  0.188 | 0.170–0.193 | 0.178 | 0.160–0.210 | 1.211 / 1.209 |
+| `signal-interruptible` | resilience (scope)            |  0.293 | 0.288–0.315 | 0.301 | 0.290–0.340 | 1.792 / 1.792 |
+| `signal-interruptible` | resilience (signal)           |  0.509 | 0.477–0.523 | 0.486 | 0.485–0.590 | 2.596 / 2.599 |
+| `signal-interruptible` | resilience (signal and scope) |  0.583 | 0.561–0.744 | 0.557 | 0.525–0.661 | 2.746 / 2.756 |

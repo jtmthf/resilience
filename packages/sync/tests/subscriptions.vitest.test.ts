@@ -72,7 +72,7 @@ it.each(['set', 'close', 'dispose', 'interrupt'] as const)(
   },
 )
 
-it('subscribes to nothing when an acquisition cannot be interrupted or never waits', async () => {
+it('uses no host subscription or timer for a semaphore wait without a signal or that never pends', async () => {
   const semaphore = new Semaphore(1)
   const { signal } = new AbortController()
   const scope = createCancellationScope()

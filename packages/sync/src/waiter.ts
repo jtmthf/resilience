@@ -105,7 +105,7 @@ export class Waiter<T = void> {
     try {
       this.#interruption?.dispose()
     } catch {
-      // The clock behind the deadline failed, which cannot change how the wait ended.
+      // The clock behind the deadline failed. The wait has already ended, so nobody is left to tell.
     }
   }
 
