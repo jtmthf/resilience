@@ -29,7 +29,7 @@ import {
   type Schedule,
 } from '@resiliencejs/schedule'
 import { createScriptedRandom, createSeededRandom } from '@resiliencejs/schedule/testing'
-import { Deferred } from '@resiliencejs/sync'
+import { Deferred, Permit, Semaphore } from '@resiliencejs/sync'
 import { Deadline, Duration, WallClockInstant, type Clock } from '@resiliencejs/time'
 import { createVirtualClock, ExecutionLimitError } from '@resiliencejs/time/testing'
 
@@ -255,3 +255,16 @@ void counting.execute(user)
 void counting.execute(() => 1, { semantics: core.readOnly() })
 // @ts-expect-error A repeat cannot both collect and reduce.
 core.repeat({ times: 2, collect: true, reduce })
+
+const slots = new Semaphore(2)
+export const acquired: Promise<Permit> = slots.acquire()
+export const immediate: Permit | undefined = slots.tryAcquire()
+const syncResult = slots.run(() => ({ name: 'Ada' }))
+const asyncResult = slots.run(user)
+const inferredSync: Equal<typeof syncResult, Promise<User>> = true
+const inferredAsync: Equal<typeof asyncResult, Promise<User>> = true
+// @ts-expect-error Only a semaphore can construct a permit.
+new Permit()
+// @ts-expect-error Released state belongs to the permit.
+if (immediate) immediate.released = true
+export const inference: readonly [true, true] = [inferredSync, inferredAsync]
