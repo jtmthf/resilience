@@ -375,7 +375,8 @@ scenarios were not measured again.
 Run `pnpm bench mutex mutex-acquire mutex-contended`. Every row holds one lock at a time and serves
 callers in arrival order. `mutex` and `mutex-contended` hold it through an asynchronous callback and
 release it even if the callback fails. `mutex-acquire` waits for a free lock and releases it by hand,
-or with `using`. `Mutex` also closes, interrupts individual callers and issues a permit that can be
+or with `using`. Its hand-written row sets a flag, awaits a settled promise and clears the flag. It
+cannot queue. `Mutex` also closes, interrupts individual callers and issues a permit that can be
 released only once. The hand-written queue is the one from [Contended permits](#contended-permits).
 The guarantees of `async-mutex` and `async-sema` are listed under
 [Established libraries](#established-libraries-and-cancellation-storms). `resilience (Semaphore)`
@@ -385,7 +386,9 @@ Revision f073829291f5fb03ed2e36ce4ded9c8ecd174d01
 
 Node.js v26.15.1, Apple M2, darwin 27.3.0 arm64
 
-Each cell gives the first and second run. The machine was in use, with a load average near 4.
+The `mutex-acquire` rows come from revision 5a5d1ef5aacb4f399f4ac51c85864fb44e7edabf, which added the
+hand-written row and changed nothing else. Each cell gives the first and second run. The machine was
+in use, with a load average between 2.5 and 4.5.
 
 | Scenario          | Library                |         µs/op |                     Range |         KB/op |
 | ----------------- | ---------------------- | ------------: | ------------------------: | ------------: |
@@ -394,10 +397,11 @@ Each cell gives the first and second run. The machine was in use, with a load av
 | `mutex`           | resilience             | 0.094 / 0.092 | 0.092–0.094 / 0.090–0.093 | 0.586 / 0.586 |
 | `mutex`           | async-sema             | 0.130 / 0.128 | 0.128–0.136 / 0.127–0.131 | 0.677 / 0.677 |
 | `mutex`           | async-mutex            | 0.702 / 0.706 | 0.697–0.705 / 0.702–0.709 | 2.867 / 2.868 |
-| `mutex-acquire`   | async-sema             | 0.097 / 0.094 | 0.095–0.100 / 0.092–0.097 | 0.540 / 0.540 |
-| `mutex-acquire`   | resilience             | 0.096 / 0.099 | 0.095–0.101 / 0.096–0.100 | 0.546 / 0.545 |
-| `mutex-acquire`   | resilience (using)     | 0.201 / 0.207 | 0.201–0.203 / 0.201–0.212 | 0.827 / 0.827 |
-| `mutex-acquire`   | async-mutex            | 0.698 / 0.693 | 0.691–0.720 / 0.683–0.697 | 2.873 / 2.873 |
+| `mutex-acquire`   | hand-written           | 0.075 / 0.075 | 0.075–0.076 / 0.075–0.080 | 0.449 / 0.449 |
+| `mutex-acquire`   | async-sema             | 0.096 / 0.097 | 0.092–0.097 / 0.093–0.100 | 0.540 / 0.540 |
+| `mutex-acquire`   | resilience             | 0.096 / 0.095 | 0.094–0.102 / 0.094–0.098 | 0.546 / 0.546 |
+| `mutex-acquire`   | resilience (using)     | 0.206 / 0.206 | 0.202–0.207 / 0.205–0.207 | 0.827 / 0.827 |
+| `mutex-acquire`   | async-mutex            | 0.690 / 0.686 | 0.684–0.692 / 0.682–0.691 | 2.876 / 2.870 |
 | `mutex-contended` | hand-written           | 0.184 / 0.185 | 0.184–0.184 / 0.183–0.186 | 1.035 / 1.035 |
 | `mutex-contended` | async-sema             | 0.193 / 0.194 | 0.192–0.193 / 0.193–0.195 | 1.189 / 1.190 |
 | `mutex-contended` | resilience (Semaphore) | 0.227 / 0.226 | 0.226–0.227 / 0.225–0.228 | 1.835 / 1.835 |
@@ -407,6 +411,8 @@ Each cell gives the first and second run. The machine was in use, with a load av
 | `mutex-contended` | async-mutex            | 0.819 / 0.811 | 0.819–0.874 / 0.808–0.827 | 3.045 / 3.046 |
 
 The mutex allocates the same as the semaphore behind it and costs the same time within the noise.
+Waiting for a free lock and releasing it by hand costs about 0.02 µs and 0.1 KB more than the flag.
+
 `using` adds about 0.1 µs to an uncontended acquisition. A separate probe measured the same increase
 for a plain object whose `Symbol.dispose` method only counts, so the cost belongs to the runtime.
 
