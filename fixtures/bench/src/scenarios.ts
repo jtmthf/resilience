@@ -12,10 +12,12 @@ import { createCancellationScope } from '@resiliencejs/cancellation'
 import {
   AsyncSignal,
   Condition,
+  CountdownLatch,
   Deferred,
   Mutex,
   ReadWriteLock,
   Semaphore,
+  type WaitOptions,
 } from '@resiliencejs/sync'
 import { Mutex as AsyncMutex, Semaphore as AsyncMutexSemaphore } from 'async-mutex'
 import asyncRetry from 'async-retry'
@@ -295,6 +297,55 @@ function conditionWake(blocked: number): Record<string, Run> {
       await wait
       return VALUE
     },
+  }
+}
+
+/** The least code that opens after a number of reports. Waiters share one promise, so none can leave. */
+class HandWrittenLatch {
+  readonly #opened = Promise.withResolvers<void>()
+  #remaining: number
+
+  constructor(count: number) {
+    this.#remaining = count
+  }
+
+  countDown(): void {
+    this.#remaining--
+    if (this.#remaining === 0) this.#opened.resolve()
+  }
+
+  wait(): Promise<void> {
+    return this.#opened.promise
+  }
+}
+
+type Latch = Pick<CountdownLatch, 'wait'> & { countDown(): void }
+
+/** Creates a latch, waits for it and makes both of its reports. */
+async function openLatch(latch: Latch, options?: WaitOptions): Promise<string> {
+  workCalls++
+  const opened = latch.wait(options)
+  latch.countDown()
+  latch.countDown()
+  await opened
+  return VALUE
+}
+
+/** Lets every caller of a batch wait for one latch, then opens it with a single report. */
+function shareLatch(create: () => Latch, options?: WaitOptions): Run {
+  let latch: Latch | undefined
+  return async () => {
+    workCalls++
+    if (latch === undefined) {
+      const created = create()
+      latch = created
+      queueMicrotask(() => {
+        latch = undefined
+        created.countDown()
+      })
+    }
+    await latch.wait(options)
+    return VALUE
   }
 }
 
@@ -851,6 +902,34 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
         wake(resilienceSignal, () =>
           resilienceSignal.wait({ signal: liveSignal, scope: liveScope }),
         ),
+    },
+  },
+  latch: {
+    description: 'Create a latch, start waiting for it and make the two reports that open it.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'hand-written': () => openLatch(new HandWrittenLatch(2)),
+      resilience: () => openLatch(new CountdownLatch(2)),
+      'resilience (scope)': () => openLatch(new CountdownLatch(2), { scope: liveScope }),
+      'resilience (signal)': () => openLatch(new CountdownLatch(2), { signal: liveSignal }),
+    },
+  },
+  'latch-shared': {
+    description: 'Open a latch that 1,000 callers are waiting for.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1_000,
+    libraries: {
+      'hand-written': shareLatch(() => new HandWrittenLatch(1)),
+      resilience: shareLatch(() => new CountdownLatch(1)),
+      'resilience (scope)': shareLatch(() => new CountdownLatch(1), {
+        scope: liveScope,
+      }),
+      'resilience (signal)': shareLatch(() => new CountdownLatch(1), {
+        signal: liveSignal,
+      }),
     },
   },
   'signal-auto-reset': {

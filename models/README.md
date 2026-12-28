@@ -6,6 +6,7 @@ Each directory holds a bounded [TLA+](https://lamport.azurewebsites.net/tla/tla.
 | ------------------------------------------ | ------------------------------------------------------------------- |
 | [Semaphore](semaphore/README.md)           | Permits, semaphores, the mutex and the read-write lock              |
 | [Automatic-reset signal](signal/README.md) | `AsyncSignal` with `autoReset`. Specializes the semaphore's handoff |
+| [Countdown latch](latch/README.md)         | `CountdownLatch`                                                    |
 
 ## Checking the models
 

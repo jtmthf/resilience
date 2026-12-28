@@ -1,6 +1,6 @@
 import { createCancellationScope } from '@resiliencejs/cancellation'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { AsyncSignal, Semaphore } from '../src/index.js'
+import { AsyncSignal, CountdownLatch, Semaphore } from '../src/index.js'
 
 function spyOnHost() {
   return {
@@ -121,6 +121,37 @@ it.each(['fulfillment', 'close', 'interrupt'] as const)(
       owner.release()
       await wait
     }
+    expect(unsubscribe).toHaveBeenCalledOnce()
+    await Promise.allSettled([wait])
+  },
+)
+
+it('uses no host subscription or timer for a latch wait without a signal or that never pends', async () => {
+  const latch = new CountdownLatch(1)
+  const { signal } = new AbortController()
+  const scope = createCancellationScope()
+  const waits = [latch.wait(), latch.wait({ scope })]
+  latch.countDown()
+  await Promise.all(waits)
+  await latch.wait({ signal, scope })
+  expectHostUnused()
+})
+
+it.each(['countDown', 'close', 'interrupt'] as const)(
+  'detaches from the signal once a latch wait ends by %s',
+  async (ending) => {
+    const latch = new CountdownLatch(1)
+    const { signal } = new AbortController()
+    const scope = createCancellationScope()
+    const composed = new AbortController().signal
+    host.compose.mockReturnValue(composed)
+    const subscribe = vi.spyOn(composed, 'addEventListener')
+    const unsubscribe = vi.spyOn(composed, 'removeEventListener')
+    const wait = latch.wait({ signal, scope })
+    expect(subscribe).toHaveBeenCalledOnce()
+    expect(unsubscribe).not.toHaveBeenCalled()
+    if (ending === 'interrupt') scope.cancel()
+    else latch[ending]()
     expect(unsubscribe).toHaveBeenCalledOnce()
     await Promise.allSettled([wait])
   },
