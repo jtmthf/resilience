@@ -58,3 +58,7 @@ Shared CI runs no wall-clock comparisons. The [portable composition test](../../
 in `pnpm check` counts timer registrations for 1, 3 and 64 attempts. It fails above one timeout per
 attempt plus one sleep per retry, or if timers or outstanding work remain at quiescence. This bounds
 observable timer work. It cannot detect extra CPU work or arbitrary heap retention.
+
+The test uses `start()` with a virtual clock to observe quiescence. Supplying a clock disables
+[deferred execution](../../docs/adr/0020-create-an-operation-when-something-needs-it.md).
+Timer changes exclusive to the default `execute()` paths are outside this guard.

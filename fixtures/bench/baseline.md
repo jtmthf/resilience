@@ -117,3 +117,21 @@ The first pair crossed the slowdown threshold (2.412 ÷ 2.203 ≈ 1.095). The se
 the allocation threshold (9.306 ÷ 7.999 ≈ 1.163). The median paired changes were +4.0% time
 and −0.1% allocation. Neither signal persisted. The 20.589 µs outlier shows why a release
 decision needs fresh paired measurements on an idle host.
+
+## Comparing the reporting change
+
+On the same host and Node version, three `node fixtures/bench/src/main.ts pipeline` runs of
+`ad9c6f43748fd4236b310f53fbbe1ae748bfbef5` produced the following Resilience results.
+The library code and guarantees are unchanged from `829fa57`.
+
+| Run | µs/op | Range       | KB/op |
+| --- | ----- | ----------- | ----- |
+| 1   | 2.176 | 2.119–2.252 | 9.394 |
+| 2   | 2.232 | 2.168–2.481 | 8.046 |
+| 3   | 2.692 | 2.159–5.989 | 8.399 |
+
+Against the original pipeline row, the first allocation estimate rose 15.3%, prompting
+two repeats. The median of the three runs was 2.232 µs/op (+1.3% against 2.203) and
+8.399 KB/op (+3.1% against 8.146). This illustrates comparing reports across revisions.
+The base runs preceded the candidate runs, so use the alternating procedure in the README
+for a merge decision.
