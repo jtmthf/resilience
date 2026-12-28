@@ -9,7 +9,14 @@ import {
   type AttemptContext,
 } from '@resiliencejs/core'
 import { createCancellationScope } from '@resiliencejs/cancellation'
-import { AsyncSignal, Condition, Deferred, Mutex, Semaphore } from '@resiliencejs/sync'
+import {
+  AsyncSignal,
+  Condition,
+  Deferred,
+  Mutex,
+  ReadWriteLock,
+  Semaphore,
+} from '@resiliencejs/sync'
 import { Mutex as AsyncMutex, Semaphore as AsyncMutexSemaphore } from 'async-mutex'
 import asyncRetry from 'async-retry'
 import { Sema } from 'async-sema'
@@ -379,6 +386,25 @@ async function runWithSema(work: Run): Promise<string> {
 const mutex = new Mutex()
 const asyncMutex = new AsyncMutex()
 
+const readWriteLock = new ReadWriteLock()
+// The other rows have no read-write lock, so a write takes every unit of a weighted semaphore. There are
+// just enough for every caller to read at once, because async-mutex loops over its free units.
+const ALL_UNITS = 1_000
+const handWrittenModes = new HandWrittenWeightedQueue(ALL_UNITS)
+const asyncMutexModes = new AsyncMutexSemaphore(ALL_UNITS)
+const semaphoreModes = new Semaphore(ALL_UNITS)
+let nextMode = 0
+
+/** Every tenth caller writes, so that readers queue in batches of nine. */
+function mixedMode(): 'read' | 'write' {
+  nextMode = (nextMode + 1) % 10
+  return nextMode === 0 ? 'write' : 'read'
+}
+
+function mixedUnits(): number {
+  return mixedMode() === 'write' ? ALL_UNITS : 1
+}
+
 /** The least code that lets any caller leave a queue in constant time. Its one slot is never free. */
 class HandWrittenCancellableQueue {
   readonly #waiting = new Set<() => void>()
@@ -633,6 +659,45 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
       'resilience (Semaphore)': () => slot.run(succeed),
       'async-mutex': () => asyncMutex.runExclusive(succeed),
       'async-sema': () => runWithSema(succeed),
+    },
+  },
+  'lock-read': {
+    description: 'Hold a free read-write lock to read through one asynchronous callback.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'hand-written': () => handWrittenModes.run(succeed, 1),
+      resilience: () => readWriteLock.read(succeed),
+      'resilience (Semaphore)': () => semaphoreModes.run(succeed, { weight: 1 }),
+      'async-mutex': () => asyncMutexModes.runExclusive(succeed, 1),
+    },
+  },
+  'lock-write': {
+    description: 'Hold a free read-write lock to write through one asynchronous callback.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'hand-written': () => handWrittenModes.run(succeed, ALL_UNITS),
+      resilience: () => readWriteLock.write(succeed),
+      'resilience (Semaphore)': () => semaphoreModes.run(succeed, { weight: ALL_UNITS }),
+      'async-mutex': () => asyncMutexModes.runExclusive(succeed, ALL_UNITS),
+    },
+  },
+  'lock-contended': {
+    description:
+      'Share a read-write lock between 1,000 callers queued at once, of whom every tenth writes.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1_000,
+    libraries: {
+      'hand-written': () => handWrittenModes.run(succeed, mixedUnits()),
+      resilience: () => readWriteLock[mixedMode()](succeed),
+      'resilience (scope)': () => readWriteLock[mixedMode()](succeed, { scope: liveScope }),
+      'resilience (signal)': () => readWriteLock[mixedMode()](succeed, { signal: liveSignal }),
+      'resilience (Semaphore)': () => semaphoreModes.run(succeed, { weight: mixedUnits() }),
+      'async-mutex': () => asyncMutexModes.runExclusive(succeed, mixedUnits()),
     },
   },
   'semaphore-cancellation': {

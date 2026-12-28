@@ -418,3 +418,45 @@ for a plain object whose `Symbol.dispose` method only counts, so the cost belong
 
 The semaphore's own paths change only in the message of the error it closes with, so its scenarios
 were not measured again.
+
+## Read-write locks
+
+Run `pnpm bench lock-read lock-write lock-contended`. Every row serves callers in arrival order and
+holds the lock through an asynchronous callback, releasing it even if the callback fails.
+`lock-contended` starts 1,000 callers together, of whom every tenth writes, so readers queue in batches
+of nine. No other library here has a read-write lock. The other rows build one from a weighted queue, in
+which a read takes one unit and a write takes all 1,000, just enough for every caller to read at once.
+The hand-written queue is the one from [Weighted permits](#weighted-permits). `resilience (Semaphore)`
+does the same with `new Semaphore(1_000)`, which shows what the lock adds. `ReadWriteLock`
+and `Semaphore` also close, interrupt individual callers and issue permits that can be released only once.
+The guarantees of `async-mutex` are listed under
+[Established libraries](#established-libraries-and-cancellation-storms).
+
+Revision 1780be43f92ea8a7a50d2109cf03d5d12e50f1de
+
+Node.js v26.15.1, Apple M2, darwin 27.3.0 arm64
+
+Each cell gives the first and second run. The load average was about 3.
+
+| Scenario         | Library                |         µs/op |                     Range |         KB/op |
+| ---------------- | ---------------------- | ------------: | ------------------------: | ------------: |
+| `lock-read`      | hand-written           | 0.089 / 0.089 | 0.088–0.091 / 0.088–0.093 | 0.562 / 0.562 |
+| `lock-read`      | resilience (Semaphore) | 0.092 / 0.092 | 0.091–0.097 / 0.092–0.092 | 0.603 / 0.603 |
+| `lock-read`      | resilience             | 0.093 / 0.092 | 0.092–0.095 / 0.092–0.095 | 0.603 / 0.603 |
+| `lock-read`      | async-mutex            | 3.694 / 3.696 | 3.660–3.697 / 3.694–3.706 | 2.795 / 2.797 |
+| `lock-write`     | hand-written           | 0.091 / 0.089 | 0.088–0.093 / 0.088–0.094 | 0.561 / 0.561 |
+| `lock-write`     | resilience (Semaphore) | 0.092 / 0.094 | 0.092–0.093 / 0.089–0.097 | 0.603 / 0.603 |
+| `lock-write`     | resilience             | 0.097 / 0.094 | 0.097–0.097 / 0.093–0.097 | 0.604 / 0.603 |
+| `lock-write`     | async-mutex            | 3.691 / 3.729 | 3.690–3.694 / 3.696–3.776 | 2.796 / 2.797 |
+| `lock-contended` | hand-written           | 0.194 / 0.196 | 0.194–0.197 / 0.195–0.197 | 1.073 / 1.073 |
+| `lock-contended` | resilience (Semaphore) | 0.245 / 0.245 | 0.243–0.245 / 0.245–0.246 | 1.891 / 1.891 |
+| `lock-contended` | resilience             | 0.251 / 0.248 | 0.247–0.256 / 0.248–0.249 | 1.866 / 1.866 |
+| `lock-contended` | resilience (scope)     | 0.446 / 0.447 | 0.443–0.451 / 0.445–0.448 | 2.450 / 2.450 |
+| `lock-contended` | resilience (signal)    | 0.521 / 0.524 | 0.521–0.536 / 0.522–0.526 | 2.722 / 2.722 |
+| `lock-contended` | async-mutex            | 6.522 / 6.526 | 6.514–6.524 / 6.506–6.538 | 3.027 / 3.027 |
+
+The lock costs about the same as the semaphore behind it. Its allocation is within 2%, and its largest time
+difference, 5% in the first `lock-write` run, was gone in the second. Reading and writing cost the same, because the number of units does not affect the work. `async-mutex` loops over
+its free units whenever it hands some out, so its time grows with the number of readers it allows.
+
+The semaphore's source has not changed, so its scenarios were not measured again.

@@ -5,6 +5,7 @@ import {
   ClosedError,
   Deferred,
   Mutex,
+  ReadWriteLock,
   Semaphore,
   type AcquireOptions,
   type AsyncSignalOptions,
@@ -153,4 +154,31 @@ it('infers the result of exclusive work without exposing a capacity', () => {
   expectTypeOf(mutex.runExclusive(() => Promise.resolve('a'))).toEqualTypeOf<Promise<string>>()
   expectTypeOf(mutex).not.toHaveProperty('resize')
   expectTypeOf(mutex).not.toHaveProperty('capacity')
+})
+
+export function rejectedModes(lock: ReadWriteLock, controller: AbortController): void {
+  // @ts-expect-error a lock has no capacity
+  new ReadWriteLock(2)
+  // @ts-expect-error a lock has no weights
+  void lock.acquireRead({ weight: 1 })
+  // @ts-expect-error a lock has no weights
+  void lock.write(() => 1, { weight: 1 })
+  // @ts-expect-error an immediate acquisition takes no options
+  lock.tryAcquireWrite({ signal: controller.signal })
+  // @ts-expect-error a signal belongs under a named option
+  void lock.acquireWrite(controller.signal)
+  // @ts-expect-error only close() closes a lock
+  lock.closed = true
+}
+
+it('infers the result of shared and exclusive work alike', () => {
+  const lock = new ReadWriteLock()
+  const options: WaitOptions = {}
+  expectTypeOf(lock.read(() => 1, options)).toEqualTypeOf<Promise<number>>()
+  expectTypeOf(lock.read(() => Promise.resolve('a'))).toEqualTypeOf<Promise<string>>()
+  expectTypeOf(lock.acquireRead(options)).toEqualTypeOf<Promise<Permit>>()
+  expectTypeOf(lock.tryAcquireRead()).toEqualTypeOf<Permit | undefined>()
+  expectTypeOf<ReadWriteLock['write']>().toEqualTypeOf<ReadWriteLock['read']>()
+  expectTypeOf<ReadWriteLock['acquireWrite']>().toEqualTypeOf<ReadWriteLock['acquireRead']>()
+  expectTypeOf<ReadWriteLock['tryAcquireWrite']>().toEqualTypeOf<ReadWriteLock['tryAcquireRead']>()
 })

@@ -369,3 +369,88 @@ this. Move shared steps into a function that expects the lock to be held, like `
 
 A mutex protects state within one process. If other processes update the same store, they need a
 transaction or lock there.
+
+## Read-write locks
+
+`ReadWriteLock` lets callers read shared state together, or one caller change it alone. Use it when
+reads span an `await` and outnumber writes. If callers mostly write, a [mutex](#mutexes) is simpler.
+`read` and `write` hold the lock until their work settles and return the work's result, synchronous
+throw or rejection reason.
+
+```ts
+import { ReadWriteLock, type WaitOptions } from '@resiliencejs/sync'
+
+export interface PageStore {
+  readonly load: (path: string) => Promise<string | undefined>
+  readonly save: (path: string, html: string) => Promise<void>
+  readonly clear: () => Promise<void>
+}
+
+/** Rendered pages in a store that nobody may read while it changes. */
+export class PageCache {
+  readonly #store: PageStore
+  readonly #render: (path: string) => Promise<string>
+  readonly #lock = new ReadWriteLock()
+
+  constructor(store: PageStore, render: (path: string) => Promise<string>) {
+    this.#store = store
+    this.#render = render
+  }
+
+  /** Reads a saved page alongside other readers, or renders and saves it alone. */
+  async get(path: string, options?: WaitOptions): Promise<string> {
+    const saved = await this.#lock.read(() => this.#store.load(path), options)
+    if (saved !== undefined) return saved
+    // The read has released the lock, so another caller can save the page first. Look again.
+    return this.#lock.write(
+      async () => (await this.#store.load(path)) ?? (await this.#add(path)),
+      options,
+    )
+  }
+
+  /** Removes every page unless the store is in use. */
+  async tryClear(): Promise<boolean> {
+    using permit = this.#lock.tryAcquireWrite()
+    if (!permit) return false
+    await this.#store.clear()
+    return true
+  }
+
+  async #add(path: string): Promise<string> {
+    const html = await this.#render(path)
+    await this.#store.save(path, html)
+    return html
+  }
+}
+```
+
+The [tested page cache](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/read-write-lock-example.ts)
+runs on every supported host.
+
+- Callers wait their turn in arrival order. Consecutive readers proceed together. Once a writer is
+  waiting, new readers wait behind it, so a steady stream of readers cannot keep it out. If that writer
+  stops waiting, the readers behind it join the current ones at once.
+- Two readers, a writer, two readers and another writer therefore take four turns: both readers, the
+  writer, both readers, the last writer.
+- For explicit ownership, `await lock.acquireRead()` or `lock.acquireWrite()` and call
+  `permit.release()` in a `finally` block, or declare the permit with `using`. `tryAcquireRead()` returns
+  `undefined` if a writer holds the lock or anyone is waiting, and `tryAcquireWrite()` if anyone holds it
+  or is waiting.
+- Permits, interruption and `close()` follow the same rules as for a [semaphore](#semaphores), in both
+  modes. Work that ignores an interruption keeps its access until it finishes.
+- Failed work releases the lock, so the next callers proceed. The lock does not undo what the work
+  changed first.
+
+A permit cannot change its mode. To write after reading, let the read finish or release its permit,
+acquire the lock again with `write` or `acquireWrite`, and check again what you read, as `get` does
+above. Another writer can run in between. To read after writing, release and acquire again too.
+
+Unsupported: waiting for the lock while holding it, in any combination of modes.
+
+- A reader that waits to write waits for itself. So does a writer that waits to read or write.
+- A reader that waits to read again can deadlock too, because a writer that arrived in between waits for
+  the first read and goes ahead of the second.
+
+The lock does not detect this. The inner call waits forever unless something interrupts it, so move
+shared steps into a function that expects the lock to be held, like `#add` above. Like a mutex, the lock
+protects state within one process only.

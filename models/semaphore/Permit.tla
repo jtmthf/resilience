@@ -45,7 +45,7 @@ Init == /\ capacity \in Capacities
 Settle(c, u, q, s) ==
   LET Load(n) == u + Sum(weight, {q[i] : i \in 1..n})
       n == CHOOSE n \in 0..Len(q) : /\ n = 0 \/ Load(n) <= c
-                                    /\ n = Len(q) \/ Load(n + 1) > c
+                                    /\ n = Len(q) \/ Load(n + 1) > c \/ (Bug = "grantOne" /\ n = 1)
       Lighter == {i \in DOMAIN q : u + weight[q[i]] <= c}
       Skip(i) == /\ used' = u + weight[q[i]]
                  /\ queue' = Without(q, q[i])
