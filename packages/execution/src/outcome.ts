@@ -45,7 +45,10 @@ interface Rejected extends OutcomeSource {
   readonly error: RejectionError
 }
 
-/** Cancellation or an enforced deadline ended the wait, for the original reason. */
+/**
+ * Cancellation or an enforced deadline ended the wait. The error is the original reason, except
+ * that a timeout which ended a retry or poll can have a `RepetitionTimeoutError` instead.
+ */
 export interface Interrupted extends OutcomeSource {
   readonly kind: 'cancelled' | 'timeout'
   readonly error: unknown

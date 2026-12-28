@@ -537,6 +537,9 @@ importers:
       '@resiliencejs/time':
         specifier: workspace:^
         version: link:../time
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.12
       fast-check:
         specifier: 'catalog:'
         version: 5.0.1

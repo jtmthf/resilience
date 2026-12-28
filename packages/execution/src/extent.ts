@@ -97,6 +97,14 @@ export class Extent {
     return undefined
   }
 
+  /** This and every extent around it, innermost first. */
+  get path(): readonly Extent[] {
+    const path: Extent[] = []
+    for (let extent: Extent | undefined = this.#self; extent; extent = extent.#enclosing)
+      path.push(extent)
+    return path
+  }
+
   get deadline(): Deadline {
     for (let extent: Extent | undefined = this.#self; extent; extent = extent.#enclosing) {
       const scope = extent.#cancellation

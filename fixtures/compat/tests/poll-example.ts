@@ -5,6 +5,7 @@ import {
   poll,
   PollingExhaustedError,
   readOnly,
+  RepetitionTimeoutError,
   retry,
   timeout,
   type ExecutionOptions,
@@ -31,7 +32,10 @@ export async function waitForJob(
       signal,
     })
   } catch (error) {
-    if (!PollingExhaustedError.is(error)) throw error
-    return `still ${String(error.lastValue)} after ${error.observations} checks`
+    if (PollingExhaustedError.is(error))
+      return `still ${String(error.lastValue)} after ${error.observations} checks`
+    if (RepetitionTimeoutError.is(error) && error.lastOutcome.kind === 'success')
+      return `still ${String(error.lastOutcome.value)} when time ran out`
+    throw error
   }
 }

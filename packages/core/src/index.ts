@@ -20,6 +20,7 @@ export {
   readOnly,
   rejected,
   RejectionError,
+  RepetitionTimeoutError,
   start,
   success,
   UnsafeRepetitionError,
