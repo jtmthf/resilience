@@ -6,7 +6,17 @@ A request moves through `idle → waiting → reserved → fulfilled → holding
 
 ## Transitions
 
-The implementation arrives with [#162](https://github.com/jtmthf/resilience/issues/162), [#163](https://github.com/jtmthf/resilience/issues/163) and [#164](https://github.com/jtmthf/resilience/issues/164). Link the code and tests here as they land.
+[Semaphore and Permit](../../packages/sync/src/semaphore.ts) implement immediate unit acquisitions,
+release, disposal and closure. The [portable tests](../../packages/sync/tests/semaphore.portable.test.ts)
+compare live owners with `inUse` and `available` after each random operation (`Conserved`, `NoOveradmission`).
+They replay the five-state `release-twice` counterexample at capacity one. A releases, B acquires,
+then A disposes before B resumes. The broken model reports zero used while B owns the permit.
+The test requires a further acquisition to fail. Closing before resumption also preserves B
+(`OwnershipKept`). Callback cleanup assumes the callback settles and microtasks run.
+
+Immediate operations leave no waiters. Queue progress, reservations and interruption belong to
+[#163](https://github.com/jtmthf/resilience/issues/163), weights and resizing to
+[#164](https://github.com/jtmthf/resilience/issues/164).
 
 | Action       | Implementation behavior                                                                                 |
 | ------------ | ------------------------------------------------------------------------------------------------------- |
