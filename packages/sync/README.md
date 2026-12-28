@@ -510,3 +510,42 @@ Unsupported: waiting for the lock while holding it, in any combination of modes.
 The lock does not detect this. The inner call waits forever unless something interrupts it, so move
 shared steps into a function that expects the lock to be held, like `#add` above. Like a mutex, the lock
 protects state within one process only.
+
+## Resource pools
+
+Use `ResourcePool.use` to borrow one resource until a callback returns, throws or settles.
+Each factory call should produce a distinct resource. The pool starts empty and creates
+resources on demand, up to a positive safe integer `max`. Creation and destruction both
+occupy capacity. A factory failure rejects that acquisition.
+
+```ts
+import { ResourcePool } from '@resiliencejs/sync'
+
+const buffers = new ResourcePool({ max: 2, create: (): Uint8Array => new Uint8Array(4096) })
+
+export function copyChunk(bytes: Uint8Array): Promise<Uint8Array> {
+  return buffers.use((buffer) => {
+    buffer.set(bytes)
+    // Return a copy so the next borrower can overwrite the buffer.
+    return buffer.slice(0, bytes.length)
+  })
+}
+```
+
+The [tested example](../../fixtures/compat/tests/resource-pool-example.ts) copies the result
+before returning the buffer. Never use a saved resource reference after release. Waiting
+for another lease while holding the last slot can deadlock.
+
+The second callback argument is the lease. Call `lease.invalidate()` to retire damaged
+resources on return. Ordinary application failures leave them reusable. Inside the callback,
+release and disposal do nothing so ownership lasts through unwinding.
+
+For manual ownership, write `await using lease = await buffers.acquire()` or call
+`await lease.release()` in a finally block. Repeated cleanup is harmless. Once
+`lease.released` is true, reading `lease.value` throws `LeaseReleasedError`.
+
+An invalidated resource uses the configured `destroy(value)`, then in its absence
+`Symbol.asyncDispose` or finally `Symbol.dispose` if available. Both `create` and
+`destroy` may be asynchronous. Failed destruction withholds that slot and appears
+in `pool.destructionFailures` without changing the callback outcome. If all slots
+fail, further borrowers wait indefinitely. This version has no shutdown or recovery API.

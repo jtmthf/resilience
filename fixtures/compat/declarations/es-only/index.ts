@@ -39,6 +39,8 @@ import {
   Mutex,
   Permit,
   ReadWriteLock,
+  ResourcePool,
+  type Lease,
   Semaphore,
   type AcquireOptions,
   type AsyncSignalOptions,
@@ -335,3 +337,15 @@ export const loaded: Promise<ExecutedResult<Result<typeof plan, 'busy'>, core.Pi
     pipeline: core.compose(fallback(null)),
     retryable: (error) => error === 'busy',
   })
+
+const pool = new ResourcePool({ max: 1, create: () => ({ count: 0 }) })
+const asyncPool = new ResourcePool({ max: 1, create: () => Promise.resolve('item') })
+const count = pool.use((item) => item.count)
+const lengthResult = asyncPool.use((item, lease) =>
+  Promise.resolve(item.length + lease.value.length),
+)
+export const poolInference: true[] = [true, true, true] satisfies [
+  Equal<typeof count, Promise<number>>,
+  Equal<typeof lengthResult, Promise<number>>,
+  Equal<ReturnType<typeof asyncPool.acquire>, Promise<Lease<string>>>,
+]
