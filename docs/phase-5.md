@@ -124,7 +124,7 @@ Model successive generations of a key. Late cleanup must never remove a replacem
 
 ## Verification
 
-Before implementing permits, model handoff in TLA+ and Quint per [#140](https://github.com/jtmthf/resilience/issues/140). Compare expressiveness, counterexamples, speed, onboarding, reproducibility and CI cost. Record the choice for later protocols. Run bounded checks in CI for synchronization changes and larger explorations separately. Demonstrate counterexamples by breaking critical rules and check corresponding safety properties against real code with fast-check.
+The [semaphore model](../models/semaphore/README.md) checks handoff, weights, resizing and closure ahead of the implementation. Run bounded checks in CI for synchronization changes and larger explorations separately. Demonstrate counterexamples by breaking critical rules and check corresponding safety properties against real code with fast-check.
 
 Keep #140's original no-idle-permit check for unit weights at fixed capacity. For weighted FIFO, after scheduling finishes, the queue is empty or its head needs more than the available capacity. Always check conservation, unique release, grant recovery and preservation of ownership. Progress assumes fair scheduling, eventual release and sufficient capacity for each head request, or interruption or closure that ends its wait.
 
@@ -146,9 +146,9 @@ Apply [ADR 0020](adr/0020-create-an-operation-when-something-needs-it.md) to opt
 
 For each selected protocol, define transitions, safety invariants and progress assumptions before implementation. Check the bounded model, break critical rules to obtain counterexamples, then implement and test corresponding properties. Keep regression traces. Record the explored bounds with results.
 
-Keep models outside published packages under `models/<protocol>/`. Document tooling and reproduction in `models/README.md` and map each protocol's transitions to code and tests locally. Begin with `models/semaphore/Permit.tla` and `Permit.cfg` from #140 and compare with `permit.qnt`. Require safety and liveness checks, useful counterexamples and reproducible CI. Weigh readability, contributor onboarding, speed and maintenance. Record the evidence and choice in an ADR before using one language for subsequent protocols.
+Keep models outside published packages under `models/<protocol>/`. Document tooling and reproduction in `models/README.md` and map each protocol's transitions to code and tests locally. Write them in [TLA+](adr/0028-model-synchronization-protocols-in-tla.md), chosen after modeling the semaphore in both TLA+ and Quint for [#140](https://github.com/jtmthf/resilience/issues/140). Require safety and liveness checks for each protocol.
 
-Keep `pnpm check` and `pnpm check:compat` intact. Pin the model tools and add a separate bounded `pnpm check:models` CI job for synchronization changes. Run larger explorations separately. Keep representative regression and property tests in normal CI. Provide `pnpm check:stress` with reproducible seeds and failure traces. Check conservation, supported progress, cleanup and retention throughout these minimum workloads.
+Keep `pnpm check` and `pnpm check:compat` intact. `pnpm check:models` checks the bounded models in a separate CI job for synchronization changes. Run larger explorations by name. Keep representative regression and property tests in normal CI. Provide `pnpm check:stress` with reproducible seeds and failure traces. Check conservation, supported progress, cleanup and retention throughout these minimum workloads.
 
 | Extended workload                                |   Minimum |
 | ------------------------------------------------ | --------: |
@@ -185,7 +185,7 @@ Each increment includes documentation, tests, applicable models and performance 
 
 - [ ] Tasks 38–48 work independently with documented ownership, interruption, disposal and unsupported usage.
 - [ ] ES2024 adoption is documented. Verify all five runtime families, inference, public declarations, core identity and packed installation.
-- [ ] Record the TLA+ and Quint comparison in an ADR. Check selected protocols and corresponding implementation properties.
+- [ ] Record the TLA+ and Quint comparison in an [ADR](adr/0028-model-synchronization-protocols-in-tla.md). Check selected protocols and corresponding implementation properties.
 - [ ] Stress workloads demonstrate conservation, progress under stated assumptions and bounded retention.
 - [ ] Preserve Phase 4 performance and benchmark new hot paths against comparable alternatives.
 - [ ] Compile and run the developer guide and both integration workloads.

@@ -5,6 +5,7 @@ Run these from the workspace root.
 - While iterating, run `pnpm exec turbo run test --filter=@resiliencejs/time -- <test file>` for one test file, with the path relative to the package. Turbo builds the upstream packages that tests import. Running Vitest directly skips that and can test stale builds.
 - Before every commit, run `pnpm format`, then `pnpm check`. It covers everything in CI's `verify` job.
 - After changing anything under `packages/` or `fixtures/`, or `mise.toml`, also run `pnpm check:compat`. It needs [Bun, Deno and Chromium](CONTRIBUTING.md#packaging-and-compatibility). If a host is missing, report the check as not run.
+- After changing anything under `models/` or `packages/sync/`, also run `pnpm check:models`. It needs [mise](models/README.md#checking-the-models).
 
 ## Coding standards
 

@@ -11,6 +11,7 @@
     "format:check": "oxfmt --check .",
     "bench": "turbo run bench --output-logs=new-only --",
     "check:compat": "turbo run portable:vitest portable:native",
+    "check:models": "mise exec java http:tla2tools -- bash models/check.sh",
     "check:pack": "pnpm build && bash scripts/check-pack.sh",
     "check": "pnpm change check && turbo run build format:check lint typecheck test && pnpm typecheck:configs && pnpm knip && bash scripts/check-pack.sh",
     "knip": "knip --production --strict",
