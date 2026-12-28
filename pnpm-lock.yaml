@@ -201,6 +201,9 @@ catalogs:
     knip:
       specifier: 6.58.0
       version: 6.58.0
+    neverthrow:
+      specifier: 8.2.0
+      version: 8.2.0
     oxfmt:
       specifier: 0.83.0
       version: 0.83.0
@@ -330,6 +333,9 @@ importers:
       '@resiliencejs/execution':
         specifier: workspace:^
         version: link:../../packages/execution
+      '@resiliencejs/neverthrow':
+        specifier: workspace:^
+        version: link:../../packages/neverthrow
       '@resiliencejs/policies':
         specifier: workspace:^
         version: link:../../packages/policies
@@ -342,6 +348,9 @@ importers:
       '@resiliencejs/time':
         specifier: workspace:^
         version: link:../../packages/time
+      neverthrow:
+        specifier: 'catalog:'
+        version: 8.2.0
     devDependencies:
       '@cloudflare/vitest-plugin':
         specifier: 'catalog:'
@@ -477,6 +486,30 @@ importers:
       fast-check:
         specifier: 'catalog:'
         version: 5.0.1
+      tsdown:
+        specifier: 'catalog:'
+        version: 0.23.11(publint@0.3.25)(typescript@7.1.2)
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.2
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+
+  packages/neverthrow:
+    devDependencies:
+      '@fixture/test-runner':
+        specifier: workspace:*
+        version: link:../../fixtures/test-runner
+      '@resiliencejs/core':
+        specifier: workspace:^
+        version: link:../core
+      '@resiliencejs/time':
+        specifier: workspace:^
+        version: link:../time
+      neverthrow:
+        specifier: 'catalog:'
+        version: 8.2.0
       tsdown:
         specifier: 'catalog:'
         version: 0.23.11(publint@0.3.25)(typescript@7.1.2)
@@ -1661,6 +1694,12 @@ packages:
   '@rolldown/pluginutils@1.1.2':
     resolution: {integrity: sha512-9r1cDtD0TxNBF9lVoW3Xj29xy+K+6581w4SN++wpqCDp+PG7i6hL1iU6H3pxy0ULkApALahn4s8uvN/AsKAIWA==}
 
+  '@rollup/rollup-linux-x64-gnu@4.71.1':
+    resolution: {integrity: sha512-fY3Xg/5OXMbBVGsVkXfHE5qrVeKOFX02+VXhrU0mYXO2583c4cXYaXYpFLuhNFmuXt2xjff074Vwptb3SrojVg==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
   '@sinclair/typebox@0.34.52':
     resolution: {integrity: sha512-XiMQh7qqVlxZzcVD+kkGMNGMzcTrDMLWI7S4x7z1MkCkbDPrekpZXEUK0eZqZFMuHQg2a2DZOcDIh9o5v3Gonw==}
 
@@ -2386,6 +2425,10 @@ packages:
     engines: {node: '>=20'}
     cpu: [x64, arm64]
     os: [win32]
+
+  neverthrow@8.2.0:
+    resolution: {integrity: sha512-kOCT/1MCPAxY5iUV3wytNFUMUolzuwd/VF/1KCx7kf6CutrOsTie+84zTGTpgQycjvfLdBBdvBvFLqFD2c0wkQ==}
+    engines: {node: '>=18'}
 
   obug@3.0.0:
     resolution: {integrity: sha512-5vvB5+W7ePv+p3uqxi+RcW1XAzLW0/hxt3/4X4Lc4qHudzOhmBiBwOY6DRob4WnanAEGvNcLjF+KNOufrUoEQw==}
@@ -3451,6 +3494,9 @@ snapshots:
 
   '@rolldown/pluginutils@1.1.2': {}
 
+  '@rollup/rollup-linux-x64-gnu@4.71.1':
+    optional: true
+
   '@sinclair/typebox@0.34.52': {}
 
   '@sindresorhus/is@7.2.0': {}
@@ -4039,6 +4085,10 @@ snapshots:
 
   napi-windows-process-start-time@0.1.0:
     optional: true
+
+  neverthrow@8.2.0:
+    optionalDependencies:
+      '@rollup/rollup-linux-x64-gnu': 4.71.1
 
   obug@3.0.0: {}
 

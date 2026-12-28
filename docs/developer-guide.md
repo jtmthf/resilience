@@ -93,3 +93,14 @@ with `collect: true`, keep only the last three lines with `collect: { limit: 3 }
 `reduce` to count rows incrementally. Full collection requires a finite count. On unlimited
 runs, aggregating errors or recording every event can still grow without bound. Prefer
 counters or bounded buffers. Outstanding attempts can also retain resources until they settle.
+
+## Run work that returns a Result
+
+Core takes a neverthrow `err` for a success, so a retry stops at the first one. Run such work with
+`executeResult` from [`@resiliencejs/neverthrow`](../packages/neverthrow/README.md) as
+[greet](../fixtures/compat/tests/neverthrow-example.ts) does. State which `err`s are `retryable`.
+"Not found" then returns at once, while an unavailable service is tried again.
+
+Running out of attempts or time returns an `err` with an `ExhaustedError` or a `TimedOutError`, whose
+`lastErr` says what the work last returned. Cancellation and exceptions still reject. A `fallback`
+replaces every `err`, even "not found", unless its `when` predicate excludes it.

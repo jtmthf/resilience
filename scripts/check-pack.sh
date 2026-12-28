@@ -4,9 +4,14 @@ set -euo pipefail
 
 consumer=$(mktemp -d)
 trap 'rm -rf "$consumer"' EXIT
-for package in time cancellation schedule execution policies sync core; do
+for package in time cancellation schedule execution policies sync core neverthrow; do
   pnpm -C "packages/$package" pack --pack-destination "$consumer"
 done
+
+# The only third-party peer. Pack the installed copy, which an offline npm could not download.
+mkdir "$consumer/peers"
+npm pack "$(realpath packages/neverthrow/node_modules/neverthrow)" --ignore-scripts --silent \
+  --pack-destination "$consumer/peers"
 
 mkdir -p "$consumer/fixtures/compat"
 cp tsconfig.base.json "$consumer/"
@@ -16,7 +21,7 @@ awk '/^```js/ { example = 1; next } /^```/ && example { exit } example' README.m
 (
   cd "$consumer"
   echo '{"private":true,"type":"module"}' > package.json
-  npm install --offline --ignore-scripts --no-audit --no-fund --cache ./cache ./*.tgz
+  npm install --offline --ignore-scripts --no-audit --no-fund --cache ./cache ./*.tgz ./peers/*.tgz
   npm ls --all
   for package in node_modules/@*/*; do
     test -s "$package/README.md"

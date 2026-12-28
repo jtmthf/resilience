@@ -19,6 +19,7 @@ import {
 import { createRecordingObserver } from '@resiliencejs/execution/testing'
 import { createCancellationScope, withCancellationScope } from '@resiliencejs/cancellation'
 import * as core from '@resiliencejs/core'
+import { executeResult, type ExecutedResult } from '@resiliencejs/neverthrow'
 import { fallback, timeout, type ExecutablePolicy } from '@resiliencejs/policies'
 import {
   fixed,
@@ -42,6 +43,7 @@ import {
   type SemaphoreOptions,
   type WaitOptions,
 } from '@resiliencejs/sync'
+import { ok, type Result } from 'neverthrow'
 import { Deadline, Duration, WallClockInstant, type Clock } from '@resiliencejs/time'
 import { createVirtualClock, ExecutionLimitError } from '@resiliencejs/time/testing'
 
@@ -309,3 +311,11 @@ export const exclusiveInference: true[] = [true, true] satisfies [
   Equal<typeof exclusiveSync, Promise<User>>,
   Equal<typeof exclusiveAsync, Promise<User>>,
 ]
+
+const plan = { plan: 'pro' }
+const load = () => ok<typeof plan, 'busy'>(plan)
+export const loaded: Promise<ExecutedResult<Result<typeof plan, 'busy'>, core.Pipeline<null>>> =
+  executeResult(load, {
+    pipeline: core.compose(fallback(null)),
+    retryable: (error) => error === 'busy',
+  })

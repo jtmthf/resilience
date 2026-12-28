@@ -101,6 +101,15 @@
       }
     },
     {
+      "files": ["packages/neverthrow/src/**/*.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          { "patterns": ["*", "!./**", "!@resiliencejs/core", "!neverthrow"] }
+        ]
+      }
+    },
+    {
       "files": ["packages/*/src/{index,internal,system,testing}.ts"],
       "rules": {
         "eslint-js/no-restricted-syntax": [

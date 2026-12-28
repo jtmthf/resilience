@@ -47,7 +47,7 @@ jobs:
           git add -A -- .changeset packages pnpm-lock.yaml
           git diff --cached -- 'packages/*/CHANGELOG.md' >> "$GITHUB_STEP_SUMMARY"
           mkdir "$RUNNER_TEMP/release"
-          for package in time cancellation schedule execution policies sync core; do
+          for package in time cancellation schedule execution policies sync core neverthrow; do
             if ! git diff --cached --quiet -- "packages/$package/CHANGELOG.md"; then
               cp "$RUNNER_TEMP/packed/"*"-$package-"*.tgz "$RUNNER_TEMP/release/"
             fi
