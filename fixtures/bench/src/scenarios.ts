@@ -294,6 +294,7 @@ function conditionWake(blocked: number): Record<string, Run> {
 const slot = new Semaphore(1)
 const contendedSlot = new Semaphore(1)
 let busy = false
+const settled = Promise.resolve()
 
 /** The least code that hands one slot over in arrival order. */
 class HandWrittenQueue {
@@ -585,6 +586,14 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
     calls: 1,
     concurrency: 1,
     libraries: {
+      'hand-written': async () => {
+        if (busy) throw new Error('Lock busy')
+        busy = true
+        await settled
+        workCalls++
+        busy = false
+        return VALUE
+      },
       resilience: async () => {
         const permit = await mutex.acquire()
         workCalls++
