@@ -317,6 +317,57 @@ class HandWrittenQueue {
 
 const handWrittenQueue = new HandWrittenQueue()
 
+/** The least code that shares weighted capacity in arrival order. */
+class HandWrittenWeightedQueue {
+  #free: number
+  readonly #waiting: { readonly weight: number; readonly start: () => void }[] = []
+
+  constructor(capacity: number) {
+    this.#free = capacity
+  }
+
+  take(weight: number): boolean {
+    if (this.#waiting.length > 0 || weight > this.#free) return false
+    this.#free -= weight
+    return true
+  }
+
+  async run(work: Run, weight: number): Promise<string> {
+    if (!this.take(weight)) {
+      const { promise, resolve } = Promise.withResolvers<void>()
+      this.#waiting.push({ weight, start: resolve })
+      await promise
+    }
+    try {
+      return await work()
+    } finally {
+      this.add(weight)
+    }
+  }
+
+  /** Returns capacity, or changes it. A negative amount can overcommit. */
+  add(amount: number): void {
+    this.#free += amount
+    for (let next = this.#waiting[0]; next && next.weight <= this.#free; next = this.#waiting[0]) {
+      this.#waiting.shift()
+      this.#free -= next.weight
+      next.start()
+    }
+  }
+}
+
+const handWrittenWeighted = new HandWrittenWeightedQueue(4)
+const handWrittenResized = new HandWrittenWeightedQueue(1)
+const weightedSlots = new Semaphore(4)
+const resizedSlots = new Semaphore(1, { maxCapacity: 2 })
+let nextWeight = 0
+
+/** Cycles through weights of 1 to 4, so that the first waiting caller often does not fit. */
+function mixedWeight(): number {
+  nextWeight = (nextWeight % 4) + 1
+  return nextWeight
+}
+
 export const scenarios: Readonly<Record<string, Scenario>> = {
   retry: {
     description: 'Retry, up to 3 calls. The first succeeds.',
@@ -447,6 +498,54 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
       resilience: () => contendedSlot.run(succeed),
       'resilience (scope)': () => contendedSlot.run(succeed, { scope: liveScope }),
       'resilience (signal)': () => contendedSlot.run(succeed, { signal: liveSignal }),
+    },
+  },
+  'semaphore-weighted': {
+    description: 'Hold two of four free units through one asynchronous callback.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'hand-written': () => handWrittenWeighted.run(succeed, 2),
+      resilience: () => weightedSlots.run(succeed, { weight: 2 }),
+    },
+  },
+  'semaphore-weighted-contended': {
+    description:
+      'Share four units between 1,000 callers queued at once, with weights cycling from 1 to 4.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1_000,
+    libraries: {
+      'hand-written': () => handWrittenWeighted.run(succeed, mixedWeight()),
+      resilience: () => weightedSlots.run(succeed, { weight: mixedWeight() }),
+      'resilience (scope)': () =>
+        weightedSlots.run(succeed, { weight: mixedWeight(), scope: liveScope }),
+    },
+  },
+  'semaphore-resize': {
+    description: 'Queue one caller, then grow the capacity to admit it and shrink it again.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'hand-written': () => {
+        if (!handWrittenResized.take(1)) throw new Error('Slot busy')
+        const result = handWrittenResized.run(succeed, 1)
+        handWrittenResized.add(1)
+        handWrittenResized.add(-1)
+        handWrittenResized.add(1)
+        return result
+      },
+      resilience: () => {
+        const owner = resizedSlots.tryAcquire()
+        if (!owner) throw new Error('Slot busy')
+        const result = resizedSlots.run(succeed)
+        resizedSlots.resize(2)
+        resizedSlots.resize(1)
+        owner.release()
+        return result
+      },
     },
   },
   deferred: {

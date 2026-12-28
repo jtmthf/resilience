@@ -225,13 +225,14 @@ In this [tested writer](https://github.com/jtmthf/resilience/blob/main/fixtures/
 `return await` keeps the permit in scope until the write finishes. A second `trySave` skips
 the write while the first is pending. Include `ESNext.Disposable` for TypeScript's `using`.
 
-- Capacity must be a positive safe integer. Read `capacity`, `available`, `inUse` and `closed` at any time.
+- Read `capacity`, `available`, `inUse`, `pending` and `closed` at any time. `pending` counts callers that
+  have yet to become owners, including those with a unit reserved.
 - For explicit ownership, `await semaphore.acquire()` and call `permit.release()` in a
   `finally` block. Only the semaphore can issue permits. The first release returns true
   synchronously and sets `released`. Later releases return false and disposal is harmless.
 - A released unit is reserved for the first waiting caller at once and counts toward `inUse`, so
-  neither `tryAcquire()` nor a new caller can take it. A new caller can still take another free
-  unit, and might resume before a caller whose unit was just reserved.
+  neither `tryAcquire()` nor a new caller can take it. If nobody else is waiting, a new caller can
+  still take another free unit, and might resume before a caller whose unit was just reserved.
 - `run` and `acquire` accept `WaitOptions` and follow the rules in [Interrupting a wait](#interrupting-a-wait).
   An interrupted wait leaves the queue, and a unit already reserved for it goes to the next caller.
 - Interruption never takes a permit from its owner. `acquire()` transfers ownership when its promise
@@ -240,5 +241,60 @@ the write while the first is pending. Include `ESNext.Disposable` for TypeScript
 - `close()` stops admission. `tryAcquire()` throws `ClosedError`, and waiting and future calls to
   `acquire()` and `run()` reject with it. Existing owners keep their permits, even before they resume.
 
-Unsupported: weights, resizing and a limit on how many callers wait. Acquiring again while holding a
-permit can deadlock, because the inner call can wait for the outer one to finish.
+### Weights and resizing
+
+Pass a `weight` when one caller needs several units. It gets them together or waits, and one release
+returns them all. Change the limit with `resize()`, or pause admission with `resize(0)`.
+
+```ts
+import { Semaphore, type WaitOptions } from '@resiliencejs/sync'
+
+export interface Job<Result> {
+  /** Connections the job opens, no more than the pool allows. */
+  readonly connections: number
+  readonly run: () => Promise<Result>
+}
+
+/** Runs jobs in arrival order while the connections they use fit the current limit. */
+export class JobRunner {
+  readonly #connections: Semaphore
+
+  constructor(maxConnections: number) {
+    this.#connections = new Semaphore(maxConnections)
+  }
+
+  run<Result>(job: Job<Result>, options?: WaitOptions): Promise<Result> {
+    return this.#connections.run(job.run, { ...options, weight: job.connections })
+  }
+
+  /** Jobs that have started keep their connections, even above a lower limit. Zero pauses new jobs. */
+  limit(connections: number): void {
+    this.#connections.resize(connections)
+  }
+
+  get waiting(): number {
+    return this.#connections.pending
+  }
+}
+```
+
+The [tested job runner](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/weighted-semaphore-example.ts)
+runs on every supported host.
+
+- `run`, `acquire` and `tryAcquire` accept `weight`, which defaults to 1.
+- Capacity can be zero or any safe integer up to `maxCapacity`, a constructor option that cannot
+  change later. It defaults to the initial capacity. To start paused, set it explicitly, as in
+  `new Semaphore(0, { maxCapacity: 10 })`.
+- A weight above `maxCapacity` could never fit, so it fails at once with a `RangeError`, even if the
+  wait is already interrupted or the semaphore is closed. A weight above the current capacity waits
+  for a resize.
+- Nobody passes the first waiting caller, even if a lighter request would fit. `tryAcquire()` can
+  therefore return `undefined` while `available` is above zero. Whoever fits next is admitted as soon as
+  capacity grows, a permit is released or the first caller stops waiting.
+- Shrinking takes nothing back. Owners and reserved callers keep their weight, so `inUse` can exceed
+  `capacity`. `available` stays at zero until enough is released.
+- Resizing a closed semaphore has no effect.
+
+Unsupported: a limit on how many callers wait, and changing the weight of a permit. Acquiring again while
+holding a permit can deadlock, because the inner call can wait for the outer one to finish. Callers
+also wait forever if the capacity never grows to fit the first of them, so give them a deadline.

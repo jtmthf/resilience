@@ -5,6 +5,7 @@ import {
   ClosedError,
   Deferred,
   Semaphore,
+  type AcquireOptions,
   type AsyncSignalOptions,
   type Permit,
   type WaitOptions,
@@ -108,11 +109,20 @@ export function rejectedAcquisitions(semaphore: Semaphore, controller: AbortCont
   void semaphore.run({ signal: controller.signal }, () => 1)
   // @ts-expect-error an immediate acquisition cannot be interrupted
   semaphore.tryAcquire({ signal: controller.signal })
+  // @ts-expect-error a weight belongs under a named option
+  void semaphore.acquire(2)
+  // @ts-expect-error capacity changes only through resize
+  semaphore.capacity = 2
+  // @ts-expect-error the pending count is read-only
+  semaphore.pending = 0
 }
 
 it('infers the result of interruptible work', () => {
   const semaphore = new Semaphore(1)
-  const options: WaitOptions = {}
+  const waitOptions: WaitOptions = {}
+  const options: AcquireOptions = { ...waitOptions, weight: 1 }
+  expectTypeOf(semaphore.acquire(waitOptions)).toEqualTypeOf<Promise<Permit>>()
+  expectTypeOf(semaphore.tryAcquire({ weight: 1 })).toEqualTypeOf<Permit | undefined>()
   expectTypeOf(semaphore.acquire(options)).toEqualTypeOf<Promise<Permit>>()
   expectTypeOf(semaphore.run(() => 1, options)).toEqualTypeOf<Promise<number>>()
   expectTypeOf(semaphore.run(() => Promise.resolve('a'), options)).toEqualTypeOf<Promise<string>>()

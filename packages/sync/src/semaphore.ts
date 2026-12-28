@@ -4,20 +4,20 @@ import { LinkedQueue, type Linked } from './linked-queue.js'
 import { interruptionOf, Waiter, type WaitOptions } from './waiter.js'
 
 const issuer = Symbol()
-let issue: (restore: () => void) => Permit
+let issue: (restore: (weight: number) => void, weight: number) => Permit
 
 // The static block installs this hook on the prototype before any permit can be issued.
 /* oxlint-disable typescript/no-unsafe-declaration-merging */
 export interface Permit extends DisposalHook {}
 
-/** Ownership of one unit of semaphore capacity. */
+/** Ownership of a share of semaphore capacity, returned as a whole on release. */
 export class Permit {
   /* oxlint-enable typescript/no-unsafe-declaration-merging */
-  #restore: (() => void) | undefined
+  #restore: ((weight: number) => void) | undefined
+  #weight = 0
 
-  private constructor(key: symbol, restore: () => void) {
+  private constructor(key: symbol) {
     if (key !== issuer) throw new TypeError('Only a semaphore can issue a permit')
-    this.#restore = restore
   }
 
   static {
@@ -30,7 +30,12 @@ export class Permit {
         },
       })
     }
-    issue = (restore: () => void): Permit => new Permit(issuer, restore)
+    issue = (restore, weight): Permit => {
+      const permit = new Permit(issuer)
+      permit.#restore = restore
+      permit.#weight = weight
+      return permit
+    }
   }
 
   get released(): boolean {
@@ -41,21 +46,53 @@ export class Permit {
     const restore = this.#restore
     if (!restore) return false
     this.#restore = undefined
-    restore()
+    restore(this.#weight)
     return true
   }
 }
+
+export interface SemaphoreOptions {
+  /**
+   * The largest capacity that {@link Semaphore.resize} can set and the largest
+   * weight that a caller can request. A positive safe integer. Defaults to the
+   * initial capacity and is required if that is zero.
+   */
+  readonly maxCapacity?: number | undefined
+}
+
+/** How much capacity to take. */
+export interface WeightOptions {
+  /** A positive safe integer no greater than the maximum capacity. Defaults to 1. */
+  readonly weight?: number | undefined
+}
+
+/** How much capacity to wait for and what can interrupt the wait. */
+export interface AcquireOptions extends WaitOptions, WeightOptions {}
 
 /** A caller whose acquisition is pending. */
 interface Request extends Linked<Request> {
   readonly waiter: Pick<Waiter<never>, 'catchUp' | 'reject' | 'release'>
   /** Ends the wait by giving the caller ownership. */
   readonly fulfill: (permit: Permit) => void
-  /** Whether a unit is reserved for the caller. An interruption or closure returns it. */
+  readonly weight: number
+  /** Whether the weight is reserved for the caller. An interruption or closure returns it. */
   granted: boolean
 }
 
 const settled = Promise.resolve()
+
+interface IntegerRange {
+  readonly name: string
+  readonly min: number
+  readonly max: number
+}
+
+function checkInteger(value: number, { name, min, max }: IntegerRange): void {
+  if (typeof value !== 'number') throw new TypeError(`${name} must be a number`)
+  if (!Number.isSafeInteger(value) || value < min || value > max) {
+    throw new RangeError(`${name} must be a safe integer from ${min} to ${max}`)
+  }
+}
 
 /** Holds a permit until the work settles. Work that throws synchronously rejects. */
 async function hold<T>(permit: Permit, work: () => T): Promise<Awaited<T>> {
@@ -67,22 +104,29 @@ async function hold<T>(permit: Permit, work: () => T): Promise<Awaited<T>> {
 }
 
 /**
- * Limits how many callers proceed at once. Callers that find every unit in use
- * wait their turn in arrival order, and nobody can take a unit ahead of them.
+ * Limits how much work proceeds at once. Callers whose weight does not fit wait
+ * their turn in arrival order, and nobody can take capacity ahead of them.
  */
 export class Semaphore {
-  readonly #capacity: number
+  readonly #maxCapacity: number
+  #capacity: number
   #inUse = 0
+  #pending = 0
   #closed = false
-  // Both queues are created on contention. While anyone is waiting, every unit is in use.
+  // Both queues are created on contention. The first waiting caller never fits in what is available.
   #waiting: LinkedQueue<Request> | undefined
   #granted: LinkedQueue<Request> | undefined
 
-  constructor(capacity: number) {
-    if (typeof capacity !== 'number') throw new TypeError('Capacity must be a number')
-    if (!Number.isSafeInteger(capacity) || capacity < 1) {
-      throw new RangeError('Capacity must be a positive safe integer')
+  constructor(capacity: number, options?: SemaphoreOptions) {
+    const maxCapacity = options?.maxCapacity
+    if (maxCapacity === undefined) {
+      if (capacity === 0) throw new RangeError('A capacity of 0 requires maxCapacity')
+      checkInteger(capacity, { name: 'Capacity', min: 1, max: Number.MAX_SAFE_INTEGER })
+    } else {
+      checkInteger(maxCapacity, { name: 'Maximum capacity', min: 1, max: Number.MAX_SAFE_INTEGER })
+      checkInteger(capacity, { name: 'Capacity', min: 0, max: maxCapacity })
     }
+    this.#maxCapacity = maxCapacity ?? capacity
     this.#capacity = capacity
   }
 
@@ -90,13 +134,19 @@ export class Semaphore {
     return this.#capacity
   }
 
+  /** Capacity that is not in use. Zero while owners hold more than a reduced capacity. */
   get available(): number {
-    return this.#capacity - this.#inUse
+    return Math.max(0, this.#capacity - this.#inUse)
   }
 
-  /** Units held by owners or reserved for callers about to become owners. */
+  /** Weight held by owners or reserved for callers about to become owners. */
   get inUse(): number {
     return this.#inUse
+  }
+
+  /** Callers that have yet to become owners, including those with capacity reserved. */
+  get pending(): number {
+    return this.#pending
   }
 
   get closed(): boolean {
@@ -104,15 +154,14 @@ export class Semaphore {
   }
 
   /**
-   * Takes a free unit, or returns undefined if there is none.
+   * Takes the weight at once, or returns undefined if it does not fit or anyone
+   * is waiting.
    *
+   * @throws {RangeError} if the weight could never fit.
    * @throws {ClosedError} if the semaphore is closed.
    */
-  tryAcquire(): Permit | undefined {
-    if (this.#closed) throw new ClosedError('The semaphore is closed')
-    if (this.available === 0) return undefined
-    this.#inUse++
-    return issue(this.#restore)
+  tryAcquire(options?: WeightOptions): Permit | undefined {
+    return this.#claim(this.#weightOf(options))
   }
 
   /**
@@ -123,29 +172,46 @@ export class Semaphore {
    * The caller owns the permit once the promise fulfills, even if an
    * interruption follows before it resumes.
    */
-  acquire(options?: WaitOptions): Promise<Permit> {
+  acquire(options?: AcquireOptions): Promise<Permit> {
     try {
-      const permit = this.#take(options)
-      return permit ? Promise.resolve(permit) : this.#enqueue((owned) => owned, options)
+      const weight = this.#weightOf(options)
+      const permit = this.#take(weight, options)
+      if (permit) return Promise.resolve(permit)
+      return this.#enqueue((owned) => owned, { weight, options })
     } catch (error) {
       return Promise.reject(error)
     }
   }
 
   /**
-   * Calls the work with a unit held until it settles, and returns its outcome.
+   * Calls the work with the weight held until it settles, and returns its outcome.
    * An interruption or closure rejects as in {@link acquire} and prevents work
    * that has yet to start. It does not end work that has started, which keeps
-   * its unit until it finishes.
+   * its capacity until it finishes.
    */
-  run<T>(work: () => T, options?: WaitOptions): Promise<Awaited<T>> {
+  run<T>(work: () => T, options?: AcquireOptions): Promise<Awaited<T>> {
     try {
-      const permit = this.#take(options)
+      const weight = this.#weightOf(options)
+      const permit = this.#take(weight, options)
       if (permit) return hold(permit, work)
-      return this.#enqueue((owned) => hold(owned, work), options)
+      return this.#enqueue((owned) => hold(owned, work), { weight, options })
     } catch (error) {
       return Promise.reject(error)
     }
+  }
+
+  /**
+   * Changes the capacity at once and admits the waiting callers that now fit.
+   * Owners and callers with capacity reserved keep it, even above the new
+   * capacity. Zero pauses admission. Has no effect once closed.
+   *
+   * @throws {RangeError} if the capacity exceeds the maximum.
+   */
+  resize(capacity: number): void {
+    checkInteger(capacity, { name: 'Capacity', min: 0, max: this.#maxCapacity })
+    if (this.#closed) return
+    this.#capacity = capacity
+    this.#grantWaiting()
   }
 
   /**
@@ -153,40 +219,60 @@ export class Semaphore {
    * Owners keep their permits. Repeated calls have no effect.
    */
   close(): void {
-    for (const { waiter } of this.#pending()) waiter.catchUp()
+    for (const { waiter } of this.#requests()) waiter.catchUp()
     // Catching up can run listeners that close the semaphore or queue more callers.
     if (this.#closed) return
     this.#closed = true
-    const requests = this.#pending()
+    const requests = this.#requests()
     if (requests.length === 0) return
     this.#waiting = undefined
     this.#granted = undefined
-    for (const { granted } of requests) if (granted) this.#inUse--
+    this.#pending = 0
+    for (const { granted, weight } of requests) if (granted) this.#inUse -= weight
     const error = new ClosedError('The semaphore is closed')
     for (const { waiter } of requests) waiter.reject(error)
     for (const { waiter } of requests) waiter.release()
   }
 
-  #take(options: WaitOptions | undefined): Permit | undefined {
+  #take(weight: number, options: WaitOptions | undefined): Permit | undefined {
     const interruption = interruptionOf(options)
     if (interruption !== undefined) throw interruption.reason
-    return this.tryAcquire()
+    return this.#claim(weight)
   }
 
-  readonly #restore = (): void => {
-    this.#inUse--
-    this.#grantNext()
+  #weightOf(options: WeightOptions | undefined): number {
+    const weight = options?.weight
+    if (weight === undefined) return 1
+    checkInteger(weight, { name: 'Weight', min: 1, max: this.#maxCapacity })
+    return weight
+  }
+
+  #claim(weight: number): Permit | undefined {
+    if (this.#closed) throw new ClosedError('The semaphore is closed')
+    if (this.#waiting?.first !== undefined || !this.#fits(weight)) return undefined
+    this.#inUse += weight
+    return issue(this.#restore, weight)
+  }
+
+  #fits(weight: number): boolean {
+    return weight <= this.#capacity - this.#inUse
+  }
+
+  readonly #restore = (weight: number): void => {
+    this.#inUse -= weight
+    this.#grantWaiting()
   }
 
   /** Waits for a permit and settles as `use` does. `use` runs as ownership transfers. */
   #enqueue<T>(
     use: (permit: Permit) => T | PromiseLike<T>,
-    options: WaitOptions | undefined,
+    { weight, options }: { readonly weight: number; readonly options: WaitOptions | undefined },
   ): Promise<T> {
     const waiter = new Waiter<T>(options, () => this.#withdraw(request))
     const request: Request = {
       waiter,
       fulfill: (permit): void => waiter.resolve(() => use(permit)),
+      weight,
       granted: false,
       previous: undefined,
       next: undefined,
@@ -194,24 +280,34 @@ export class Semaphore {
     if (waiter.ended) return waiter.promise
     this.#waiting ??= new LinkedQueue()
     this.#waiting.push(request)
+    this.#pending++
     return waiter.promise
   }
 
-  /** Removes an interrupted request and passes on any unit reserved for it. */
+  /** Removes an interrupted request and offers the capacity it held or blocked to those behind it. */
   #withdraw(request: Request): void {
-    if (!request.granted) {
+    this.#pending--
+    if (request.granted) {
+      this.#granted?.delete(request)
+      this.#inUse -= request.weight
+    } else {
       this.#waiting?.delete(request)
-      return
     }
-    this.#granted?.delete(request)
-    this.#restore()
+    this.#grantWaiting()
   }
 
-  /** Reserves a free unit for the first waiting caller. */
-  #grantNext(): void {
-    const request = this.#waiting?.shift()
-    if (request === undefined) return
-    this.#inUse++
+  /** Reserves capacity in arrival order, stopping at the first caller that does not fit. */
+  #grantWaiting(): void {
+    let request = this.#waiting?.first
+    while (request !== undefined && this.#fits(request.weight)) {
+      this.#grant(request)
+      request = this.#waiting?.first
+    }
+  }
+
+  #grant(request: Request): void {
+    this.#waiting?.delete(request)
+    this.#inUse += request.weight
     request.granted = true
     this.#granted ??= new LinkedQueue()
     this.#granted.push(request)
@@ -224,12 +320,13 @@ export class Semaphore {
     const { waiter, fulfill } = request
     if (waiter.catchUp()) return
     this.#granted?.delete(request)
-    fulfill(issue(this.#restore))
+    this.#pending--
+    fulfill(issue(this.#restore, request.weight))
     waiter.release()
   }
 
   /** Every request that has yet to end, in arrival order. */
-  #pending(): Request[] {
+  #requests(): Request[] {
     return [...(this.#granted?.toArray() ?? []), ...(this.#waiting?.toArray() ?? [])]
   }
 }

@@ -6,10 +6,8 @@ A request moves through `idle → waiting → reserved → fulfilled → holding
 
 ## Transitions
 
-[Semaphore and Permit](../../packages/sync/src/semaphore.ts) implement every transition for unit
-weights except `Resize`. Weights and resizing belong to
-[#164](https://github.com/jtmthf/resilience/issues/164). A release reserves the unit for the first
-waiter in the same turn. `Fulfill` runs in the next microtask, checks for interruption one last time
+[Semaphore and Permit](../../packages/sync/src/semaphore.ts) implement every transition.
+`Settle` runs in the same turn as the release, interruption or resize that calls for it. `Fulfill` runs in the next microtask, checks for interruption one last time
 and transfers ownership. `run` starts its callback in that same turn, so nothing can interrupt it
 between the check and the callback.
 
@@ -23,7 +21,7 @@ between the check and the callback.
 | `Interrupt`  | A signal, cancellation or deadline ends a pending request. A deadline noticed at the final check counts |
 | `Release`    | The first `release()`. Later calls return false and change nothing, so the model omits them             |
 | `Dispose`    | The permit's scope ends, releasing it if the caller has not                                             |
-| `Resize`     | `resize()` keeps every owner and reservation, even above the new capacity                               |
+| `Resize`     | `resize()` keeps every owner and reservation, even above the new capacity. No effect once closed        |
 | `Close`      | `close()` rejects waiters and reclaims reservations. Owners keep their permits                          |
 
 The model leaves out interruption reasons, argument validation and requests rejected before they start, because none of them changes capacity.
@@ -31,10 +29,13 @@ The model leaves out interruption reasons, argument validation and requests reje
 ## Properties
 
 The [property tests](../../packages/sync/tests/semaphore.property.portable.test.ts) replay random
-requests, interruptions, releases and closure against a direct transcription of the unit rules, with
-microtasks run between any two actions. After every action they compare `inUse` and `available` with
-the units reserved and owned, which covers `Conserved`, `NoIdlePermit`, `NoOveradmission` and
-`OwnershipKept`. The outcome of every request covers `ArrivalOrder` and `Served`. A second property
+requests, interruptions, releases, resizes and closure against a direct transcription of the rules,
+with microtasks run between any two actions. One run uses unit weights at a fixed capacity, as in
+#140. The other uses weights of 1–4 and capacities of 0–4. After every action they compare every
+snapshot with the weight reserved and owned, which covers `Conserved`, `NoOveradmission`,
+`OwnershipKept` and `ResizeRevokesNothing`, and check that the first waiter needs more than is
+available, which covers `NoStrandedHead` and `NoIdlePermit`. The outcome of every request covers
+`ArrivalOrder` and `Served`. A second property
 runs callbacks whose arrival, duration and interruption are each delayed by a random number of
 microtasks.
 
@@ -72,6 +73,8 @@ Each configuration breaks one rule and must produce a counterexample.
 | [`lose-grant`](Permit.lose-grant.cfg), [`lose-grant-served`](Permit.lose-grant-served.cfg) | Return an interrupted grant               | `Conserved`, `Served`    |
 | [`release-twice`](Permit.release-twice.cfg)                                                | Count only the first release              | `Conserved`              |
 | [`strand-next`](Permit.strand-next.cfg)                                                    | Reconsider the queue when its head leaves | `NoStrandedHead`         |
+| [`strand-growth`](Permit.strand-growth.cfg)                                                | Reconsider the queue when capacity grows  | `NoStrandedHead`         |
+| [`skip-head`](Permit.skip-head.cfg)                                                        | Stop granting at a head that does not fit | `ArrivalOrder`           |
 | [`revoke-owner`](Permit.revoke-owner.cfg)                                                  | Ignore interruption after fulfillment     | `OwnershipKept`          |
 | [`resize-revokes`](Permit.resize-revokes.cfg)                                              | Keep reservations when capacity shrinks   | `ResizeRevokesNothing`   |
 | [`barge`](Permit.barge.cfg), [`barge-served`](Permit.barge-served.cfg)                     | Make arrivals wait behind the queue       | `ArrivalOrder`, `Served` |
@@ -99,6 +102,11 @@ with both a signal and a scope. The [semaphore tests](../../packages/sync/tests/
 replay the double release (`Permit.release-twice.cfg`) at capacity one. A releases, B acquires, then A
 disposes before B resumes, and a further acquisition must fail. They also check that newcomers cannot
 barge (`Permit.barge.cfg`).
+
+The [weighted tests](../../packages/sync/tests/semaphore-weighted.portable.test.ts) replay a heavy head
+that is interrupted (`Permit.strand-next.cfg`), growth that lets the head in (`Permit.strand-growth.cfg`),
+growth that fits only the caller behind it (`Permit.skip-head.cfg`) and shrinking below a reservation
+(`Permit.resize-revokes.cfg`).
 
 ### The starved waiter
 

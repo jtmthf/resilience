@@ -1,6 +1,12 @@
 export { AsyncSignal, type AsyncSignalOptions } from './async-signal.js'
 export { Deferred } from './deferred.js'
 export { ClosedError } from './errors.js'
-export { Permit, Semaphore } from './semaphore.js'
+export {
+  Permit,
+  Semaphore,
+  type AcquireOptions,
+  type SemaphoreOptions,
+  type WeightOptions,
+} from './semaphore.js'
 export type { WaitOptions } from './waiter.js'
 export { Condition } from './condition.js'

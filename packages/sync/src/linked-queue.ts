@@ -14,17 +14,15 @@ export class LinkedQueue<Entry extends Linked<Entry>> {
   #first: Entry | undefined
   #last: Entry | undefined
 
+  get first(): Entry | undefined {
+    return this.#first
+  }
+
   push(entry: Entry): void {
     entry.previous = this.#last
     if (this.#last === undefined) this.#first = entry
     else this.#last.next = entry
     this.#last = entry
-  }
-
-  shift(): Entry | undefined {
-    const entry = this.#first
-    if (entry !== undefined) this.delete(entry)
-    return entry
   }
 
   /** Removes an entry that is in this queue. */

@@ -36,7 +36,9 @@ import {
   Deferred,
   Permit,
   Semaphore,
+  type AcquireOptions,
   type AsyncSignalOptions,
+  type SemaphoreOptions,
   type WaitOptions,
 } from '@resiliencejs/sync'
 import { Deadline, Duration, WallClockInstant, type Clock } from '@resiliencejs/time'
@@ -282,7 +284,12 @@ core.repeat({ times: 2, collect: true, reduce })
 const slots = new Semaphore(2)
 export const acquired: Promise<Permit> = slots.acquire()
 export const immediate: Permit | undefined = slots.tryAcquire()
-const syncResult = slots.run(() => ({ name: 'Ada' }))
+const semaphoreOptions: SemaphoreOptions = { maxCapacity: 4 }
+const acquireOptions: AcquireOptions = { weight: 2 }
+export const adjustable: Semaphore = new Semaphore(0, semaphoreOptions)
+adjustable.resize(2)
+export const weighted: Permit | undefined = adjustable.tryAcquire({ weight: 2 })
+const syncResult = slots.run(() => ({ name: 'Ada' }), acquireOptions)
 const asyncResult = slots.run(user)
 const inferredSync: Equal<typeof syncResult, Promise<User>> = true
 const inferredAsync: Equal<typeof asyncResult, Promise<User>> = true
