@@ -24,3 +24,41 @@ an estimate from a separate run with a larger young generation.
 - `recovery` runs 1,000 operations at once, because one alone would mostly measure its 1 ms timers.
   Its time per operation is throughput, not latency.
 - Results from different machines or Node.js versions are not comparable.
+
+## Comparing revisions
+
+The [Phase 4 baseline](baseline.md) records all five scenarios. Use it to identify the work and
+guarantees to preserve. For a decision about a change, measure both revisions locally.
+
+1. Use clean checkouts of the base and candidate on the same idle machine, with the same Node
+   version, runtime flags and power settings. Install each locked dependency tree with
+   `pnpm install --frozen-lockfile`. Keep the scenario, correctness checks and harness settings
+   identical. Finish other builds and tests before measuring.
+2. Run `pnpm bench` on each revision in turn. Save both reports, including the revision and host.
+   Record any difference in guarantees. Compare the Resilience rows for the same scenario.
+3. Investigate when any of these thresholds is met, including equality.
+
+| Metric                            | Candidate relative to base                 | Trigger |
+| --------------------------------- | ------------------------------------------ | ------- |
+| Execution or established hot path | candidate median µs/op ÷ base median µs/op | ≥ 1.05  |
+| Contended throughput              | base median µs/op ÷ candidate median µs/op | ≤ 0.90  |
+| Allocation                        | candidate KB/op ÷ base KB/op               | ≥ 1.10  |
+
+Apply the time check to all five scenarios and also check throughput for recovery. At fixed
+concurrency, throughput in operations per second is 1,000,000 divided by µs/op.
+
+Repeat a flagged pair twice on the same idle machine and Node version, reversing which revision
+runs first each time. Use the median of the three paired ratios for each metric. If results vary
+widely, investigate load and repeat before drawing conclusions. Include the reports in the PR.
+Fix a confirmed regression before merging or document its cause, the measured cost, the guarantee
+or benefit that warrants it and the alternatives considered. Require reviewer agreement before
+accepting that cost. Preserve the old report in Git when updating the baseline and link the decision.
+
+Shared CI runs no wall-clock comparisons. The [portable composition test](../../packages/policies/tests/composition.portable.test.ts)
+in `pnpm check` counts timer registrations for 1, 3 and 64 attempts. It fails above one timeout per
+attempt plus one sleep per retry, or if timers or outstanding work remain at quiescence. This bounds
+observable timer work. It cannot detect extra CPU work or arbitrary heap retention.
+
+The test uses `start()` with a virtual clock to observe quiescence. Supplying a clock disables
+[deferred execution](../../docs/adr/0020-create-an-operation-when-something-needs-it.md).
+Timer changes exclusive to the default `execute()` paths are outside this guard.
