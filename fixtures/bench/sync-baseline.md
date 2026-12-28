@@ -369,3 +369,46 @@ or 6%, for a bare permit, which records its weight. Weighted and resizing scenar
 revision to compare with, and the semaphore's source has not changed since their baseline above.
 The execution packages' source has not changed since the base revision either, so the five execution
 scenarios were not measured again.
+
+## Mutexes
+
+Run `pnpm bench mutex mutex-acquire mutex-contended`. Every row holds one lock at a time and serves
+callers in arrival order. `mutex` and `mutex-contended` hold it through an asynchronous callback and
+release it even if the callback fails. `mutex-acquire` waits for a free lock and releases it by hand,
+or with `using`. `Mutex` also closes, interrupts individual callers and issues a permit that can be
+released only once. The hand-written queue is the one from [Contended permits](#contended-permits).
+The guarantees of `async-mutex` and `async-sema` are listed under
+[Established libraries](#established-libraries-and-cancellation-storms). `resilience (Semaphore)`
+does the same work with `new Semaphore(1)`, which shows what the mutex adds.
+
+Revision f073829291f5fb03ed2e36ce4ded9c8ecd174d01
+
+Node.js v26.15.1, Apple M2, darwin 27.3.0 arm64
+
+Each cell gives the first and second run. The machine was in use, with a load average near 4.
+
+| Scenario          | Library                |         µs/op |                     Range |         KB/op |
+| ----------------- | ---------------------- | ------------: | ------------------------: | ------------: |
+| `mutex`           | hand-written           | 0.094 / 0.090 | 0.092–0.095 / 0.089–0.097 | 0.562 / 0.562 |
+| `mutex`           | resilience (Semaphore) | 0.092 / 0.091 | 0.090–0.098 / 0.091–0.100 | 0.586 / 0.587 |
+| `mutex`           | resilience             | 0.094 / 0.092 | 0.092–0.094 / 0.090–0.093 | 0.586 / 0.586 |
+| `mutex`           | async-sema             | 0.130 / 0.128 | 0.128–0.136 / 0.127–0.131 | 0.677 / 0.677 |
+| `mutex`           | async-mutex            | 0.702 / 0.706 | 0.697–0.705 / 0.702–0.709 | 2.867 / 2.868 |
+| `mutex-acquire`   | async-sema             | 0.097 / 0.094 | 0.095–0.100 / 0.092–0.097 | 0.540 / 0.540 |
+| `mutex-acquire`   | resilience             | 0.096 / 0.099 | 0.095–0.101 / 0.096–0.100 | 0.546 / 0.545 |
+| `mutex-acquire`   | resilience (using)     | 0.201 / 0.207 | 0.201–0.203 / 0.201–0.212 | 0.827 / 0.827 |
+| `mutex-acquire`   | async-mutex            | 0.698 / 0.693 | 0.691–0.720 / 0.683–0.697 | 2.873 / 2.873 |
+| `mutex-contended` | hand-written           | 0.184 / 0.185 | 0.184–0.184 / 0.183–0.186 | 1.035 / 1.035 |
+| `mutex-contended` | async-sema             | 0.193 / 0.194 | 0.192–0.193 / 0.193–0.195 | 1.189 / 1.190 |
+| `mutex-contended` | resilience (Semaphore) | 0.227 / 0.226 | 0.226–0.227 / 0.225–0.228 | 1.835 / 1.835 |
+| `mutex-contended` | resilience             | 0.224 / 0.233 | 0.223–0.229 / 0.227–0.237 | 1.835 / 1.835 |
+| `mutex-contended` | resilience (scope)     | 0.412 / 0.407 | 0.410–0.414 / 0.406–0.409 | 2.359 / 2.359 |
+| `mutex-contended` | resilience (signal)    | 0.495 / 0.492 | 0.492–0.501 / 0.491–0.493 | 2.631 / 2.631 |
+| `mutex-contended` | async-mutex            | 0.819 / 0.811 | 0.819–0.874 / 0.808–0.827 | 3.045 / 3.046 |
+
+The mutex allocates the same as the semaphore behind it and costs the same time within the noise.
+`using` adds about 0.1 µs to an uncontended acquisition. A separate probe measured the same increase
+for a plain object whose `Symbol.dispose` method only counts, so the cost belongs to the runtime.
+
+The semaphore's own paths change only in the message of the error it closes with, so its scenarios
+were not measured again.
