@@ -66,7 +66,7 @@ export type {
   ScopeCancelledEvent,
 } from './events.js'
 export type { ObservationOptions, SettlementProjectionOptions } from './observation.js'
-export { UnsafeRepetitionError } from './errors.js'
+export { RepetitionTimeoutError, UnsafeRepetitionError } from './errors.js'
 export { ContinuationClosedError, RejectionError } from './rejection.js'
 export { failure, rejected, success } from './outcome.js'
 export type { AttemptOutcome, FailureSource, Outcome, OutcomeKind } from './outcome.js'

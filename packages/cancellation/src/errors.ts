@@ -60,8 +60,8 @@ export class CancellationError extends ResilienceError {
 export class DeadlineExceededError extends ResilienceError {
   readonly code = 'ERR_DEADLINE_EXCEEDED'
 
-  constructor(message = 'The cancellation scope deadline was exceeded') {
-    super(message)
+  constructor(message = 'The cancellation scope deadline was exceeded', options?: ErrorOptions) {
+    super(message, options)
     this.name = 'DeadlineExceededError'
   }
 

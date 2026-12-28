@@ -43,7 +43,8 @@ evaluation and backoff.
 The `policy.custom.retry.scheduled` event reports the local call count and delay. Unsafe repetition
 reports `policy.custom.retry.suppressed` with the reason. Reaching `maxAttempts` or the schedule
 limit reports `policy.custom.retry.exhausted` if another retry would otherwise run. By default,
-both stops preserve the last outcome, including the original error.
+both stops preserve the last outcome, including the original error. An enclosing time limit
+[reports the last outcome](#the-last-outcome-before-a-timeout) too.
 
 ### Retry exhaustion
 
@@ -318,6 +319,7 @@ import {
   poll,
   PollingExhaustedError,
   readOnly,
+  RepetitionTimeoutError,
   retry,
   timeout,
   type ExecutionOptions,
@@ -344,8 +346,11 @@ export async function waitForJob(
       signal,
     })
   } catch (error) {
-    if (!PollingExhaustedError.is(error)) throw error
-    return `still ${String(error.lastValue)} after ${error.observations} checks`
+    if (PollingExhaustedError.is(error))
+      return `still ${String(error.lastValue)} after ${error.observations} checks`
+    if (RepetitionTimeoutError.is(error) && error.lastOutcome.kind === 'success')
+      return `still ${String(error.lastOutcome.value)} when time ran out`
+    throw error
   }
 }
 ```
@@ -364,13 +369,13 @@ yields to timers just as [unlimited retries](#unlimited-retries) do.
 
 Each way of ending without an accepted value has its own outcome:
 
-| What happened                                  | Outcome                                 |
-| ---------------------------------------------- | --------------------------------------- |
-| The limit or schedule left the condition unmet | `failure` with `PollingExhaustedError`  |
-| An observation was unsuccessful                | That outcome, unchanged                 |
-| Another observation is due but would be unsafe | `rejected` with `UnsafeRepetitionError` |
-| An enclosing deadline expired                  | `timeout` with `DeadlineExceededError`  |
-| The operation was cancelled                    | `cancelled` with the original reason    |
+| What happened                                  | Outcome                                                                                 |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------- |
+| The limit or schedule left the condition unmet | `failure` with `PollingExhaustedError`                                                  |
+| An observation was unsuccessful                | That outcome, unchanged                                                                 |
+| Another observation is due but would be unsafe | `rejected` with `UnsafeRepetitionError`                                                 |
+| An enclosing deadline expired                  | `timeout`, with the [last outcome](#the-last-outcome-before-a-timeout) if there was one |
+| The operation was cancelled                    | `cancelled` with the original reason                                                    |
 
 - `PollingExhaustedError` has the code `ERR_POLLING_EXHAUSTED` and carries `lastValue`, `observations` and
   `elapsed`, the time since this policy was entered. The message omits the value, but a logger that prints
@@ -458,6 +463,47 @@ await Promise.all([shared.execute(work), shared.execute(work)])
 
 Expiry looks the same as for a timeout: the caller receives a `timeout` outcome at once, and work that
 ignores `signal` stays outstanding until it finishes.
+
+## The last outcome before a timeout
+
+When a `timeout`, a `deadline` or an inherited deadline ends a retry or poll, the timeout's error is a
+`RepetitionTimeoutError` with the last outcome that the retry or poll received in time.
+
+```ts
+import {
+  compose,
+  deadline,
+  readOnly,
+  RepetitionTimeoutError,
+  retry,
+  timeout,
+} from '@resiliencejs/core'
+
+const pipeline = compose(deadline('30s'), retry({ maxAttempts: Infinity }), timeout('2s'))
+
+export async function connect(open: () => Promise<string>): Promise<string> {
+  try {
+    return await pipeline.execute(open, { semantics: readOnly() })
+  } catch (error) {
+    if (!RepetitionTimeoutError.is(error)) throw error
+    // The last attempt's error, which is a timeout if that attempt took too long.
+    throw new Error('Gave up on the replica after 30 seconds', { cause: error.cause })
+  }
+}
+```
+
+- `lastOutcome` holds a value or an error, as an `Outcome<unknown>`. After an unsuccessful outcome its
+  error is also the `cause`, which most loggers print. After a success there is no `cause`.
+- The call that the limit interrupted does not count. If nothing had completed, the error is an
+  ordinary `DeadlineExceededError`.
+- `DeadlineExceededError.is` and the code `ERR_DEADLINE_EXCEEDED` recognize both errors.
+- With nested policies, the outermost retry or poll that has an outcome reports it. A poll that saw
+  `pending` reports that, even if a retry within it was failing when time ran out.
+- `signal.reason` stays the original `DeadlineExceededError`, which operations with the same deadline
+  can share. Compare errors with a guard, not with `signal.reason`.
+- A parent operation does not report the last outcome of a child. Cancellation keeps its own reason.
+- The message omits the outcome, but a logger that prints error properties or causes can still
+  disclose it.
 
 ## Fallback
 

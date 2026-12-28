@@ -4,11 +4,13 @@ import {
   defineTransform,
   operation,
   readOnly,
+  RepetitionTimeoutError,
   success,
   type ClassifiedOutcome,
   type ExecutionContext,
   type ExecutionHandle,
   type LifecycleObserver,
+  type Outcome,
   type OutcomeKind,
   type Pipeline,
   type TransformPipeline,
@@ -479,4 +481,16 @@ it('infers results and requires semantics through every kind of policy', () => {
     void pipeline.execute(() => 1, options)
   }
   expectTypeOf(invalid).returns.toEqualTypeOf<void>()
+})
+
+it('narrows a timeout to the last outcome of the retry or poll that it ended', () => {
+  const describe = (error: unknown) => {
+    if (!RepetitionTimeoutError.is(error)) return undefined
+    expectTypeOf(error).toEqualTypeOf<RepetitionTimeoutError>()
+    expectTypeOf(error.lastOutcome).toEqualTypeOf<Outcome<unknown>>()
+    const { lastOutcome } = error
+    expectTypeOf(lastOutcome).not.toHaveProperty('value')
+    return lastOutcome.kind === 'success' ? lastOutcome.value : lastOutcome.error
+  }
+  expect(describe(new RepetitionTimeoutError({ lastOutcome: success(1) }))).toBe(1)
 })

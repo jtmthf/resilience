@@ -75,6 +75,9 @@ Keep custom payloads small and avoid emitting sensitive values.
 - [Poll](../fixtures/compat/tests/poll-example.ts) waits for a condition. Each job status
   check can retry a failed read. After 30 unsatisfied observations the example uses
   `PollingExhaustedError` to report the last status.
+- When time runs out during a retry or poll, `RepetitionTimeoutError` carries the
+  [last outcome](../packages/policies/README.md#the-last-outcome-before-a-timeout) as
+  `lastOutcome`. The poll example uses it to report the last status after two minutes.
 - [Fallback](../fixtures/compat/tests/fallback-example.ts) tries the cache after a failed
   plan lookup and returns the free plan if the cache also fails. Put fallback outside
   retry to recover once after exhaustion.
