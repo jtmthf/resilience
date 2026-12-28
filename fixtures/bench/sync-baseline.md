@@ -194,8 +194,8 @@ The `semaphore-contended` scenario starts 1,000 callers together on one slot. Al
 queue. The hand-written queue hands the slot over through an array of promise resolvers. It cannot
 close, and a caller cannot leave it. `Semaphore` reserves the slot for the next caller, checks for
 interruption before starting its work and removes interrupted callers in constant time. Every source
-stays live, so the scenario measures subscribing and detaching, not cancellation storms, which
-belong to [#165](https://github.com/jtmthf/resilience/issues/165).
+stays live, so the scenario measures subscribing and detaching. [Cancellation storms](#established-libraries-and-cancellation-storms)
+are measured separately.
 
 Revision e410b619aae1fb88f61ef12422bec4741bd051bd
 
@@ -291,3 +291,81 @@ run of each revision.
 No pair crossed a trigger. Uncontended time did not change beyond the drift of the hand-written rows.
 Recording the weight adds 8 bytes, or 6%, to each permit. A queued caller costs about 3% more time
 and 50–90 bytes.
+
+## Established libraries and cancellation storms
+
+Run `pnpm bench permit semaphore semaphore-contended semaphore-cancellation semaphore-weighted semaphore-weighted-contended`.
+These rows add `async-mutex` 0.5.0 and `async-sema` 3.1.1 to the scenarios above, with the same
+work, capacity and weights. Both serve callers in arrival order here and neither lets one waiting
+caller leave the queue. `async-mutex` supports weights and priorities, has an idempotent releaser
+and can reject every waiting caller at once. `async-sema` has no weights and its release does not
+check for an owner, so releasing twice adds capacity.
+
+`semaphore-cancellation` queues 10,000 callers on a slot that is never free, each with its own
+interruption source, then interrupts them newest first. The times include creating the source. The
+hand-written queue keeps resolvers in a `Set` and adds one abort listener per caller, which misses
+an abort when another listener stops propagation.
+
+Revision e030814fb8791f32e4e22f4b5ee62d4c072d3d34
+
+Node.js v26.15.1, Apple M2, darwin 27.3.0 arm64
+
+Each cell gives the first and second run. The load average was about 3.
+
+| Scenario                       | Library               |         µs/op |                     Range |         KB/op |
+| ------------------------------ | --------------------- | ------------: | ------------------------: | ------------: |
+| `permit`                       | hand-written          | 0.041 / 0.041 | 0.041–0.044 / 0.040–0.043 | 0.097 / 0.097 |
+| `permit`                       | resilience            | 0.046 / 0.045 | 0.046–0.046 / 0.044–0.048 | 0.137 / 0.137 |
+| `permit`                       | async-sema            | 0.056 / 0.052 | 0.052–0.059 / 0.052–0.055 | 0.097 / 0.097 |
+| `semaphore`                    | hand-written          | 0.084 / 0.083 | 0.083–0.084 / 0.083–0.085 | 0.529 / 0.529 |
+| `semaphore`                    | resilience            | 0.090 / 0.091 | 0.089–0.093 / 0.090–0.092 | 0.586 / 0.586 |
+| `semaphore`                    | async-sema            | 0.129 / 0.129 | 0.128–0.133 / 0.129–0.131 | 0.677 / 0.677 |
+| `semaphore`                    | async-mutex           | 0.701 / 0.694 | 0.697–0.701 / 0.688–0.700 | 2.755 / 2.752 |
+| `semaphore-contended`          | hand-written          | 0.184 / 0.184 | 0.183–0.189 / 0.183–0.185 | 1.035 / 1.035 |
+| `semaphore-contended`          | async-sema            | 0.193 / 0.193 | 0.192–0.194 / 0.192–0.194 | 1.189 / 1.189 |
+| `semaphore-contended`          | resilience            | 0.226 / 0.225 | 0.224–0.228 / 0.225–0.227 | 1.835 / 1.835 |
+| `semaphore-contended`          | resilience (scope)    | 0.413 / 0.411 | 0.410–0.414 / 0.410–0.416 | 2.412 / 2.412 |
+| `semaphore-contended`          | resilience (signal)   | 0.502 / 0.504 | 0.491–0.503 / 0.504–0.508 | 2.647 / 2.647 |
+| `semaphore-contended`          | async-mutex           | 0.803 / 0.803 | 0.799–0.813 / 0.786–0.803 | 2.932 / 2.934 |
+| `semaphore-cancellation`       | hand-written (signal) | 0.783 / 0.761 | 0.761–0.802 / 0.761–0.766 | 2.038 / 2.038 |
+| `semaphore-cancellation`       | resilience (scope)    | 1.209 / 1.216 | 1.187–1.231 / 1.210–1.224 | 3.508 / 3.509 |
+| `semaphore-cancellation`       | resilience (signal)   | 3.911 / 3.888 | 3.877–3.948 / 3.877–3.889 | 5.736 / 5.737 |
+| `semaphore-weighted`           | resilience            | 0.092 / 0.091 | 0.091–0.094 / 0.091–0.092 | 0.587 / 0.587 |
+| `semaphore-weighted`           | hand-written          | 0.093 / 0.092 | 0.090–0.093 / 0.091–0.094 | 0.562 / 0.562 |
+| `semaphore-weighted`           | async-mutex           | 0.700 / 0.699 | 0.693–0.707 / 0.694–0.707 | 2.756 / 2.760 |
+| `semaphore-weighted-contended` | hand-written          | 0.197 / 0.197 | 0.196–0.198 / 0.197–0.201 | 1.075 / 1.075 |
+| `semaphore-weighted-contended` | resilience            | 0.240 / 0.238 | 0.239–0.240 / 0.238–0.240 | 1.867 / 1.867 |
+| `semaphore-weighted-contended` | resilience (scope)    | 0.432 / 0.432 | 0.426–0.434 / 0.430–0.433 | 2.385 / 2.385 |
+| `semaphore-weighted-contended` | async-mutex           | 0.824 / 0.819 | 0.818–0.825 / 0.816–0.832 | 2.929 / 2.940 |
+
+Interrupting through a signal costs about 3.9 µs per caller, against 1.2 µs for a scope and 0.8 µs
+for the hand-written queue. A separate probe took the fastest of eight rounds. Queueing and interrupting through a signal took
+1.9, 2.3 and 3.4 µs per caller with 1,000, 10,000 and 100,000 callers, so the growth is far from
+quadratic. Through a scope it took 0.6, 0.3 and 0.9 µs.
+A profile attributed most of the time to garbage collection and to the `AbortSignal.any()` that
+follows each signal, which belongs to the cancellation package and not to the semaphore's queue.
+
+### Regression thresholds
+
+Three pairs compared this revision with e410b619aae1fb88f61ef12422bec4741bd051bd, the first with
+contended permits, alternating which ran first, at a load average of 3.1 to 3.5. This covers every semaphore change since then
+together, so that small slowdowns cannot accumulate unseen. Each time is the median of the three
+runs' medians in µs/op, and each ratio is the median of the paired ratios. For a contended row, 0.90 of the
+throughput is a time ratio of 1.11.
+
+| Scenario              | Library             | Before | After | Time ratio | Ratio range |         KB/op | KB ratio |
+| --------------------- | ------------------- | -----: | ----: | ---------: | ----------: | ------------: | -------: |
+| `permit`              | hand-written        |  0.041 | 0.042 |       1.02 |   1.00–1.02 | 0.097 / 0.097 |     1.00 |
+| `permit`              | resilience          |  0.046 | 0.047 |       1.00 |   1.00–1.02 | 0.129 / 0.137 |     1.06 |
+| `semaphore`           | hand-written        |  0.084 | 0.085 |       1.02 |   0.98–1.04 | 0.530 / 0.529 |     1.00 |
+| `semaphore`           | resilience          |  0.091 | 0.090 |       1.00 |   0.99–1.00 | 0.579 / 0.586 |     1.01 |
+| `semaphore-contended` | hand-written        |  0.184 | 0.183 |       0.99 |   0.98–1.01 | 1.035 / 1.035 |     1.00 |
+| `semaphore-contended` | resilience          |  0.220 | 0.226 |       1.03 |   1.03–1.03 | 1.786 / 1.835 |     1.03 |
+| `semaphore-contended` | resilience (scope)  |  0.410 | 0.412 |       1.00 |   1.00–1.01 | 2.326 / 2.397 |     1.03 |
+| `semaphore-contended` | resilience (signal) |  0.486 | 0.495 |       1.02 |   1.01–1.03 | 2.585 / 2.648 |     1.02 |
+
+No row reached a trigger. The largest changes are 3% more time for a contended caller and 8 bytes,
+or 6%, for a bare permit, which records its weight. Weighted and resizing scenarios have no earlier
+revision to compare with, and the semaphore's source has not changed since their baseline above.
+The execution packages' source has not changed since the base revision either, so the five execution
+scenarios were not measured again.

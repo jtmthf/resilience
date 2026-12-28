@@ -1,11 +1,21 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { parseArguments, type Selection } from './args.ts'
 import { describeValue } from './describe.ts'
 import { executeWorkload, type Workload } from './harness.ts'
 import { workloads } from './workloads/index.ts'
 
+export interface SavedFailure {
+  readonly name: string
+  readonly seed: bigint
+  readonly report: string
+}
+
 export interface CliEnvironment {
   write(text: string): void
   writeError(text: string): void
+  /** Keeps the report after the terminal is gone, and returns where. */
+  saveFailure(failure: SavedFailure): string
 }
 
 const processEnvironment: CliEnvironment = {
@@ -14,6 +24,13 @@ const processEnvironment: CliEnvironment = {
   },
   writeError(text: string): void {
     process.stderr.write(`${text}\n`)
+  },
+  saveFailure({ name, seed, report }: SavedFailure): string {
+    const directory = fileURLToPath(new URL('../failures/', import.meta.url))
+    mkdirSync(directory, { recursive: true })
+    const path = `${directory}${name}-${seed}.txt`
+    writeFileSync(path, `${report}\n`)
+    return path
   },
 }
 
@@ -85,6 +102,8 @@ export async function runCli(argv: readonly string[], options: CliOptions = {}):
     if (result.ok) environment.write(result.output)
     else {
       environment.writeError(result.output)
+      const path = environment.saveFailure({ name: workload.name, seed, report: result.output })
+      environment.writeError(`Saved to ${path}`)
       failed = true
     }
   }

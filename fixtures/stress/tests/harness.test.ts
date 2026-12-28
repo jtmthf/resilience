@@ -4,7 +4,7 @@ import { createSeededRandom } from '@resiliencejs/schedule/testing'
 import { AsyncSignal } from '@resiliencejs/sync'
 import { describe, expect, it } from 'vitest'
 import { parseArguments, parseSeed } from '../src/args.ts'
-import { runCli } from '../src/cli.ts'
+import { runCli, type SavedFailure } from '../src/cli.ts'
 import { executeWorkload, type Workload } from '../src/harness.ts'
 import { RETAINED_LIMIT } from '../src/retention.ts'
 import { shuffledIndexes } from '../src/shuffle.ts'
@@ -196,10 +196,18 @@ describe('stress command', () => {
   function capture(): {
     readonly write: (text: string) => void
     readonly writeError: (text: string) => void
+    readonly saveFailure: (failure: SavedFailure) => string
     readonly output: () => string
+    readonly saved: readonly SavedFailure[]
   } {
     const lines: string[] = []
+    const saved: SavedFailure[] = []
     return {
+      saved,
+      saveFailure: (failure) => {
+        saved.push(failure)
+        return `failures/${failure.name}`
+      },
       write: (text) => {
         lines.push(text)
       },
@@ -225,6 +233,26 @@ describe('stress command', () => {
     const code = await runCli(['passing'], { environment: terminal, registry: [passing] })
     expect(code).toBe(0)
     expect(terminal.output()).toContain('PASS passing seed=3 operations=1 retained=0')
+  })
+
+  it('saves the whole report of a failure and says where', async () => {
+    const terminal = capture()
+    const failing: Workload = {
+      name: 'failing',
+      description: 'Fails',
+      minimum: 1,
+      seed: 3n,
+      run(): Promise<never> {
+        return Promise.reject(new Error('lost a unit'))
+      },
+    }
+    const registry = [passing, failing]
+    expect(await runCli(['--seed', '9'], { environment: terminal, registry })).toBe(1)
+    expect(terminal.saved).toHaveLength(1)
+    expect(terminal.saved[0]).toMatchObject({ name: 'failing', seed: 9n })
+    expect(terminal.saved[0]?.report).toContain('lost a unit')
+    expect(terminal.saved[0]?.report).toContain('pnpm check:stress failing --seed 9')
+    expect(terminal.output()).toContain('Saved to failures/failing')
   })
 
   it('rejects unknown workload names and unknown options', async () => {
