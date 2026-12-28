@@ -23,7 +23,8 @@ const MAX_CAPACITY = 16
 const MAX_PENDING = 256
 /** How long demand stays high or low, so that the queue both fills and empties. */
 const PHASE = 1_024
-const TRACKED = 10
+/** A tenth of the acquisitions shows a leak without spending the run on weak references. */
+const TRACKING_INTERVAL = 10
 
 interface Owner {
   readonly permit: Permit
@@ -72,7 +73,7 @@ class TransitionRun {
     this.#probe = probe
   }
 
-  /** Acquisitions, releases and resizes. Interruptions and refused attempts do not count. */
+  /** Successful acquisitions, releases and resizes. Interrupted and refused attempts do not count. */
   get transitions(): number {
     return this.#transitions
   }
@@ -80,10 +81,10 @@ class TransitionRun {
   step(): void {
     const busy = Math.floor(this.#transitions / PHASE) % 2 === 0
     const choice = this.#random.next()
-    if (choice < 0.05) this.#interrupt()
-    else if (choice < 0.1) this.#tryAcquire()
-    else if (choice < 0.2) this.#resize(randomInteger(this.#random, { min: 0, max: MAX_CAPACITY }))
-    else if (choice < (busy ? 0.7 : 0.25)) this.#acquire()
+    if (choice < 0.1) this.#interrupt()
+    else if (choice < 0.15) this.#tryAcquire()
+    else if (choice < 0.25) this.#resize(randomInteger(this.#random, { min: 0, max: MAX_CAPACITY }))
+    else if (choice < (busy ? 0.75 : 0.3)) this.#acquire()
     else this.#release()
     this.#check()
   }
@@ -132,7 +133,6 @@ class TransitionRun {
     if (this.#model.pending >= MAX_PENDING) return
     const weight = this.#weight()
     const source = this.#source()
-    this.#transitions += 1
     const waits = !this.#model.admits(weight)
     const request = this.#model.acquire(weight)
     this.#trace.record('acquire', {
@@ -141,12 +141,13 @@ class TransitionRun {
       source: source?.kind ?? 'none',
     })
     const wait = this.#semaphore.acquire({ ...source?.waitOptions, weight })
-    if (this.#transitions % TRACKED === 0) this.#probe.track(wait)
+    if (request.id % TRACKING_INTERVAL === 0) this.#probe.track(wait)
     if (source !== undefined && waits) this.#interruptible.push({ request, source })
     this.#outstanding += 1
     wait.then(
       (permit) => {
         this.#outstanding -= 1
+        this.#transitions += 1
         source?.dispose()
         this.#owners.push({ permit, request })
         if (!waits) return
@@ -166,8 +167,8 @@ class TransitionRun {
 
   #source(): InterruptionSource | undefined {
     const choice = this.#random.next()
-    if (choice < 0.15) return createSignalSource()
-    if (choice < 0.3) return createScopeSource()
+    if (choice < 0.3) return createSignalSource()
+    if (choice < 0.6) return createScopeSource()
     return undefined
   }
 
@@ -185,14 +186,14 @@ class TransitionRun {
   }
 
   #release(): void {
-    if (this.#owners.length === 0) return
-    const index = randomInteger(this.#random, { min: 0, max: this.#owners.length - 1 })
-    for (const { permit, request } of this.#owners.splice(index, 1)) {
-      this.#transitions += 1
-      this.#trace.record('release', { caller: request.id, weight: request.weight })
-      releaseOnce(permit)
-      this.#model.release(request)
-    }
+    const index = randomInteger(this.#random, { min: 0, max: Math.max(0, this.#owners.length - 1) })
+    const [owner] = this.#owners.splice(index, 1)
+    if (owner === undefined) return
+    const { permit, request } = owner
+    this.#transitions += 1
+    this.#trace.record('release', { caller: request.id, weight: request.weight })
+    releaseOnce(permit)
+    this.#model.release(request)
   }
 
   #resize(capacity: number): void {

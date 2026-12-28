@@ -13,7 +13,7 @@ export async function verifyRetained({
   trace.record('retained', { retained, limit: RETAINED_LIMIT })
   if (retained > RETAINED_LIMIT) {
     throw new Error(
-      `Retained ${retained} waiter promises after quiescence (limit ${RETAINED_LIMIT})`,
+      `Retained ${retained} tracked objects after quiescence (limit ${RETAINED_LIMIT})`,
     )
   }
   return retained

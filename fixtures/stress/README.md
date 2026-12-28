@@ -41,7 +41,7 @@ Each workload records bounded actions in a `FailureTrace` ring buffer. A failure
 
 ```text
 FAIL signal-waiters seed=0
-Error: Retained 64 waiter promises after quiescence (limit 32)
+Error: Retained 64 tracked objects after quiescence (limit 32)
 Trace (last 5 of 5 recorded actions):
   #1 queue waiters=100000
   #2 set waiters=100000
@@ -72,4 +72,4 @@ Keep deterministic progress and conservation checks in portable tests. Put `Weak
 3. Check conservation, progress under the stated assumptions and cleanup at quiescence. Use `createRetentionProbe()` for the host-specific WeakRef/GC check, then keep owners reachable while counting and verify the primitive still works after quiescence.
 4. Register the workload in `src/workloads/index.ts`.
 5. Add a smaller deterministic regression to the owning package under `packages/*/tests/*.portable.test.ts`, and keep any host-specific probe in a separate `*.node.test.ts` file. Update `docs/phase-5.md` only when the public plan changes.
-6. Add or update a test for any new seed order, trace or invariant helper in `tests/harness.test.ts`, update the table above, and run `pnpm check:stress <name>` plus `pnpm check`.
+6. Add or update a test for any new seed order, trace or invariant helper in `tests/harness.test.ts`, or `tests/semaphore.test.ts` for the semaphore workloads, update the table above, and run `pnpm check:stress <name>` plus `pnpm check`.

@@ -8,7 +8,11 @@ export interface ModelRequest {
   state: 'waiting' | 'reserved' | 'owned' | 'ended'
 }
 
-/** The rules of a weighted FIFO semaphore, written apart from the implementation. */
+/**
+ * The rules of a weighted FIFO semaphore, written apart from the implementation.
+ * The property test in `packages/sync` has a model that rescans every request at
+ * each step. This one forgets ended requests, so that it can follow a million.
+ */
 export class SemaphoreModel {
   readonly #waiting: ModelRequest[] = []
   readonly #reserved: ModelRequest[] = []

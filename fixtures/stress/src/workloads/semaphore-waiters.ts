@@ -29,6 +29,8 @@ export function semaphoreWaiters({
       const probe = createRetentionProbe()
       const random = createSeededRandom(seed)
       const drained = Promise.withResolvers<void>()
+      // A waiter served too early fails before anything awaits the drain.
+      drained.promise.catch(() => {})
       let served = 0
       let released = 0
       let inUse = 0

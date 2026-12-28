@@ -12,7 +12,7 @@ import { verifyRetained } from '../verify.ts'
 
 const CAPACITY = 4
 /** A tenth of the permits shows a leak without spending the run on weak references. */
-const TRACKED = 10
+const TRACKING_INTERVAL = 10
 
 export function semaphoreCycles({
   size,
@@ -32,7 +32,7 @@ export function semaphoreCycles({
         trace.record('cycle', { cycle: cycles, weight })
         const permit = await semaphore.acquire({ weight })
         verifyState(semaphore, { capacity: CAPACITY, inUse: weight, pending: 0 })
-        if (cycles % TRACKED === 0) probe.track(permit)
+        if (cycles % TRACKING_INTERVAL === 0) probe.track(permit)
         releaseOnce(permit)
         verifyState(semaphore, { capacity: CAPACITY, inUse: 0, pending: 0 })
         cycles += 1

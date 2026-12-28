@@ -339,14 +339,16 @@ Each cell gives the first and second run. The load average was about 3.
 | `semaphore-weighted-contended` | async-mutex           | 0.824 / 0.819 | 0.818–0.825 / 0.816–0.832 | 2.929 / 2.940 |
 
 Interrupting through a signal costs about 3.9 µs per caller, against 1.2 µs for a scope and 0.8 µs
-for the hand-written queue. A probe with 1,000, 10,000 and 100,000 callers found no quadratic growth.
+for the hand-written queue. A separate probe took the fastest of eight rounds. Queueing and interrupting through a signal took
+1.9, 2.3 and 3.4 µs per caller with 1,000, 10,000 and 100,000 callers, so the growth is far from
+quadratic. Through a scope it took 0.6, 0.3 and 0.9 µs.
 A profile attributed most of the time to garbage collection and to the `AbortSignal.any()` that
 follows each signal, which belongs to the cancellation package and not to the semaphore's queue.
 
 ### Regression thresholds
 
 Three pairs compared this revision with e410b619aae1fb88f61ef12422bec4741bd051bd, the first with
-contended permits, alternating which ran first. This covers every semaphore change since then
+contended permits, alternating which ran first, at a load average of 3.1 to 3.5. This covers every semaphore change since then
 together, so that small slowdowns cannot accumulate unseen. Each time is the median of the three
 runs' medians in µs/op, and each ratio is the median of the paired ratios. For a contended row, 0.90 of the
 throughput is a time ratio of 1.11.

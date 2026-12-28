@@ -1,16 +1,16 @@
 import type { RandomSource } from '@resiliencejs/schedule'
-import { Semaphore, type Permit, type SemaphoreOptions } from '@resiliencejs/sync'
+import { Semaphore, type Permit } from '@resiliencejs/sync'
 import type { FailureTrace } from './trace.ts'
 
 export interface SemaphoreWorkloadOptions {
   /** The operations to run, which is also the least that the workload accepts. */
   readonly size: number
   /** Lets a test supply a semaphore with a known defect. */
-  readonly create?: (capacity: number, options?: SemaphoreOptions) => Semaphore
+  readonly create?: (capacity: number) => Semaphore
 }
 
-export function createSemaphore(capacity: number, options?: SemaphoreOptions): Semaphore {
-  return new Semaphore(capacity, options)
+export function createSemaphore(capacity: number): Semaphore {
+  return new Semaphore(capacity)
 }
 
 /** Yields to the event loop, so that the watchdog can run and collected objects can go. */
