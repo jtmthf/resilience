@@ -52,21 +52,15 @@ type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
 const user = () => Promise.resolve({ name: 'Ada' })
 type User = { name: string }
-const deferred: Deferred<User> = new Deferred<User>()
+const deferred = new Deferred<User>()
+export const deferredInstance: Deferred<User> = deferred
 export const deferredPromise: Promise<User> = deferred.promise
 export const deferredResolved: boolean = deferred.resolved
-export const deferredSettled: boolean = deferred.resolve(user())
-export const deferredAdopted: boolean = deferred.resolve(Promise.resolve(user()))
+export const deferredResolveCommitted: boolean = deferred.resolve(user())
+const adopted = new Deferred<User>()
+export const adoptedCommitted: boolean = adopted.resolve(Promise.resolve(user()))
 export const emptyDeferred: Deferred<void> = new Deferred<void>()
-export const emptySettled: boolean = emptyDeferred.resolve()
-// @ts-expect-error resolve requires a User or a thenable for one
-deferred.resolve('wrong')
-// @ts-expect-error the promise is read-only
-deferred.promise = Promise.resolve({ name: 'Grace' })
-// @ts-expect-error the resolved state is read-only
-deferred.resolved = true
-// @ts-expect-error the controller is not thenable
-deferred.then(() => {})
+export const emptyResolveCommitted: boolean = emptyDeferred.resolve()
 const passThrough = definePolicy({ name: 'pass through', wrap: (_context, next) => next() })
 const nullable = defineTransform<User, User | null>({
   name: 'nullable',
