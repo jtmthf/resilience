@@ -94,6 +94,36 @@ function checkInteger(value: number, { name, min, max }: IntegerRange): void {
   }
 }
 
+let watch: (semaphore: Semaphore, onIdle: () => void) => void
+let requestsOf: (semaphore: Semaphore) => readonly Request[]
+let end: (semaphore: Semaphore) => readonly Request[]
+
+// The package does not export the next three functions. They let one primitive manage many semaphores.
+
+/** Calls back in the turn that leaves the semaphore without an owner, reservation or waiter. */
+export function whenIdle(semaphore: Semaphore, onIdle: () => void): void {
+  watch(semaphore, onIdle)
+}
+
+/**
+ * Applies late interruptions to every waiting caller. This can run listeners that
+ * use or close the semaphores, so check their state again before closing them.
+ */
+export function catchUp(semaphores: readonly Semaphore[]): void {
+  for (const semaphore of semaphores) {
+    for (const { waiter } of requestsOf(semaphore)) waiter.catchUp()
+  }
+}
+
+/** Closes the semaphores as one step, before any listener can run. */
+export function closeTogether(semaphores: readonly Semaphore[]): void {
+  const requests = semaphores.flatMap(end)
+  if (requests.length === 0) return
+  const error = new ClosedError()
+  for (const { waiter } of requests) waiter.reject(error)
+  for (const { waiter } of requests) waiter.release()
+}
+
 /** Holds a permit until the work settles. Work that throws synchronously rejects. */
 async function hold<T>(permit: Permit, work: () => T): Promise<Awaited<T>> {
   try {
@@ -116,6 +146,15 @@ export class Semaphore {
   // Both queues are created on contention. The first waiting caller never fits in what is available.
   #waiting: LinkedQueue<Request> | undefined
   #granted: LinkedQueue<Request> | undefined
+  #onIdle: (() => void) | undefined
+
+  static {
+    watch = (semaphore, onIdle): void => {
+      semaphore.#onIdle = onIdle
+    }
+    requestsOf = (semaphore): readonly Request[] => semaphore.#requests()
+    end = (semaphore): readonly Request[] => semaphore.#end()
+  }
 
   constructor(capacity: number, options?: SemaphoreOptions) {
     const maxCapacity = options?.maxCapacity
@@ -219,19 +258,25 @@ export class Semaphore {
    * Owners keep their permits. Repeated calls have no effect.
    */
   close(): void {
-    for (const { waiter } of this.#requests()) waiter.catchUp()
-    // Catching up can run listeners that close the semaphore or queue more callers.
-    if (this.#closed) return
+    catchUp([this])
+    if (!this.#closed) closeTogether([this])
+  }
+
+  /** Stops admission and gives up every request, which the caller must then reject and release. */
+  #end(): readonly Request[] {
     this.#closed = true
     const requests = this.#requests()
-    if (requests.length === 0) return
+    if (requests.length === 0) return requests
     this.#waiting = undefined
     this.#granted = undefined
     this.#pending = 0
     for (const { granted, weight } of requests) if (granted) this.#inUse -= weight
-    const error = new ClosedError()
-    for (const { waiter } of requests) waiter.reject(error)
-    for (const { waiter } of requests) waiter.release()
+    this.#reportIdle()
+    return requests
+  }
+
+  #reportIdle(): void {
+    if (this.#inUse === 0 && this.#pending === 0) this.#onIdle?.()
   }
 
   #take(weight: number, options: WaitOptions | undefined): Permit | undefined {
@@ -261,6 +306,7 @@ export class Semaphore {
   readonly #restore = (weight: number): void => {
     this.#inUse -= weight
     this.#grantWaiting()
+    this.#reportIdle()
   }
 
   /** Waits for a permit and settles as `use` does. `use` runs as ownership transfers. */
@@ -294,6 +340,7 @@ export class Semaphore {
       this.#waiting?.delete(request)
     }
     this.#grantWaiting()
+    this.#reportIdle()
   }
 
   /** Reserves capacity in arrival order, stopping at the first caller that does not fit. */

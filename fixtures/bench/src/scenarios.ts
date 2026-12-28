@@ -13,6 +13,7 @@ import {
   AsyncSignal,
   Condition,
   Deferred,
+  KeyedMutex,
   Mutex,
   ReadWriteLock,
   Semaphore,
@@ -405,6 +406,73 @@ function mixedUnits(): number {
   return mixedMode() === 'write' ? ALL_UNITS : 1
 }
 
+/** The least code that hands each key over in arrival order and forgets it once it is free. */
+class HandWrittenKeyedQueue {
+  readonly #waiting = new Map<string, (() => void)[]>()
+
+  async run(key: string, work: Run): Promise<string> {
+    const waiting = this.#waiting.get(key)
+    if (waiting) {
+      const { promise, resolve } = Promise.withResolvers<void>()
+      waiting.push(resolve)
+      await promise
+    } else {
+      this.#waiting.set(key, [])
+    }
+    try {
+      return await work()
+    } finally {
+      const next = this.#waiting.get(key)?.shift()
+      if (next === undefined) this.#waiting.delete(key)
+      else next()
+    }
+  }
+}
+
+/** A map of locks that creates one for each key and never forgets it. */
+class KeptLocks<Lock> {
+  readonly #locks = new Map<string, Lock>()
+  readonly #create: () => Lock
+
+  constructor(create: () => Lock) {
+    this.#create = create
+  }
+
+  for(key: string): Lock {
+    const existing = this.#locks.get(key)
+    if (existing !== undefined) return existing
+    const lock = this.#create()
+    this.#locks.set(key, lock)
+    return lock
+  }
+}
+
+/** Cycles through the keys. Each case runs in its own process, so its rows cannot share the position. */
+function keysOf(count: number): () => string {
+  const keys = Array.from({ length: count }, (_, index) => `account-${index}`)
+  let next = 0
+  return () => {
+    next = (next + 1) % count
+    return keys[next] ?? ''
+  }
+}
+
+function keyedLibraries(count: number): Scenario['libraries'] {
+  const nextKey = keysOf(count)
+  const handWritten = new HandWrittenKeyedQueue()
+  const keyed = new KeyedMutex<string>()
+  const keptMutexes = new KeptLocks(() => new Mutex())
+  const keptAsyncMutexes = new KeptLocks(() => new AsyncMutex())
+  return {
+    'hand-written': () => handWritten.run(nextKey(), succeed),
+    resilience: () => keyed.runExclusive(nextKey(), succeed),
+    'resilience (scope)': () => keyed.runExclusive(nextKey(), succeed, { scope: liveScope }),
+    'resilience (signal)': () => keyed.runExclusive(nextKey(), succeed, { signal: liveSignal }),
+    'resilience (kept Mutexes)': () => keptMutexes.for(nextKey()).runExclusive(succeed),
+    'async-mutex (kept)': () => keptAsyncMutexes.for(nextKey()).runExclusive(succeed),
+  }
+}
+
 /** The least code that lets any caller leave a queue in constant time. Its one slot is never free. */
 class HandWrittenCancellableQueue {
   readonly #waiting = new Set<() => void>()
@@ -699,6 +767,27 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
       'resilience (Semaphore)': () => semaphoreModes.run(succeed, { weight: mixedUnits() }),
       'async-mutex': () => asyncMutexModes.runExclusive(succeed, mixedUnits()),
     },
+  },
+  'keyed-reuse': {
+    description: 'Hold one of 10 free keys at a time through one asynchronous callback.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: keyedLibraries(10),
+  },
+  'keyed-independent': {
+    description: 'Hold 1,000 free keys at once, each through one asynchronous callback.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1_000,
+    libraries: keyedLibraries(1_000),
+  },
+  'keyed-contended': {
+    description: 'Share 10 keys between 1,000 callers queued at once.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1_000,
+    libraries: keyedLibraries(10),
   },
   'semaphore-cancellation': {
     description:

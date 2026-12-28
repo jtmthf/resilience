@@ -1,6 +1,7 @@
 export { AsyncSignal, type AsyncSignalOptions } from './async-signal.js'
 export { Deferred } from './deferred.js'
 export { ClosedError } from './errors.js'
+export { KeyedMutex } from './keyed-mutex.js'
 export { Mutex } from './mutex.js'
 export { ReadWriteLock } from './read-write-lock.js'
 export {
