@@ -14,6 +14,10 @@ export class LinkedQueue<Entry extends Linked<Entry>> {
   #first: Entry | undefined
   #last: Entry | undefined
 
+  get first(): Entry | undefined {
+    return this.#first
+  }
+
   push(entry: Entry): void {
     entry.previous = this.#last
     if (this.#last === undefined) this.#first = entry

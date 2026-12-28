@@ -46,9 +46,15 @@ Settle(c, u, q, s) ==
   LET Load(n) == u + Sum(weight, {q[i] : i \in 1..n})
       n == CHOOSE n \in 0..Len(q) : /\ n = 0 \/ Load(n) <= c
                                     /\ n = Len(q) \/ Load(n + 1) > c
-  IN  /\ used' = Load(n)
-      /\ queue' = SubSeq(q, n + 1, Len(q))
-      /\ st' = [t \in Tasks |-> IF \E i \in 1..n : q[i] = t THEN "reserved" ELSE s[t]]
+      Lighter == {i \in DOMAIN q : u + weight[q[i]] <= c}
+      Skip(i) == /\ used' = u + weight[q[i]]
+                 /\ queue' = Without(q, q[i])
+                 /\ st' = [s EXCEPT ![q[i]] = "reserved"]
+  IN  IF Bug = "skipHead" /\ n = 0 /\ Lighter # {}
+      THEN Skip(CHOOSE i \in Lighter : \A j \in Lighter : i <= j)
+      ELSE /\ used' = Load(n)
+           /\ queue' = SubSeq(q, n + 1, Len(q))
+           /\ st' = [t \in Tasks |-> IF \E i \in 1..n : q[i] = t THEN "reserved" ELSE s[t]]
 
 Fits(w) == used + w <= capacity /\ (queue = <<>> \/ Bug = "barge")
 
@@ -110,8 +116,9 @@ RevokeReserved ==
 
 Resize(c) == /\ ~closed /\ c # capacity
              /\ capacity' = c
-             /\ IF Bug = "resizeRevokes" /\ c < capacity THEN RevokeReserved /\ UNCHANGED queue
-                ELSE Settle(c, used, queue, st) /\ UNCHANGED weight
+             /\ CASE Bug = "resizeRevokes" /\ c < capacity -> RevokeReserved /\ UNCHANGED queue
+                  [] Bug = "strandGrowth" -> UNCHANGED <<used, queue, st, weight>>
+                  [] OTHER -> Settle(c, used, queue, st) /\ UNCHANGED weight
              /\ UNCHANGED closed
 
 \* Closing rejects waiters and reclaims reservations. Owners keep their permits.
