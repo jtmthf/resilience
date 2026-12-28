@@ -10,6 +10,7 @@
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
     "bench": "turbo run bench --output-logs=new-only --",
+    "check:stress": "turbo run stress --output-logs=new-only --",
     "check:compat": "turbo run portable:vitest portable:native",
     "check:models": "mise exec java http:tla2tools -- bash models/check.sh",
     "check:pack": "pnpm build && bash scripts/check-pack.sh",

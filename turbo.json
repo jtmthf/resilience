@@ -22,6 +22,10 @@
       "dependsOn": ["^build"],
       "cache": false
     },
+    "stress": {
+      "dependsOn": ["^build"],
+      "cache": false
+    },
     "portable:vitest": {
       "dependsOn": ["^build"],
       "cache": false

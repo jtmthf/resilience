@@ -1,0 +1,22 @@
+{
+  "name": "@fixture/stress",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint .",
+    "test": "vitest run",
+    "stress": "node --expose-gc src/main.ts"
+  },
+  "dependencies": {
+    "@resiliencejs/cancellation": "workspace:^",
+    "@resiliencejs/schedule": "workspace:^",
+    "@resiliencejs/sync": "workspace:^"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
