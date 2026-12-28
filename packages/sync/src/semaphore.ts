@@ -48,7 +48,7 @@ export class Permit {
 
 /** A caller whose acquisition is pending. */
 interface Request extends Linked<Request> {
-  readonly waiter: Pick<Waiter<never>, 'ended' | 'catchUp' | 'reject' | 'release'>
+  readonly waiter: Pick<Waiter<never>, 'catchUp' | 'reject' | 'release'>
   /** Ends the wait by giving the caller ownership. */
   readonly fulfill: (permit: Permit) => void
   /** Whether a unit is reserved for the caller. An interruption or closure returns it. */
@@ -222,8 +222,7 @@ export class Semaphore {
   /** Transfers ownership unless an interruption or closure ended the wait first. */
   #fulfill(request: Request): void {
     const { waiter, fulfill } = request
-    waiter.catchUp()
-    if (waiter.ended) return
+    if (waiter.catchUp()) return
     this.#granted?.delete(request)
     fulfill(issue(this.#restore))
     waiter.release()

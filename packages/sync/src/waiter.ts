@@ -39,6 +39,9 @@ export function interruptionOf(
   return signal?.aborted === true ? signal : undefined
 }
 
+/** The result of a wait that produces no value. */
+export const nothing = (): void => {}
+
 /**
  * One pending wait. It ends once, through its primitive or an interruption.
  *
@@ -72,19 +75,21 @@ export class Waiter<T = void> {
   }
 
   /**
-   * Applies an interruption whose notification is late. A clock that fails
-   * while checking the deadline ends the wait with its error.
+   * Applies a late interruption and reports whether the wait has ended. A clock
+   * that fails while checking the deadline ends the wait with its error.
    */
-  catchUp(): void {
-    if (this.#ended) return
+  catchUp(): boolean {
+    if (this.#ended) return true
     const scope = this.#interruption
     try {
-      // Reading the cancellation enforces an overdue deadline.
+      // Reading the cancellation enforces an overdue deadline, which can run
+      // listeners that end this wait another way.
       if (scope?.cancellation !== undefined) this.#interrupt(scope)
     } catch (error) {
-      this.#withdraw(error)
+      if (!this.ended) this.#withdraw(error)
       this.release()
     }
+    return this.ended
   }
 
   /** Ends the wait and then produces its result, so that producing it cannot interrupt the wait. */
