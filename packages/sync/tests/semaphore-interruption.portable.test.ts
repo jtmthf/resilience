@@ -270,7 +270,6 @@ describe('closing a semaphore', () => {
     expect(semaphore.inUse).toBe(1)
     const reasons = await Promise.all(waits.map(reasonOf))
     for (const reason of reasons) expect(reason).toBeInstanceOf(ClosedError)
-    expect(reasons[0]).toMatchObject({ message: 'The semaphore is closed' })
     expect(started).toBe(false)
     expect(other?.release()).toBe(true)
     expect(semaphore.inUse).toBe(0)

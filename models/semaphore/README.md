@@ -9,7 +9,9 @@ A request moves through `idle → waiting → reserved → fulfilled → holding
 [Semaphore and Permit](../../packages/sync/src/semaphore.ts) implement every transition.
 `Settle` runs in the same turn as the release, interruption or resize that calls for it. `Fulfill` runs in the next microtask, checks for interruption one last time
 and transfers ownership. `run` starts its callback in that same turn, so nothing can interrupt it
-between the check and the callback.
+between the check and the callback. [`Mutex`](../../packages/sync/src/mutex.ts) delegates to a semaphore
+with a fixed capacity of one, which these bounds include, so `Conserved` and `NoOveradmission` give it
+mutual exclusion and `Served` rules out starvation.
 
 | Action       | Implementation behavior                                                                                 |
 | ------------ | ------------------------------------------------------------------------------------------------------- |

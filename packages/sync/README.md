@@ -298,3 +298,74 @@ runs on every supported host.
 Unsupported: a limit on how many callers wait, and changing the weight of a permit. Acquiring again while
 holding a permit can deadlock, because the inner call can wait for the outer one to finish. Callers
 also wait forever if the capacity never grows to fit the first of them, so give them a deadline.
+
+## Mutexes
+
+`Mutex` lets one caller at a time work on shared state, so that an update cannot overwrite another
+that ran between its read and its write. `runExclusive` holds the lock until its work settles and
+returns the work's result, synchronous throw or rejection reason. Callers wait their turn in arrival
+order.
+
+```ts
+import { Mutex, type WaitOptions } from '@resiliencejs/sync'
+
+export interface AccountStore {
+  readonly load: () => Promise<number>
+  readonly save: (balance: number) => Promise<void>
+}
+
+/** An account whose updates each read the balance that the one before them saved. */
+export class Account {
+  readonly #store: AccountStore
+  readonly #updates = new Mutex()
+
+  constructor(store: AccountStore) {
+    this.#store = store
+  }
+
+  /** Interrupting it skips the update unless it has already started. */
+  deposit(amount: number, options?: WaitOptions): Promise<number> {
+    return this.#updates.runExclusive(() => this.#add(amount), options)
+  }
+
+  /** Rejects without changing the balance if it is too low. */
+  withdraw(amount: number, options?: WaitOptions): Promise<number> {
+    return this.#updates.runExclusive(() => this.#add(-amount), options)
+  }
+
+  /** Adds interest unless another update is in progress. */
+  async tryAddInterest(rate: number): Promise<number | undefined> {
+    using permit = this.#updates.tryAcquire()
+    if (!permit) return undefined
+    const balance = await this.#store.load()
+    return await this.#add(Math.round(balance * rate))
+  }
+
+  async #add(amount: number): Promise<number> {
+    const balance = (await this.#store.load()) + amount
+    if (balance < 0) throw new RangeError('Insufficient funds')
+    await this.#store.save(balance)
+    return balance
+  }
+}
+```
+
+The [tested account](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/mutex-example.ts)
+runs on every supported host.
+
+- A mutex behaves as a [semaphore](#semaphores) with one unit, without weights or resizing. The same
+  rules apply to arrival order, permits, interruption and `close()`.
+- Failed work releases the lock, so the next caller proceeds. The mutex does not undo what the work
+  changed first. Restore the state yourself or make the change in one step at the end, as `Account` does.
+- Work that ignores an interruption keeps the lock until it finishes, so nobody else can update the
+  state early. Pass the work a signal to stop it sooner.
+- For explicit ownership, `await mutex.acquire()` and call `permit.release()` in a `finally` block, or
+  declare the permit with `using`. `tryAcquire()` returns `undefined` if another caller holds the lock
+  or is waiting.
+
+Unsupported: acquiring a mutex again while holding it. The inner call waits for the outer one to
+finish, so both wait forever unless something interrupts the inner wait. The mutex does not detect
+this. Move shared steps into a function that expects the lock to be held, like `#add` above.
+
+A mutex protects state within one process. If other processes update the same store, they need a
+transaction or lock there.

@@ -43,7 +43,7 @@ it('closes admission without revoking ownership', async () => {
   await expect(semaphore.acquire()).rejects.toBeInstanceOf(ClosedError)
   await expect(semaphore.acquire()).rejects.toMatchObject({
     code: 'ERR_CLOSED',
-    message: 'The semaphore is closed',
+    message: 'The synchronization primitive was closed',
   })
   expect((await owner).release()).toBe(true)
   await expect(semaphore.run(() => 1)).rejects.toBeInstanceOf(ClosedError)

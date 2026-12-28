@@ -34,6 +34,7 @@ import {
   Condition,
   ClosedError,
   Deferred,
+  Mutex,
   Permit,
   Semaphore,
   type AcquireOptions,
@@ -298,3 +299,13 @@ new Permit()
 // @ts-expect-error Released state belongs to the permit.
 if (immediate) immediate.released = true
 export const inference: readonly [true, true] = [inferredSync, inferredAsync]
+
+const updates = new Mutex()
+export const exclusive: Promise<Permit> = updates.acquire(waitOptions)
+export const exclusiveNow: Permit | undefined = updates.tryAcquire()
+const exclusiveSync = updates.runExclusive(() => ({ name: 'Ada' }), waitOptions)
+const exclusiveAsync = updates.runExclusive(user)
+export const exclusiveInference: true[] = [true, true] satisfies [
+  Equal<typeof exclusiveSync, Promise<User>>,
+  Equal<typeof exclusiveAsync, Promise<User>>,
+]

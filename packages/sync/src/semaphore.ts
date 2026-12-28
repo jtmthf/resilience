@@ -229,7 +229,7 @@ export class Semaphore {
     this.#granted = undefined
     this.#pending = 0
     for (const { granted, weight } of requests) if (granted) this.#inUse -= weight
-    const error = new ClosedError('The semaphore is closed')
+    const error = new ClosedError()
     for (const { waiter } of requests) waiter.reject(error)
     for (const { waiter } of requests) waiter.release()
   }
@@ -248,7 +248,7 @@ export class Semaphore {
   }
 
   #claim(weight: number): Permit | undefined {
-    if (this.#closed) throw new ClosedError('The semaphore is closed')
+    if (this.#closed) throw new ClosedError()
     if (this.#waiting?.first !== undefined || !this.#fits(weight)) return undefined
     this.#inUse += weight
     return issue(this.#restore, weight)

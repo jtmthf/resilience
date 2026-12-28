@@ -13,13 +13,10 @@ import { describe, expect, it } from '@fixture/test-runner'
 import { createCancellationScope } from '@resiliencejs/cancellation'
 import { ClosedError, Semaphore, type Permit } from '../src/index.js'
 import { interruption } from './interruption-source.js'
+import { microtasks } from './microtasks.js'
 
 function describeReason(reason: unknown): string {
   return ClosedError.is(reason) ? 'closed' : String(reason)
-}
-
-async function microtasks(count: number): Promise<void> {
-  for (let turn = 0; turn < count; turn++) await Promise.resolve()
 }
 
 interface Bounds {
