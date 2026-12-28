@@ -4,7 +4,7 @@ set -euo pipefail
 
 consumer=$(mktemp -d)
 trap 'rm -rf "$consumer"' EXIT
-for package in time cancellation schedule execution policies core; do
+for package in time cancellation schedule execution policies sync core; do
   pnpm -C "packages/$package" pack --pack-destination "$consumer"
 done
 

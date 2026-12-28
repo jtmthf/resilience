@@ -13,7 +13,7 @@ files=("$archives"/*.tgz)
 remaining=${#files[@]}
 (( remaining > 0 )) || { echo "No release archives found" >&2; exit 1; }
 
-for package in time cancellation schedule execution policies core; do
+for package in time cancellation schedule execution policies sync core; do
   name=$(jq -r .name "packages/$package/package.json")
   version=$(jq -r .version "packages/$package/package.json")
   scope=${name%%/*}

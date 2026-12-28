@@ -29,6 +29,7 @@ import {
   type Schedule,
 } from '@resiliencejs/schedule'
 import { createScriptedRandom, createSeededRandom } from '@resiliencejs/schedule/testing'
+import { Deferred } from '@resiliencejs/sync'
 import { Deadline, Duration, WallClockInstant, type Clock } from '@resiliencejs/time'
 import { createVirtualClock, ExecutionLimitError } from '@resiliencejs/time/testing'
 
@@ -51,6 +52,21 @@ type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
 const user = () => Promise.resolve({ name: 'Ada' })
 type User = { name: string }
+const deferred: Deferred<User> = new Deferred<User>()
+export const deferredPromise: Promise<User> = deferred.promise
+export const deferredResolved: boolean = deferred.resolved
+export const deferredSettled: boolean = deferred.resolve(user())
+export const deferredAdopted: boolean = deferred.resolve(Promise.resolve(user()))
+export const emptyDeferred: Deferred<void> = new Deferred<void>()
+export const emptySettled: boolean = emptyDeferred.resolve()
+// @ts-expect-error resolve requires a User or a thenable for one
+deferred.resolve('wrong')
+// @ts-expect-error the promise is read-only
+deferred.promise = Promise.resolve({ name: 'Grace' })
+// @ts-expect-error the resolved state is read-only
+deferred.resolved = true
+// @ts-expect-error the controller is not thenable
+deferred.then(() => {})
 const passThrough = definePolicy({ name: 'pass through', wrap: (_context, next) => next() })
 const nullable = defineTransform<User, User | null>({
   name: 'nullable',

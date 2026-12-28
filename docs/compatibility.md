@@ -36,7 +36,7 @@ Run `pnpm test` for the local Node.js suite. Run `pnpm check:compat` to build wo
 
 Start with a portable test. Examples include the [deadline properties](../packages/time/tests/deadline.property.portable.test.ts), [seeded reference vectors](../packages/schedule/tests/seeded-random.portable.test.ts) and [scope stress test](../packages/cancellation/tests/with-scope.portable.test.ts). Keep host-specific assertions in separate files so all other cases still run on every host.
 
-The compat package also runs the [host capability probes](#host-capability-probes) and the [deterministic execution scenario](#deterministic-execution) as portable tests. It runs the [`@resiliencejs/core`](../fixtures/compat/tests/core-example.ts), [outstanding work](../fixtures/compat/tests/outstanding-example.ts), [repeat](../fixtures/compat/tests/repeat-example.ts), [poll](../fixtures/compat/tests/poll-example.ts), [fallback](../fixtures/compat/tests/fallback-example.ts) and [conditional](../fixtures/compat/tests/conditional-example.ts) examples through the built packages and checks that core shares its runtime values with the packages that define them. The execution scenario also runs in isolation as a Node.js test. The compat package declares every public package as a dependency, so Turbo builds them all first. A test fails when a public package is missing.
+The compat package also runs the [host capability probes](#host-capability-probes) and the [deterministic execution scenario](#deterministic-execution) as portable tests. It runs the [`@resiliencejs/core`](../fixtures/compat/tests/core-example.ts), [outstanding work](../fixtures/compat/tests/outstanding-example.ts), [repeat](../fixtures/compat/tests/repeat-example.ts), [poll](../fixtures/compat/tests/poll-example.ts), [fallback](../fixtures/compat/tests/fallback-example.ts), [conditional](../fixtures/compat/tests/conditional-example.ts) and [deferred](../fixtures/compat/tests/deferred-example.ts) examples through the built packages and checks that core shares its runtime values with the packages that define them. The execution scenario also runs in isolation as a Node.js test. The compat package declares every public package as a dependency, so Turbo builds them all first. A test fails when a public package is missing.
 
 [Vitest projects](../fixtures/compat/hosts/vitest.ts) run on Node.js, Playwright Chromium and Cloudflare's local workerd. The [private runner fixture](../fixtures/test-runner/package.json) selects the test interface by package export condition. Bun uses `bun:test`. Deno uses `Deno.test` with Jest's standalone `expect` and a small adapter for grouping and table tests. Use synchronous describe blocks and scalar or tuple rows with `it.each`. Deno resolves the workspace's .js specifiers to .ts through sloppy imports. The workspace typecheck checks these files once against the Vitest interface.
 
@@ -52,7 +52,7 @@ The [host capability probes](../fixtures/compat/tests/capabilities.portable.test
 
 ## Packed installation
 
-`pnpm check` ends with a clean npm installation of all six local tarballs. Run
+`pnpm check` ends with a clean npm installation of all seven local tarballs. Run
 `pnpm check:pack` separately to build and repeat this check. The temporary project
 uses an empty npm cache in offline mode so a registry package cannot mask a missing dependency.
 It checks the dependency tree, license and README files, imports every exported entry point,

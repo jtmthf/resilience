@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@resiliencejs/core": "workspace:^",
+    "@resiliencejs/sync": "workspace:^",
     "async-retry": "1.3.3",
     "cockatiel": "4.0.0",
     "effect": "4.2.2",
