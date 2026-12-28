@@ -26,15 +26,21 @@
   },
   "scripts": {
     "build": "tsdown",
-    "typecheck": "tsc --build tsconfig.json tsconfig.es-only.json",
+    "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "lint": "oxlint ."
   },
   "devDependencies": {
     "@fixture/test-runner": "workspace:*",
+    "@resiliencejs/cancellation": "workspace:^",
+    "@resiliencejs/time": "workspace:^",
+    "@types/node": "catalog:",
     "fast-check": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
+  },
+  "peerDependencies": {
+    "@resiliencejs/cancellation": "workspace:^"
   }
 }

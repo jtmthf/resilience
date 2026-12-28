@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "lib": ["ES2024", "DOM"] },
+  "compilerOptions": { "lib": ["ES2024", "ESNext.Disposable", "DOM"] },
   "include": ["src/**/*.ts", "tests/**/*.ts"]
 }

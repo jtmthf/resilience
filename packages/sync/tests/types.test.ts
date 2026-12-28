@@ -1,5 +1,6 @@
 import { expect, expectTypeOf, it } from 'vitest'
-import { Deferred } from '../src/index.js'
+import type { CancellationScope } from '@resiliencejs/cancellation'
+import { AsyncSignal, ClosedError, Deferred, type WaitOptions } from '../src/index.js'
 
 export function rejectedUsage(deferred: Deferred<string>): void {
   // @ts-expect-error a string slot does not accept a number
@@ -45,4 +46,32 @@ it('infers the slot type from the type argument', () => {
     .parameter(0)
     .toEqualTypeOf<{ readonly value: number } | PromiseLike<{ readonly value: number }>>()
   expect(deferred.resolve({ value: 1 })).toBe(true)
+})
+
+export function rejectedWaits(ready: AsyncSignal, controller: AbortController): void {
+  // @ts-expect-error pass the signal, not its controller
+  void ready.wait({ signal: controller })
+  // @ts-expect-error a signal belongs under a named option
+  void ready.wait(controller.signal)
+  // @ts-expect-error a scope is not an AbortSignal
+  void ready.wait({ scope: controller.signal })
+}
+
+it('accepts a signal, a scope, both or neither as wait options', () => {
+  using ready = new AsyncSignal()
+  expect(ready).toBeInstanceOf(AsyncSignal)
+  expectTypeOf<AsyncSignal['wait']>().parameter(0).toEqualTypeOf<WaitOptions | undefined>()
+  expectTypeOf<AsyncSignal['wait']>().returns.toEqualTypeOf<Promise<void>>()
+  expectTypeOf<WaitOptions['signal']>().toEqualTypeOf<AbortSignal | undefined>()
+  expectTypeOf<WaitOptions['scope']>().toEqualTypeOf<CancellationScope | undefined>()
+  expectTypeOf<{ signal: AbortSignal; scope: CancellationScope }>().toExtend<WaitOptions>()
+  expectTypeOf<Record<never, never>>().toExtend<WaitOptions>()
+  expectTypeOf(ready).toExtend<Disposable>()
+})
+
+it('narrows a closure through its guard', () => {
+  const error: unknown = new ClosedError()
+  if (!ClosedError.is(error)) throw new Error('Expected a closure')
+  expectTypeOf(error).toEqualTypeOf<ClosedError>()
+  expectTypeOf<ClosedError['code']>().toEqualTypeOf<'ERR_CLOSED'>()
 })
