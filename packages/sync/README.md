@@ -92,6 +92,47 @@ runs on every supported host.
 A signal is not a queue or a lock. It neither counts how often it was set nor limits how many
 waiters proceed.
 
+## Conditions
+
+Use a `Condition` when callers wait for different changes to shared state. Update the
+state first, then notify. No mutex is required. Unlike a signal, a condition forgets
+notifications immediately. Here the counter remembers progress for late callers.
+
+```ts
+import { Condition, type WaitOptions } from '@resiliencejs/sync'
+
+export class Progress {
+  readonly #changed = new Condition()
+  #completed = 0
+
+  finishOne(): void {
+    this.#completed++
+    this.#changed.notifyAll()
+  }
+
+  waitFor(count: number, options?: WaitOptions): Promise<void> {
+    return this.#changed.waitUntil(() => this.#completed >= count, options)
+  }
+
+  close(): void {
+    this.#changed.close()
+  }
+}
+```
+
+`wait()` waits for the next notification that selects it. `waitUntil(predicate, options)`
+checks immediately and registers synchronously if false. Use a synchronous boolean
+predicate without side effects. Async predicates are unsupported. A throwing predicate
+rejects only its own wait, and selection continues.
+
+`notifyOne()` wakes the oldest eligible waiter. Plain waits are always eligible, so
+selection takes constant time for a plain queue. Mixed waits can require one linear
+scan. `notifyAll()` wakes all currently eligible waiters. A wakeup reserves nothing.
+If other consumers can change the state before you resume, recheck before acting.
+
+Both waits accept `WaitOptions`. Calling `close()` or leaving a `using` block rejects
+pending and future waits with `ClosedError`.
+
 ## Interrupting a wait
 
 Interruptible waits accept `WaitOptions`: an `AbortSignal` as `signal`, a
