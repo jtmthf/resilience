@@ -37,6 +37,7 @@ import {
   Deferred,
   Mutex,
   Permit,
+  ReadWriteLock,
   Semaphore,
   type AcquireOptions,
   type AsyncSignalOptions,
@@ -310,6 +311,16 @@ const exclusiveAsync = updates.runExclusive(user)
 export const exclusiveInference: true[] = [true, true] satisfies [
   Equal<typeof exclusiveSync, Promise<User>>,
   Equal<typeof exclusiveAsync, Promise<User>>,
+]
+
+const documents = new ReadWriteLock()
+export const shared: Promise<Permit> = documents.acquireRead(waitOptions)
+export const sharedNow: Permit | undefined = documents.tryAcquireRead()
+const readUser = documents.read(user, waitOptions)
+const writtenUser = documents.write(() => ({ name: 'Ada' }))
+export const modeInference: true[] = [true, true] satisfies [
+  Equal<typeof readUser, Promise<User>>,
+  Equal<typeof writtenUser, Promise<User>>,
 ]
 
 const plan = { plan: 'pro' }

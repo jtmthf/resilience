@@ -11,7 +11,7 @@ A request moves through `idle → waiting → reserved → fulfilled → holding
 and transfers ownership. `run` starts its callback in that same turn, so nothing can interrupt it
 between the check and the callback. [`Mutex`](../../packages/sync/src/mutex.ts) delegates to a semaphore
 with a fixed capacity of one, which these bounds include, so `Conserved` and `NoOveradmission` give it
-mutual exclusion and `Served` rules out starvation.
+mutual exclusion and `Served` rules out starvation. The read-write lock has [its own properties](#read-write-lock).
 
 | Action       | Implementation behavior                                                                                 |
 | ------------ | ------------------------------------------------------------------------------------------------------- |
@@ -113,6 +113,67 @@ growth that fits only the caller behind it (`Permit.skip-head.cfg`) and shrinkin
 ### The starved waiter
 
 `Permit.barge-served.cfg` finds a loop in which a request for two units waits forever while requests for one unit keep taking capacity ahead of it. No capacity leaks, so only the liveness check reveals the consequence.
+
+## Read-write lock
+
+[`ReadWrite.tla`](ReadWrite.tla) checks a read-write lock built on this semaphore. A read takes one unit
+and a write takes them all, so the actions and fairness assumptions above stay the same. The module
+restates the rules for the two modes.
+
+[`ReadWriteLock`](../../packages/sync/src/read-write-lock.ts) delegates to a semaphore whose capacity is
+the largest safe integer. The model has one unit per task. In both, readers can never use up every unit,
+so only a writer makes a reader wait. Every transition is the one in the table above, reached through
+`read()` and `acquireRead()` with one unit or `write()` and `acquireWrite()` with all of them.
+
+| Property          | Meaning                                                                                    |
+| ----------------- | ------------------------------------------------------------------------------------------ |
+| `Exclusion`       | A writer that has been admitted shares the lock with nobody                                |
+| `ReadersBatched`  | A reader waits at the head only for a writer, so consecutive readers are admitted together |
+| `WriterNotIdle`   | A writer waits at the head only while somebody else has the lock                           |
+| `WriterNotPassed` | Nobody is admitted past a writer that keeps waiting                                        |
+| `EveryoneServed`  | Every wait ends in ownership or in interruption or closure                                 |
+
+`EveryoneServed` assumes that the host keeps running microtasks and every owner eventually releases.
+It needs no assumption about capacity, because every request fits. An owner that waits for the lock again
+breaks the second assumption. Each modeled task holds or requests one permit at a time, so the model
+does not cover it, and the documentation lists it as unsupported.
+
+The [property tests](../../packages/sync/tests/read-write-lock.property.portable.test.ts) replay random
+requests in both modes, interruptions, releases and closure against a transcription of these rules that
+counts no units, with microtasks run between any two actions. After every action they try to acquire
+the lock in both modes, which covers `WriterNotPassed` for new arrivals. Whoever resumes with a permit
+is checked against the other owners, which covers `Exclusion`, and the outcome of every request covers
+the rest. A second property overlaps callbacks that fail or are interrupted and checks that no write
+overlaps anything or is lost.
+
+| Configuration                                | Tasks | Distinct states | Depth |
+| -------------------------------------------- | ----: | --------------: | ----: |
+| [`ReadWrite.cfg`](ReadWrite.cfg)             |     4 |           3,740 |    10 |
+| [`ReadWrite.large.cfg`](ReadWrite.large.cfg) |     5 |          35,553 |    12 |
+
+| Configuration                                                                | Broken rule                                       | Violated property                   |
+| ---------------------------------------------------------------------------- | ------------------------------------------------- | ----------------------------------- |
+| [`barge`](ReadWrite.barge.cfg), [`barge-served`](ReadWrite.barge-served.cfg) | Make new readers wait behind a queued writer      | `WriterNotPassed`, `EveryoneServed` |
+| [`release-twice`](ReadWrite.release-twice.cfg)                               | Count only the first release                      | `Exclusion`                         |
+| [`grant-one`](ReadWrite.grant-one.cfg)                                       | Admit every consecutive reader                    | `ReadersBatched`                    |
+| [`strand-next`](ReadWrite.strand-next.cfg)                                   | Reconsider the queue when a waiting writer leaves | `ReadersBatched`                    |
+
+[`shared`](ReadWrite.shared.cfg) breaks nothing. Its violation shows that readers do overlap.
+
+`ReadWrite.barge.cfg` finds a reader that passes a writer in four states.
+
+| Step                   | `a`         | `b`       | `c`         | Used |
+| ---------------------- | ----------- | --------- | ----------- | ---: |
+| Start with three units | `idle`      | `idle`    | `idle`      |    0 |
+| `a` acquires to read   | `fulfilled` | `idle`    | `idle`      |    1 |
+| `b` waits to write     | `fulfilled` | `waiting` | `idle`      |    1 |
+| `c` acquires to read   | `fulfilled` | `waiting` | `fulfilled` |    2 |
+
+`ReadWrite.barge-served.cfg` shows the consequence. Two readers take turns to leave and pass the writer
+again, each before the other leaves, so the lock is never free and the writer starves.
+
+The [lock tests](../../packages/sync/tests/read-write-lock.portable.test.ts) replay all four broken
+rules, the lost grant and an interruption after fulfillment in both modes.
 
 ## Quint comparison
 
