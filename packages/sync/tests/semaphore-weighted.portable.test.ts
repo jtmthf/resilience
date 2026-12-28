@@ -116,6 +116,22 @@ describe('capacity limits', () => {
     expect(started).toBe(false)
   })
 
+  it('reads the weight once, so that a caller cannot queue with another one', () => {
+    const semaphore = new Semaphore(2)
+    const owner = take(semaphore, 1)
+    let reads = 0
+    const wait = semaphore.acquire({
+      get weight() {
+        reads++
+        return reads === 1 ? 2 : 1
+      },
+    })
+    expect(reads).toBe(1)
+    owner.release()
+    expect(semaphore.inUse).toBe(2)
+    return wait
+  })
+
   it('stays exact at the largest safe capacity', () => {
     const semaphore = new Semaphore(Number.MAX_SAFE_INTEGER)
     const permit = take(semaphore, Number.MAX_SAFE_INTEGER)

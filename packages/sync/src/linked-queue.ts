@@ -25,12 +25,6 @@ export class LinkedQueue<Entry extends Linked<Entry>> {
     this.#last = entry
   }
 
-  shift(): Entry | undefined {
-    const entry = this.#first
-    if (entry !== undefined) this.delete(entry)
-    return entry
-  }
-
   /** Removes an entry that is in this queue. */
   delete(entry: Entry): void {
     const { previous, next } = entry

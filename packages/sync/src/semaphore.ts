@@ -174,9 +174,10 @@ export class Semaphore {
    */
   acquire(options?: AcquireOptions): Promise<Permit> {
     try {
-      const permit = this.#take(options)
+      const weight = this.#weightOf(options)
+      const permit = this.#take(weight, options)
       if (permit) return Promise.resolve(permit)
-      return this.#enqueue((owned) => owned, options)
+      return this.#enqueue((owned) => owned, { weight, options })
     } catch (error) {
       return Promise.reject(error)
     }
@@ -190,9 +191,10 @@ export class Semaphore {
    */
   run<T>(work: () => T, options?: AcquireOptions): Promise<Awaited<T>> {
     try {
-      const permit = this.#take(options)
+      const weight = this.#weightOf(options)
+      const permit = this.#take(weight, options)
       if (permit) return hold(permit, work)
-      return this.#enqueue((owned) => hold(owned, work), options)
+      return this.#enqueue((owned) => hold(owned, work), { weight, options })
     } catch (error) {
       return Promise.reject(error)
     }
@@ -232,8 +234,7 @@ export class Semaphore {
     for (const { waiter } of requests) waiter.release()
   }
 
-  #take(options: AcquireOptions | undefined): Permit | undefined {
-    const weight = this.#weightOf(options)
+  #take(weight: number, options: WaitOptions | undefined): Permit | undefined {
     const interruption = interruptionOf(options)
     if (interruption !== undefined) throw interruption.reason
     return this.#claim(weight)
@@ -265,9 +266,8 @@ export class Semaphore {
   /** Waits for a permit and settles as `use` does. `use` runs as ownership transfers. */
   #enqueue<T>(
     use: (permit: Permit) => T | PromiseLike<T>,
-    options: AcquireOptions | undefined,
+    { weight, options }: { readonly weight: number; readonly options: WaitOptions | undefined },
   ): Promise<T> {
-    const weight = this.#weightOf(options)
     const waiter = new Waiter<T>(options, () => this.#withdraw(request))
     const request: Request = {
       waiter,
