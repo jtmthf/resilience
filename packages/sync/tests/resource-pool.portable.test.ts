@@ -1,3 +1,4 @@
+import { microtasks } from './microtasks.js'
 import { expect, it } from '@fixture/test-runner'
 import { Lease, LeaseReleasedError, ResourcePool } from '../src/index.js'
 
@@ -106,7 +107,8 @@ it('counts a slot throughout creation and destruction', async () => {
   const lease = await first
   lease.invalidate()
   const release = lease.release()
-  await Promise.resolve()
+  // Allow a premature grant and the waiting borrower both to resume.
+  await microtasks(5)
   expect(calls).toBe(1)
   destroying.resolve()
   await release
@@ -143,4 +145,28 @@ it('preserves a callback result when destruction fails and withholds its slot', 
     }),
   ).toBe(1)
   expect(pool.destructionFailures[0]).toBe(failure)
+  let entered = false
+  void pool.use(() => {
+    entered = true
+  })
+  await microtasks(5)
+  expect(entered).toBe(false)
+})
+
+it('reads the selected cleanup hook once and calls it on the resource', async () => {
+  let reads = 0
+  const resource = {
+    get [Symbol.dispose]() {
+      reads++
+      return function (this: unknown) {
+        expect(this).toBe(resource)
+      }
+    },
+  }
+  const pool = new ResourcePool({ max: 1, create: () => resource })
+  await pool.use((_value, lease) => {
+    lease.invalidate()
+  })
+  expect(reads).toBe(1)
+  expect(pool.destructionFailures).toEqual([])
 })

@@ -127,8 +127,11 @@ export class ResourcePool<T> {
   async #retire({ value, permit }: Loan<T>): Promise<void> {
     try {
       if (this.#destroy) await this.#destroy(value)
-      else if (hasAsyncDispose(value)) await value[Symbol.asyncDispose]()
-      else if (hasDispose(value)) value[Symbol.dispose]()
+      else if (value !== null && (typeof value === 'object' || typeof value === 'function')) {
+        const asyncDispose = cleanupHook(value, Symbol.asyncDispose)
+        if (asyncDispose) await asyncDispose.call(value)
+        else cleanupHook(value, Symbol.dispose)?.call(value)
+      }
       permit.release()
     } catch (error) {
       // A failed destruction might leave a live resource. Withhold its capacity.
@@ -137,22 +140,12 @@ export class ResourcePool<T> {
   }
 }
 
-function hasAsyncDispose(value: unknown): value is AsyncDisposable {
-  return (
-    typeof Symbol.asyncDispose === 'symbol' &&
-    value !== null &&
-    (typeof value === 'object' || typeof value === 'function') &&
-    Symbol.asyncDispose in value &&
-    typeof value[Symbol.asyncDispose] === 'function'
-  )
-}
-
-function hasDispose(value: unknown): value is Disposable {
-  return (
-    typeof Symbol.dispose === 'symbol' &&
-    value !== null &&
-    (typeof value === 'object' || typeof value === 'function') &&
-    Symbol.dispose in value &&
-    typeof value[Symbol.dispose] === 'function'
-  )
+function cleanupHook(resource: object, key: symbol): ((this: object) => unknown) | undefined {
+  if (typeof key !== 'symbol') return undefined
+  const hook: unknown = Reflect.get(resource, key)
+  if (hook === undefined || hook === null) return undefined
+  if (typeof hook !== 'function') throw new TypeError('Expected a disposal method')
+  return function (this: object): unknown {
+    return Reflect.apply(hook, this, [])
+  }
 }
