@@ -246,3 +246,49 @@ and after.
 | `signal-interruptible` | resilience (scope)            |  0.293 | 0.288–0.315 | 0.301 | 0.290–0.340 | 1.792 / 1.792 |
 | `signal-interruptible` | resilience (signal)           |  0.509 | 0.477–0.523 | 0.486 | 0.485–0.590 | 2.596 / 2.599 |
 | `signal-interruptible` | resilience (signal and scope) |  0.583 | 0.561–0.744 | 0.557 | 0.525–0.661 | 2.746 / 2.756 |
+
+## Weighted permits
+
+`semaphore-weighted` holds two of four free units through one callback. `semaphore-weighted-contended`
+starts 1,000 callers together on four units, with weights cycling from 1 to 4, so the first waiting
+caller often does not fit. `semaphore-resize` queues one caller, grows the capacity to admit it and
+shrinks it again while both callers hold a unit. The hand-written queue keeps weights beside promise
+resolvers in an array and admits callers in arrival order. It validates nothing, has no maximum,
+cannot close, and a caller cannot leave it.
+
+Revision d3febe22e8d9c7dde257d59e2a703681563112d6
+
+Node.js v24.24.0, Apple M2, darwin 27.3.0 arm64
+
+Each cell gives the first and second run. The machine was in use, with a load average near 3.
+
+| Scenario                       | Library            |         µs/op |                     Range |         KB/op |
+| ------------------------------ | ------------------ | ------------: | ------------------------: | ------------: |
+| `semaphore-weighted`           | hand-written       | 0.095 / 0.093 | 0.094–0.097 / 0.092–0.095 | 0.697 / 0.697 |
+| `semaphore-weighted`           | resilience         | 0.097 / 0.094 | 0.092–0.098 / 0.092–0.097 | 0.722 / 0.722 |
+| `semaphore-weighted-contended` | hand-written       | 0.211 / 0.209 | 0.209–0.212 / 0.209–0.211 | 1.223 / 1.223 |
+| `semaphore-weighted-contended` | resilience         | 0.241 / 0.242 | 0.240–0.243 / 0.239–0.243 | 1.827 / 1.827 |
+| `semaphore-weighted-contended` | resilience (scope) | 0.442 / 0.442 | 0.440–0.449 / 0.442–0.446 | 2.342 / 2.343 |
+| `semaphore-resize`             | hand-written       | 0.191 / 0.193 | 0.189–0.204 / 0.190–0.194 | 1.387 / 1.387 |
+| `semaphore-resize`             | resilience         | 0.232 / 0.232 | 0.231–0.238 / 0.230–0.235 | 1.925 / 1.925 |
+
+### Effect on unit permits
+
+Five pairs compared this revision with 761208c5d08f8b2bb73f80c21bd35100c6969a89, alternating which
+ran first in each of three rounds. Each time is the median of the five pairs' medians. The ratio is
+the median of the paired ratios. Allocation comes from two `pnpm bench` runs of each revision, which
+agreed to within 0.001 KB/op.
+
+| Scenario              | Library            | Before | After | Ratio | Ratio range |         KB/op |
+| --------------------- | ------------------ | -----: | ----: | ----: | ----------: | ------------: |
+| `permit`              | resilience         |  0.049 | 0.050 |  1.01 |   0.99–1.08 | 0.281 / 0.289 |
+| `semaphore`           | resilience         |  0.093 | 0.094 |  1.01 |   0.98–1.05 | 0.714 / 0.722 |
+| `semaphore-contended` | resilience         |  0.220 | 0.224 |  1.02 |   1.01–1.03 | 1.777 / 1.793 |
+| `semaphore-contended` | resilience (scope) |  0.422 | 0.423 |  1.01 |   1.00–1.01 | 2.316 / 2.370 |
+| `permit`              | hand-written       |  0.045 | 0.045 |  1.01 |   0.96–1.04 | 0.249 / 0.249 |
+| `semaphore`           | hand-written       |  0.090 | 0.090 |  1.01 |   0.97–1.03 | 0.665 / 0.665 |
+
+One `permit` pair crossed the 5% trigger and the other four did not confirm it. The hand-written rows,
+which did not change, moved by the same 1–2%. Recording the weight adds 8 bytes to each permit and
+16–54 to each queued caller. These numbers come from an older Node.js version than the tables above,
+which allocates more, so compare them only with each other.
