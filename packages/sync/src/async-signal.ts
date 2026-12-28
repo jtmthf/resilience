@@ -2,6 +2,8 @@ import { ClosedError } from './errors.js'
 import type { DisposalHook } from './host-types.js'
 import { interruptionOf, Waiter, type WaitOptions } from './waiter.js'
 
+const ready = (): void => {}
+
 /**
  * A remembered indication of readiness. It stays set until `reset()`, so
  * callers that arrive late proceed without polling.
@@ -28,7 +30,7 @@ export class AsyncSignal {
    * Repeated calls have no further effect, nor do calls after closing.
    */
   set(): void {
-    this.#commit('set', (waiter) => waiter.resolve())
+    this.#commit('set', (waiter) => waiter.resolve(ready))
   }
 
   /** Makes later waits pend until the next {@link set}. Waiters already woken still proceed. */

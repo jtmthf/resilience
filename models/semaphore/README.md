@@ -6,17 +6,12 @@ A request moves through `idle → waiting → reserved → fulfilled → holding
 
 ## Transitions
 
-[Semaphore and Permit](../../packages/sync/src/semaphore.ts) implement immediate unit acquisitions,
-release, disposal and closure. The [portable tests](../../packages/sync/tests/semaphore.portable.test.ts)
-compare live owners with `inUse` and `available` after each random operation (`Conserved`, `NoOveradmission`).
-They replay the five-state `release-twice` counterexample at capacity one. A releases, B acquires,
-then A disposes before B resumes. The broken model reports zero used while B owns the permit.
-The test requires a further acquisition to fail. Closing before resumption also preserves B
-(`OwnershipKept`). Callback cleanup assumes the callback settles and microtasks run.
-
-Immediate operations leave no waiters. Queue progress, reservations and interruption belong to
-[#163](https://github.com/jtmthf/resilience/issues/163), weights and resizing to
-[#164](https://github.com/jtmthf/resilience/issues/164).
+[Semaphore and Permit](../../packages/sync/src/semaphore.ts) implement every transition for unit
+weights except `Resize`. Weights and resizing belong to
+[#164](https://github.com/jtmthf/resilience/issues/164). A release reserves the unit for the first
+waiter in the same turn. `Fulfill` runs in the next microtask, checks for interruption one last time
+and transfers ownership. `run` starts its callback in that same turn, so nothing can interrupt it
+between the check and the callback.
 
 | Action       | Implementation behavior                                                                                 |
 | ------------ | ------------------------------------------------------------------------------------------------------- |
@@ -35,7 +30,13 @@ The model leaves out interruption reasons, argument validation and requests reje
 
 ## Properties
 
-These are the properties to test against the implementation with fast-check.
+The [property tests](../../packages/sync/tests/semaphore.property.portable.test.ts) replay random
+requests, interruptions, releases and closure against a direct transcription of the unit rules, with
+microtasks run between any two actions. After every action they compare `inUse` and `available` with
+the units reserved and owned, which covers `Conserved`, `NoIdlePermit`, `NoOveradmission` and
+`OwnershipKept`. The outcome of every request covers `ArrivalOrder` and `Served`. A second property
+runs callbacks whose arrival, duration and interruption are each delayed by a random number of
+microtasks.
 
 | Property               | Meaning                                                                   |
 | ---------------------- | ------------------------------------------------------------------------- |
@@ -89,6 +90,15 @@ Each configuration breaks one rule and must produce a counterexample.
 | `c` waits                | `fulfilled` | `holding`  | `waiting`  |    2 |
 | `b` releases             | `fulfilled` | `released` | `reserved` |    2 |
 | `c` is interrupted       | `fulfilled` | `released` | `idle`     |    2 |
+
+### Regression tests
+
+The [interruption tests](../../packages/sync/tests/semaphore-interruption.portable.test.ts) replay the
+lost grant (`Permit.lose-grant.cfg`) and an interruption after fulfillment (`Permit.revoke-owner.cfg`)
+with both a signal and a scope. The [semaphore tests](../../packages/sync/tests/semaphore.portable.test.ts)
+replay the double release (`Permit.release-twice.cfg`) at capacity one. A releases, B acquires, then A
+disposes before B resumes, and a further acquisition must fail. They also check that newcomers cannot
+barge (`Permit.barge.cfg`).
 
 ### The starved waiter
 

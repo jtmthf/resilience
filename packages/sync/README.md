@@ -100,30 +100,35 @@ as `scope`, or both. Give the scope a deadline to limit how long the wait can la
 
 - The first interruption rejects the wait with its original reason. An expired deadline
   rejects with the scope's `DeadlineExceededError`, even if its timer is late.
-- A wait that starts already interrupted rejects even if the signal is set or closed. If both
+- A wait that starts already interrupted rejects even if the primitive is ready or closed. If both
   sources were cancelled beforehand, the scope's reason is used.
-- An interruption ends only that wait. The signal and its other waiters are unaffected.
+- An interruption ends only that wait. Other waiters are unaffected.
 - A wait stops following its sources as soon as it ends. It never starts a timer, and a wait
   that need not pend subscribes to nothing.
 - As with any native promise, handle the rejection of a wait that you stop awaiting.
 
-## Uncontended semaphore permits
+## Semaphores
 
-Use `run` when a slot is free. It starts work immediately and holds one unit until work
-settles. The returned promise preserves the result, synchronous throw or rejection reason.
-Use `tryAcquire()` when the slot might be busy. It returns `undefined` immediately on contention.
+`Semaphore` limits how many callers proceed at once. `run` holds one unit until its work settles
+and returns the work's result, synchronous throw or rejection reason. It starts work immediately
+when a unit is free. Otherwise callers wait their turn in arrival order. Use `tryAcquire()` to do
+something else instead of waiting. It returns `undefined` on contention.
 
 ```ts
-import { Semaphore } from '@resiliencejs/sync'
+import { Semaphore, type WaitOptions } from '@resiliencejs/sync'
 
-export function createWriter(write: (text: string) => Promise<number>): {
-  save(text: string): Promise<number>
+export interface Writer {
+  /** Waits for its turn. Interrupting it skips the write unless it has already started. */
+  save(text: string, options?: WaitOptions): Promise<number>
+  /** Skips the write if another is in progress. */
   trySave(text: string): Promise<number | undefined>
-} {
+}
+
+export function createWriter(write: (text: string) => Promise<number>): Writer {
   const slot = new Semaphore(1)
   return {
-    save: (text: string): Promise<number> => slot.run(() => write(text)),
-    async trySave(text: string): Promise<number | undefined> {
+    save: (text, options) => slot.run(() => write(text), options),
+    async trySave(text) {
       using permit = slot.tryAcquire()
       if (!permit) return undefined
       return await write(text)
@@ -140,7 +145,16 @@ the write while the first is pending. Include `ESNext.Disposable` for TypeScript
 - For explicit ownership, `await semaphore.acquire()` and call `permit.release()` in a
   `finally` block. Only the semaphore can issue permits. The first release returns true
   synchronously and sets `released`. Later releases return false and disposal is harmless.
-- `close()` stops admission. `tryAcquire()` throws `ClosedError` and `acquire()` and `run()`
-  reject with it. Existing owners keep their permits, even before they resume.
-- Waiting, cancellation, weights and resizing are unsupported in this increment.
-  When all units are in use, `acquire()` and `run()` reject immediately.
+- A released unit is reserved for the first waiting caller at once and counts toward `inUse`, so
+  neither `tryAcquire()` nor a new caller can take it. A new caller can still take another free
+  unit, and might resume before a caller whose unit was just reserved.
+- `run` and `acquire` accept `WaitOptions` and follow the rules in [Interrupting a wait](#interrupting-a-wait).
+  An interrupted wait leaves the queue, and a unit already reserved for it goes to the next caller.
+- Interruption never takes a permit from its owner. `acquire()` transfers ownership when its promise
+  fulfills, even if you abort before the next line runs. `run` transfers it as work starts. Work that
+  ignores the interruption keeps its unit until it finishes, so pass the work a signal to stop it early.
+- `close()` stops admission. `tryAcquire()` throws `ClosedError`, and waiting and future calls to
+  `acquire()` and `run()` reject with it. Existing owners keep their permits, even before they resume.
+
+Unsupported: weights, resizing and a limit on how many callers wait. Acquiring again while holding a
+permit can deadlock, because the inner call can wait for the outer one to finish.
