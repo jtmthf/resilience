@@ -1,23 +1,23 @@
 import { describe, expect, it } from '@fixture/test-runner'
 import { AsyncSignal, ClosedError } from '../src/index.js'
 
-/** Records how a wait ends without leaving its rejection unhandled. */
-function track(wait: Promise<void>): {
-  readonly outcome: () => string
-  readonly reason: () => unknown
-} {
-  let outcome = 'pending'
-  let reason: unknown
+type Outcome =
+  | { readonly kind: 'pending' }
+  | { readonly kind: 'ready' }
+  | { readonly kind: 'rejected'; readonly reason: unknown }
+
+/** Reads how far a wait has got without leaving its rejection unhandled. */
+function track(wait: Promise<void>): () => Outcome {
+  let outcome: Outcome = { kind: 'pending' }
   void wait.then(
     () => {
-      outcome = 'ready'
+      outcome = { kind: 'ready' }
     },
-    (error: unknown) => {
-      outcome = 'rejected'
-      reason = error
+    (reason: unknown) => {
+      outcome = { kind: 'rejected', reason }
     },
   )
-  return { outcome: () => outcome, reason: () => reason }
+  return () => outcome
 }
 
 const flush = async () => {
@@ -42,10 +42,10 @@ describe('AsyncSignal', () => {
     ready.reset()
     const later = track(ready.wait())
     await flush()
-    expect(later.outcome()).toBe('pending')
+    expect(later()).toEqual({ kind: 'pending' })
     ready.set()
     await flush()
-    expect(later.outcome()).toBe('ready')
+    expect(later()).toEqual({ kind: 'ready' })
   })
 
   it('wakes current waiters even when reset immediately', async () => {
@@ -63,7 +63,7 @@ describe('AsyncSignal', () => {
     ready.reset()
     const wait = track(ready.wait())
     await flush()
-    expect(wait.outcome()).toBe('pending')
+    expect(wait()).toEqual({ kind: 'pending' })
   })
 
   it('rejects pending and future waits once closed, even if it was set', async () => {
@@ -71,8 +71,10 @@ describe('AsyncSignal', () => {
     const pending = track(ready.wait())
     ready.close()
     await flush()
-    expect(ClosedError.is(pending.reason())).toBe(true)
-    expect(pending.reason()).toMatchObject({ name: 'ClosedError', code: 'ERR_CLOSED' })
+    expect(pending()).toMatchObject({
+      kind: 'rejected',
+      reason: { name: 'ClosedError', code: 'ERR_CLOSED' },
+    })
 
     const opened = new AsyncSignal()
     opened.set()

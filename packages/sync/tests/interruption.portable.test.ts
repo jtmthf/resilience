@@ -10,7 +10,8 @@ import { AsyncSignal, ClosedError, type WaitOptions } from '../src/index.js'
 
 const second = Duration.seconds(1)
 
-function reasonOf(wait: Promise<void>): Promise<unknown> {
+/** The rejection reason, or `ready` if the wait fulfills. */
+function outcomeOf(wait: Promise<void>): Promise<unknown> {
   return wait.then(
     () => 'ready',
     (reason: unknown) => reason,
@@ -55,7 +56,7 @@ describe('an interruptible wait', () => {
       const waits = [ready.wait({ signal: controller.signal }), ready.wait({ scope })]
       controller.abort(reason)
       scope.cancel(reason)
-      expect(await Promise.all(waits.map(reasonOf))).toEqual([reason, reason])
+      expect(await Promise.all(waits.map(outcomeOf))).toEqual([reason, reason])
     },
   )
 
@@ -68,11 +69,11 @@ describe('an interruptible wait', () => {
       const scope = createCancellationScope()
       scope.cancel('scope')
       const signal = AbortSignal.abort('signal')
-      expect(await reasonOf(ready.wait({ signal }))).toBe('signal')
-      expect(await reasonOf(ready.wait({ scope }))).toBe('scope')
-      expect(await reasonOf(ready.wait({ signal, scope }))).toBe('scope')
+      expect(await outcomeOf(ready.wait({ signal }))).toBe('signal')
+      expect(await outcomeOf(ready.wait({ scope }))).toBe('scope')
+      expect(await outcomeOf(ready.wait({ signal, scope }))).toBe('scope')
       const active = createCancellationScope()
-      expect(await reasonOf(ready.wait({ signal, scope: active }))).toBe('signal')
+      expect(await outcomeOf(ready.wait({ signal, scope: active }))).toBe('signal')
     },
   )
 
@@ -102,7 +103,7 @@ describe('an interruptible wait', () => {
         () => controller.abort('signal'),
         () => scope.cancel('scope'),
       )
-      expect(await reasonOf(wait)).toBe(first)
+      expect(await outcomeOf(wait)).toBe(first)
     }
   })
 
@@ -117,7 +118,7 @@ describe('an interruptible wait', () => {
     })
     const wait = ready.wait({ signal: controller.signal, scope })
     controller.abort('signal')
-    expect(await reasonOf(wait)).toBe('signal')
+    expect(await outcomeOf(wait)).toBe('signal')
   })
 
   it('leaves the signal and its other waiters untouched', async () => {
@@ -126,7 +127,7 @@ describe('an interruptible wait', () => {
     const interrupted = ready.wait({ scope })
     const other = ready.wait()
     scope.cancel('stopped')
-    expect(await reasonOf(interrupted)).toBe('stopped')
+    expect(await outcomeOf(interrupted)).toBe('stopped')
     ready.set()
     await other
     await ready.wait()
@@ -141,8 +142,8 @@ describe('an interruptible wait', () => {
     const closed = ready.wait({ scope })
     ready.close()
     scope.cancel('late')
-    expect(await reasonOf(woken)).toBe('ready')
-    expect(await reasonOf(closed)).toBeInstanceOf(ClosedError)
+    expect(await outcomeOf(woken)).toBe('ready')
+    expect(await outcomeOf(closed)).toBeInstanceOf(ClosedError)
   })
 
   it('expires with the deadline inherited from its scope without another timer', async () => {
@@ -154,7 +155,7 @@ describe('an interruptible wait', () => {
     expect(time.pendingTimerCount).toBe(1)
     time.advanceBy(second)
     expect(time.pendingTimerCount).toBe(0)
-    for (const reason of await Promise.all(waits.map(reasonOf))) {
+    for (const reason of await Promise.all(waits.map(outcomeOf))) {
       expect(reason).toBeInstanceOf(DeadlineExceededError)
       expect(reason).toBe(scope.cancellation?.reason)
     }
@@ -169,8 +170,8 @@ describe('an interruptible wait', () => {
       const wait = ready.wait({ scope })
       advance()
       ready[action]()
-      expect(await reasonOf(wait)).toBeInstanceOf(DeadlineExceededError)
-      expect(await reasonOf(ready.wait({ scope }))).toBeInstanceOf(DeadlineExceededError)
+      expect(await outcomeOf(wait)).toBeInstanceOf(DeadlineExceededError)
+      expect(await outcomeOf(ready.wait({ scope }))).toBeInstanceOf(DeadlineExceededError)
     },
   )
 
@@ -184,7 +185,7 @@ describe('an interruptible wait', () => {
       advanceAfterNextRead()
       const wait = ready.wait({ scope })
       ready.set()
-      expect(await reasonOf(wait)).toBeInstanceOf(DeadlineExceededError)
+      expect(await outcomeOf(wait)).toBeInstanceOf(DeadlineExceededError)
     },
   )
 
@@ -193,37 +194,99 @@ describe('an interruptible wait', () => {
     const scope = createCancellationScope()
     scope.cancel('stopped')
     scope.dispose()
-    expect(await reasonOf(ready.wait({ scope }))).toBe('stopped')
+    expect(await outcomeOf(ready.wait({ scope }))).toBe('stopped')
   })
 
-  it('wakes the rest when an interruption found while setting reenters the signal', async () => {
-    const { time, advance } = lateClock()
+  it.each([
+    ['set', 'overdue first'],
+    ['set', 'overdue last'],
+    ['close', 'overdue first'],
+    ['close', 'overdue last'],
+  ] as const)(
+    'on %s, applies what an overdue deadline interrupts whatever the arrival order (%s)',
+    async (action, order) => {
+      const { time, advance } = lateClock()
+      const scope = createCancellationScope({ deadline: Deadline.after(second, time), time })
+      const controller = new AbortController()
+      scope.signal.addEventListener('abort', () => controller.abort('stopped too'))
+      const ready = new AsyncSignal()
+      const start = {
+        overdue: () => ready.wait({ scope }),
+        stopped: () => ready.wait({ signal: controller.signal }),
+      }
+      const early = order === 'overdue last' ? start.stopped() : undefined
+      const overdue = start.overdue()
+      const stopped = early ?? start.stopped()
+      advance()
+      ready[action]()
+      expect(await outcomeOf(overdue)).toBeInstanceOf(DeadlineExceededError)
+      expect(await outcomeOf(stopped)).toBe('stopped too')
+    },
+  )
+
+  it('wakes every waiter when a deadline expires just after the set', async () => {
+    const { time, advanceAfterNextRead } = lateClock()
     const scope = createCancellationScope({ deadline: Deadline.after(second, time), time })
+    const controller = new AbortController()
+    scope.signal.addEventListener('abort', () => controller.abort('late'))
     const ready = new AsyncSignal()
-    let nested: Promise<void> | undefined
-    scope.signal.addEventListener('abort', () => {
-      ready.reset()
-      nested = ready.wait()
-      ready.close()
-    })
-    const interrupted = ready.wait({ scope })
-    const woken = ready.wait()
-    advance()
+    const waits = [ready.wait({ scope }), ready.wait({ signal: controller.signal })]
+    advanceAfterNextRead()
     ready.set()
-    expect(await reasonOf(interrupted)).toBeInstanceOf(DeadlineExceededError)
-    expect(await reasonOf(woken)).toBe('ready')
-    if (nested === undefined) throw new Error('Expected the listener to run')
-    expect(await reasonOf(nested)).toBeInstanceOf(ClosedError)
+    expect(scope.cancellation?.source).toBe('deadline')
+    expect(await Promise.all(waits.map(outcomeOf))).toEqual(['ready', 'ready'])
   })
 
-  it('rejects invalid interruption sources instead of throwing', async () => {
-    const ready = new AsyncSignal()
-    const invalid = [
-      { signal: {} as AbortSignal },
-      { scope: {} as CancellationScope },
-    ] satisfies WaitOptions[]
-    for (const options of invalid) {
-      expect(await reasonOf(ready.wait(options))).toBeInstanceOf(TypeError)
+  it('applies a reset, wait or closure made by the listener of an overdue deadline first', async () => {
+    for (const closes of [false, true]) {
+      const { time, advance } = lateClock()
+      const scope = createCancellationScope({ deadline: Deadline.after(second, time), time })
+      const ready = new AsyncSignal()
+      const waits = [ready.wait({ scope }), ready.wait()]
+      scope.signal.addEventListener('abort', () => {
+        ready.reset()
+        waits.push(ready.wait())
+        if (closes) ready.close()
+      })
+      advance()
+      ready.set()
+      const [interrupted, ...others] = await Promise.all(waits.map(outcomeOf))
+      expect(interrupted).toBeInstanceOf(DeadlineExceededError)
+      expect(others.map((outcome) => (ClosedError.is(outcome) ? 'closed' : outcome))).toEqual(
+        closes ? ['closed', 'closed'] : ['ready', 'ready'],
+      )
     }
+  })
+
+  it.each(['unset', 'set', 'closed'])(
+    'rejects invalid interruption sources instead of throwing when %s',
+    async (state) => {
+      const ready = new AsyncSignal()
+      if (state === 'set') ready.set()
+      if (state === 'closed') ready.close()
+      const invalid = [
+        { signal: {} as AbortSignal },
+        { scope: {} as CancellationScope },
+      ] satisfies WaitOptions[]
+      for (const options of invalid) {
+        expect(await outcomeOf(ready.wait(options))).toBeInstanceOf(TypeError)
+      }
+    },
+  )
+
+  it('rejects when the time source of its scope fails', async () => {
+    const { time: working } = lateClock()
+    const failure = new Error('clock failed')
+    let failing = false
+    const time: TimeSource = {
+      ...working,
+      monotonicNow() {
+        if (failing) throw failure
+        return working.monotonicNow()
+      },
+    }
+    const scope = createCancellationScope({ deadline: Deadline.after(second, time), time })
+    failing = true
+    expect(await outcomeOf(new AsyncSignal().wait({ scope }))).toBe(failure)
   })
 })

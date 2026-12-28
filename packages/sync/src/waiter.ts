@@ -19,18 +19,33 @@ export interface WaitOptions {
  * The interruption that already applies to a wait that has yet to start. Check
  * it before the primitive's own state, because reading a scope can run abort
  * listeners that change that state.
+ *
+ * @throws {TypeError} if either source is invalid, so that a mistake does not
+ * go unnoticed while the primitive lets every wait through.
  */
 export function interruptionOf(
   options: WaitOptions | undefined,
 ): { readonly reason: unknown } | undefined {
-  const cancellation = options?.scope?.cancellation
+  if (options === undefined) return undefined
+  const { signal, scope } = options
+  if (scope !== undefined && typeof scope.cancel !== 'function') {
+    throw new TypeError('Expected a scope created by createCancellationScope()')
+  }
+  if (signal !== undefined && typeof signal.aborted !== 'boolean') {
+    throw new TypeError('Expected signal to be an AbortSignal')
+  }
+  const cancellation = scope?.cancellation
   if (cancellation !== undefined) return cancellation
-  return options?.signal?.aborted === true ? options.signal : undefined
+  return signal?.aborted === true ? signal : undefined
 }
 
 /**
- * One pending wait. It ends once, through its primitive or an interruption,
- * and stops following the signal and scope at that moment.
+ * One pending wait. It ends once, through its primitive or an interruption.
+ *
+ * Catching up and releasing can run abort listeners, which can interrupt other
+ * waits or use the primitive again. A primitive that ends several waits
+ * together therefore catches all of them up before it changes its own state,
+ * ends them all, and only then releases them.
  */
 export class Waiter {
   readonly promise: Promise<void>
@@ -55,12 +70,27 @@ export class Waiter {
     return this.#ended
   }
 
+  /** Applies an interruption whose notification is late, returning whether one ended the wait. */
+  catchUp(): boolean {
+    // Reading the cancellation enforces an overdue deadline.
+    return this.#interruption?.cancellation !== undefined
+  }
+
   resolve(): void {
-    if (this.#end()) this.#resolve()
+    if (this.#ended) return
+    this.#ended = true
+    this.#resolve()
   }
 
   reject(reason: unknown): void {
-    if (this.#end()) this.#reject(reason)
+    if (this.#ended) return
+    this.#ended = true
+    this.#reject(reason)
+  }
+
+  /** Stops following the signal and scope once the primitive has ended the wait. */
+  release(): void {
+    this.#interruption?.dispose()
   }
 
   #follow({ signal, scope: parent }: WaitOptions): void {
@@ -81,14 +111,5 @@ export class Waiter {
     this.#ended = true
     this.#onInterrupted(this)
     this.#reject(scope.cancellation?.reason)
-  }
-
-  /** Whether the primitive ends the wait, rather than an earlier interruption. */
-  #end(): boolean {
-    // Reading the cancellation applies one whose notification is late, which ends the wait.
-    if (this.#interruption?.cancellation !== undefined || this.#ended) return false
-    this.#ended = true
-    this.#interruption?.dispose()
-    return true
   }
 }

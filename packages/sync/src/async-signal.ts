@@ -28,9 +28,7 @@ export class AsyncSignal {
    * Repeated calls have no further effect, nor do calls after closing.
    */
   set(): void {
-    if (this.#state === 'closed') return
-    this.#state = 'set'
-    for (const waiter of this.#takeWaiters()) waiter.resolve()
+    this.#commit('set', (waiter) => waiter.resolve())
   }
 
   /** Makes later waits pend until the next {@link set}. Waiters already woken still proceed. */
@@ -43,12 +41,8 @@ export class AsyncSignal {
    * even if the signal was set. Repeated calls have no effect.
    */
   close(): void {
-    if (this.#state === 'closed') return
-    this.#state = 'closed'
-    const waiters = this.#takeWaiters()
-    if (waiters.size === 0) return
-    const error = new ClosedError()
-    for (const waiter of waiters) waiter.reject(error)
+    let error: ClosedError | undefined
+    this.#commit('closed', (waiter) => waiter.reject((error ??= new ClosedError())))
   }
 
   /**
@@ -57,19 +51,30 @@ export class AsyncSignal {
    * {@link ClosedError} if the signal is closed.
    */
   wait(options?: WaitOptions): Promise<void> {
-    const interruption = interruptionOf(options)
-    if (interruption !== undefined) return Promise.reject(interruption.reason)
-    if (this.#state === 'closed') return Promise.reject(new ClosedError())
-    if (this.#state === 'set') return Promise.resolve()
-    const waiter = new Waiter(options, (interrupted) => void this.#waiters.delete(interrupted))
-    if (!waiter.ended) this.#waiters.add(waiter)
-    return waiter.promise
+    try {
+      const interruption = interruptionOf(options)
+      if (interruption !== undefined) return Promise.reject(interruption.reason)
+      if (this.#state === 'closed') return Promise.reject(new ClosedError())
+      if (this.#state === 'set') return Promise.resolve()
+      const waiter = new Waiter(options, (interrupted) => void this.#waiters.delete(interrupted))
+      if (!waiter.ended) this.#waiters.add(waiter)
+      return waiter.promise
+    } catch (error) {
+      // The sources are invalid or the clock behind the scope's deadline failed.
+      return Promise.reject(error)
+    }
   }
 
-  /** Detaches the current waiters, since an interruption found while ending one can reenter. */
-  #takeWaiters(): Set<Waiter> {
+  /** Changes state and ends every wait, unless the signal is closed. */
+  #commit(state: 'set' | 'closed', end: (waiter: Waiter) => void): void {
+    for (const waiter of this.#waiters) waiter.catchUp()
+    // Catching up can run listeners that close the signal.
+    if (this.#state === 'closed') return
+    this.#state = state
     const waiters = this.#waiters
+    if (waiters.size === 0) return
     this.#waiters = new Set()
-    return waiters
+    for (const waiter of waiters) end(waiter)
+    for (const waiter of waiters) waiter.release()
   }
 }
