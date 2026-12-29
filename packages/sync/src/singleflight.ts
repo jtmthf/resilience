@@ -41,6 +41,12 @@ interface Flight<K, T> {
   state: FlightState<K, T>
 }
 
+/** A close in progress, or a completed one that repeated calls share. */
+interface Closing {
+  readonly promise: Promise<void>
+  readonly resolve: () => void
+}
+
 /**
  * Lets callers that need the same thing at the same time share one execution
  * per key. The first caller's work runs. Callers that arrive while it is
@@ -65,9 +71,7 @@ export class Singleflight<K, T> {
   /* oxlint-enable typescript/no-unsafe-declaration-merging */
   readonly #flights = new Map<K, Flight<K, T>>()
   #pending = 0
-  #closed = false
-  #closing: Promise<void> | undefined
-  #resolveClosing: (() => void) | undefined
+  #closing: Closing | undefined
 
   static {
     if (typeof Symbol.asyncDispose === 'symbol') {
@@ -95,7 +99,7 @@ export class Singleflight<K, T> {
   }
 
   get closed(): boolean {
-    return this.#closed
+    return this.#closing !== undefined
   }
 
   /**
@@ -165,11 +169,9 @@ export class Singleflight<K, T> {
    * execution to finish. Repeated calls return the same completion promise.
    */
   close(): Promise<void> {
-    if (this.#closing !== undefined) return this.#closing
+    if (this.#closing !== undefined) return this.#closing.promise
     const { promise, resolve } = Promise.withResolvers<void>()
-    this.#closing = promise
-    this.#resolveClosing = resolve
-    this.#closed = true
+    this.#closing = { promise, resolve }
     const flights = [...this.#flights.values()]
     const calls = this.#closeFlights(flights)
     for (const call of calls) call.waiter.catchUp()
@@ -252,7 +254,7 @@ export class Singleflight<K, T> {
   }
 
   #isClosed(): boolean {
-    return this.#closed
+    return this.#closing !== undefined
   }
 
   #isAbandoned(flight: Flight<K, T>): boolean {
@@ -302,7 +304,7 @@ export class Singleflight<K, T> {
   }
 
   #serve(calls: ReadonlySet<Call<K, T>>, end: (waiter: Waiter<T>) => void): void {
-    if (this.#closed) {
+    if (this.#isClosed()) {
       const error = new ClosedError()
       for (const call of calls) this.#endCall(call, (waiter) => waiter.reject(error))
     } else {
@@ -366,8 +368,8 @@ export class Singleflight<K, T> {
   }
 
   #checkDrain(): void {
-    if (this.#closing === undefined || this.#flights.size !== 0) return
-    this.#resolveClosing?.()
-    this.#resolveClosing = undefined
+    const closing = this.#closing
+    if (closing === undefined || this.#flights.size !== 0) return
+    closing.resolve()
   }
 }
