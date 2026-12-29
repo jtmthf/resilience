@@ -4,6 +4,8 @@ import { createCancellationScope, DeadlineExceededError } from '@resiliencejs/ca
 import { Deadline, Duration, type TimeSource } from '@resiliencejs/time'
 import { createVirtualClock } from '@resiliencejs/time/testing'
 import { ClosedError, Condition } from '../src/index.js'
+import { microtasks } from './microtasks.js'
+import { overdueCallers } from './overdue-callers.js'
 
 it('only wakes current waits and registers before returning', async () => {
   const changed = new Condition()
@@ -251,3 +253,33 @@ it.each(['notifyOne', 'close'] as const)(
     expect(await other).toBe(action === 'close' ? 'closed' : 'woken')
   },
 )
+
+it('interrupts overdue callers without nesting when their listeners close it too', async () => {
+  const changed = new Condition()
+  const callers = overdueCallers(
+    300,
+    (options) => changed.wait(options),
+    () => changed.close(),
+  )
+  callers.expire()
+  changed.close()
+  // A close that nested once per caller would overflow the stack in a longer queue.
+  expect(callers.depth()).toBe(1)
+  await microtasks(10)
+  expect(callers.outcomes().every((reason) => DeadlineExceededError.is(reason))).toBe(true)
+})
+
+it('interrupts overdue callers without nesting when their listeners notify', async () => {
+  const changed = new Condition()
+  const callers = overdueCallers(
+    300,
+    (options) => changed.wait(options),
+    () => changed.notifyAll(),
+  )
+  callers.expire()
+  changed.notifyAll()
+  // A notification that nested once per caller would overflow the stack in a longer queue.
+  expect(callers.depth()).toBe(1)
+  await microtasks(10)
+  expect(callers.outcomes().every((reason) => DeadlineExceededError.is(reason))).toBe(true)
+})

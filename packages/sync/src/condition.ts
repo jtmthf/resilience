@@ -36,6 +36,8 @@ export class Condition {
 
   #generation = 0
   #closed = false
+  /** A scan that wakes waiters, which a notification from inside its listeners must not restart. */
+  #notifying = false
   #first: Entry | undefined
   #last: Entry | undefined
 
@@ -99,9 +101,10 @@ export class Condition {
 
   /** Reject pending and future waits. */
   close(): void {
-    for (let entry = this.#first; entry; entry = entry.next) entry.waiter.catchUp()
     if (this.#closed) return
+    // Set first, because applying late interruptions can run listeners that use or close this.
     this.#closed = true
+    for (let entry = this.#first; entry; entry = entry.next) entry.waiter.catchUp()
     const head = this.#first
     this.#first = this.#last = undefined
     if (!head) return
@@ -128,29 +131,37 @@ export class Condition {
   }
 
   #notify(count: 'one' | 'all'): void {
-    // Predicates and cancellation listeners may register new waits during the scan.
-    const generation = this.#generation++
-    for (let entry = this.#first; entry && entry.generation <= generation; entry = entry.next) {
-      if (entry.checking || entry.waiter.catchUp()) continue
-      try {
-        if (entry.predicate) {
-          entry.checking = true
-          const ready = eligible(entry.predicate)
-          if (entry.waiter.catchUp() || !ready) continue
+    // A notification that a listener requested changes nothing that this scan does not do
+    // itself, and restarting the scan once per listener would overflow the stack.
+    if (this.#closed || this.#notifying) return
+    this.#notifying = true
+    try {
+      // Predicates and cancellation listeners may register new waits during the scan.
+      const generation = this.#generation++
+      for (let entry = this.#first; entry && entry.generation <= generation; entry = entry.next) {
+        if (entry.checking || entry.waiter.catchUp()) continue
+        try {
+          if (entry.predicate) {
+            entry.checking = true
+            const ready = eligible(entry.predicate)
+            if (entry.waiter.catchUp() || !ready) continue
+          }
+        } catch (error) {
+          if (entry.waiter.catchUp()) continue
+          this.#remove(entry)
+          entry.waiter.reject(error)
+          entry.waiter.release()
+          continue
+        } finally {
+          entry.checking = false
         }
-      } catch (error) {
-        if (entry.waiter.catchUp()) continue
         this.#remove(entry)
-        entry.waiter.reject(error)
+        entry.waiter.resolve(nothing)
         entry.waiter.release()
-        continue
-      } finally {
-        entry.checking = false
+        if (count === 'one') return
       }
-      this.#remove(entry)
-      entry.waiter.resolve(nothing)
-      entry.waiter.release()
-      if (count === 'one') return
+    } finally {
+      this.#notifying = false
     }
   }
 }
