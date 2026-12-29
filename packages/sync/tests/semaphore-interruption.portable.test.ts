@@ -8,8 +8,7 @@ import { Deadline, type TimeSource } from '@resiliencejs/time'
 import { ClosedError, Semaphore, type Permit, type WaitOptions } from '../src/index.js'
 import { interruption } from './interruption-source.js'
 import { lateClock, second } from './late-clock.js'
-import { microtasks } from './microtasks.js'
-import { overdueCallers } from './overdue-callers.js'
+import { expectOverdueCallersWithoutNesting } from './overdue-callers.js'
 
 function reasonOf(wait: Promise<unknown>): Promise<unknown> {
   return wait.then(
@@ -295,17 +294,10 @@ describe('closing a semaphore', () => {
 
   it('interrupts overdue callers without nesting when their listeners close it too', async () => {
     const { semaphore, owner } = busy()
-    const callers = overdueCallers(
-      300,
+    await expectOverdueCallersWithoutNesting(
       (options) => semaphore.acquire(options),
       () => semaphore.close(),
     )
-    callers.expire()
-    semaphore.close()
-    // A close that nested once per caller would overflow the stack in a longer queue.
-    expect(callers.depth()).toBe(1)
-    await microtasks(10)
-    expect(callers.outcomes().every((reason) => DeadlineExceededError.is(reason))).toBe(true)
     expect(semaphore.closed).toBe(true)
     expect(semaphore.inUse).toBe(1)
     owner.release()

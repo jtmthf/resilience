@@ -36,8 +36,17 @@ export class Condition {
 
   #generation = 0
   #closed = false
-  /** A scan that wakes waiters, which a notification from inside its listeners must not restart. */
+  /**
+   * A scan that wakes waiters. Only the scan serves notifications: one from
+   * the listener of a waiter it catches up waits for a turn of its own,
+   * instead of restarting the scan once per listener, until the stack
+   * overflows.
+   */
   #notifying = false
+  /** A closure that is catching up, which a listener's closure must not restart. */
+  #closing = false
+  /** Notifications that listeners requested, which the scan in progress serves in turn. */
+  readonly #notifications: ('one' | 'all')[] = []
   #first: Entry | undefined
   #last: Entry | undefined
 
@@ -102,15 +111,23 @@ export class Condition {
   /** Reject pending and future waits. */
   close(): void {
     if (this.#closed) return
-    // Set first, because applying late interruptions can run listeners that use or close this.
-    this.#closed = true
-    for (let entry = this.#first; entry; entry = entry.next) entry.waiter.catchUp()
-    const head = this.#first
-    this.#first = this.#last = undefined
-    if (!head) return
-    const error = new ClosedError()
-    for (let entry: Entry | undefined = head; entry; entry = entry.next) entry.waiter.reject(error)
-    for (let entry: Entry | undefined = head; entry; entry = entry.next) entry.waiter.release()
+    if (this.#closing) return
+    this.#closing = true
+    try {
+      // A notification that the listener of an overdue waiter makes still wakes the
+      // waiters it reaches, as the nested scan it replaces did.
+      for (let entry = this.#first; entry; entry = entry.next) entry.waiter.catchUp()
+      this.#closed = true
+      const head = this.#first
+      this.#first = this.#last = undefined
+      if (!head) return
+      const error = new ClosedError()
+      for (let entry: Entry | undefined = head; entry; entry = entry.next)
+        entry.waiter.reject(error)
+      for (let entry: Entry | undefined = head; entry; entry = entry.next) entry.waiter.release()
+    } finally {
+      this.#closing = false
+    }
   }
 
   #remove(entry: Entry): void {
@@ -131,37 +148,63 @@ export class Condition {
   }
 
   #notify(count: 'one' | 'all'): void {
-    // A notification that a listener requested changes nothing that this scan does not do
-    // itself, and restarting the scan once per listener would overflow the stack.
-    if (this.#closed || this.#notifying) return
+    if (this.#closed) return
+    if (this.#notifying) {
+      // The scan in progress serves the notification in a turn of its own, as the
+      // nested scan it replaces did, instead of restarting once per listener.
+      this.#notifications.push(count)
+      return
+    }
     this.#notifying = true
     try {
-      // Predicates and cancellation listeners may register new waits during the scan.
-      const generation = this.#generation++
-      for (let entry = this.#first; entry && entry.generation <= generation; entry = entry.next) {
-        if (entry.checking || entry.waiter.catchUp()) continue
-        try {
-          if (entry.predicate) {
-            entry.checking = true
-            const ready = eligible(entry.predicate)
-            if (entry.waiter.catchUp() || !ready) continue
-          }
-        } catch (error) {
-          if (entry.waiter.catchUp()) continue
-          this.#remove(entry)
-          entry.waiter.reject(error)
-          entry.waiter.release()
-          continue
-        } finally {
-          entry.checking = false
-        }
-        this.#remove(entry)
-        entry.waiter.resolve(nothing)
-        entry.waiter.release()
-        if (count === 'one') return
+      // A scan that woke nobody and saw nobody register cannot serve a request either.
+      let reaching = this.#scan(count)
+      while (reaching) {
+        const next = this.#notifications.shift()
+        if (next === undefined) break
+        reaching = this.#scan(next)
       }
     } finally {
       this.#notifying = false
+      // A notification that no scan served had nobody left to wake.
+      this.#notifications.length = 0
     }
+  }
+
+  /**
+   * Scans the current waits once, waking the eligible ones the count reaches.
+   * Predicates and cancellation listeners may register new waits during the
+   * scan, which only a later scan reaches. Returns whether the scan woke a
+   * waiter or another registered, so that a requested notification which could
+   * still reach someone takes its turn.
+   */
+  #scan(count: 'one' | 'all'): boolean {
+    let woke = false
+    const last = this.#last
+    const generation = this.#generation++
+    for (let entry = this.#first; entry && entry.generation <= generation; entry = entry.next) {
+      if (entry.checking || entry.waiter.catchUp()) continue
+      try {
+        if (entry.predicate) {
+          entry.checking = true
+          const ready = eligible(entry.predicate)
+          if (entry.waiter.catchUp() || !ready) continue
+        }
+      } catch (error) {
+        if (entry.waiter.catchUp()) continue
+        this.#remove(entry)
+        entry.waiter.reject(error)
+        entry.waiter.release()
+        continue
+      } finally {
+        entry.checking = false
+      }
+      this.#remove(entry)
+      entry.waiter.resolve(nothing)
+      entry.waiter.release()
+      woke = true
+      if (count === 'one') return true
+    }
+    return woke || this.#last !== last
   }
 }

@@ -1,10 +1,9 @@
 import { describe, expect, it } from '@fixture/test-runner'
-import { DeadlineExceededError } from '@resiliencejs/cancellation'
 import { ClosedError, ReadWriteLock, type AcquireOptions } from '../src/index.js'
 import { interruption } from './interruption-source.js'
 import { microtasks } from './microtasks.js'
 import { modeOf } from './lock-mode.js'
-import { overdueCallers } from './overdue-callers.js'
+import { expectOverdueCallersWithoutNesting } from './overdue-callers.js'
 
 const modes = ['read', 'write'] as const
 
@@ -159,17 +158,10 @@ it.each(modes)('returns a lock already reserved for a %s when it closes', async 
 it('interrupts overdue callers without nesting when their listeners close it too', async () => {
   const lock = new ReadWriteLock()
   const owner = await lock.acquireWrite()
-  const callers = overdueCallers(
-    300,
+  await expectOverdueCallersWithoutNesting(
     (options) => lock.acquireRead(options),
     () => lock.close(),
   )
-  callers.expire()
-  lock.close()
-  // A close that nested once per caller would overflow the stack in a longer queue.
-  expect(callers.depth()).toBe(1)
-  await microtasks(10)
-  expect(callers.outcomes().every((reason) => DeadlineExceededError.is(reason))).toBe(true)
   expect(owner.release()).toBe(true)
 })
 

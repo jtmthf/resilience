@@ -1,5 +1,11 @@
+import { DeadlineExceededError } from '@resiliencejs/cancellation'
+import { expect } from '@fixture/test-runner'
 import type { WaitOptions } from '../src/index.js'
 import { lateScope } from './late-clock.js'
+import { microtasks } from './microtasks.js'
+
+/** Enough overdue callers that nesting once per caller would overflow the stack in a longer queue. */
+const count = 300
 
 /** What the callers of {@link overdueCallers} did, read without awaiting any of them. */
 export interface OverdueCallers {
@@ -17,10 +23,7 @@ export interface OverdueCallers {
  * primitive whose listeners nest once per caller fails by measurement instead of by
  * overflowing the stack or never settling.
  */
-// The count, the wait and the listener's use each play a different role.
-// oxlint-disable-next-line max-params
 export function overdueCallers(
-  count: number,
   wait: (options: WaitOptions) => Promise<unknown>,
   use: () => void,
 ): OverdueCallers {
@@ -52,4 +55,22 @@ export function overdueCallers(
     depth: () => deepest,
     outcomes: () => outcomes,
   }
+}
+
+/**
+ * Checks the callers of {@link overdueCallers} against what their nesting requires:
+ * their listeners run one after another, whatever `use` does, and every caller
+ * rejects with its own deadline. The single call from outside plays the caller that
+ * starts the operation while every deadline has already passed.
+ */
+export async function expectOverdueCallersWithoutNesting(
+  wait: (options: WaitOptions) => Promise<unknown>,
+  use: () => void,
+): Promise<void> {
+  const callers = overdueCallers(wait, use)
+  callers.expire()
+  use()
+  expect(callers.depth()).toBe(1)
+  await microtasks(10)
+  expect(callers.outcomes().every((reason) => DeadlineExceededError.is(reason))).toBe(true)
 }

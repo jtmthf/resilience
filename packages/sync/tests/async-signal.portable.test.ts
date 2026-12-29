@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@fixture/test-runner'
-import { DeadlineExceededError } from '@resiliencejs/cancellation'
 import { AsyncSignal, ClosedError } from '../src/index.js'
-import { overdueCallers } from './overdue-callers.js'
+import { lateScope } from './late-clock.js'
+import { expectOverdueCallersWithoutNesting } from './overdue-callers.js'
 
 type Outcome =
   | { readonly kind: 'pending' }
@@ -105,34 +105,40 @@ describe('AsyncSignal', () => {
 
   it('interrupts overdue callers without nesting when their listeners close it too', async () => {
     const ready = new AsyncSignal()
-    const callers = overdueCallers(
-      300,
+    await expectOverdueCallersWithoutNesting(
       (options) => ready.wait(options),
       () => ready.close(),
     )
-    callers.expire()
-    ready.close()
-    // A close that nested once per caller would overflow the stack in a longer queue.
-    expect(callers.depth()).toBe(1)
-    await flush()
-    expect(callers.outcomes().every((reason) => DeadlineExceededError.is(reason))).toBe(true)
   })
 
   it('interrupts overdue callers without nesting when their listeners set it', async () => {
     const ready = new AsyncSignal()
-    const callers = overdueCallers(
-      300,
+    await expectOverdueCallersWithoutNesting(
       (options) => ready.wait(options),
       () => ready.set(),
     )
-    callers.expire()
-    ready.set()
-    // A set that nested once per caller would overflow the stack in a longer queue.
-    expect(callers.depth()).toBe(1)
-    await flush()
-    expect(callers.outcomes().every((reason) => DeadlineExceededError.is(reason))).toBe(true)
     // Every waiter left, so the set stays remembered for the next one.
     await ready.wait()
+  })
+
+  it('serves a set that an earlier listener requested before a later one closes', async () => {
+    const ready = new AsyncSignal({ autoReset: true })
+    const [early, late] = [lateScope(), lateScope()]
+    const waits = [
+      track(ready.wait({ scope: early.scope })),
+      track(ready.wait()),
+      track(ready.wait({ scope: late.scope })),
+    ]
+    early.scope.signal.addEventListener('abort', () => ready.set())
+    late.scope.signal.addEventListener('abort', () => ready.close())
+    early.expire()
+    late.expire()
+    ready.close()
+    await flush()
+    const [overdue, middle, closing] = waits.map((outcome) => outcome())
+    expect(overdue).toMatchObject({ kind: 'rejected', reason: { name: 'DeadlineExceededError' } })
+    expect(middle).toEqual({ kind: 'ready' })
+    expect(closing).toMatchObject({ kind: 'rejected', reason: { name: 'DeadlineExceededError' } })
   })
 })
 
@@ -175,17 +181,10 @@ describe('AsyncSignal with automatic reset', () => {
 
   it('interrupts overdue callers without nesting when their listeners set it', async () => {
     const ready = new AsyncSignal({ autoReset: true })
-    const callers = overdueCallers(
-      300,
+    await expectOverdueCallersWithoutNesting(
       (options) => ready.wait(options),
       () => ready.set(),
     )
-    callers.expire()
-    ready.set()
-    // A set that nested once per caller would overflow the stack in a longer queue.
-    expect(callers.depth()).toBe(1)
-    await flush()
-    expect(callers.outcomes().every((reason) => DeadlineExceededError.is(reason))).toBe(true)
     // Every waiter left, so the set stays remembered for the next one.
     await ready.wait()
   })

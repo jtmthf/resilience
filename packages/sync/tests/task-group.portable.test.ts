@@ -1,9 +1,10 @@
 import { expect, it } from '@fixture/test-runner'
-import { createCancellationScope } from '@resiliencejs/cancellation'
+import { createCancellationScope, DeadlineExceededError } from '@resiliencejs/cancellation'
 import { Deadline, type TimeSource } from '@resiliencejs/time'
 import { lateClock, lateScope, second } from './late-clock.js'
 import { ClosedError, TaskGroup, withTaskGroup } from '../src/index.js'
 import { microtasks } from './microtasks.js'
+import { overdueCallers } from './overdue-callers.js'
 
 it('registers before immediate invocation, even when the child closes membership', async () => {
   const group = new TaskGroup()
@@ -112,6 +113,26 @@ it('enforces an overdue scope on a join without cancelling the group', async () 
   await expect(wait).rejects.toBe(scope.cancellation?.reason)
   await group.join()
   scope.dispose()
+})
+
+it('interrupts overdue joiners without nesting when their listeners join again', async () => {
+  const group = new TaskGroup()
+  const gate = Promise.withResolvers<void>()
+  void group.spawn(() => gate.promise)
+  const callers = overdueCallers(
+    (options) => group.join(options),
+    () => {
+      // A join made while the group drains ends the drain again, which used to nest.
+      void group.join({ signal: new AbortController().signal })
+    },
+  )
+  callers.expire()
+  gate.resolve()
+  // A drain that nested once per joiner would overflow the stack in a longer queue.
+  await microtasks(10)
+  expect(callers.depth()).toBe(1)
+  expect(callers.outcomes().every((reason) => DeadlineExceededError.is(reason))).toBe(true)
+  await group.join()
 })
 
 it('preserves a synchronous throw through the child and repeated joins', async () => {

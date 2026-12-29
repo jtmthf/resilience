@@ -1,10 +1,9 @@
 import { array, assert, constantFrom, nat, property, record } from 'fast-check'
 import { describe, expect, it } from '@fixture/test-runner'
-import { DeadlineExceededError } from '@resiliencejs/cancellation'
 import { ClosedError, Mutex } from '../src/index.js'
 import { interruption } from './interruption-source.js'
 import { microtasks } from './microtasks.js'
-import { overdueCallers } from './overdue-callers.js'
+import { expectOverdueCallersWithoutNesting } from './overdue-callers.js'
 
 it('loses no update when callers read, wait and write back', async () => {
   let balance = 100
@@ -86,17 +85,10 @@ it('closes admission without revoking ownership', async () => {
 it('interrupts overdue callers without nesting when their listeners close it too', async () => {
   const mutex = new Mutex()
   const owner = await mutex.acquire()
-  const callers = overdueCallers(
-    300,
+  await expectOverdueCallersWithoutNesting(
     (options) => mutex.acquire(options),
     () => mutex.close(),
   )
-  callers.expire()
-  mutex.close()
-  // A close that nested once per caller would overflow the stack in a longer queue.
-  expect(callers.depth()).toBe(1)
-  await microtasks(10)
-  expect(callers.outcomes().every((reason) => DeadlineExceededError.is(reason))).toBe(true)
   expect(owner.release()).toBe(true)
 })
 

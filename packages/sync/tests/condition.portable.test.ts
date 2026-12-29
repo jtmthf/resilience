@@ -4,8 +4,9 @@ import { createCancellationScope, DeadlineExceededError } from '@resiliencejs/ca
 import { Deadline, Duration, type TimeSource } from '@resiliencejs/time'
 import { createVirtualClock } from '@resiliencejs/time/testing'
 import { ClosedError, Condition } from '../src/index.js'
+import { lateScope } from './late-clock.js'
 import { microtasks } from './microtasks.js'
-import { overdueCallers } from './overdue-callers.js'
+import { expectOverdueCallersWithoutNesting } from './overdue-callers.js'
 
 it('only wakes current waits and registers before returning', async () => {
   const changed = new Condition()
@@ -256,30 +257,61 @@ it.each(['notifyOne', 'close'] as const)(
 
 it('interrupts overdue callers without nesting when their listeners close it too', async () => {
   const changed = new Condition()
-  const callers = overdueCallers(
-    300,
+  await expectOverdueCallersWithoutNesting(
     (options) => changed.wait(options),
     () => changed.close(),
   )
-  callers.expire()
-  changed.close()
-  // A close that nested once per caller would overflow the stack in a longer queue.
-  expect(callers.depth()).toBe(1)
-  await microtasks(10)
-  expect(callers.outcomes().every((reason) => DeadlineExceededError.is(reason))).toBe(true)
 })
 
 it('interrupts overdue callers without nesting when their listeners notify', async () => {
   const changed = new Condition()
-  const callers = overdueCallers(
-    300,
+  await expectOverdueCallersWithoutNesting(
     (options) => changed.wait(options),
     () => changed.notifyAll(),
   )
-  callers.expire()
+})
+
+/** Reads how far a wait has got, without awaiting one that may never settle. */
+function progressOf(wait: Promise<void>): () => unknown {
+  let state: unknown = 'pending'
+  void wait.then(
+    () => {
+      state = 'ready'
+    },
+    (reason: unknown) => {
+      state = reason
+    },
+  )
+  return () => state
+}
+
+it('wakes a wait that the listener of an overdue deadline registered before notifying', async () => {
+  const changed = new Condition()
+  const { scope, expire } = lateScope()
+  const waits = [changed.wait({ scope }), changed.wait()]
+  scope.signal.addEventListener('abort', () => {
+    waits.push(changed.wait())
+    changed.notifyAll()
+  })
+  expire()
   changed.notifyAll()
-  // A notification that nested once per caller would overflow the stack in a longer queue.
-  expect(callers.depth()).toBe(1)
+  const progress = waits.map(progressOf)
   await microtasks(10)
-  expect(callers.outcomes().every((reason) => DeadlineExceededError.is(reason))).toBe(true)
+  const [overdue, ...others] = progress.map((read) => read())
+  expect(overdue).toBeInstanceOf(DeadlineExceededError)
+  expect(others).toEqual(['ready', 'ready'])
+})
+
+it('serves a notification that the listener of an overdue deadline requested, as one more wake', async () => {
+  const changed = new Condition()
+  const { scope, expire } = lateScope()
+  const waits = [changed.wait({ scope }), changed.wait(), changed.wait()]
+  scope.signal.addEventListener('abort', () => changed.notifyOne())
+  expire()
+  changed.notifyOne()
+  const progress = waits.map(progressOf)
+  await microtasks(10)
+  const [overdue, ...others] = progress.map((read) => read())
+  expect(overdue).toBeInstanceOf(DeadlineExceededError)
+  expect(others).toEqual(['ready', 'ready'])
 })

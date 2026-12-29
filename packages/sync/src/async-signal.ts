@@ -7,6 +7,9 @@ export interface AsyncSignalOptions {
   readonly autoReset?: boolean | undefined
 }
 
+/** A wake to serve: the longest waiting caller, or every waiter at once. */
+type Wake = 'one' | 'all'
+
 /**
  * A remembered indication of readiness. It stays set until `reset()`, so
  * callers that arrive late proceed without polling.
@@ -30,13 +33,14 @@ export class AsyncSignal {
   #oldestTicket = 0
   readonly #autoReset: boolean
   /**
-   * A pass that ends waits. Only the pass runs an ending step: a `set()` or
-   * `close()` from the listener of a waiter it catches up joins the pass
-   * instead of ending the remaining waits again, once per overdue waiter.
+   * A pass that ends waits. Only the pass serves wakes and closures: a `set()`
+   * or `close()` from the listener of a waiter it catches up joins the pass as
+   * a request, instead of ending the remaining waits again, once per overdue
+   * waiter, until the stack overflows.
    */
   #ending = false
-  /** Indications that listeners requested from the pass in progress, which it still delivers. */
-  #indications = 0
+  /** Wakes that listeners requested from the pass in progress, which serves them in turn. */
+  readonly #wakeRequests: Wake[] = []
 
   static {
     this.prototype[Symbol.dispose] = function dispose(this: AsyncSignal): void {
@@ -58,17 +62,19 @@ export class AsyncSignal {
   set(): void {
     if (this.#state === 'closed') return
     if (this.#ending) {
-      // The pass in progress reaches the same waiters. A reentrant call adds the
-      // indication it carries, or nothing when every waiter is woken anyway.
-      if (this.#autoReset) this.#indications++
+      // The pass in progress serves the wake in its turn, as the nested call it replaces did.
+      this.#wakeRequests.push(this.#autoReset ? 'one' : 'all')
       return
     }
     this.#ending = true
     try {
-      if (this.#autoReset) this.#deliverIndications(1)
-      else this.#wakeEveryWaiter()
+      this.#serve(this.#autoReset ? 'one' : 'all', false)
+      this.#serveWakeRequests()
+      // A closure that a listener requested while the pass ran ends the waits it left.
+      if (this.#isClosed()) this.#endAsClosed()
     } finally {
       this.#ending = false
+      this.#wakeRequests.length = 0
     }
   }
 
@@ -90,13 +96,15 @@ export class AsyncSignal {
     }
     this.#ending = true
     try {
+      // A wake that the listener of an overdue waiter requested is served first,
+      // as the nested call it replaces was, before this closure takes the rest.
       this.#catchUpWaiters()
-      // A set that the listener of an overdue waiter made still delivers its indication.
-      if (this.#autoReset) this.#deliverIndications(0)
+      this.#serveWakeRequests()
       this.#state = 'closed'
       this.#endAsClosed()
     } finally {
       this.#ending = false
+      this.#wakeRequests.length = 0
     }
   }
 
@@ -127,72 +135,59 @@ export class AsyncSignal {
   }
 
   /**
-   * Delivers `count` indications, and any that listeners request along the way,
-   * to the longest waiting callers that survive their late interruptions.
-   * Catching up removes a waiter whose interruption came first, and its
-   * listeners can use this signal, so each delivery starts from the queue as it
-   * then is. Indications that nobody is left to take collapse into one that the
-   * next wait takes.
+   * Serves one wake: the longest waiting caller that survives its late
+   * interruptions for `one`, or every waiter for `all`. Catching up removes a
+   * waiter whose interruption came first, and its listeners can use this
+   * signal, so each wake starts from the queue as it then is. A wake that a
+   * listener requested (`fromListener`) is served whatever its listeners went
+   * on to do, while the caller's own wake gives way to a closure requested
+   * while it ran. A wake that nobody is left to take is remembered for the
+   * next wait.
    */
-  #deliverIndications(count: number): void {
-    let indications = count
-    for (;;) {
-      // A set that a listener requested joins this pass instead of nesting another one.
-      indications += this.#indications
-      this.#indications = 0
-      if (this.#isClosed()) {
+  #serve(wake: Wake, fromListener: boolean): void {
+    if (wake === 'all') {
+      this.#catchUpWaiters()
+      if (!fromListener && this.#isClosed()) {
         this.#endAsClosed()
         return
       }
-      if (indications <= 0) return
-      let found: Waiter | undefined
-      while (this.#waiters.size > 0) {
-        const waiter = this.#waiters.get(this.#oldestTicket)
-        if (waiter === undefined) {
-          this.#oldestTicket++
-        } else if (!waiter.catchUp()) {
-          found = waiter
-          break
-        }
-      }
-      if (found === undefined) {
-        // Nobody is left to wake, so however many indications were requested, one is remembered.
-        if (!this.#isClosed()) this.#state = 'set'
-        // A request that a listener made while nobody waits collapses into the same
-        // remembered indication, so it must not survive into a later pass.
-        if (this.#indications === 0) return
-        continue
-      }
-      // Catching up can run listeners that close the signal.
-      if (this.#isClosed()) {
-        this.#endAsClosed()
-        return
-      }
-      this.#waiters.delete(this.#oldestTicket)
-      found.resolve(nothing)
-      found.release()
-      indications--
+      this.#state = 'set'
+      this.#endRemaining((waiter) => waiter.resolve(nothing))
+      return
     }
-  }
-
-  /**
-   * Whether the signal is closed. Read through a method because a listener that
-   * catching up runs can close it between two reads of the field.
-   */
-  #isClosed(): boolean {
-    return this.#state === 'closed'
-  }
-
-  /** Catches every waiter up and wakes the rest, unless a listener closed the signal. */
-  #wakeEveryWaiter(): void {
-    this.#catchUpWaiters()
-    // Catching up can run listeners that close the signal.
-    if (this.#state === 'closed') {
+    let found: Waiter | undefined
+    while (this.#waiters.size > 0) {
+      const waiter = this.#waiters.get(this.#oldestTicket)
+      if (waiter === undefined) {
+        this.#oldestTicket++
+      } else if (!waiter.catchUp()) {
+        found = waiter
+        break
+      }
+    }
+    if (found === undefined) {
+      // Nobody is left to wake, so the indication is remembered for the next wait.
+      if (!this.#isClosed()) this.#state = 'set'
+      return
+    }
+    if (!fromListener && this.#isClosed()) {
       this.#endAsClosed()
       return
     }
-    this.#state = 'set'
-    this.#endRemaining((waiter) => waiter.resolve(nothing))
+    this.#waiters.delete(this.#oldestTicket)
+    found.resolve(nothing)
+    found.release()
+  }
+
+  /** Serves the wakes that listeners requested, in the order they requested them. */
+  #serveWakeRequests(): void {
+    for (
+      let wake = this.#wakeRequests.shift();
+      wake !== undefined;
+      wake = this.#wakeRequests.shift()
+    ) {
+      this.#serve(wake, true)
+    }
   }
 
   /** Applies the late interruption of every waiter. Listeners that run can use or close the signal. */
@@ -214,5 +209,14 @@ export class AsyncSignal {
     this.#waiters = new Map()
     for (const waiter of waiters.values()) end(waiter)
     for (const waiter of waiters.values()) waiter.release()
+  }
+
+  /**
+   * Whether the signal is closed. Read through a method because TypeScript
+   * cannot see that a listener which catching up runs can close it, so it
+   * reports a second comparison of the field in the same method as impossible.
+   */
+  #isClosed(): boolean {
+    return this.#state === 'closed'
   }
 }
