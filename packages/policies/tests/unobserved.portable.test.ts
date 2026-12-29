@@ -137,11 +137,15 @@ describe('an operation whose work reads its context late', () => {
 
   it('keeps the deadline of an attempt that outlived it', async () => {
     const finished = Promise.withResolvers<AttemptContext>()
+    let called = false
     const work = async (context: AttemptContext) => {
-      await systemTimeSource.sleep(Duration.milliseconds(30))
+      called = true
+      await systemTimeSource.sleep(Duration.milliseconds(400))
       finished.resolve(context)
     }
-    await expect(timeout('5ms').execute(work)).rejects.toThrow('deadline')
+    await expect(timeout('200ms').execute(work)).rejects.toThrow('deadline')
+    // A deadline that passes first rejects the same way, and nothing would resolve `finished`.
+    if (!called) throw new Error('The deadline passed before the work was called')
     const { deadline, signal } = await finished.promise
     expect(deadline.isUnlimited).toBe(false)
     expect(DeadlineExceededError.is(signal.reason)).toBe(true)
