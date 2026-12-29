@@ -3,6 +3,7 @@ import { Deadline, Duration } from '@resiliencejs/time'
 import { createVirtualClock } from '@resiliencejs/time/testing'
 import { describe, expect, it } from '@fixture/test-runner'
 import { ClosedError, ResourcePool, type ResourcePoolDiagnostic } from '../src/index.js'
+import { lateScope } from './late-clock.js'
 import { microtasks } from './microtasks.js'
 import { track } from './track-lease.js'
 
@@ -499,6 +500,42 @@ describe('ResourcePool close and drain', () => {
     await microtasks(5)
     expect(diagnostics).toHaveLength(1)
     await pool.close()
+  })
+
+  it('reports an abort error only if its creation had not been told to stop', async () => {
+    const calls: PromiseWithResolvers<number>[] = []
+    const diagnostics: ResourcePoolDiagnostic<number>[] = []
+    const pool = new ResourcePool<number>({
+      max: 1,
+      create: () => {
+        const call = Promise.withResolvers<number>()
+        calls.push(call)
+        return call.promise
+      },
+      onDiagnostic: (diagnostic) => diagnostics.push(diagnostic),
+    })
+    const controller = new AbortController()
+    const stopped = track(pool.acquire({ signal: controller.signal }))
+    controller.abort('left')
+    calls[0]?.reject(new DOMException('Stopped', 'AbortError'))
+    await microtasks(5)
+    expect(stopped.outcome).toBe('left')
+    expect(diagnostics).toEqual([])
+
+    // The deadline passes unnoticed, so nothing tells this creation to stop before it fails.
+    const { scope, expire } = lateScope()
+    const overdue = track(pool.acquire({ scope }))
+    let closing: Promise<unknown> | undefined
+    scope.signal.addEventListener('abort', () => {
+      closing = pool.close().catch((reason: unknown) => reason)
+    })
+    const error = new DOMException('Connection aborted', 'AbortError')
+    expire()
+    calls[1]?.reject(error)
+    await microtasks(5)
+    expect(overdue.outcome).toBeInstanceOf(DeadlineExceededError)
+    expect(diagnostics).toEqual([{ type: 'create.failed', error }])
+    expect(await closing).toBe(error)
   })
 
   it('rejects a close wait whose deadline expires while cleanup continues', async () => {

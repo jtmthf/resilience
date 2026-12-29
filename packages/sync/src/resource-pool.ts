@@ -437,10 +437,8 @@ export class ResourcePool<T> {
   }
 
   #failed(creation: Creation<T>, error: unknown): void {
-    // An overdue deadline came before the failure. Applying it can run listeners that use the pool.
-    if (typeof creation.recipient === 'object') creation.recipient.waiter.catchUp()
+    const recipient = this.#settle(creation)
     this.#creating--
-    const recipient = this.#demand.settle(creation)
     if (recipient) {
       this.#demand.delete(recipient)
       recipient.waiter.reject(error)
