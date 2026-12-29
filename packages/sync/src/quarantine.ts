@@ -14,7 +14,10 @@ export interface DestructionFailedDiagnostic<T> {
   readonly failure: DestructionFailure<T>
 }
 
-/** An unclaimed factory failure reported to `onDiagnostic`, where no caller received it. */
+/**
+ * A factory failure that no borrower received, reported to `onDiagnostic`. While the pool is open,
+ * the failure that `warmup` rejects with is not reported too.
+ */
 export interface CreateFailedDiagnostic {
   readonly type: 'create.failed'
   readonly error: unknown

@@ -42,18 +42,49 @@ export class Validation<T> extends Supply<T> {
   }
 }
 
+/** The factory calls that one `warmup` started. */
+export class Warmup {
+  readonly #calls: Promise<unknown>[] = []
+  #failure: { readonly reason: unknown } | undefined
+
+  add(call: Promise<unknown>): void {
+    this.#calls.push(call)
+  }
+
+  /** Records a failure. Returns whether `finished` rejects with it, which it does only for the first. */
+  fail(reason: unknown): boolean {
+    if (this.#failure !== undefined) return false
+    this.#failure = { reason }
+    return true
+  }
+
+  /** Resolves once every call succeeds, or rejects with the first failure. */
+  async finished(): Promise<void> {
+    try {
+      await Promise.all(this.#calls)
+    } catch (error) {
+      // Calls that failed in the same turn can reach Promise.all in another order.
+      throw this.#failure === undefined ? error : this.#failure.reason
+    }
+  }
+}
+
 /**
  * An unfinished factory call. Its recipient receives a failure. The failure of one told to stop
  * says nothing about any other caller.
  */
 export class Creation<T> extends Supply<T> {
   #controller: AbortController | undefined
-  /** Whether `warmup` awaits this call's promise and receives its failure. */
-  readonly warming: boolean
+  readonly #warmup: Warmup | undefined
 
-  constructor(warming = false) {
+  constructor(warmup?: Warmup) {
     super()
-    this.warming = warming
+    this.#warmup = warmup
+  }
+
+  /** Tells the `warmup` that started this call, if any. Returns whether it rejects with the failure. */
+  failWarmup(reason: unknown): boolean {
+    return this.#warmup?.fail(reason) === true
   }
 
   /** Created on first use, because many factories never read it. */

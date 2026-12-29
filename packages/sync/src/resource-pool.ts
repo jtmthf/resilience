@@ -5,7 +5,7 @@ import { checkInteger } from './check-integer.js'
 import { Demand, endDemand, supplyFirst, type SupplyPass } from './demand.js'
 import { ClosedError } from './errors.js'
 import type { AsyncDisposalHook } from './host-types.js'
-import { Creation, Supply, Validation, type CreateContext, type Request } from './supply.js'
+import { Creation, Supply, Validation, Warmup, type CreateContext, type Request } from './supply.js'
 import { CloseDrain } from './close-drain.js'
 import { Destruction, type DestructionOutcome } from './destruction.js'
 import {
@@ -117,17 +117,20 @@ export class ResourcePool<T> {
     this.#onDiagnostic = onDiagnostic
   }
 
-  /** Start enough creations to reach count occupied slots. Borrowers can use them immediately. */
+  /**
+   * Start enough creations to reach count occupied slots. Borrowers can use them immediately.
+   * Rejects with the first failure among them. Later ones that no borrower receives are diagnostics.
+   */
   async warmup(count: number): Promise<void> {
     checkInteger(count, { name: 'Warmup count', min: 0, max: this.#max })
     if (this.#closed) throw new ClosedError('The resource pool was closed')
-    const started: Promise<T>[] = []
+    const warmup = new Warmup()
     while (!this.closed && this.size < count && this.size < this.#max) {
-      const creation = new Creation<T>(true)
+      const creation = new Creation<T>(warmup)
       this.#demand.addSpare(creation)
-      started.push(this.#start(creation))
+      warmup.add(this.#start(creation))
     }
-    await Promise.all(started)
+    await warmup.finished()
   }
 
   /** Change capacity immediately, preserving owners. Zero pauses new reservations. */
@@ -435,16 +438,15 @@ export class ResourcePool<T> {
       recipient.waiter.reject(error)
       recipient.waiter.release()
     }
+    const warmupRejects = creation.failWarmup(error)
     // A failure no caller receives is a lifecycle failure, unless it is only the cancellation of an
-    // abandoned call. While open, warmup callers receive their spare creations' failures from
-    // warmup itself. During shutdown, any outstanding failure also belongs to close.
+    // abandoned call. While open, warmup delivers its first failure itself. During shutdown, any
+    // outstanding failure also belongs to close.
     const unclaimed = recipient === undefined && !creation.isCancellation(error)
-    const reportToDiagnostic = unclaimed && (!creation.warming || this.#closed)
+    const reported = unclaimed && (!warmupRejects || this.#closed)
     if (unclaimed && this.#drain !== undefined) this.#drain.fail(error)
     this.#supply()
-    if (reportToDiagnostic && this.#onDiagnostic) {
-      emitDiagnostic(this.#onDiagnostic, { type: 'create.failed', error })
-    }
+    if (reported) emitDiagnostic(this.#onDiagnostic, { type: 'create.failed', error })
     if (this.#closed) this.#checkDrain()
   }
 
@@ -517,8 +519,8 @@ export class ResourcePool<T> {
       this.#supply()
     } else {
       const failure = this.#quarantine.make(outcome.error, value)
-      if (this.#closed) {
-        this.#drain?.fail(outcome.error)
+      if (this.#drain !== undefined) {
+        this.#drain.fail(outcome.error)
       } else {
         this.#quarantine.add(failure)
         if (this.#idle.count > 0) this.#trim()

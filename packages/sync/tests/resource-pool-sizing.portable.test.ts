@@ -1,6 +1,5 @@
 import { createVirtualClock } from '@resiliencejs/time/testing'
-import type { TimeSource } from '@resiliencejs/time'
-import { lateClock, second } from './late-clock.js'
+import { cancelClock, lateClock, second } from './late-clock.js'
 import { microtasks } from './microtasks.js'
 import { expect, it } from '@fixture/test-runner'
 import { ResourcePool } from '../src/index.js'
@@ -255,21 +254,9 @@ it('preserves an existing reservation across a pause and retires it on return', 
 })
 
 it('reserves a retired slot before timer cancellation can reenter close()', async () => {
-  const base = lateClock()
   const destruction = Promise.withResolvers<void>()
   let cancelAction = () => {}
-  const time: TimeSource = {
-    ...base.time,
-    schedule: (delay, callback) => {
-      const handle = base.time.schedule(delay, callback)
-      return {
-        cancel() {
-          handle.cancel()
-          cancelAction()
-        },
-      }
-    },
-  }
+  const { time, advance } = cancelClock(() => cancelAction())
   let closeStarted: Promise<void> | undefined
   const pool: ResourcePool<number> = new ResourcePool({
     max: 1,
@@ -279,7 +266,7 @@ it('reserves a retired slot before timer cancellation can reenter close()', asyn
     destroy: () => destruction.promise,
   })
   await pool.warmup(1)
-  base.advance()
+  advance()
 
   try {
     cancelAction = () => {
@@ -305,23 +292,11 @@ it('reserves a retired slot before timer cancellation can reenter close()', asyn
 })
 
 it('reserves a retired slot before timer cancellation can reenter acquire()', async () => {
-  const base = lateClock()
   const destruction = Promise.withResolvers<void>()
   const factory = Promise.withResolvers<number>()
   let cancelAction = () => {}
   let creates = 0
-  const time: TimeSource = {
-    ...base.time,
-    schedule: (delay, callback) => {
-      const handle = base.time.schedule(delay, callback)
-      return {
-        cancel() {
-          handle.cancel()
-          cancelAction()
-        },
-      }
-    },
-  }
+  const { time, advance } = cancelClock(() => cancelAction())
   const pool: ResourcePool<number> = new ResourcePool({
     max: 1,
     time,
@@ -333,7 +308,7 @@ it('reserves a retired slot before timer cancellation can reenter acquire()', as
     destroy: () => destruction.promise,
   })
   await pool.warmup(1)
-  base.advance()
+  advance()
 
   cancelAction = () => {
     void pool.acquire().catch(() => {})

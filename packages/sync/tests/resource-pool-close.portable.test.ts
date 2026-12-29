@@ -706,4 +706,31 @@ describe('ResourcePool close and drain', () => {
     expect(pool.size).toBe(0)
     expect(pool.quarantined).toBe(0)
   })
+
+  it.each([0, 2])(
+    'reports the warmup failures that warmup itself does not reject with when creation %i fails first',
+    async (earliest) => {
+      const errors = [0, 1, 2].map((index) => new Error(`failure ${index}`))
+      const calls = errors.map(() => Promise.withResolvers<number>())
+      const diagnostics: unknown[] = []
+      let next = 0
+      const pool = new ResourcePool<number>({
+        max: 3,
+        create: () => calls[next++]?.promise ?? 0,
+        onDiagnostic: (diagnostic) => {
+          if (diagnostic.type === 'create.failed') diagnostics.push(diagnostic.error)
+        },
+      })
+      const warming = pool.warmup(3)
+      const first = errors[earliest]
+      const later = errors.filter((error) => error !== first)
+      calls[earliest]?.reject(first)
+      for (const [index, call] of calls.entries()) call.reject(errors[index])
+      await expect(warming).rejects.toBe(first)
+      await microtasks(5)
+      expect(diagnostics).toEqual(later)
+      expect(pool.size).toBe(0)
+      await pool.close()
+    },
+  )
 })

@@ -73,9 +73,10 @@ export class CloseDrain {
       const { signal, scope } = options
       if (signal === undefined && scope === undefined) return this.#promise
       const interruption = interruptionOf(options)
-      if (interruption !== undefined) return this.#detach(Promise.reject(interruption.reason))
+      if (interruption !== undefined)
+        return this.#observeShared(Promise.reject(interruption.reason))
     } catch (error) {
-      return this.#detach(Promise.reject(error))
+      return this.#observeShared(Promise.reject(error))
     }
     if (this.#settled) return this.#promise
     const waiters = (this.#waiters ??= new Set<Waiter>())
@@ -84,14 +85,15 @@ export class CloseDrain {
       if (waiter !== undefined) waiters.delete(waiter)
     })
     if (!waiter.ended) waiters.add(waiter)
-    return this.#detach(waiter.promise)
+    return this.#observeShared(waiter.promise)
   }
 
   /**
    * Returns a wait's own promise. Its caller never sees the shared one, so the shared rejection is
-   * observed here. A plain close that nobody handles still reports its failure as unhandled.
+   * observed here. If every close is a plain one that nobody handles, the host still reports the
+   * failure as unhandled.
    */
-  #detach(wait: Promise<void>): Promise<void> {
+  #observeShared(wait: Promise<void>): Promise<void> {
     void this.#promise.catch(() => {})
     return wait
   }

@@ -697,7 +697,9 @@ runs on every supported host.
   has yet to resume. Work that has started keeps its resource until it finishes.
 - A factory failure rejects one caller, the one that the creation was meant for, and the pool never
   retries on that caller's behalf. When a caller is served by another resource first, its creation passes to
-  the next caller without one. A failure that no caller was expecting is reported to `onDiagnostic` (`create.failed`) unless it is only the cancellation of an abandoned factory call.
+  the next caller without one. `warmup` rejects with the first failure among the creations it
+  started. Any other failure that no caller was expecting is reported to `onDiagnostic` (`create.failed`),
+  unless it is only the cancellation of an abandoned factory call.
 - While the pool is open, `size` counts every occupied slot: `idle`, `leased`, `creating`, `validating`,
   `destroying` and `quarantined` (slots whose destruction failed). `leased` includes resources reserved
   for callers about to receive them, who still count as `pending`. `capacity` is `max`. Once the pool
@@ -895,8 +897,8 @@ runs on every supported host.
 - A factory that rejects with its signal's reason or an `AbortError` after being told to stop is only
   passing on cancellation: it neither produces a diagnostic nor fails `close()`. A factory that
   produces a resource late has it destroyed before `close()` settles. A factory failure meant for a
-  waiting `acquire` or `use` caller rejects that caller. While the pool is open, a failure of a
-  creation started by `warmup` rejects `warmup()`. Any other unclaimed factory failure is reported
+  waiting `acquire` or `use` caller rejects that caller. While the pool is open, the first
+  failure among the creations that a `warmup` started rejects `warmup()`. Any other unclaimed factory failure is reported
   to `onDiagnostic` with `type: 'create.failed'` and `error` — including one from a `warmup` creation
   still running when `close()` starts — and, if it settles after closure, also fails `close()` (while
   still rejecting `warmup()` if `warmup` started it). Failed destructions always reach `onDiagnostic` as `'destruction.failed'`, whether
