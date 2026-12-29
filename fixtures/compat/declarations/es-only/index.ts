@@ -40,6 +40,7 @@ import {
   withTaskGroup,
   Deferred,
   KeyedMutex,
+  KeyedSemaphore,
   Mutex,
   Permit,
   ReadWriteLock,
@@ -329,6 +330,12 @@ export const keyed: Promise<Permit> = accounts.acquire({ name: 'Ada' }, waitOpti
 export const keyedNow: Permit | undefined = accounts.tryAcquire({ name: 'Ada' })
 const keyedUser = accounts.runExclusive({ name: 'Ada' }, user, waitOptions)
 export const keyedInference: true = true satisfies Equal<typeof keyedUser, Promise<User>>
+
+const tenants = new KeyedSemaphore<User>(2)
+export const tenantPermit: Promise<Permit> = tenants.acquire({ name: 'Ada' }, acquireOptions)
+export const tenantNow: Permit | undefined = tenants.tryAcquire({ name: 'Ada' }, { weight: 2 })
+const tenantUser = tenants.run({ name: 'Ada' }, user, acquireOptions)
+export const tenantInference: true = true satisfies Equal<typeof tenantUser, Promise<User>>
 
 const barrier = new Barrier(2)
 export const arrived: Promise<void> = barrier.arriveAndWait(waitOptions)

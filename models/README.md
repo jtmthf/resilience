@@ -2,15 +2,15 @@
 
 Each directory holds a bounded [TLA+](https://lamport.azurewebsites.net/tla/tla.html) model of one synchronization protocol, written before the implementation. [ADR 0028](../docs/adr/0028-model-synchronization-protocols-in-tla.md) records why we chose TLA+. The models are never published.
 
-| Protocol                                   | Used by                                                                   |
-| ------------------------------------------ | ------------------------------------------------------------------------- |
-| [Semaphore](semaphore/README.md)           | Permits, semaphores, the mutex and the read-write lock                    |
-| [Resource pool](pool/README.md)            | Exclusive leases and slot accounting                                      |
-| [Automatic-reset signal](signal/README.md) | `AsyncSignal` with `autoReset`. Specializes the semaphore's handoff       |
-| [Countdown latch](latch/README.md)         | `CountdownLatch`                                                          |
-| [Barrier](barrier/README.md)               | `Barrier`                                                                 |
-| [Keyed mutex](keyed/README.md)             | `KeyedMutex`. Adds reclaimed and replaced keys to the semaphore's handoff |
-| [Task group](group/README.md)              | Child registration, cancellation and joining                              |
+| Protocol                                   | Used by                                                                                        |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| [Semaphore](semaphore/README.md)           | Permits, semaphores, the mutex and the read-write lock                                         |
+| [Resource pool](pool/README.md)            | Exclusive leases and slot accounting                                                           |
+| [Automatic-reset signal](signal/README.md) | `AsyncSignal` with `autoReset`. Specializes the semaphore's handoff                            |
+| [Countdown latch](latch/README.md)         | `CountdownLatch`                                                                               |
+| [Barrier](barrier/README.md)               | `Barrier`                                                                                      |
+| [Keyed semaphore](keyed/README.md)         | `KeyedSemaphore` and `KeyedMutex`. Adds reclaimed and replaced keys to the semaphore's handoff |
+| [Task group](group/README.md)              | Child registration, cancellation and joining                                                   |
 
 ## Checking the models
 
