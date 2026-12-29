@@ -22,5 +22,5 @@ export {
   type CreateContext,
   type ResourcePoolOptions,
 } from './resource-pool.js'
-export { TaskGroup, withTaskGroup, type TaskContext } from './task-group.js'
+export { TaskGroup, withTaskGroup, type TaskContext, type TaskGroupOptions } from './task-group.js'
 export { Singleflight, type FlightContext } from './singleflight.js'
