@@ -20,6 +20,7 @@ import {
   ReadWriteLock,
   ResourcePool,
   Semaphore,
+  Singleflight,
   withTaskGroup,
   type WaitOptions,
 } from '@resiliencejs/sync'
@@ -30,6 +31,7 @@ import * as cockatiel from 'cockatiel'
 import { Effect, Schedule } from 'effect'
 import { backOff } from 'exponential-backoff'
 import CircuitBreaker from 'opossum'
+import pMemoize from 'p-memoize'
 import pRetry from 'p-retry'
 import pTimeout from 'p-timeout'
 
@@ -594,6 +596,37 @@ function keyedLibraries(count: number): Scenario['libraries'] {
   }
 }
 
+/** The least code that shares outstanding work and forgets it once it finishes. */
+class HandWrittenFlights {
+  readonly #outstanding = new Map<string, Promise<string>>()
+
+  run(key: string, work: Run): Promise<string> {
+    const outstanding = this.#outstanding.get(key)
+    if (outstanding) return outstanding
+    const outcome = work().finally(() => {
+      this.#outstanding.delete(key)
+    })
+    this.#outstanding.set(key, outcome)
+    return outcome
+  }
+}
+
+function flightLibraries(count: number): Scenario['libraries'] {
+  const nextKey = keysOf(count)
+  const handWritten = new HandWrittenFlights()
+  const flights = new Singleflight<string, string>()
+  const memoized = pMemoize((_key: string) => succeed(), { cache: false })
+  return {
+    'hand-written': () => handWritten.run(nextKey(), succeed),
+    resilience: () => flights.run(nextKey(), succeed),
+    'resilience (reads signal)': () =>
+      flights.run(nextKey(), ({ signal }) => succeedWithSignal(signal)),
+    'resilience (scope)': () => flights.run(nextKey(), succeed, { scope: liveScope }),
+    'resilience (signal)': () => flights.run(nextKey(), succeed, { signal: liveSignal }),
+    'p-memoize (no cache)': () => memoized(nextKey()),
+  }
+}
+
 /** The least code that lets any caller leave a queue in constant time. Its one slot is never free. */
 class HandWrittenCancellableQueue {
   readonly #waiting = new Set<() => void>()
@@ -935,6 +968,28 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
     calls: 1,
     concurrency: 1_000,
     libraries: keyedLibraries(10),
+  },
+  'flight-reuse': {
+    description:
+      'Run one asynchronous callback at a time for one of 10 keys, with nobody to share it.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: flightLibraries(10),
+  },
+  'flight-independent': {
+    description: 'Run 1,000 asynchronous callbacks at once, each for its own key.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1_000,
+    libraries: flightLibraries(1_000),
+  },
+  'flight-shared': {
+    description: 'Share one asynchronous callback between 1,000 callers of one key.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1_000,
+    libraries: flightLibraries(1),
   },
   'semaphore-cancellation': {
     description:

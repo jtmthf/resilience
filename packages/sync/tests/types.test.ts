@@ -11,11 +11,13 @@ import {
   Mutex,
   ReadWriteLock,
   Semaphore,
+  Singleflight,
   withTaskGroup,
   type TaskGroup,
   type TaskGroupOptions,
   type AcquireOptions,
   type AsyncSignalOptions,
+  type FlightContext,
   type Permit,
   type WaitOptions,
 } from '../src/index.js'
@@ -269,4 +271,32 @@ it('infers native promises for children and the scope result', async () => {
   await result
   expectTypeOf<TaskGroup>().toExtend<AsyncDisposable>()
   expectTypeOf<TaskGroupOptions['failureMode']>().toEqualTypeOf<'cancel' | 'collect' | undefined>()
+})
+
+export function rejectedFlights(
+  flights: Singleflight<string, number>,
+  controller: AbortController,
+): void {
+  // @ts-expect-error every caller of a key expects the same type of result
+  void flights.run('a', () => 'one')
+  // @ts-expect-error the key has the type the flights were created with
+  void flights.run(1, () => 1)
+  // @ts-expect-error a signal belongs under a named option
+  void flights.run('a', () => 1, controller.signal)
+}
+
+it('shares results of one type and gives the work a signal', async () => {
+  const flights = new Singleflight<string, number>()
+  const options: WaitOptions = {}
+  const sync = flights.run('sync', () => 1, options)
+  const shared = flights.run('async', (context) => {
+    // It can only observe cancellation, because it shares its scope with every caller.
+    expectTypeOf(context).toEqualTypeOf<{ readonly signal: AbortSignal }>()
+    expectTypeOf(context).toEqualTypeOf<FlightContext>()
+    expectTypeOf(context.signal).toEqualTypeOf<AbortSignal>()
+    return Promise.resolve(1)
+  })
+  expectTypeOf(sync).toEqualTypeOf<Promise<number>>()
+  expectTypeOf(shared).toEqualTypeOf<Promise<number>>()
+  await Promise.all([sync, shared])
 })
