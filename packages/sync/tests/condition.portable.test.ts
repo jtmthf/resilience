@@ -6,7 +6,7 @@ import { createVirtualClock } from '@resiliencejs/time/testing'
 import { ClosedError, Condition } from '../src/index.js'
 import { lateScope } from './late-clock.js'
 import { microtasks } from './microtasks.js'
-import { expectOverdueCallersWithoutNesting } from './overdue-callers.js'
+import { expectOverdueCallersWithoutNesting, overdueCallers } from './overdue-callers.js'
 
 it('only wakes current waits and registers before returning', async () => {
   const changed = new Condition()
@@ -315,3 +315,41 @@ it('serves a notification that the listener of an overdue deadline requested, as
   expect(overdue).toBeInstanceOf(DeadlineExceededError)
   expect(others).toEqual(['ready', 'ready'])
 })
+
+it('serves a notification for a waiter that the scan in progress has passed', async () => {
+  const changed = new Condition()
+  const { scope, expire } = lateScope()
+  let ready = false
+  scope.signal.addEventListener('abort', () => {
+    ready = true
+    changed.notifyAll()
+  })
+  const passed = outcome(changed.waitUntil(() => ready))
+  const overdue = outcome(changed.wait({ scope }))
+  const blocked = outcome(changed.waitUntil(() => false))
+  expire()
+  changed.notifyAll()
+  // Closing rejects whatever the notifications left.
+  changed.close()
+  expect(await passed).toBeUndefined()
+  expect(await overdue).toBeInstanceOf(DeadlineExceededError)
+  expect(await blocked).toBeInstanceOf(ClosedError)
+})
+
+it.each(['notifyAll', 'notifyOne', 'close'] as const)(
+  'interrupts overdue callers one after another when their listeners mix operations (%s)',
+  (operation) => {
+    const changed = new Condition()
+    let calls = 0
+    const callers = overdueCallers(
+      (options) => changed.wait(options),
+      () => {
+        if (calls++ % 2 === 0) changed.notifyAll()
+        else changed.close()
+      },
+    )
+    callers.expire()
+    changed[operation]()
+    expect(callers.depth()).toBe(1)
+  },
+)

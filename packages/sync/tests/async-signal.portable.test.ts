@@ -140,6 +140,27 @@ describe('AsyncSignal', () => {
     expect(middle).toEqual({ kind: 'ready' })
     expect(closing).toMatchObject({ kind: 'rejected', reason: { name: 'DeadlineExceededError' } })
   })
+
+  it.each([false, true])(
+    'stays closed when a listener sets and then closes it during a set (autoReset: %s)',
+    async (autoReset) => {
+      const ready = new AsyncSignal({ autoReset })
+      const { scope, expire } = lateScope()
+      scope.signal.addEventListener('abort', () => {
+        ready.set()
+        ready.close()
+      })
+      const overdue = track(ready.wait({ scope }))
+      const next = track(ready.wait())
+      expire()
+      ready.set()
+      const later = track(ready.wait())
+      await flush()
+      expect(overdue()).toMatchObject({ reason: { name: 'DeadlineExceededError' } })
+      expect(next()).toEqual({ kind: 'ready' })
+      expect(later()).toMatchObject({ reason: { name: 'ClosedError' } })
+    },
+  )
 })
 
 describe('AsyncSignal with automatic reset', () => {
