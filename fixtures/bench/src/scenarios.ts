@@ -649,7 +649,7 @@ class HandWrittenCancellableQueue {
 const handWrittenBlocked = new HandWrittenCancellableQueue()
 const blockedSlot = new Semaphore(1)
 blockedSlot.tryAcquire()
-const blockedPool = new ResourcePool({ max: 1, create: succeed })
+const blockedPool = new ResourcePool({ max: 1, create: (): string => VALUE })
 void blockedPool.acquire()
 const storm: (() => void)[] = []
 
