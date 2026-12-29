@@ -733,7 +733,8 @@ runs on every supported host.
   one once a slot is free. A new resource is trusted and a factory failure rejects as usual, so an acquisition
   cannot keep replacing resources forever.
 - Interrupting a caller does not interrupt the check. Nobody can borrow the resource until it ends. A healthy
-  resource then goes to the next caller or idle storage, and is destroyed if the pool has closed.
+  resource then goes to the next caller or idle storage, and is destroyed if the pool has closed. Meanwhile,
+  new callers get another idle resource or a new one if there is room.
 - A check occupies its slot, counted by `validating`, until it settles. One that never settles holds the slot
   forever, so give it a time limit.
 - `invalidate()` cannot be undone, and repeating it has no effect. The borrower keeps access until release,

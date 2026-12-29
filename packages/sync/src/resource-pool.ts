@@ -37,18 +37,20 @@ export interface ResourcePoolOptions<T> {
 abstract class Supply<T> implements Linked<Supply<T>> {
   /**
    * The waiting caller that the work is meant for. Spare work has none until another caller needs
-   * it. Work told to stop is for nobody.
+   * it. Abandoned work is for nobody, because it might never settle. Any resource it still ends with
+   * goes to the first caller.
    */
   recipient: Request<T> | 'spare' | 'nobody' = 'spare'
   previous: Supply<T> | undefined
   next: Supply<T> | undefined
 
+  /** Abandons the work, and tells it why if it can listen. */
   stop(_reason: unknown): void {
     this.recipient = 'nobody'
   }
 }
 
-/** An unfinished check of a recycled resource. Its result holds for whichever caller is next. */
+/** An unfinished check of a recycled resource. It continues after its caller leaves. */
 class Validation<T> extends Supply<T> {
   readonly resource: Resource<T>
 
@@ -382,9 +384,13 @@ export class ResourcePool<T> {
   #created(creation: Creation<T>, value: T): void {
     this.#creating--
     const recipient = this.#detach(creation)
-    // The first caller takes the resource, so any work meant for it is now for this one.
-    if (recipient) this.#takeOver(recipient, this.#expecting.first)
-    void this.#offer({ value, invalid: false })
+    this.#ready({ value, invalid: false }, recipient)
+  }
+
+  /** The first caller takes a new or healthy resource, so its recipient gets that caller's work. */
+  #ready(resource: Resource<T>, recipient: Request<T> | undefined): void {
+    if (recipient) this.#handOver({ from: this.#expecting.first, to: recipient })
+    void this.#offer(resource)
   }
 
   /** Checks a recycled resource for whichever caller is next. The slot stays occupied throughout. */
@@ -403,8 +409,7 @@ export class ResourcePool<T> {
     this.#validating--
     const recipient = this.#detach(validation)
     if (healthy) {
-      if (recipient) this.#takeOver(recipient, this.#expecting.first)
-      void this.#offer(resource)
+      this.#ready(resource, recipient)
       return
     }
     if (recipient) this.#resupply(recipient)
@@ -413,12 +418,18 @@ export class ResourcePool<T> {
   }
 
   /** Gives a caller whose supply has ended the work meant for another one, if any. */
-  #takeOver(request: Request<T>, other: Request<T> | undefined): void {
-    request.supply = undefined
-    if (!(other?.supply instanceof Supply)) return
-    request.supply = other.supply
-    request.supply.recipient = request
-    other.supply = undefined
+  #handOver({
+    from,
+    to,
+  }: {
+    readonly from: Request<T> | undefined
+    readonly to: Request<T>
+  }): void {
+    to.supply = undefined
+    if (!(from?.supply instanceof Supply)) return
+    to.supply = from.supply
+    to.supply.recipient = to
+    from.supply = undefined
   }
 
   /**
@@ -427,7 +438,7 @@ export class ResourcePool<T> {
    */
   #resupply(request: Request<T>): void {
     const { last } = this.#expecting
-    this.#takeOver(request, last)
+    this.#handOver({ from: last, to: request })
     if (last === undefined) return
     this.#expecting.delete(last)
     this.#unsupplied.unshift(last)
@@ -495,13 +506,7 @@ export class ResourcePool<T> {
     if (supply === undefined) this.#unsupplied.delete(request)
     else if (supply instanceof Supply) {
       this.#expecting.delete(request)
-      if (supply instanceof Validation) {
-        // Its result does not depend on the caller, so stopping it could waste a healthy resource.
-        this.#addSpare(supply)
-        this.#supply()
-      } else {
-        supply.stop(reason)
-      }
+      supply.stop(reason)
     } else {
       this.#reserved.delete(request)
       this.#leased--

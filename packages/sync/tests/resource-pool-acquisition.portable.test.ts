@@ -1,10 +1,11 @@
 import { describe, expect, it } from '@fixture/test-runner'
 import { createCancellationScope, DeadlineExceededError } from '@resiliencejs/cancellation'
 import { Deadline, type TimeSource } from '@resiliencejs/time'
-import { ClosedError, ResourcePool, type Lease, type WaitOptions } from '../src/index.js'
+import { ClosedError, ResourcePool, type WaitOptions } from '../src/index.js'
 import { interruption } from './interruption-source.js'
 import { lateClock, lateScope, second } from './late-clock.js'
 import { microtasks } from './microtasks.js'
+import { settle, track, type TrackedLease } from './track-lease.js'
 
 interface Call {
   readonly signal: AbortSignal
@@ -49,24 +50,6 @@ const empty = {
   creating: 0,
   destroying: 0,
   closed: false,
-}
-
-/** Long enough for a settled factory call to reach a caller. */
-const settle = () => microtasks(10)
-
-/** What became of an acquisition: its resource, its rejection reason or `pending`. */
-function track(wait: Promise<Lease<string>>) {
-  const result: { outcome: unknown; lease?: Lease<string> } = { outcome: 'pending' }
-  wait.then(
-    (lease) => {
-      result.outcome = lease.value
-      result.lease = lease
-    },
-    (reason: unknown) => {
-      result.outcome = reason
-    },
-  )
-  return result
 }
 
 describe('ResourcePool acquisition', () => {
@@ -238,7 +221,7 @@ describe('ResourcePool factory failure', () => {
 
   it('stays consistent when a factory uses the pool or interrupts its own caller', async () => {
     const controller = new AbortController()
-    const inner: ReturnType<typeof track>[] = []
+    const inner: TrackedLease<string>[] = []
     const seen: unknown[] = []
     let calls = 0
     const pool = new ResourcePool<string>({
@@ -506,7 +489,7 @@ describe('ResourcePool interruption', () => {
   })
 
   it('stays consistent when a factory uses the pool as its signal aborts', async () => {
-    const inner: ReturnType<typeof track>[] = []
+    const inner: TrackedLease<string>[] = []
     let calls = 0
     const pool = new ResourcePool<string>({
       max: 2,
@@ -532,7 +515,7 @@ describe('ResourcePool interruption', () => {
   })
 
   it('stays consistent when destruction uses or closes the pool', async () => {
-    const waits: ReturnType<typeof track>[] = []
+    const waits: TrackedLease<string>[] = []
     let next = 0
     const pool = new ResourcePool<string>({
       max: 1,

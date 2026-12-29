@@ -12,8 +12,8 @@ Run `pnpm check:models models/pool/Pool.cfg` from the workspace root.
 | ------------------------- | ------: | ----: | --------------: | ------ |
 | `Pool.cfg`                |       3 |     2 |           3,131 | pass   |
 | `Pool.large.cfg`          |       4 |     3 |          80,080 | pass   |
-| `Pool.validate.cfg`       |       3 |     2 |           4,355 | pass   |
-| `Pool.validate.large.cfg` |       4 |     3 |         131,753 | pass   |
+| `Pool.validate.cfg`       |       3 |     2 |           4,604 | pass   |
+| `Pool.validate.large.cfg` |       4 |     3 |         143,566 | pass   |
 
 The large configurations take several minutes and run only when named. `Served` and `Quiescent` assume that lifecycle
 work settles, owners return and the microtasks of reservations run. The model leaves out failed destruction,
@@ -49,8 +49,8 @@ leaves out both, because the slot stays occupied and the resource is destroyed e
 When a new or healthy resource goes to an earlier caller than the one it was meant for, the later one takes over
 what the earlier one was expecting (`TakeOver`). When a candidate is unhealthy, its caller takes over from the
 newest caller with a supply, who waits for another. `AssignedFirst` justifies keeping callers with and without a
-supply, which is a creation or a check, in two queues. A spare supply stays available after its caller leaves, except
-a creation, which is told to stop.
+supply, which is a creation or a check, in two queues. Nobody expects a supply whose caller was interrupted,
+because it might never settle, but a resource it ends with still goes to the oldest caller.
 
 A late deadline is an `Interrupt` that `#supply` applies before calling the factory, `#failed` before rejecting the caller and `#fulfill`
 before handing over the lease.

@@ -1,10 +1,7 @@
 import { describe, expect, it } from '@fixture/test-runner'
-import { ClosedError, LeaseReleasedError, ResourcePool, type Lease } from '../src/index.js'
+import { ClosedError, LeaseReleasedError, ResourcePool } from '../src/index.js'
 import { lateScope } from './late-clock.js'
-import { microtasks } from './microtasks.js'
-
-/** Long enough for settled lifecycle work to reach a caller. */
-const settle = () => microtasks(10)
+import { settle, track } from './track-lease.js'
 
 /** Creates numbered resources at once. Each check settles when told to. */
 function controlledPool(max: number) {
@@ -48,21 +45,6 @@ const empty = {
   creating: 0,
   validating: 0,
   destroying: 0,
-}
-
-/** What became of an acquisition: its resource, its rejection reason or `pending`. */
-function track(wait: Promise<Lease<number>>) {
-  const result: { outcome: unknown; lease?: Lease<number> } = { outcome: 'pending' }
-  wait.then(
-    (lease) => {
-      result.outcome = lease.value
-      result.lease = lease
-    },
-    (reason: unknown) => {
-      result.outcome = reason
-    },
-  )
-  return result
 }
 
 describe('ResourcePool validation', () => {
@@ -256,6 +238,28 @@ describe('ResourcePool interruption during validation', () => {
     await settle()
     expect(next.outcome).toBe(1)
     expect(checks).toHaveLength(1)
+  })
+
+  it('does not rely on an abandoned check while another resource or slot is free', async () => {
+    const { pool, checks, check, fill, created } = controlledPool(3)
+    await fill(2)
+    for (const candidate of [2, 1]) {
+      const controller = new AbortController()
+      const abandoned = track(pool.acquire({ signal: controller.signal }))
+      await settle()
+      expect(checks.at(-1)?.value).toBe(candidate)
+      controller.abort('left')
+      await settle()
+      expect(abandoned.outcome).toBe('left')
+    }
+    // Neither check has settled, so a new resource serves the next caller.
+    expect((await pool.acquire()).value).toBe(3)
+    expect(created()).toBe(3)
+    // The pool is now full, so whichever check ends first serves the one after.
+    const last = track(pool.acquire())
+    check(1).resolve(true)
+    await settle()
+    expect(last.outcome).toBe(1)
   })
 
   it('stores a healthy candidate that nobody needs and checks it again later', async () => {

@@ -2,6 +2,7 @@
 \* Each action is one synchronous turn. A caller waits in arrival order for any resource. Each
 \* unfinished creation is assigned to at most one waiting caller, who receives its failure. If the pool
 \* validates, so is each candidate being checked, and a caller whose candidate is unhealthy waits on.
+\* Nobody relies on work whose caller was interrupted: a "signalled" creation or an "abandoned" check.
 EXTENDS Naturals, Sequences, FiniteSets
 CONSTANTS Callers, Slots, Validates, Bug
 None == 0
@@ -9,7 +10,7 @@ None == 0
 VARIABLES phase, holder, caller, queue, live, closed, trusted
 vars == <<phase, holder, caller, queue, live, closed, trusted>>
 
-Phases == {"free", "creating", "signalled", "validating", "idle", "reserved", "leased", "destroying"}
+Phases == {"free", "creating", "signalled", "validating", "abandoned", "idle", "reserved", "leased", "destroying"}
 Ended == {"returned", "interrupted", "failed", "closed"}
 
 State == [phase |-> phase, holder |-> holder, caller |-> caller,
@@ -89,10 +90,10 @@ Failed(x) ==
      IN IF c = None THEN Become(IF Bug = "strand-slot" THEN freed ELSE Supply(freed))
         ELSE Become(Supply([freed EXCEPT !.caller[c] = "failed", !.queue = Without(@, c)]))
 
-Healthy(x) == phase[x] = "validating" /\ Become(Ready(State, x))
+Healthy(x) == phase[x] \in {"validating", "abandoned"} /\ Become(Ready(State, x))
 \* The newest caller with a supply gives it up, so that callers with one stay ahead of those without.
 Unhealthy(x) ==
-  /\ phase[x] = "validating"
+  /\ phase[x] \in {"validating", "abandoned"}
   /\ LET supplied == SelectSeq(queue, LAMBDA c : Assigned(State, c) # {})
          newest == IF supplied = <<>> \/ Bug = "keep-order" THEN None ELSE Last(supplied)
          left == Move(TakeOver(State, x, newest), x, "destroying", None)
@@ -103,11 +104,12 @@ Interrupt(c) ==
   IN \/ /\ caller[c] = "waiting"
         /\ LET checked == Assigned(State, c) \cap In(State, "validating")
                gone == [left EXCEPT
-                 !.phase = [x \in Slots |-> IF x \notin Assigned(State, c) \ checked THEN @[x]
+                 !.phase = [x \in Slots |-> IF x \notin Assigned(State, c) THEN @[x]
+                                            ELSE IF x \in checked THEN "abandoned"
                                             ELSE IF Bug = "forget-creation" THEN "free" ELSE "signalled"],
                  !.holder = [x \in Slots |-> IF x \in Assigned(State, c) THEN None ELSE @[x]]]
            IN Become(IF Bug = "lend-candidate" /\ checked # {}
-                     THEN Offer(gone, CHOOSE x \in checked : TRUE) ELSE Supply(gone))
+                     THEN Offer(gone, CHOOSE x \in checked : TRUE) ELSE gone)
      \/ /\ caller[c] = "reserved"
         /\ \E x \in In(State, "reserved") :
              /\ holder[x] = c

@@ -26,7 +26,15 @@ interface Caller {
 /** A slot in the model, numbered by the factory call that filled it. Freed slots are removed. */
 interface Slot {
   readonly id: number
-  phase: 'creating' | 'signalled' | 'validating' | 'idle' | 'reserved' | 'leased' | 'destroying'
+  phase:
+    | 'creating'
+    | 'signalled'
+    | 'validating'
+    | 'abandoned'
+    | 'idle'
+    | 'reserved'
+    | 'leased'
+    | 'destroying'
   holder: Caller | undefined
   /** Whether the pool has called `validate` for the check in progress. */
   started: boolean
@@ -108,8 +116,10 @@ class Model {
     if (caller.state === 'waiting') {
       this.#end(caller, 'interrupted')
       if (slot?.phase === 'creating') this.#stop(slot)
-      else if (slot) this.#spare(slot)
-      this.#supply()
+      else if (slot) {
+        slot.phase = 'abandoned'
+        slot.holder = undefined
+      }
     } else if (caller.state === 'reserved' && slot) {
       this.#end(caller, 'interrupted')
       this.#offer(slot)
@@ -332,7 +342,7 @@ it(
               leased: model.count('reserved', 'leased'),
               pending: model.pending,
               creating: model.count('creating', 'signalled'),
-              validating: model.count('validating'),
+              validating: model.count('validating', 'abandoned'),
               destroying: model.count('destroying'),
               closed: model.closed,
             })
@@ -373,7 +383,7 @@ it(
           }
           const pickCheck = (index: number) => {
             const slots = model.slots.filter(
-              ({ phase, started }) => phase === 'validating' && started,
+              ({ phase, started }) => (phase === 'validating' || phase === 'abandoned') && started,
             )
             return slots[index % slots.length]
           }
