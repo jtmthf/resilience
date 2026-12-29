@@ -608,7 +608,7 @@ An invalidated resource uses the configured `destroy(value)`, then in its absenc
 `destroy` may be asynchronous. Failed destruction withholds that slot and appears
 in `pool.destructionFailures` without changing the callback outcome. If all slots
 fail, further borrowers wait until they are interrupted or the pool closes. This version cannot
-restore a withheld slot.
+restore a quarantined slot.
 
 ### Waiting for a resource
 
@@ -659,8 +659,8 @@ runs on every supported host.
 
 - Callers wait in arrival order for whichever resource is ready first, returned or new. The most
   recently returned idle resource is lent first.
-- An interrupted caller stops waiting at once with the original reason, and the `signal` passed to
-  its factory call aborts. If the factory succeeds anyway, the resource goes to the next caller or
+- An interrupted caller stops waiting at once with the original reason, and the `signal` of the
+  creation it was expecting aborts. If the factory succeeds anyway, the resource goes to the next caller or
   idle storage, or is destroyed if the pool has closed. Until the factory settles, its slot stays occupied,
   so a factory that ignores its signal and never settles holds that slot forever.
 - Use the signal only while creating. An interruption can coincide with a factory that has just

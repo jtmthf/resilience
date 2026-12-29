@@ -15,6 +15,7 @@ State == [phase |-> phase, holder |-> holder, caller |-> caller,
 Become(s) == /\ phase' = s.phase /\ holder' = s.holder /\ caller' = s.caller
              /\ queue' = s.queue /\ live' = s.live /\ closed' = s.closed
 
+Last(q) == q[Len(q)]
 In(s, p) == {x \in Slots : s.phase[x] = p}
 Without(q, c) == SelectSeq(q, LAMBDA d : d # c)
 Assigned(s, c) == {x \in In(s, "creating") : s.holder[x] = c}
@@ -27,7 +28,7 @@ Supply(s) ==
   LET spare == {x \in In(s, "creating") : s.holder[x] = None}
       free == In(s, "free")
   IN IF Unassigned(s) = <<>> THEN s
-     ELSE LET c == Head(Unassigned(s))
+     ELSE LET c == IF Bug = "assign-last" THEN Last(Unassigned(s)) ELSE Head(Unassigned(s))
           IN IF spare # {} THEN Supply(Move(s, CHOOSE x \in spare : TRUE, "creating", c))
              ELSE IF free # {}
                THEN Supply([Move(s, CHOOSE x \in free : TRUE, "creating", c) EXCEPT !.live = @ + 1])
@@ -37,8 +38,8 @@ Supply(s) ==
 Offer(s, x) ==
   IF s.closed THEN Move(s, x, "destroying", None)
   ELSE IF s.queue = <<>> THEN Move(s, x, "idle", None)
-  ELSE LET c == Head(s.queue)
-           left == [s EXCEPT !.queue = Tail(@), !.caller[c] = "reserved",
+  ELSE LET c == IF Bug = "newest-first" THEN Last(s.queue) ELSE Head(s.queue)
+           left == [s EXCEPT !.queue = Without(@, c), !.caller[c] = "reserved",
                              !.holder = [y \in Slots |-> IF y \in Assigned(s, c) THEN None ELSE @[y]]]
        IN Supply(Move(left, x, "reserved", c))
 
@@ -73,6 +74,10 @@ Interrupt(c) ==
              /\ holder[x] = c
              /\ Become(IF Bug = "strand-grant" THEN Move(left, x, "idle", None) ELSE Offer(left, x))
 
+\* An owner's interruption takes the resource from it.
+Revoke(x) == Bug = "revoke-owner" /\ phase[x] = "leased"
+             /\ Become(Offer([State EXCEPT !.caller[holder[x]] = "interrupted"], x))
+
 Fulfill(x) == /\ phase[x] = "reserved"
               /\ Become(Move([State EXCEPT !.caller[holder[x]] = "owner"], x, "leased", holder[x]))
 Return(x) ==
@@ -97,7 +102,7 @@ Close ==
 Early(x) == Bug = "early" /\ phase[x] = "leased" /\ Become(Offer(State, x))
 
 Next == \/ \E c \in Callers : Arrive(c) \/ Interrupt(c)
-        \/ \E x \in Slots : Created(x) \/ Failed(x) \/ Fulfill(x) \/ Return(x) \/ Destroyed(x) \/ Early(x)
+        \/ \E x \in Slots : Created(x) \/ Failed(x) \/ Fulfill(x) \/ Return(x) \/ Destroyed(x) \/ Early(x) \/ Revoke(x)
         \/ Close
 \* Lifecycle work settles, owners return and reservations are fulfilled. Nobody has to interrupt or close.
 Fairness == /\ \A c \in Callers : WF_vars(Arrive(c))
@@ -123,6 +128,8 @@ NoStrandedCaller ==
 \* Callers with a creation are always ahead of those without, so two queues can hold them.
 AssignedFirst == \A i, j \in 1..Len(queue) :
   i < j /\ Assigned(State, queue[j]) # {} => Assigned(State, queue[i]) # {}
+ArrivalOrder == [][\A c \in Callers :
+  caller[c] = "waiting" /\ caller'[c] = "reserved" => Head(queue) = c]_vars
 OwnershipKept == [][\A c \in Callers : caller[c] = "owner" => caller'[c] \in {"owner", "returned"}]_vars
 Served == <>[](\A c \in Callers : caller[c] \in Ended)
 Quiescent == <>[](\A x \in Slots : phase[x] \in {"free", "idle"})

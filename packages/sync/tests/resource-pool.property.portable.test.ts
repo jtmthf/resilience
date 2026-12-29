@@ -35,7 +35,7 @@ class Model {
   readonly callers: Caller[] = []
   slots: Slot[] = []
   closed = false
-  created = 0
+  calls = 0
   /** Factory calls told to stop. */
   readonly stopped = new Set<number>()
   readonly #max: number
@@ -69,7 +69,7 @@ class Model {
     return caller
   }
 
-  finishCreation(slot: Slot): void {
+  created(slot: Slot): void {
     this.#offer(slot)
   }
 
@@ -171,7 +171,7 @@ class Model {
       const spare = this.slots.find(({ phase, holder }) => phase === 'creating' && !holder)
       if (spare) spare.holder = caller
       else if (this.slots.length < this.#max) {
-        this.slots.push({ id: this.created++, phase: 'creating', holder: caller })
+        this.slots.push({ id: this.calls++, phase: 'creating', holder: caller })
       }
     }
   }
@@ -236,7 +236,7 @@ it(
               closed: model.closed,
             })
             expect(size).toBeLessThanOrEqual(max)
-            expect(factory).toHaveLength(model.created)
+            expect(factory).toHaveLength(model.calls)
             expect(factory.map(({ signal }) => signal.aborted)).toEqual(
               factory.map((_, id) => model.stopped.has(id)),
             )
@@ -245,7 +245,7 @@ it(
           const settle = (slot: Slot, fails: boolean) => {
             if (fails) factory[slot.id]?.reject(`failed ${slot.id}`)
             else factory[slot.id]?.resolve(slot.id)
-            return () => (fails ? model.failed(slot) : model.finishCreation(slot))
+            return () => (fails ? model.failed(slot) : model.created(slot))
           }
           const release = (slot: Slot, invalid: boolean) => {
             const lease = slot.holder && leases.get(slot.holder)

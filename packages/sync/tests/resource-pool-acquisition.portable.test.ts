@@ -1,8 +1,9 @@
 import { describe, expect, it } from '@fixture/test-runner'
 import { createCancellationScope, DeadlineExceededError } from '@resiliencejs/cancellation'
+import { Deadline, type TimeSource } from '@resiliencejs/time'
 import { ClosedError, ResourcePool, type Lease, type WaitOptions } from '../src/index.js'
 import { interruption } from './interruption-source.js'
-import { lateScope } from './late-clock.js'
+import { lateClock, lateScope, second } from './late-clock.js'
 import { microtasks } from './microtasks.js'
 
 interface Call {
@@ -81,12 +82,12 @@ describe('ResourcePool acquisition', () => {
     const waits = [pool.acquire(), pool.acquire(), pool.acquire()]
     expect(snapshot(pool)).toEqual({ ...empty, size: 2, creating: 2, pending: 3 })
     creation.resolve('a')
-    const [first, second] = await Promise.all(waits.slice(0, 2))
+    const [first, other] = await Promise.all(waits.slice(0, 2))
     expect(snapshot(pool)).toEqual({ ...empty, size: 2, leased: 2, pending: 1 })
     first?.invalidate()
     const retired = first?.release()
     expect(snapshot(pool)).toEqual({ ...empty, size: 2, leased: 1, destroying: 1, pending: 1 })
-    await second?.release()
+    await other?.release()
     const third = await waits[2]
     expect(snapshot(pool)).toEqual({ ...empty, size: 2, leased: 1, destroying: 1 })
     await third?.release()
@@ -142,11 +143,11 @@ describe('ResourcePool acquisition', () => {
     const first = track(pool.acquire())
     call(0).succeed('a')
     await settle()
-    const second = track(pool.acquire())
+    const other = track(pool.acquire())
     await first.lease?.release()
     await settle()
     // The returned resource served the second caller, whose creation now serves the third.
-    expect(second.outcome).toBe('a')
+    expect(other.outcome).toBe('a')
     const third = track(pool.acquire())
     expect(calls).toHaveLength(2)
     call(1).succeed('b')
@@ -160,10 +161,10 @@ describe('ResourcePool acquisition', () => {
     const first = track(pool.acquire())
     call(0).succeed('a')
     await settle()
-    const second = track(pool.acquire())
+    const other = track(pool.acquire())
     await first.lease?.release()
     await settle()
-    expect(second.outcome).toBe('a')
+    expect(other.outcome).toBe('a')
     expect(call(1).signal.aborted).toBe(false)
     call(1).succeed('b')
     await settle()
@@ -206,12 +207,12 @@ describe('ResourcePool factory failure', () => {
     const first = track(pool.acquire())
     call(0).succeed('a')
     await settle()
-    const second = track(pool.acquire())
+    const other = track(pool.acquire())
     await first.lease?.release()
     await settle()
     call(1).fail(new Error('refused'))
     await settle()
-    expect(second.outcome).toBe('a')
+    expect(other.outcome).toBe('a')
     expect(snapshot(pool)).toEqual({ ...empty, size: 1, leased: 1 })
   })
 
@@ -328,12 +329,12 @@ describe('ResourcePool interruption', () => {
     const { options, interrupt } = interruption('signal')
     const first = track(pool.acquire(options))
     interrupt('stopped')
-    const second = track(pool.acquire())
+    const other = track(pool.acquire())
     expect(calls).toHaveLength(2)
     call(0).fail('stopped')
     call(1).succeed('b')
     await settle()
-    expect([first.outcome, second.outcome]).toEqual(['stopped', 'b'])
+    expect([first.outcome, other.outcome]).toEqual(['stopped', 'b'])
   })
 
   it('rejects before looking for a resource if it was already interrupted', async () => {
@@ -430,6 +431,126 @@ describe('ResourcePool interruption', () => {
       await settle()
       expect(overdue.outcome).toBeInstanceOf(DeadlineExceededError)
       expect(next.outcome).toBe('a')
+      expect(snapshot(pool)).toEqual({ ...empty, capacity: 1, size: 1, leased: 1 })
+    },
+  )
+
+  it('never calls the factory for a queued caller whose deadline has passed', async () => {
+    const { pool, calls, call } = controlledPool(1)
+    const owner = track(pool.acquire())
+    call(0).succeed('a')
+    await settle()
+    const { scope, expire } = lateScope()
+    const overdue = track(pool.acquire({ scope }))
+    const next = track(pool.acquire())
+    expire()
+    owner.lease?.invalidate()
+    await owner.lease?.release()
+    await settle()
+    expect(overdue.outcome).toBeInstanceOf(DeadlineExceededError)
+    expect(calls).toHaveLength(2)
+    expect(call(1).signal.aborted).toBe(false)
+    call(1).succeed('b')
+    await settle()
+    expect(next.outcome).toBe('b')
+  })
+
+  it('runs no listener or factory inside the release that frees a slot', async () => {
+    const events: string[] = []
+    const pool = new ResourcePool({
+      max: 1,
+      create: () => {
+        events.push('create')
+        return { [Symbol.dispose]: () => events.push('dispose') }
+      },
+    })
+    const owner = await pool.acquire()
+    const { scope, expire } = lateScope()
+    scope.signal.addEventListener('abort', () => events.push('expired'))
+    const overdue = pool.acquire({ scope })
+    const next = pool.acquire()
+    expire()
+    owner.invalidate()
+    const released = owner.release()
+    events.push('returned')
+    await expect(overdue).rejects.toBeInstanceOf(DeadlineExceededError)
+    await released
+    await next
+    expect(events).toEqual(['create', 'dispose', 'returned', 'expired', 'create'])
+  })
+
+  it('stays consistent when a factory uses the pool as its signal aborts', async () => {
+    const inner: ReturnType<typeof track>[] = []
+    let calls = 0
+    const pool = new ResourcePool<string>({
+      max: 2,
+      create: ({ signal }) => {
+        const name = `resource ${++calls}`
+        if (calls > 1) return name
+        return new Promise((_, reject) => {
+          signal.addEventListener('abort', () => {
+            inner.push(track(pool.acquire()))
+            reject(signal.reason)
+          })
+        })
+      },
+    })
+    const { options, interrupt } = interruption('signal')
+    const wait = pool.acquire(options)
+    interrupt('stopped')
+    expect(snapshot(pool)).toEqual({ ...empty, size: 2, creating: 2, pending: 1 })
+    await expect(wait).rejects.toBe('stopped')
+    await settle()
+    expect(inner[0]?.outcome).toBe('resource 2')
+    expect(snapshot(pool)).toEqual({ ...empty, size: 1, leased: 1 })
+  })
+
+  it('stays consistent when destruction uses or closes the pool', async () => {
+    const waits: ReturnType<typeof track>[] = []
+    let next = 0
+    const pool = new ResourcePool<string>({
+      max: 1,
+      create: () => `resource ${++next}`,
+      destroy: (value) => {
+        if (value === 'resource 1') waits.push(track(pool.acquire()))
+        else pool.close()
+      },
+    })
+    const first = await pool.acquire()
+    first.invalidate()
+    await first.release()
+    await settle()
+    expect(waits[0]?.outcome).toBe('resource 2')
+    const last = track(pool.acquire())
+    waits[0]?.lease?.invalidate()
+    await waits[0]?.lease?.release()
+    await settle()
+    expect(last.outcome).toBeInstanceOf(ClosedError)
+    expect(snapshot(pool)).toEqual({ ...empty, capacity: 1, closed: true })
+  })
+
+  it.each(['returned', 'destroyed'])(
+    'rejects with the error of a failing clock when a resource is %s and serves the next caller',
+    async (event) => {
+      const failure = new Error('clock failed')
+      const { time: working } = lateClock()
+      let failing = false
+      const time: TimeSource = {
+        ...working,
+        monotonicNow() {
+          if (failing) throw failure
+          return working.monotonicNow()
+        },
+      }
+      const scope = createCancellationScope({ deadline: Deadline.after(second, time), time })
+      const pool = new ResourcePool({ max: 1, create: () => 'a' })
+      const owner = await pool.acquire()
+      const waits = [pool.acquire({ scope }), pool.acquire()].map(track)
+      failing = true
+      if (event === 'destroyed') owner.invalidate()
+      await owner.release()
+      await settle()
+      expect(waits.map(({ outcome }) => outcome)).toEqual([failure, 'a'])
       expect(snapshot(pool)).toEqual({ ...empty, capacity: 1, size: 1, leased: 1 })
     },
   )

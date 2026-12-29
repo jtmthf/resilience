@@ -75,8 +75,8 @@ export class Lease<T> {
 /** What a factory can use while it creates a resource. */
 export interface CreateContext {
   /**
-   * Aborts if the caller that the creation was for is interrupted, or the pool closes, before the
-   * factory settles. The pool still takes any resource that the factory goes on to produce, so the
+   * Aborts if the pool closes, or the caller expecting the creation is interrupted, while the
+   * factory runs. A caller for whom another resource is already reserved no longer expects it. The pool still takes any resource that the factory goes on to produce, so the
    * resource itself should not follow this signal.
    */
   readonly signal: NativeSignal
@@ -287,6 +287,10 @@ export class ResourcePool<T> {
     const resource = this.#idle.pop()
     if (!resource) return undefined
     this.#leased++
+    return this.#lend(resource, borrower)
+  }
+
+  #lend(resource: Resource<T>, borrower: Borrower): Lease<T> {
     return issue({ resource, borrower, restore: this.#restore })
   }
 
@@ -323,7 +327,14 @@ export class ResourcePool<T> {
     let request = this.#unsupplied.first
     while (request !== undefined) {
       const spare = this.#spare.first
-      if (spare === undefined && this.size >= this.#max) return
+      if (spare === undefined) {
+        if (this.size >= this.#max) return
+        // A creation for a caller whose deadline has passed would only hold up the next one.
+        if (request.waiter.catchUp()) {
+          request = this.#unsupplied.first
+          continue
+        }
+      }
       if (spare !== undefined) this.#spare.delete(spare)
       const creation = spare ?? new Creation<T>()
       this.#unsupplied.delete(request)
@@ -352,7 +363,7 @@ export class ResourcePool<T> {
   }
 
   #created(creation: Creation<T>, value: T): void {
-    const recipient = this.#finish(creation)
+    const recipient = this.#detach(creation)
     if (recipient) {
       // The first caller takes the resource, so any creation meant for it is now for this one.
       const first = this.#expecting.first
@@ -369,7 +380,7 @@ export class ResourcePool<T> {
   #failed(creation: Creation<T>, error: unknown): void {
     // An overdue deadline came before the failure. Applying it can run listeners that use the pool.
     if (typeof creation.recipient === 'object') creation.recipient.waiter.catchUp()
-    const recipient = this.#finish(creation)
+    const recipient = this.#detach(creation)
     if (recipient) {
       this.#expecting.delete(recipient)
       this.#pending--
@@ -380,7 +391,7 @@ export class ResourcePool<T> {
   }
 
   /** Forgets a settled creation, even if its factory keeps the context, and returns its recipient. */
-  #finish(creation: Creation<T>): Request<T> | undefined {
+  #detach(creation: Creation<T>): Request<T> | undefined {
     this.#creating--
     const { recipient } = creation
     if (recipient === 'spare') this.#spare.delete(creation)
@@ -418,7 +429,7 @@ export class ResourcePool<T> {
     if (waiter.catchUp()) return
     this.#reserved.delete(request)
     this.#pending--
-    fulfill(issue({ resource, borrower, restore: this.#restore }))
+    fulfill(this.#lend(resource, borrower))
     waiter.release()
   }
 
@@ -454,15 +465,12 @@ export class ResourcePool<T> {
   async #retire({ value }: Resource<T>): Promise<void> {
     this.#destroying++
     try {
-      if (this.#destroy) await this.#destroy(value)
-      else if (value !== null && (typeof value === 'object' || typeof value === 'function')) {
-        const asyncDispose = cleanupHook(value, Symbol.asyncDispose)
-        if (asyncDispose) await asyncDispose.call(value)
-        else cleanupHook(value, Symbol.dispose)?.call(value)
-      }
+      // Awaiting even synchronous cleanup keeps the listeners and factory that run once the slot is
+      // free out of the release.
+      await (this.#destroy ? this.#destroy(value) : dispose(value))
       this.#destroying--
     } catch (error) {
-      // A failed destruction might leave a live resource. Withhold its slot.
+      // A failed destruction might leave a live resource. Quarantine its slot.
       this.#destroying--
       this.#failures.push(error)
       return
@@ -481,6 +489,17 @@ async function hold<T, R>(
   } finally {
     await finish(lease)
   }
+}
+
+/** Calls the most specific disposal method, if any, and returns what to wait for. */
+function dispose(resource: unknown): unknown {
+  if (resource === null || (typeof resource !== 'object' && typeof resource !== 'function')) {
+    return undefined
+  }
+  const asyncDispose = cleanupHook(resource, Symbol.asyncDispose)
+  if (asyncDispose) return asyncDispose.call(resource)
+  cleanupHook(resource, Symbol.dispose)?.call(resource)
+  return undefined
 }
 
 function cleanupHook(resource: object, key: symbol): ((this: object) => unknown) | undefined {
