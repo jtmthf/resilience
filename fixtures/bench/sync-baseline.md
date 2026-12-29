@@ -726,6 +726,9 @@ clear gain in time, which did not justify a separate case for work that first re
 
 The existing primitives and execution packages have not changed, so their scenarios were not measured again.
 
+`flight-abandoned` and `flight-closed` cover the abandonment and draining paths added in #182. They have no
+recorded results yet ([#187](https://github.com/jtmthf/resilience/issues/187)).
+
 ## Concurrent resource acquisition (#176)
 
 Run `pnpm bench pool-use pool-contended pool-create pool-cancellation`. `pool-contended` shares one warm resource

@@ -16,50 +16,99 @@ import { interruption } from './interruption-source.js'
 const KEYS = ['a', 'b', 'c'] as const
 type Key = (typeof KEYS)[number]
 
-/** A flight in `models/flight/Singleflight.tla`. `settled` work has yet to reach its flight. */
 interface ModelFlight {
   readonly key: Key
-  state: 'live' | 'settled' | 'finished'
-  fails: boolean
+  state:
+    | { readonly kind: 'live'; readonly cancelled: boolean }
+    | { readonly kind: 'settled'; readonly cancelled: boolean; readonly fails: boolean }
+    | { readonly kind: 'finished'; readonly fails: boolean }
 }
 
 interface ModelCaller {
-  readonly flight: ModelFlight
+  readonly key: Key
   readonly source: number
-  state: 'joined' | 'interrupted' | 'served'
+  state:
+    | { readonly kind: 'joined'; readonly flight: ModelFlight }
+    | { readonly kind: 'queued' }
+    | { readonly kind: 'interrupted' }
+    | { readonly kind: 'served'; readonly flight: ModelFlight }
 }
 
-/** The checked rules without a map, for the case where a departure never cancels the work. */
+/** The checked rules without a map. Abandoned work keeps its key until it finishes. */
 class Model {
   readonly flights: ModelFlight[] = []
   readonly callers: ModelCaller[] = []
+  readonly #settling: ModelFlight[] = []
 
   live(key: Key): ModelFlight | undefined {
-    return this.flights.find((flight) => flight.key === key && flight.state !== 'finished')
+    return this.flights.find((flight) => flight.key === key && flight.state.kind !== 'finished')
+  }
+
+  joined(flight: ModelFlight): readonly ModelCaller[] {
+    return this.callers.filter(
+      (caller) => caller.state.kind === 'joined' && caller.state.flight === flight,
+    )
   }
 
   run(key: Key, source: number): ModelCaller {
-    let flight = this.live(key)
-    if (!flight) {
-      flight = { key, state: 'live', fails: false }
+    const existing = this.live(key)
+    let caller: ModelCaller
+    if (existing === undefined) {
+      const flight: ModelFlight = { key, state: { kind: 'live', cancelled: false } }
       this.flights.push(flight)
+      caller = { key, source, state: { kind: 'joined', flight } }
+    } else if (existing.state.kind !== 'finished' && existing.state.cancelled) {
+      caller = { key, source, state: { kind: 'queued' } }
+    } else {
+      caller = { key, source, state: { kind: 'joined', flight: existing } }
     }
-    const caller: ModelCaller = { flight, source, state: 'joined' }
     this.callers.push(caller)
     return caller
   }
 
   interrupt(source: number): void {
     for (const caller of this.callers) {
-      if (caller.source === source && caller.state === 'joined') caller.state = 'interrupted'
+      if (caller.source !== source) continue
+      if (caller.state.kind === 'joined' || caller.state.kind === 'queued') {
+        caller.state = { kind: 'interrupted' }
+      }
+    }
+    for (const flight of this.flights) {
+      const state = flight.state
+      if (state.kind === 'finished' || state.cancelled) continue
+      if (this.joined(flight).length > 0) continue
+      flight.state =
+        state.kind === 'live'
+          ? { kind: 'live', cancelled: true }
+          : { kind: 'settled', cancelled: true, fails: state.fails }
     }
   }
 
-  /** The turn after work settles frees its key and serves its callers. */
+  settle(key: Key, fails: boolean): void {
+    const flight = this.live(key)
+    if (flight?.state.kind !== 'live') return
+    flight.state = { kind: 'settled', cancelled: flight.state.cancelled, fails }
+    this.#settling.push(flight)
+  }
+
+  /** The turn after work settles frees its key, serves its callers and starts fresh flights. */
   finish(): void {
-    for (const flight of this.flights) if (flight.state === 'settled') flight.state = 'finished'
-    for (const caller of this.callers) {
-      if (caller.state === 'joined' && caller.flight.state === 'finished') caller.state = 'served'
+    for (const flight of this.#settling.splice(0)) {
+      const state = flight.state
+      if (state.kind !== 'settled') continue
+      flight.state = { kind: 'finished', fails: state.fails }
+      for (const caller of this.callers) {
+        if (caller.state.kind === 'joined' && caller.state.flight === flight) {
+          caller.state = { kind: 'served', flight }
+        }
+      }
+      const queued = this.callers.filter(
+        (caller) => caller.state.kind === 'queued' && caller.key === flight.key,
+      )
+      if (queued.length === 0) continue
+      const next: ModelFlight = { key: flight.key, state: { kind: 'live', cancelled: false } }
+      this.flights.push(next)
+      for (const caller of queued) caller.state = { kind: 'joined', flight: next }
     }
   }
 }
@@ -78,7 +127,8 @@ interface Work {
   readonly outcome: object
 }
 
-// NoOverlap, KeyKept, NoFinishedFlight, NoStrandedCaller, Undisturbed and Served.
+// NoOverlap, KeyKept, NoFinishedFlight, NoStrandedCaller, Undisturbed,
+// AbandonedStops and Served.
 it(
   'follows the checked model in any microtask',
   async () => {
@@ -98,21 +148,33 @@ it(
         const works: Work[] = []
         const outcomes = new Map<ModelCaller, Observed>()
 
+        const check = () => {
+          // The work of each flight ran once, when its flight started.
+          expect(works.map((work) => work.key)).toEqual(model.flights.map((flight) => flight.key))
+          expect(works.map(({ signal }) => signal.aborted)).toEqual(
+            model.flights.map(({ state }) => state.kind === 'finished' || state.cancelled),
+          )
+          expect(flights.size).toBe(
+            new Set(
+              model.flights
+                .filter((flight) => flight.state.kind !== 'finished')
+                .map((flight) => flight.key),
+            ).size,
+          )
+          expect(flights.pending).toBe(
+            model.callers.filter(
+              (caller) => caller.state.kind === 'joined' || caller.state.kind === 'queued',
+            ).length,
+          )
+        }
+
         const settle = (settled: Key, fails: boolean) => {
           const flight = model.live(settled)
-          if (flight?.state !== 'live') return
-          flight.state = 'settled'
-          flight.fails = fails
+          if (flight?.state.kind !== 'live') return
+          model.settle(settled, fails)
           const work = works[model.flights.indexOf(flight)]
           if (fails) work?.gate.reject(work.outcome)
           else work?.gate.resolve(work.outcome)
-        }
-        const check = () => {
-          // The work of each flight ran once, when its first caller arrived.
-          expect(works.map((work) => work.key)).toEqual(model.flights.map((flight) => flight.key))
-          expect(works.map(({ signal }) => signal.aborted)).toEqual(
-            model.flights.map(({ state }) => state === 'finished'),
-          )
         }
         const microtask = async () => {
           await Promise.resolve()
@@ -150,15 +212,29 @@ it(
           check()
         }
 
-        // Every wait ends once the work does.
-        for (const each of KEYS) settle(each, false)
-        for (let turn = 0; turn < 4; turn++) await microtask()
+        // Every wait ends once the work and any replacements finish.
+        const limit = actions.length * 2 + 10
+        for (let turn = 0; turn < limit; turn++) {
+          for (const each of KEYS) settle(each, false)
+          await microtask()
+          const open =
+            model.callers.some(
+              (caller) => caller.state.kind === 'joined' || caller.state.kind === 'queued',
+            ) || model.flights.some((flight) => flight.state.kind !== 'finished')
+          if (!open) break
+        }
+        check()
         for (const caller of model.callers) {
-          const { state, flight } = caller
           const outcome = outcomes.get(caller)
-          expect(outcome?.state).toBe(state)
-          if (outcome?.state !== 'served') continue
-          expect(outcome.fails).toBe(flight.fails)
+          const { state } = caller
+          expect(outcome?.state).toBe(state.kind)
+          if (outcome?.state !== 'served' || state.kind !== 'served') continue
+          const flight = state.flight
+          const flightState = flight.state
+          if (flightState.kind !== 'finished') {
+            throw new Error('Expected a served caller to have a finished flight')
+          }
+          expect(outcome.fails).toBe(flightState.fails)
           expect(outcome.value).toBe(works[model.flights.indexOf(flight)]?.outcome)
         }
       }),

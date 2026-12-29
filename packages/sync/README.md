@@ -907,6 +907,11 @@ export class UserDirectory {
   find(id: string, options?: WaitOptions): Promise<User> {
     return this.#lookups.run(id, ({ signal }) => this.#fetchUser(id, signal), options)
   }
+
+  /** Stops lookups, cancels outstanding requests and waits for them to finish. */
+  close(): Promise<void> {
+    return this.#lookups.close()
+  }
 }
 ```
 
@@ -915,21 +920,34 @@ runs on every supported host.
 
 - Every caller receives the same result or error, not a copy. Only the first caller's work runs, so the key
   must identify everything that affects the outcome, such as the user whose permissions apply.
-- Nothing is cached. The key is forgotten as soon as the work succeeds or fails, and the next caller starts
-  again. Calls made in the same turn always share, even if the work finishes without waiting.
+- Nothing is cached. The key is forgotten as soon as the work finishes, and the next caller starts again.
+  Calls made in the same turn always share, even if the work finishes without waiting.
 - `run` accepts `WaitOptions` and follows the rules in [Interrupting a wait](#interrupting-a-wait). An
   interruption ends only that caller's wait. The first caller has no special role and can leave too.
 - Give the work the `signal` it receives, not one that belongs to a caller. It follows no caller's signal,
-  scope or deadline, and aborts once the work finishes, so anything left running can stop.
-- If every caller leaves, the work continues and keeps its key. A caller that arrives before it finishes
-  joins it. If it then fails with nobody waiting, the error is not reported.
+  scope or deadline. When the last caller leaves, it aborts with a `CancellationError`. When the work
+  finishes, it aborts with a `ScopeDisposedError`, so anything left running can stop.
+- If every caller leaves, the key stays reserved until the work finishes. A caller that arrives before then
+  waits for a fresh flight that starts after it finishes, and never receives the abandoned result, error or
+  cancellation. Work that ignores cancellation keeps the key until it settles. If abandoned work fails with
+  nobody waiting, the error is not reported.
+- Callers that wait for a fresh flight share it. The first caller whose wait is still pending when the
+  abandoned work finishes supplies its work, and the others share its outcome. Interrupting one of them
+  removes it from the queue without disturbing the others.
+- Read `size`, `pending` and `closed` at any time. `size` counts keys with an outstanding flight, including
+  abandoned work that has yet to finish. `pending` counts callers waiting for an outcome, including those
+  queued behind abandoned work.
+- `close()` rejects waiting and future callers with a `ClosedError`, cancels active work and returns a
+  promise that fulfills once every outstanding flight has finished. Repeated calls return the same promise.
+  Declare it with `await using` to close at the end of a block; disposal waits for the same drain.
 - Different keys proceed independently. Keys are compared as a `Map` compares them. An object is equal only
   to itself, so use its ID if callers can hold different copies of it.
 
 Unsupported: work that waits for its own key, directly or through the work of another key, because it waits
 for itself. The flight does not detect the deadlock, but a caller can still interrupt its own wait. Do not
 share anything that only one caller can own, such as a permit or a lease. Every caller would get the same
-one, and the first to release it would take it from the others. Have each caller acquire its own.
+one, and the first to release it would take it from the others. Have each caller acquire its own. There is
+no forced removal of live keys: `close()` waits for uncooperative work before it completes.
 
 ## Task groups
 

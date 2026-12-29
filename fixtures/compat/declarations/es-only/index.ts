@@ -346,6 +346,10 @@ export const flightInference: true[] = [true, true] satisfies [
   Equal<typeof sharedUser, Promise<User>>,
   Equal<typeof contextUser, Promise<User>>,
 ]
+export const flightSize: number = lookups.size
+export const flightPending: number = lookups.pending
+export const flightClosed: boolean = lookups.closed
+export const flightClosing: Promise<void> = lookups.close()
 
 const barrier = new Barrier(2)
 export const arrived: Promise<void> = barrier.arriveAndWait(waitOptions)

@@ -6,33 +6,33 @@ A caller moves through `idle → joined → idle`, or `idle → queued → joine
 
 [ADR 0026](../../docs/adr/0026-retain-cancelled-flights-until-work-finishes.md) decides what the last departure does. `Abandons` selects between two protocols that share every other rule.
 
-- `FALSE` is what [Singleflight](../../packages/sync/src/singleflight.ts) does now. The work continues undisturbed, so later callers can still join it.
-- `TRUE` is the complete protocol, planned in [#182](https://github.com/jtmthf/resilience/issues/182). The last departure requests cancellation. The flight keeps its key until the work finishes, and later callers wait for a fresh one.
+- `FALSE` is the earlier protocol: the work continues undisturbed, so later callers can still join it.
+- `TRUE` is what [Singleflight](../../packages/sync/src/singleflight.ts) does. The last departure requests cancellation. The flight keeps its key until the work finishes, and later callers wait for a fresh one.
 
 ## Transitions
 
-| Action      | Implementation behavior                                                                                                                                                                              |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Run`       | `run()` joins the current flight or reserves the key for a new one. With `Abandons`, it queues behind an abandoned flight                                                                            |
-| `Invoke`    | `#start` calls the work in the same turn. The model separates it from `Run` because the work can use the key before it returns                                                                       |
-| `Interrupt` | A signal, cancellation or deadline ends one caller's wait. With `Abandons`, the last departure requests cancellation                                                                                 |
-| `Finish`    | `#finish` runs in the microtask after the work's promise settles. It frees the key, then serves every caller. With `Abandons`, queued callers reserve the key together                               |
-| `Cleanup`   | A cleanup that runs after the key was freed. `#finish` runs once per flight and frees the key first, so the implementation has none. The model allows it so that a later change cannot add a bad one |
+| Action      | Implementation behavior                                                                                                                                                                                                                    |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Run`       | `run()` joins the active current flight, reserves the key for a new one, or queues behind abandoned work                                                                                                                                   |
+| `Invoke`    | `#start` or `#replaceAbandoned` calls the work in the same turn. The model separates it from `Run` because the work can use the key before it returns                                                                                      |
+| `Interrupt` | A signal, cancellation or deadline ends one caller's wait. Removing a queued caller touches no flight. The last joined departure abandons the flight and requests cancellation                                                             |
+| `Finish`    | `#finish` runs in the microtask after the work's promise settles. For active work it frees the key before serving callers. For abandoned work it keeps the key while checking queued waits, then starts one fresh flight for the survivors |
+| `Cleanup`   | A cleanup that runs after the key was freed. `#finish` runs once per flight and frees the key first, and `#retire` removes only its own flight. The model allows a late cleanup so that a later change cannot add a bad one                |
 
-The model leaves out results, errors, interruption reasons, closure and calls refused before they start. Before `#finish` serves the callers, it looks for waits whose deadline has passed, which can run abort listeners that call `run()` again. `Finish` is one action, so the model leaves out that gap. The key is already free by then, so such a call starts a fresh flight, which a portable test checks. Success and failure are one action because both free the key and serve every caller.
+The model leaves out results, errors, interruption reasons, closure and calls refused before they start. Before `#finish` serves the callers of active work, it looks for waits whose deadline has passed, which can run abort listeners that call `run()` again. `Finish` is one action, so the model leaves out that gap. The key is already free by then, so such a call starts a fresh flight, which a portable test checks. Abandoned work checks its queued waits while the key still belongs to it, so a listener that calls `run()` queues behind it and joins the fresh flight. Success and failure are one action because both free the key and serve every caller.
 
 ## Properties
 
-The [property test](../../packages/sync/tests/singleflight.property.portable.test.ts) replays random calls for three keys, interruptions, successes and failures against a transcription of the `FALSE` rules that keeps no map, with microtasks run between any two actions. After every action it compares which work has started and which signals have aborted. The [portable tests](../../packages/sync/tests/singleflight.portable.test.ts) replay the counterexamples.
+The [property test](../../packages/sync/tests/singleflight.property.portable.test.ts) replays random calls for three keys, interruptions, successes, failures and abandonment against a transcription of the `TRUE` rules that keeps no map, with microtasks run between any two actions. After every action it compares which work has started, which signals have aborted and the public snapshots. The [portable tests](../../packages/sync/tests/singleflight.portable.test.ts) replay the counterexamples.
 
 | Property           | Meaning                                                                          | Test                                                                                            |
 | ------------------ | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `NoOverlap`        | Work for one key never overlaps, whatever flights it has had                     | The work that has started after every action, and `reserves the key before the work can use it` |
-| `KeyKept`          | A key keeps its flight until the work finishes, even if every caller has left    | `keeps the key until the work finishes, even if every caller has left`                          |
+| `KeyKept`          | A key keeps its flight until the work finishes, even if every caller has left    | `keeps the key until the work finishes, then starts a fresh flight for later callers`           |
 | `NoFinishedFlight` | A key is freed in the turn that finishes its work, so nobody joins finished work | `starts a fresh flight for a listener that runs as the last one finishes`                       |
 | `NoStrandedCaller` | A joined caller shares outstanding work for its own key                          | The outcome of every call, compared by reference                                                |
 | `Undisturbed`      | Work is never asked to stop while anyone waits for it                            | `interrupts only the wait of the caller who leaves`, and every signal after every action        |
-| `AbandonedStops`   | Work that nobody waits for has been asked to stop. Holds only with `Abandons`    | None until #182                                                                                 |
+| `AbandonedStops`   | Work that nobody waits for has been asked to stop. Holds only with `Abandons`    | `keeps uncooperative work exclusive across repeated interruption of queued callers`             |
 | `Served`           | Every wait ends unless its own key is stuck. Other keys make no difference       | Every wait ends once its work does, and `runs different keys independently`                     |
 
 `Served` assumes that the host keeps running microtasks and that the work of that key eventually finishes, even if it ignores cancellation. Work that waits for its own key breaks this assumption, so it is unsupported. Each modeled caller waits for one key at a time and is not itself the work of another, so the model does not cover work that waits for other keys.
@@ -80,4 +80,4 @@ Each configuration breaks one rule and must produce a counterexample.
 
 ### Regression tests
 
-The portable tests replay every broken rule that applies without cancellation. `inherit-abandoned` and `strand-queued` need the behavior planned in #182. `remove-replacement` has no counterpart to break, because each flight frees its key only once.
+The portable tests replay every broken rule. `inherit-abandoned` is covered by `keeps the key until the work finishes, then starts a fresh flight for later callers` and `never shares an abandoned error or cancellation with a fresh flight`; `strand-queued` by `runs the first surviving queued caller work for the fresh flight`; and `remove-replacement` by `keeps a replacement started while an abandoned flight finishes` and `starts a fresh flight for a listener that runs as the last one finishes`.
