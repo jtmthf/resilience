@@ -34,7 +34,8 @@ The [Phase 4 baseline](baseline.md) records all five execution scenarios. The
 [synchronization baseline](sync-baseline.md) records the `deferred` comparison with native
 `Promise.withResolvers()`, the `signal-*`, `latch*` and `barrier*` comparisons with hand-written code, and the
 semaphore, mutex, read-write lock and keyed mutex comparisons with hand-written code, `async-mutex` and `async-sema`, the `task-group` comparison with native promise composition, the `task-group-failure` comparison with hand-written code, and the `flight-*` comparisons with hand-written code and `p-memoize`. The `keyed-weighted-*`,
-`pool-validate` and `pool-replace` scenarios have no recorded results yet ([#187](https://github.com/jtmthf/resilience/issues/187)). Use them to identify the work and guarantees to preserve. For a
+`pool-validate`, `pool-replace`, `pool-warm-resize`, `pool-expire`, `pool-shutdown` and `pool-reconcile`
+scenarios have no recorded results yet ([#187](https://github.com/jtmthf/resilience/issues/187)). Use them to identify the work and guarantees to preserve. For a
 decision about a change, measure both revisions locally.
 
 1. Use clean checkouts of the base and candidate on the same idle machine, with the same Node

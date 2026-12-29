@@ -62,6 +62,14 @@ export class IdleResources<T> {
     return this.pop()
   }
 
+  /** Pops and retires every idle resource now, then disarms the timer. */
+  drain(): void {
+    for (let resource = this.pop(); resource; resource = this.pop()) {
+      this.#retire(resource)
+    }
+    this.disarmIfEmpty()
+  }
+
   pop(): Resource<T> | undefined {
     const resource = this.#idle.last
     if (resource) this.#removeIdle(resource)

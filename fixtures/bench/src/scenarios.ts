@@ -23,6 +23,7 @@ import {
   Semaphore,
   Singleflight,
   withTaskGroup,
+  type DestructionFailure,
   type WaitOptions,
 } from '@resiliencejs/sync'
 import { Mutex as AsyncMutex, Semaphore as AsyncMutexSemaphore } from 'async-mutex'
@@ -1211,7 +1212,101 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
         const pool = new ResourcePool({ max: 1, create: createResource, idleTimeout: '0s' })
         await pool.warmup(1)
         const result = await pool.use((resource) => resource.run())
-        pool.close()
+        void pool.close()
+        return result
+      },
+    },
+  },
+  'pool-shutdown': {
+    description:
+      'Borrow one resource from a warm two-slot pool, close it and drain all destruction on release.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'hand-written': async () => {
+        const idle = [{ run: succeed }, { run: succeed }]
+        const closing: Promise<void>[] = []
+        const lease = idle.pop()
+        if (!lease) throw new Error('Pool exhausted')
+        for (const _resource of idle) closing.push(Promise.resolve())
+        const result = await lease.run()
+        closing.push(Promise.resolve())
+        await Promise.all(closing)
+        return result
+      },
+      resilience: async () => {
+        const pool = new ResourcePool({
+          max: 2,
+          create: createResource,
+          destroy: (): Promise<void> => Promise.resolve(),
+        })
+        await pool.warmup(2)
+        const lease = await pool.acquire()
+        const closing = pool.close()
+        const result = await lease.value.run()
+        await lease.release()
+        await closing
+        return result
+      },
+      'resilience (dispose)': async () => {
+        await using pool = new ResourcePool({
+          max: 2,
+          create: createResource,
+          destroy: (): Promise<void> => Promise.resolve(),
+        })
+        await pool.warmup(2)
+        const lease = await pool.acquire()
+        const result = await lease.value.run()
+        await lease.release()
+        return result
+      },
+    },
+  },
+  'pool-reconcile': {
+    description:
+      'Quarantine a failed destruction, restore its slot by explicit reconciliation and serve a waiting borrower.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      resilience: async () => {
+        let next = 0
+        const pool = new ResourcePool<number>({
+          max: 1,
+          create: (): number => ++next,
+          destroy: (id): Promise<void> => (id === 1 ? Promise.reject(error) : Promise.resolve()),
+        })
+        const first = await pool.acquire()
+        first.invalidate()
+        await first.release()
+        const waiting = pool.use(() => succeed())
+        const [failure] = pool.destructionFailures
+        if (!failure || !pool.reconcile(failure)) throw new Error('Expected a quarantined slot')
+        const result = await waiting
+        await pool.close()
+        return result
+      },
+      'resilience (onDiagnostic)': async () => {
+        let next = 0
+        let failure: DestructionFailure<number> | undefined
+        const pool = new ResourcePool<number>({
+          max: 1,
+          create: (): number => ++next,
+          destroy: (id): Promise<void> => (id === 1 ? Promise.reject(error) : Promise.resolve()),
+          onDiagnostic: (diagnostic): void => {
+            if (diagnostic.type === 'destruction.failed') failure = diagnostic.failure
+          },
+        })
+        const first = await pool.acquire()
+        first.invalidate()
+        await first.release()
+        const waiting = pool.use(() => succeed())
+        if (!failure) throw new Error('Expected a diagnostic failure')
+        const reconciled: boolean = pool.reconcile(failure)
+        if (!reconciled) throw new Error('Expected reconciliation to restore the slot')
+        const result = await waiting
+        await pool.close()
         return result
       },
     },

@@ -634,10 +634,9 @@ For manual ownership, write `await using lease = await buffers.acquire()` or cal
 
 An invalidated resource uses the configured `destroy(value)`, then in its absence
 `Symbol.asyncDispose` or finally `Symbol.dispose` if available. Both `create` and
-`destroy` may be asynchronous. Failed destruction withholds that slot and appears
-in `pool.destructionFailures` without changing the callback outcome. If all slots
-fail, further borrowers wait until they are interrupted or the pool closes. This version cannot
-restore a quarantined slot.
+`destroy` may be asynchronous. Failed destruction quarantines that slot without changing the
+callback outcome or retrying destruction: see [shutdown and reconciliation](#shutdown-and-reconciliation).
+If all slots are quarantined, further borrowers wait until a slot is reconciled or the pool closes.
 
 ### Waiting for a resource
 
@@ -677,8 +676,8 @@ export class Database {
   }
 
   /** Rejects queries that have yet to start. Each connection closes once its query finishes. */
-  close(): void {
-    this.#connections.close()
+  close(options?: WaitOptions): Promise<void> {
+    return this.#connections.close(options)
   }
 }
 ```
@@ -699,12 +698,13 @@ runs on every supported host.
 - A factory failure rejects one caller, the one that the creation was meant for, and the pool never
   retries on that caller's behalf. When a caller is served by another resource first, its creation passes to
   the next caller without one. A failure that no caller was expecting is discarded.
-- `size` counts every occupied slot: `idle`, `leased`, `creating`, `validating`, `destroying` and any whose
-  destruction failed. `leased` includes resources reserved for callers about to receive them, who
-  still count as `pending`. `capacity` is `max`. Reading any of them takes constant time.
-- `close()` rejects waiting and future callers with a `ClosedError`, aborts unfinished creations and
-  destroys idle resources. Borrowers keep their leases and their resources are destroyed on return.
-  It does not wait. The work is over once `size` equals `destructionFailures.length`.
+- While the pool is open, `size` counts every occupied slot: `idle`, `leased`, `creating`, `validating`,
+  `destroying` and `quarantined` (slots whose destruction failed). `leased` includes resources reserved
+  for callers about to receive them, who still count as `pending`. `capacity` is `max`. Once the pool
+  closes, quarantined slots leave `size`. Reading any of these snapshots takes constant time.
+- `close(options?)` rejects waiting and future callers with a `ClosedError`, aborts unfinished creations,
+  destroys idle resources and retires leases on return, and waits for all of it before settling. See
+  [shutdown and reconciliation](#shutdown-and-reconciliation).
 
 Unsupported: a limit on how many callers wait, and borrowing without waiting.
 
@@ -773,6 +773,161 @@ runs on every supported host.
 
 Without `validate`, an idle resource is lent at once. With it, even a synchronous check makes the caller
 wait a few microtasks.
+
+### Shutdown and reconciliation
+
+`close()` stops admission immediately and drains everything the pool still tracks. A pool declared
+with `await using` closes and drains at the end of the block. Failed destructions quarantine their
+slots only until reconciliation or closure.
+
+```ts
+import {
+  ResourcePool,
+  type CreateContext,
+  type ResourcePoolDiagnostic,
+  type WaitOptions,
+} from '@resiliencejs/sync'
+
+export interface Session {
+  readonly charge: (cents: number) => Promise<string>
+  /** Normal close; can fail while leaving the socket open. */
+  readonly close: () => Promise<void>
+  /** Independent teardown that does not go through the pool's destroy callback. */
+  readonly terminate: () => Promise<void>
+  readonly broken: boolean
+}
+
+export interface PaymentSessionsOptions {
+  readonly maxSessions: number
+  readonly onDiagnostic?: (diagnostic: ResourcePoolDiagnostic<Session>) => void
+}
+
+/** Takes payments over pooled sessions and reconciles sessions that fail to close. */
+export class PaymentSessions {
+  readonly #sessions: ResourcePool<Session>
+
+  constructor(
+    connect: (context: CreateContext) => Promise<Session>,
+    { maxSessions, onDiagnostic }: PaymentSessionsOptions,
+  ) {
+    this.#sessions = new ResourcePool({
+      max: maxSessions,
+      create: connect,
+      destroy: (session) => session.close(),
+      onDiagnostic,
+    })
+  }
+
+  /** A rejected charge keeps its session unless it broke it. Cleanup never changes the outcome. */
+  charge(cents: number, options?: WaitOptions): Promise<string> {
+    return this.#sessions.use(async (session, lease) => {
+      try {
+        return await session.charge(cents)
+      } finally {
+        if (session.broken) lease.invalidate()
+      }
+    }, options)
+  }
+
+  get quarantined(): number {
+    return this.#sessions.quarantined
+  }
+
+  get usableCapacity(): number {
+    return this.#sessions.usableCapacity
+  }
+
+  /**
+   * Closes failed sessions independently first, then confirms each slot to the pool once.
+   * Returns how many slots this call restored.
+   */
+  async reconcileQuarantined(): Promise<number> {
+    let restored = 0
+    for (const failure of this.#sessions.destructionFailures) {
+      await failure.value.terminate()
+      if (this.#sessions.reconcile(failure)) restored++
+    }
+    return restored
+  }
+
+  /**
+   * Rejects new charges immediately and drains borrowed sessions once they finish. An interruption
+   * in `options` ends only this caller's wait, leaving cleanup running.
+   */
+  shutdown(options?: WaitOptions): Promise<void> {
+    return this.#sessions.close(options)
+  }
+}
+
+/** Borrows one session from a short-lived pool and drains the pool before returning. */
+export async function chargeOnce(
+  connect: (context: CreateContext) => Promise<Session>,
+  cents: number,
+): Promise<string> {
+  await using pool = new ResourcePool({
+    max: 1,
+    create: connect,
+    destroy: (session) => session.close(),
+  })
+  return await pool.use((session) => session.charge(cents))
+}
+```
+
+The [tested example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/resource-pool-shutdown-example.ts)
+runs on every supported host.
+
+- `close(options?)` returns a native promise and starts closure synchronously, even if `options` is
+  already interrupted. Queued callers and new `use` and `acquire` calls reject with `ClosedError`,
+  running creations have their `CreateContext.signal` aborted with a `ClosedError`, idle resources
+  are destroyed and borrowers keep access to their leases until they release them. Their resources
+  are then destroyed without a check. `close()` calls with no signal or scope return the same promise.
+- `close()` resolves once every tracked creation, check, lease and destruction has finished (`size`
+  is then `0`, `idle` is `0` and `destroying` is `0`). If work that settled during shutdown fails, it
+  rejects once all tracked work has drained with one failure unchanged or several distinct failures
+  in `AggregateError` in failure order. Repeated calls share that result. Failures that already
+  settled into quarantine before `close()` were reported through `onDiagnostic` and do not reject it.
+- An interruption in `options` (a signal, a scope or its deadline) rejects only that caller's close
+  promise with its original reason, even if the pool has already started closing or finishes later.
+  Cleanup keeps running and other `close()` calls keep waiting. Once close has completed, a close
+  call whose signal is not already aborted returns the settled close promise.
+- Asynchronous disposal through `await using` or `pool[Symbol.asyncDispose]()` closes and drains just
+  like `close()` with no options.
+- A factory that rejects with its signal's reason or an `AbortError` after being told to stop is only
+  passing on cancellation: it neither produces a diagnostic nor fails `close()`. A factory that
+  produces a resource late has it destroyed before `close()` settles. A factory failure meant for a
+  waiting `acquire` or `use` caller rejects that caller, and a failure of a creation started by
+  `warmup` rejects `warmup()`, as before. Any other unclaimed factory failure is reported to
+  `onDiagnostic` with `type: 'create.failed'` and `error`, and also fails `close()` if it settles
+  after closure. Failed destructions always reach `onDiagnostic` as `'destruction.failed'`, whether
+  they happen before or during close, and never reject `lease.release()` or change `use`'s outcome.
+  Checks (`validate`) are never interrupted: close skips checks not yet started, waits for running
+  ones and destroys their candidates. Errors from `validate` count as unhealthy and are not reported.
+- `onDiagnostic` is called synchronously once per reported failure. Its errors and returned
+  rejections are ignored. Leave it unset to skip building diagnostic records; each quarantined slot
+  still stores its failure record until reconciled or closed.
+- While open, a failed destruction quarantines its slot. The slot still counts in `size` because the
+  resource might still exist, `quarantined` counts quarantined slots, `usableCapacity` is
+  `max(0, capacity - quarantined)` and `destructionFailures` lists the `DestructionFailure<T>` records
+  in failure order. Each record holds `error` (why destruction failed) and `value` (the resource that
+  might still exist) and is the same object reference passed in `diagnostic.failure`. Quarantined
+  slots are never lent, never retried with `destroy` and never automatically replaced. Existing
+  idle resources above the reduced capacity are retired on failure and on return.
+- To restore a quarantined slot, destroy the resource independently outside the pool's `destroy`
+  callback (for example with an out-of-band close API), then call `pool.reconcile(failure)` with the
+  record. The first reconciliation restores the slot and lets waiting callers use it at once. It
+  returns `true` only that once and returns `false` on later calls with the same record or for any
+  record that is not currently quarantined in this pool. `reconcile` never calls `destroy` on
+  `failure.value` and never touches the resource.
+- Quarantine ends at closure (`ADR 0027`). `close()` clears quarantine at once: `quarantined` becomes
+  `0`, `destructionFailures` becomes empty and previously quarantined slots stop counting in `size`.
+  So a drained pool has `size === 0` even if some destructions failed, and `usableCapacity` is `0`
+  because the pool is closed. The pool releases its references to unclosed resources and never
+  retries them.
+
+Unsupported: borrowing or reviving after `close()`, and waiting for a borrower that never releases
+its lease (`close()` then never settles, though an individual `close({ signal })` wait can still be
+interrupted). Confirming a slot with `reconcile` before its resource is independently destroyed can
+overcommit physical resources: the pool trusts that confirmation and cannot verify it.
 
 ## Keyed mutexes
 

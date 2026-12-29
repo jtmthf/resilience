@@ -259,7 +259,7 @@ it.each(['fulfillment', 'interruption', 'failure', 'closure'] as const)(
     const references = waits.map(({ reference }) => reference)
     expect(await countRetained(references)).toBe(500)
 
-    if (ending === 'closure') pool.close()
+    if (ending === 'closure') void pool.close()
     if (ending === 'interruption') for (const { scope } of waits) scope.cancel()
     // Failed creations are replaced for the callers still waiting, so this grows as it runs.
     for (let index = 0; index < settle.length; index++) {

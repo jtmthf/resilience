@@ -40,6 +40,20 @@ export class Validation<T> extends Supply<T> {
     super()
     this.resource = resource
   }
+
+  /** Runs the check after a microtask, skipped if the pool closed first. Failures are unhealthy. */
+  async run(
+    validate: ((value: T) => boolean | PromiseLike<boolean>) | undefined,
+    open: () => boolean,
+  ): Promise<boolean> {
+    await Promise.resolve()
+    try {
+      return open() && (await validate?.(this.resource.value)) === true
+    } catch {
+      // A check that fails cannot vouch for the resource.
+      return false
+    }
+  }
 }
 
 /**
@@ -48,6 +62,13 @@ export class Validation<T> extends Supply<T> {
  */
 export class Creation<T> extends Supply<T> {
   #controller: AbortController | undefined
+  /** Whether `warmup` awaits this call's promise and receives its failure. */
+  readonly warming: boolean
+
+  constructor(warming = false) {
+    super()
+    this.warming = warming
+  }
 
   /** Created on first use, because many factories never read it. */
   get signal(): AbortSignal {
@@ -60,9 +81,36 @@ export class Creation<T> extends Supply<T> {
     this.#controller ??= new AbortController()
     this.#controller.abort(reason)
   }
+
+  /** Calls the factory now and delivers its settlement. It settles in a later microtask. */
+  start({
+    create,
+    created,
+    failed,
+  }: {
+    readonly create: (context: CreateContext) => T | PromiseLike<T>
+    readonly created: (value: T) => void
+    readonly failed: (error: unknown) => void
+  }): Promise<T> {
+    let promise: Promise<T>
+    try {
+      promise = Promise.resolve(create(contextOf(this)))
+    } catch (error) {
+      promise = Promise.reject(error)
+    }
+    promise.then(created, failed)
+    return promise
+  }
+
+  /** Whether a failure only passes on this creation's cancellation, such as an abort error. */
+  isCancellation(error: unknown): boolean {
+    const signal = this.#controller?.signal
+    if (signal?.aborted !== true) return false
+    return error === signal.reason || (error instanceof Error && error.name === 'AbortError')
+  }
 }
 
-export function contextOf<T>(creation: Creation<T>): CreateContext {
+function contextOf<T>(creation: Creation<T>): CreateContext {
   return {
     get signal(): NativeSignal {
       return creation.signal

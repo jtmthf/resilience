@@ -389,7 +389,7 @@ describe('ResourcePool interruption', () => {
     await settle()
     interrupt('late')
     await wait.lease?.release()
-    pool.close()
+    void pool.close()
     expect(call(0).signal.aborted).toBe(false)
   })
 
@@ -522,7 +522,7 @@ describe('ResourcePool interruption', () => {
       create: () => `resource ${++next}`,
       destroy: (value) => {
         if (value === 'resource 1') waits.push(track(pool.acquire()))
-        else pool.close()
+        else void pool.close()
       },
     })
     const first = await pool.acquire()
@@ -585,8 +585,8 @@ describe('ResourcePool closure', () => {
     // The third caller took the returned resource, so its creation now serves the fourth.
     expect(waits.map(({ outcome }) => outcome)).toEqual(['a', 'b', 'b', 'pending'])
     void waits[2]?.lease?.release()
-    pool.close()
-    pool.close()
+    void pool.close()
+    void pool.close()
     expect(call(2).signal.reason).toBeInstanceOf(ClosedError)
     expect(destroyed).toEqual(['b'])
     expect(snapshot(pool)).toMatchObject({ closed: true, idle: 0, leased: 1, pending: 0 })
@@ -613,13 +613,13 @@ describe('ResourcePool closure', () => {
       const { scope, expire } = lateScope()
       scope.signal.addEventListener('abort', () => {
         deepest = Math.max(deepest, ++depth)
-        pool.close()
+        void pool.close()
         depth--
       })
       return { expire, wait: track(pool.acquire({ scope })) }
     })
     for (const { expire } of callers) expire()
-    pool.close()
+    void pool.close()
     expect(deepest).toBe(1)
     await settle()
     expect(callers.every(({ wait }) => DeadlineExceededError.is(wait.outcome))).toBe(true)
@@ -632,9 +632,9 @@ describe('ResourcePool closure', () => {
     const { scope, expire } = lateScope()
     const overdue = track(pool.acquire({ scope }))
     const next = track(pool.acquire())
-    scope.signal.addEventListener('abort', () => pool.close())
+    scope.signal.addEventListener('abort', () => void pool.close())
     expire()
-    pool.close()
+    void pool.close()
     await settle()
     expect(overdue.outcome).toBeInstanceOf(DeadlineExceededError)
     expect(next.outcome).toBeInstanceOf(ClosedError)

@@ -1,6 +1,6 @@
 import { createCancellationScope } from '@resiliencejs/cancellation'
 import { execute } from '@resiliencejs/execution'
-import { AsyncSignal, Condition, Singleflight } from '@resiliencejs/sync'
+import { AsyncSignal, Condition, ResourcePool, Singleflight } from '@resiliencejs/sync'
 import { Duration, MonotonicInstant, WallClockInstant, type TimeSource } from '@resiliencejs/time'
 import { systemTimeSource } from '@resiliencejs/time/system'
 import { createVirtualClock } from '@resiliencejs/time/testing'
@@ -28,6 +28,12 @@ export async function closeFlightsWithUsing(): Promise<number> {
   await using flights = new Singleflight<string, number>()
   const closed: boolean = flights.closed
   return closed ? flights.size : flights.pending
+}
+
+export async function drainPoolWithUsing(): Promise<number> {
+  await using pool = new ResourcePool({ max: 2, create: () => ({ size: 1 }) })
+  const size: number = (await pool.acquire()).value.size
+  return size + pool.quarantined
 }
 
 // The built declarations accept native disposables and preserve their type.

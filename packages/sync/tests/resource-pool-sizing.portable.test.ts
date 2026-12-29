@@ -138,7 +138,7 @@ it('retires each slot once when expiry triggers a resize and a return during cle
   expect(next.value).toBe(4)
   expect(pool.size).toBe(1)
   await next.release()
-  pool.close()
+  await pool.close()
   expect(time.pendingTimerCount).toBe(0)
 })
 
@@ -184,7 +184,7 @@ it('retires remaining idle excess if a failed destruction consumes the last slot
   await pool.warmup(2)
   pool.resize(1)
   await Promise.resolve()
-  expect(pool.destructionFailures).toEqual([failure])
+  expect(pool.destructionFailures.map(({ error }) => error)).toEqual([failure])
   expect(pool.idle).toBe(0)
 })
 
@@ -236,7 +236,7 @@ it('returns a candidate interrupted while cancelling the idle timer', async () =
   await expect(pool.acquire({ signal: controller.signal })).rejects.toBe('left')
   expect(pool.idle).toBe(1)
   expect(clock.pendingTimerCount).toBe(1)
-  pool.close()
+  await pool.close()
 })
 
 it('preserves an existing reservation across a pause and retires it on return', async () => {

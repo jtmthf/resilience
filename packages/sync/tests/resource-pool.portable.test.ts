@@ -144,7 +144,7 @@ it('preserves a callback result when destruction fails and withholds its slot', 
       return value
     }),
   ).toBe(1)
-  expect(pool.destructionFailures[0]).toBe(failure)
+  expect(pool.destructionFailures[0]?.error).toBe(failure)
   let entered = false
   void pool.use(() => {
     entered = true

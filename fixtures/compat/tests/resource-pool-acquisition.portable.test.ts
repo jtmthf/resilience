@@ -34,9 +34,10 @@ it('gives a connection that opened too late for one query to the next', async ()
   expect(database.saturated).toBe(false)
 
   const last = database.query('last')
-  database.close()
+  const closing = database.close()
   expect(events).toEqual(['next', 'last'])
   expect(await last).toBe('last done')
   expect(events).toEqual(['next', 'last', 'closed'])
   await expect(database.query('refused')).rejects.toBeInstanceOf(ClosedError)
+  await closing
 })

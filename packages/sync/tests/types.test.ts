@@ -12,6 +12,8 @@ import {
   Mutex,
   ReadWriteLock,
   ResourcePool,
+  type DestructionFailure,
+  type ResourcePoolDiagnostic,
   type ResourcePoolOptions,
   Semaphore,
   Singleflight,
@@ -325,6 +327,49 @@ export function rejectedCheck(): ResourcePoolOptions<string>['validate'] {
   // @ts-expect-error a check says whether the resource is healthy
   return () => 'healthy'
 }
+
+export function rejectedShutdownAndReconcile(pool: ResourcePool<string>): void {
+  // @ts-expect-error quarantined count is read-only
+  pool.quarantined = 0
+  // @ts-expect-error usable capacity follows capacity and quarantine
+  pool.usableCapacity = 1
+  // @ts-expect-error reconcile takes a failure record, not an error reason
+  pool.reconcile(new Error('no'))
+  // @ts-expect-error close does not take a callback
+  void pool.close(() => {})
+}
+
+it('types close, disposal, quarantine, reconciliation and diagnostics from the resource type', async () => {
+  const pool = new ResourcePool({
+    max: 2,
+    create: () => ({ id: 1 }),
+    onDiagnostic: (diagnostic) => {
+      expectTypeOf(diagnostic).toEqualTypeOf<ResourcePoolDiagnostic<{ id: number }>>()
+      if (diagnostic.type === 'destruction.failed') {
+        expectTypeOf(diagnostic.failure).toEqualTypeOf<DestructionFailure<{ id: number }>>()
+        expectTypeOf(diagnostic.failure.value.id).toEqualTypeOf<number>()
+      } else if (diagnostic.type === 'create.failed') {
+        expectTypeOf(diagnostic.error).toEqualTypeOf<unknown>()
+      } else {
+        expectTypeOf(diagnostic).toEqualTypeOf<never>()
+      }
+    },
+  })
+  expectTypeOf(pool.close()).toEqualTypeOf<Promise<void>>()
+  expectTypeOf(pool.close({})).toEqualTypeOf<Promise<void>>()
+  expectTypeOf<ResourcePool<{ id: number }>>().toExtend<AsyncDisposable>()
+  expectTypeOf(pool.quarantined).toEqualTypeOf<number>()
+  expectTypeOf(pool.usableCapacity).toEqualTypeOf<number>()
+  expectTypeOf(pool.destructionFailures).toEqualTypeOf<
+    readonly DestructionFailure<{ id: number }>[]
+  >()
+  const failure: DestructionFailure<{ id: number }> | undefined = pool.destructionFailures[0]
+  if (failure) {
+    expectTypeOf(pool.reconcile(failure)).toEqualTypeOf<boolean>()
+    expectTypeOf(failure.error).toEqualTypeOf<unknown>()
+  }
+  await pool.close()
+})
 
 it('infers the resource of a pool from a factory that takes a signal or nothing', async () => {
   const options: WaitOptions = {}
