@@ -12,21 +12,38 @@ Run it after changing synchronization primitives or the cancellation and wait ma
 
 ## Workloads
 
-| Workload                |   Minimum | Default seed | What it checks                                                                                  |
-| ----------------------- | --------: | -----------: | ----------------------------------------------------------------------------------------------- |
-| `signal-waiters`        |   100,000 |          `0` | 100,000 simultaneous waits, arrival-order wakeup, reset and reclamation                         |
-| `cancellation-storm`    |   100,000 |        `161` | 100,000 interruptions through signals and scopes in seeded order, reclamation                   |
-| `semaphore-cycles`      | 1,000,000 |          `0` | Sequential weighted acquisitions, exact counts after each step, reclamation                     |
-| `semaphore-transitions` | 1,000,000 |        `165` | Random acquires, releases and resizes with interruptions, compared with a model after each step |
-| `semaphore-waiters`     |   100,000 |        `165` | 100,000 simultaneous weighted waiters, arrival order, capacity and reclamation                  |
-| `semaphore-storm`       |   100,000 |        `165` | 100,000 interruptions in seeded order around waiters that must still be served in arrival order |
-| `barrier-generations`   |   100,000 |        `169` | 100,000 rounds, some broken by an interruption or a reset, with late interruptions between them |
+| Workload                |   Minimum | Default seed | What it checks                                                                                             |
+| ----------------------- | --------: | -----------: | ---------------------------------------------------------------------------------------------------------- |
+| `signal-waiters`        |   100,000 |          `0` | 100,000 simultaneous waits, arrival-order wakeup, reset and reclamation                                    |
+| `cancellation-storm`    |   100,000 |        `161` | 100,000 interruptions through signals and scopes in seeded order, reclamation                              |
+| `semaphore-cycles`      | 1,000,000 |          `0` | Sequential weighted acquisitions, exact counts after each step, reclamation                                |
+| `semaphore-transitions` | 1,000,000 |        `165` | Random acquires, releases and resizes with interruptions, compared with a model after each step            |
+| `semaphore-waiters`     |   100,000 |        `165` | 100,000 simultaneous weighted waiters, arrival order, capacity and reclamation                             |
+| `semaphore-storm`       |   100,000 |        `165` | 100,000 interruptions in seeded order around waiters that must still be served in arrival order            |
+| `mutex-contention`      |   100,000 |        `170` | Sustained updates to one account, arrival order, interrupted heads and reservations, reclamation           |
+| `read-write-contention` |   100,000 |        `170` | The same with three readers to a writer, who must both proceed, and readers that join when a writer leaves |
+| `barrier-generations`   |   100,000 |        `169` | 100,000 rounds, some broken by an interruption or a reset, with late interruptions between them            |
+| `latch-waiters`         |   100,000 |        `170` | 100,000 waits, most of them interrupted, around independent reports, wakeup order and reclamation          |
 
 The suite reports an operation count for each workload and refuses to pass one below its documented minimum. The remaining extended workloads in the [Phase 5 table](../../docs/phase-5.md#model-and-stress-gates) join this fixture as their primitives are delivered.
 
 `semaphore-transitions` counts only successful acquisitions, releases and resizes. It alternates high and low demand, and fails if the queue never filled, never emptied or no reservation was interrupted, because defects hide in those states. Progress assumes that every owner eventually releases and that the capacity returns to the maximum.
 
 `barrier-generations` counts completed and broken rounds, and fails unless rounds ended in all three ways. After each completed round it aborts the signals of the released participants, which must leave the next round alone.
+
+The two lock workloads count callers served while others waited. They keep 64 callers waiting, release a random owner or interrupt a caller at each step, and check that exactly the callers whose turn it is hold the lock. No writer can starve, because nobody passes a waiting caller. Every update spans its whole ownership and fails if the account changed in between. Progress assumes that every owner eventually releases.
+
+`latch-waiters` counts waits. An interrupted wait must leave the count alone, and the latch must wake exactly those left once its reports arrive. The last latch is probed for retention before it opens, because opening would hide interrupted waits that it still kept.
+
+### Unsupported cases
+
+The lock workloads exclude callers that wait for a lock they already hold, because these make no progress however fairly the lock is released:
+
+- A caller that acquires a [mutex](../../packages/sync/README.md#mutexes) again waits for itself.
+- A caller of a [read-write lock](../../packages/sync/README.md#read-write-locks) that holds a read permit and waits to write waits for itself. So does a writer that waits to read or write.
+- A reader that reads again waits behind any writer that arrived in between, which waits for the first read.
+
+The primitives do not detect these. [`mutex.portable.test.ts`](../../packages/sync/tests/mutex.portable.test.ts) and [`read-write-lock.portable.test.ts`](../../packages/sync/tests/read-write-lock.portable.test.ts) check that such a wait ends only when it is interrupted, and that the lock is free afterwards.
 
 ## Seeds and failure traces
 
@@ -56,7 +73,7 @@ Replay: pnpm check:stress signal-waiters --seed 0
 
 The same report is saved to `failures/<workload>-<seed>.txt` in this fixture, which Git ignores. Replay it on the revision that failed.
 
-The seeded decision sequence and the final trace entries are reproducible. Host GC scheduling is not; a retention failure should be replayed before investigating. Each workload runs with a 60 s watchdog, so a lost wakeup or interruption reports a timeout trace instead of hanging the command. The fixture's own tests in `tests/harness.test.ts` cover seed parsing, shuffled replay, bounded traces, the watchdog and the replayable failure report. `tests/semaphore.test.ts` and `tests/barrier.test.ts` run their workloads at a small size against primitives with a known defect, and check that each fails with the same report on replay.
+The seeded decision sequence and the final trace entries are reproducible. Host GC scheduling is not; a retention failure should be replayed before investigating. Each workload runs with a 60 s watchdog, so a lost wakeup or interruption reports a timeout trace instead of hanging the command. The fixture's own tests in `tests/harness.test.ts` cover seed parsing, shuffled replay, bounded traces, the watchdog and the replayable failure report. `tests/semaphore.test.ts`, `tests/lock.test.ts`, `tests/barrier.test.ts` and `tests/latch.test.ts` run their workloads at a small size against primitives with a known defect, and check that each fails with the same report on replay.
 
 ## Portable and host-specific checks
 
@@ -65,6 +82,7 @@ Normal CI keeps smaller versions of these workloads:
 - [`packages/sync/tests/stress.portable.test.ts`](../../packages/sync/tests/stress.portable.test.ts) runs on all supported hosts. It verifies queued wakeup order, reset behavior, per-waiter interruption reasons and progress after a storm without relying on GC or host memory APIs.
 - [`packages/sync/tests/semaphore.property.portable.test.ts`](../../packages/sync/tests/semaphore.property.portable.test.ts) runs on all supported hosts. It compares short random sequences with the checked model and drains queues of 100,000 callers.
 - [`packages/sync/tests/barrier.property.portable.test.ts`](../../packages/sync/tests/barrier.property.portable.test.ts) runs on all supported hosts. It compares short random sequences of barrier rounds with the rules of the checked model.
+- [`packages/sync/tests/read-write-lock.property.portable.test.ts`](../../packages/sync/tests/read-write-lock.property.portable.test.ts), [`mutex.portable.test.ts`](../../packages/sync/tests/mutex.portable.test.ts) and [`countdown-latch.property.portable.test.ts`](../../packages/sync/tests/countdown-latch.property.portable.test.ts) run on all supported hosts. They check short random sequences for exclusive updates, arrival order and independent interruption.
 - [`packages/sync/tests/retention.node.test.ts`](../../packages/sync/tests/retention.node.test.ts) is Node.js-only. It uses `WeakRef` and forced GC to check that waiter promises are collected while the signal and interruption sources remain live.
 
 Keep deterministic progress and conservation checks in portable tests. Put `WeakRef`, forced GC, `process.memoryUsage()` or other host-specific retention probes in a `*.node.test.ts` file or in this fixture; never in a portable test. The stress fixture probes retention only after quiescence, with all owners still reachable, and allows `RETAINED_LIMIT` stack references so an optimizer cannot cause a false failure.

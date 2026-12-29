@@ -266,19 +266,46 @@ for (const kind of ['signal', 'scope'] as const) {
       expect(started).toBe(true)
     })
 
-    it('ends an unsupported wait to write while holding a read permit', async () => {
+    it.each([
+      { held: 'read', wanted: 'write' },
+      { held: 'write', wanted: 'read' },
+      { held: 'write', wanted: 'write' },
+    ] as const)(
+      'ends an unsupported wait to $wanted while holding a $held permit',
+      async ({ held, wanted }) => {
+        const lock = new ReadWriteLock()
+        const { options, interrupt } = interruption(kind)
+        const owner = await modeOf(lock, held).acquire()
+        let ended = false
+        const inner = modeOf(lock, wanted)
+          .acquire(options)
+          .finally(() => {
+            ended = true
+          })
+        await microtasks(10)
+        expect(ended).toBe(false)
+        interrupt('gave up')
+        await expect(inner).rejects.toBe('gave up')
+        expect(owner.release()).toBe(true)
+        expectFree(lock)
+      },
+    )
+
+    it('ends an unsupported wait to read again behind a writer', async () => {
       const lock = new ReadWriteLock()
       const { options, interrupt } = interruption(kind)
-      const reader = await lock.acquireRead()
+      const outer = await lock.acquireRead()
+      const writer = lock.write(() => 'written')
       let ended = false
-      const upgrade = lock.acquireWrite(options).finally(() => {
+      const inner = lock.acquireRead(options).finally(() => {
         ended = true
       })
       await microtasks(10)
       expect(ended).toBe(false)
       interrupt('gave up')
-      await expect(upgrade).rejects.toBe('gave up')
-      expect(reader.release()).toBe(true)
+      await expect(inner).rejects.toBe('gave up')
+      expect(outer.release()).toBe(true)
+      expect(await writer).toBe('written')
       expectFree(lock)
     })
   })
