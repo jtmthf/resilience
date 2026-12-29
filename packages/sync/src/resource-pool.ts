@@ -76,8 +76,9 @@ export class Lease<T> {
 export interface CreateContext {
   /**
    * Aborts if the pool closes, or the caller expecting the creation is interrupted, while the
-   * factory runs. A caller for whom another resource is already reserved no longer expects it. The pool still takes any resource that the factory goes on to produce, so the
-   * resource itself should not follow this signal.
+   * factory runs. A caller for whom another resource is already reserved no longer expects it.
+   * The pool still takes any resource that the factory goes on to produce, so the resource itself
+   * should not follow this signal.
    */
   readonly signal: NativeSignal
 }
@@ -147,6 +148,7 @@ export class ResourcePool<T> {
   #destroying = 0
   #pending = 0
   #closed = false
+  #supplying = false
   // Callers in arrival order: those with a reserved resource, then a creation, then neither. A
   // creation always goes to the first caller without one, so each queue follows the one before it.
   #reserved = new LinkedQueue<Request<T>>()
@@ -322,29 +324,40 @@ export class ResourcePool<T> {
     return waiter.promise
   }
 
-  /** Finds a creation for each caller without one: a spare if possible, or a new one if a slot is free. */
+  /**
+   * Finds a creation for each caller without one: a spare if possible, or a new one if a slot is
+   * free. Listeners and factories that it runs can use the pool. The call in progress serves any
+   * callers they add, because nesting once per caller would overflow the stack.
+   */
   #supply(): void {
-    let request = this.#unsupplied.first
-    while (request !== undefined) {
-      const spare = this.#spare.first
-      if (spare === undefined) {
-        if (this.size >= this.#max) return
-        // A creation for a caller whose deadline has passed would only hold up the next one.
-        if (request.waiter.catchUp()) {
-          request = this.#unsupplied.first
-          continue
-        }
-      }
-      if (spare !== undefined) this.#spare.delete(spare)
-      const creation = spare ?? new Creation<T>()
-      this.#unsupplied.delete(request)
-      this.#expecting.push(request)
-      request.supply = creation
-      creation.recipient = request
-      // The factory can use the pool or interrupt callers, so read the queue again afterwards.
-      if (spare === undefined) this.#start(creation)
-      request = this.#unsupplied.first
+    if (this.#supplying) return
+    this.#supplying = true
+    try {
+      while (this.#supplyFirst());
+    } finally {
+      this.#supplying = false
     }
+  }
+
+  /** Supplies or interrupts the first caller without a creation. Returns false if it must wait. */
+  #supplyFirst(): boolean {
+    const request = this.#unsupplied.first
+    if (request === undefined) return false
+    const spare = this.#spare.first
+    if (spare === undefined) {
+      if (this.size >= this.#max) return false
+      // A creation for a caller whose deadline has passed would only hold up the next one.
+      if (request.waiter.catchUp()) return true
+    } else {
+      this.#spare.delete(spare)
+    }
+    const creation = spare ?? new Creation<T>()
+    this.#unsupplied.delete(request)
+    this.#expecting.push(request)
+    request.supply = creation
+    creation.recipient = request
+    if (spare === undefined) this.#start(creation)
+    return true
   }
 
   /** Calls the factory at once. It settles in a later microtask, even if the factory throws. */

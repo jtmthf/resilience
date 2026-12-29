@@ -455,6 +455,32 @@ describe('ResourcePool interruption', () => {
     expect(next.outcome).toBe('b')
   })
 
+  it('interrupts overdue callers one after another when their listeners use the pool', async () => {
+    const count = 300
+    const pool = new ResourcePool({ max: 1, create: () => 'a' })
+    const owner = await pool.acquire()
+    let depth = 0
+    let deepest = 0
+    const replacements: Promise<unknown>[] = []
+    const callers = Array.from({ length: count }, () => {
+      const { scope, expire } = lateScope()
+      scope.signal.addEventListener('abort', () => {
+        deepest = Math.max(deepest, ++depth)
+        replacements.push(pool.use((value) => value))
+        depth--
+      })
+      return { expire, wait: track(pool.acquire({ scope })) }
+    })
+    for (const { expire } of callers) expire()
+    owner.invalidate()
+    await owner.release()
+    // Listeners that nested once per caller would overflow the stack in a longer queue.
+    expect(deepest).toBe(1)
+    expect(callers.every(({ wait }) => DeadlineExceededError.is(wait.outcome))).toBe(true)
+    expect(await Promise.all(replacements)).toEqual(Array.from({ length: count }, () => 'a'))
+    expect(snapshot(pool)).toEqual({ ...empty, capacity: 1, size: 1, idle: 1 })
+  })
+
   it('runs no listener or factory inside the release that frees a slot', async () => {
     const events: string[] = []
     const pool = new ResourcePool({

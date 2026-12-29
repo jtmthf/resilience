@@ -693,8 +693,8 @@ resource costs about 0.5 µs, little beside opening a real connection.
 ### Warm borrowing
 
 The pool no longer builds on a semaphore, so `pool-use` was compared with
-f932442440d07e9b913cf41f09f315438f4500d5 in three pairs, alternating which ran first. Each time is the median of the three runs in µs/op,
-and each ratio is the median of the paired ratios.
+f932442440d07e9b913cf41f09f315438f4500d5 in three pairs, alternating which ran first, at a load average between 4 and 4.6. Each time is the median of the three
+runs in µs/op, and each ratio is the median of the paired ratios.
 
 | Library            | Before | After | Time ratio | Ratio range |         KB/op | KB ratio |
 | ------------------ | -----: | ----: | ---------: | ----------: | ------------: | -------: |

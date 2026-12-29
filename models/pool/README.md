@@ -39,7 +39,8 @@ The table names further [acquisition tests](../../packages/sync/tests/resource-p
 When a new resource goes to an earlier caller than the one its creation was for, the model makes the earlier
 caller's creation spare and `Supply` assigns it to the later one. `#created` swaps them directly.
 `AssignedFirst` justifies keeping callers with and without a creation in two queues. A late deadline is an
-`Interrupt` that `#supply`, `#failed` and `#fulfill` apply before they serve the caller.
+`Interrupt` that `#supply` applies before calling the factory, `#failed` before rejecting the caller and `#fulfill`
+before handing over the lease.
 
 ## Counterexamples
 
