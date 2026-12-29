@@ -1,28 +1,58 @@
-# Exclusive borrowing
+# Resource pool
 
-Run `mise exec java http:tla2tools -- bash models/check.sh models/pool/*.cfg`.
-TLC checked 18 distinct states before implementation for two one-shot borrowers
-and one slot. Combining factory completion and lending in the same turn leaves
-17 distinct states. `TypeOK` checks the phase, caller sets and occupied count.
-With finite demand, successful lifecycle work, eventual return and weak fairness,
-both borrowers finish and no work remains (`Drained`). This model excludes
-cancellation, shutdown, failed destruction and queue order.
+[`Pool.tla`](Pool.tla) covers how a pool creates, lends, takes back and destroys resources while callers wait,
+leave and close it. Each action is one synchronous turn. Slots are interchangeable, and a caller arrives once.
 
-The [portable tests](../../packages/sync/tests/resource-pool.portable.test.ts)
-exercise the [pool transitions](../../packages/sync/src/resource-pool.ts).
+Run `pnpm check:models models/pool/Pool.cfg` from the workspace root.
 
-- Start reserves a semaphore permit in `#borrow` before calling the factory.
-  Lend issues the lease after creation or by popping an idle loan. The model
-  abstracts away which borrower started creation. The lazy creation test checks
-  that the next borrower gets the same resource.
-- Return clears the lease in `#finish`. The pool either stores the loan and releases
-  the permit or starts destruction. Finish releases the permit after destruction.
-  `Accounting` counts a slot across all these phases. Idle resources need no held
-  permit because borrowing always checks idle storage before starting creation.
-- `Pool.free.cfg` frees capacity on Return before Finish, violating `Accounting`.
-  The slow lifecycle test blocks creation and destruction and checks that another
-  factory call waits. `Pool.strand.cfg` disables lending from idle storage, violating
-  `Drained`. The same test suite awaits a second borrower after healthy return.
-- `Pool.early.cfg` breaks `Exclusive`. TLC finds Start, Lend to 1, Early, Lend to 2.
-  Both callers now own the slot. The callback regression awaits release and disposal
-  before settling and checks that the second callback stays out.
+## Bounds
+
+| Configuration    | Callers | Slots | Distinct states | Result |
+| ---------------- | ------: | ----: | --------------: | ------ |
+| `Pool.cfg`       |       3 |     2 |           3,131 | pass   |
+| `Pool.large.cfg` |       4 |     3 |          80,080 | pass   |
+
+`Pool.large.cfg` takes over a minute and runs only when named. `Served` and `Quiescent` assume that lifecycle
+work settles, owners return and the microtasks of reservations run. The model leaves out failed destruction,
+which keeps its slot forever, and does not check which idle resource is lent first.
+
+## Transitions
+
+The [implementation](../../packages/sync/src/resource-pool.ts) follows these actions. The
+[property test](../../packages/sync/tests/resource-pool.property.portable.test.ts) replays random sequences of
+them against a second copy of the rules and compares every snapshot, factory call, signal and outcome.
+The table names further [acquisition tests](../../packages/sync/tests/resource-pool-acquisition.portable.test.ts).
+
+| Action      | Implementation                                | Tests                                                                           |
+| ----------- | --------------------------------------------- | ------------------------------------------------------------------------------- |
+| `Arrive`    | `#take`, then `#enqueue` if nothing is idle   | reuses the most recently returned resource first                                |
+| `Supply`    | `#supply`, for a spare creation or a new one  | never starts more creations than callers need or the maximum allows             |
+| `Created`   | `#created`                                    | serves callers in arrival order from whichever resource is ready first          |
+| `Failed`    | `#failed`                                     | hands the creation of a caller served early to the next one, with its failure   |
+| `Offer`     | `#offer`                                      | stores a resource that nobody needs any more                                    |
+| `Interrupt` | `#withdraw`                                   | passes a reserved resource on when its caller is interrupted before the handoff |
+| `Fulfill`   | `#fulfill`, a microtask after the reservation | leaves the lease with its owner when the interruption follows the handoff       |
+| `Return`    | `#restore`                                    | counts each slot once from creation through destruction                         |
+| `Destroyed` | The end of `#retire`                          | runs no listener or factory inside the release that frees a slot                |
+| `Close`     | `close`                                       | rejects waiting and future callers and destroys what nobody owns                |
+
+When a new resource goes to an earlier caller than the one its creation was for, the model makes the earlier
+caller's creation spare and `Supply` assigns it to the later one. `#created` swaps them directly.
+`AssignedFirst` justifies keeping callers with and without a creation in two queues. A late deadline is an
+`Interrupt` that `#supply` applies before calling the factory, `#failed` before rejecting the caller and `#fulfill`
+before handing over the lease.
+
+## Counterexamples
+
+Each of these breaks one rule, and the check fails if TLC finds no violation.
+
+| Configuration              | Broken rule                                                      | Violates           |
+| -------------------------- | ---------------------------------------------------------------- | ------------------ |
+| `Pool.assign-last.cfg`     | A free slot starts a creation for the newest caller              | `AssignedFirst`    |
+| `Pool.early.cfg`           | A callback's explicit release returns the resource it still uses | `Exclusive`        |
+| `Pool.forget-creation.cfg` | A slot is free once the caller of its creation is interrupted    | `Accounting`       |
+| `Pool.free.cfg`            | A slot is free before its resource is destroyed                  | `Accounting`       |
+| `Pool.newest-first.cfg`    | A resource goes to the newest caller                             | `ArrivalOrder`     |
+| `Pool.revoke-owner.cfg`    | An interruption takes the resource from its owner                | `OwnershipKept`    |
+| `Pool.strand-grant.cfg`    | An interrupted reservation goes to idle storage past a waiter    | `NoStrandedCaller` |
+| `Pool.strand-slot.cfg`     | An interrupted creation fails without serving those behind it    | `Served`           |
