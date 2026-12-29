@@ -1,6 +1,7 @@
 export { AsyncSignal, type AsyncSignalOptions } from './async-signal.js'
+export { CountdownLatch } from './countdown-latch.js'
 export { Deferred } from './deferred.js'
-export { ClosedError } from './errors.js'
+export { ClosedError, LeaseReleasedError } from './errors.js'
 export { KeyedMutex } from './keyed-mutex.js'
 export { Mutex } from './mutex.js'
 export { ReadWriteLock } from './read-write-lock.js'
@@ -13,3 +14,4 @@ export {
 } from './semaphore.js'
 export type { WaitOptions } from './waiter.js'
 export { Condition } from './condition.js'
+export { ResourcePool, Lease, type ResourcePoolOptions } from './resource-pool.js'

@@ -12,11 +12,14 @@ import { createCancellationScope } from '@resiliencejs/cancellation'
 import {
   AsyncSignal,
   Condition,
+  CountdownLatch,
   Deferred,
   KeyedMutex,
   Mutex,
   ReadWriteLock,
+  ResourcePool,
   Semaphore,
+  type WaitOptions,
 } from '@resiliencejs/sync'
 import { Mutex as AsyncMutex, Semaphore as AsyncMutexSemaphore } from 'async-mutex'
 import asyncRetry from 'async-retry'
@@ -299,6 +302,55 @@ function conditionWake(blocked: number): Record<string, Run> {
   }
 }
 
+/** The least code that opens after a number of reports. Waiters share one promise, so none can leave. */
+class HandWrittenLatch {
+  readonly #opened = Promise.withResolvers<void>()
+  #remaining: number
+
+  constructor(count: number) {
+    this.#remaining = count
+  }
+
+  countDown(): void {
+    this.#remaining--
+    if (this.#remaining === 0) this.#opened.resolve()
+  }
+
+  wait(): Promise<void> {
+    return this.#opened.promise
+  }
+}
+
+type Latch = Pick<CountdownLatch, 'wait'> & { countDown(): void }
+
+/** Creates a latch, waits for it and makes both of its reports. */
+async function openLatch(latch: Latch, options?: WaitOptions): Promise<string> {
+  workCalls++
+  const opened = latch.wait(options)
+  latch.countDown()
+  latch.countDown()
+  await opened
+  return VALUE
+}
+
+/** Lets every caller of a batch wait for one latch, then opens it with a single report. */
+function shareLatch(create: () => Latch, options?: WaitOptions): Run {
+  let latch: Latch | undefined
+  return async () => {
+    workCalls++
+    if (latch === undefined) {
+      const created = create()
+      latch = created
+      queueMicrotask(() => {
+        latch = undefined
+        created.countDown()
+      })
+    }
+    await latch.wait(options)
+    return VALUE
+  }
+}
+
 const slot = new Semaphore(1)
 const contendedSlot = new Semaphore(1)
 let busy = false
@@ -387,6 +439,8 @@ async function runWithSema(work: Run): Promise<string> {
 const mutex = new Mutex()
 const asyncMutex = new AsyncMutex()
 
+const resourcePool = new ResourcePool({ max: 1, create: (): { run: Run } => ({ run: succeed }) })
+const idleResources = [{ run: succeed }]
 const readWriteLock = new ReadWriteLock()
 // The other rows have no read-write lock, so a write takes every unit of a weighted semaphore. There are
 // just enough for every caller to read at once, because async-mutex loops over its free units.
@@ -729,6 +783,32 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
       'async-sema': () => runWithSema(succeed),
     },
   },
+  'pool-use': {
+    description: 'Borrow one warm resource through an asynchronous callback.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'hand-written': async () => {
+        const resource = idleResources.pop()
+        if (!resource) throw new Error('Pool exhausted')
+        try {
+          return await resource.run()
+        } finally {
+          idleResources.push(resource)
+        }
+      },
+      resilience: () => resourcePool.use((resource) => resource.run()),
+      'resilience (lease)': async () => {
+        const lease = await resourcePool.acquire()
+        try {
+          return await lease.value.run()
+        } finally {
+          await lease.release()
+        }
+      },
+    },
+  },
   'lock-read': {
     description: 'Hold a free read-write lock to read through one asynchronous callback.',
     expected: VALUE,
@@ -940,6 +1020,34 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
         wake(resilienceSignal, () =>
           resilienceSignal.wait({ signal: liveSignal, scope: liveScope }),
         ),
+    },
+  },
+  latch: {
+    description: 'Create a latch, start waiting for it and make the two reports that open it.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'hand-written': () => openLatch(new HandWrittenLatch(2)),
+      resilience: () => openLatch(new CountdownLatch(2)),
+      'resilience (scope)': () => openLatch(new CountdownLatch(2), { scope: liveScope }),
+      'resilience (signal)': () => openLatch(new CountdownLatch(2), { signal: liveSignal }),
+    },
+  },
+  'latch-shared': {
+    description: 'Open a latch that 1,000 callers are waiting for.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1_000,
+    libraries: {
+      'hand-written': shareLatch(() => new HandWrittenLatch(1)),
+      resilience: shareLatch(() => new CountdownLatch(1)),
+      'resilience (scope)': shareLatch(() => new CountdownLatch(1), {
+        scope: liveScope,
+      }),
+      'resilience (signal)': shareLatch(() => new CountdownLatch(1), {
+        signal: liveSignal,
+      }),
     },
   },
   'signal-auto-reset': {

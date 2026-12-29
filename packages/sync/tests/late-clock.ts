@@ -1,4 +1,5 @@
-import { Duration, type TimeSource } from '@resiliencejs/time'
+import { createCancellationScope, type CancellationScope } from '@resiliencejs/cancellation'
+import { Deadline, Duration, type TimeSource } from '@resiliencejs/time'
 import { createVirtualClock } from '@resiliencejs/time/testing'
 
 /** How far {@link lateClock} advances at a time. */
@@ -30,4 +31,11 @@ export function lateClock(): {
       advancing = true
     },
   }
+}
+
+/** A scope whose deadline passes when told to, but whose timer never fires. */
+export function lateScope(): { readonly scope: CancellationScope; readonly expire: () => void } {
+  const { time, advance } = lateClock()
+  const scope = createCancellationScope({ deadline: Deadline.after(second, time), time })
+  return { scope, expire: advance }
 }

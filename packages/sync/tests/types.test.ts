@@ -3,6 +3,7 @@ import type { CancellationScope } from '@resiliencejs/cancellation'
 import {
   AsyncSignal,
   ClosedError,
+  CountdownLatch,
   Deferred,
   KeyedMutex,
   Mutex,
@@ -208,4 +209,24 @@ it('infers the result of exclusive work for any type of key', () => {
   expectTypeOf(mutex.acquire(key, options)).toEqualTypeOf<Promise<Permit>>()
   expectTypeOf(mutex.tryAcquire(key)).toEqualTypeOf<Permit | undefined>()
   expectTypeOf(mutex.size).toEqualTypeOf<number>()
+})
+
+export function rejectedReports(latch: CountdownLatch, controller: AbortController): void {
+  // @ts-expect-error a latch needs a count
+  new CountdownLatch()
+  // @ts-expect-error each call reports one completion
+  latch.countDown(2)
+  // @ts-expect-error the count changes only through reports
+  latch.remaining = 0
+  // @ts-expect-error a signal belongs under a named option
+  void latch.wait(controller.signal)
+}
+
+it('waits for a latch as for a signal and tells whether each report counted', () => {
+  using latch = new CountdownLatch(1)
+  expect(latch).toBeInstanceOf(CountdownLatch)
+  expectTypeOf<CountdownLatch['wait']>().toEqualTypeOf<AsyncSignal['wait']>()
+  expectTypeOf(latch.countDown()).toEqualTypeOf<boolean>()
+  expectTypeOf(latch.remaining).toEqualTypeOf<number>()
+  expectTypeOf(latch).toExtend<Disposable>()
 })

@@ -34,11 +34,14 @@ import {
   AsyncSignal,
   Condition,
   ClosedError,
+  CountdownLatch,
   Deferred,
   KeyedMutex,
   Mutex,
   Permit,
   ReadWriteLock,
+  ResourcePool,
+  type Lease,
   Semaphore,
   type AcquireOptions,
   type AsyncSignalOptions,
@@ -314,6 +317,10 @@ export const exclusiveInference: true[] = [true, true] satisfies [
   Equal<typeof exclusiveAsync, Promise<User>>,
 ]
 
+const latch = new CountdownLatch(1)
+export const opened: Promise<void> = latch.wait(waitOptions)
+export const reported: boolean = latch.countDown()
+
 const accounts = new KeyedMutex<User>()
 export const keyed: Promise<Permit> = accounts.acquire({ name: 'Ada' }, waitOptions)
 export const keyedNow: Permit | undefined = accounts.tryAcquire({ name: 'Ada' })
@@ -337,3 +344,15 @@ export const loaded: Promise<ExecutedResult<Result<typeof plan, 'busy'>, core.Pi
     pipeline: core.compose(fallback(null)),
     retryable: (error) => error === 'busy',
   })
+
+const pool = new ResourcePool({ max: 1, create: () => ({ count: 0 }) })
+const asyncPool = new ResourcePool({ max: 1, create: () => Promise.resolve('item') })
+const count = pool.use((item) => item.count)
+const lengthResult = asyncPool.use((item, lease) =>
+  Promise.resolve(item.length + lease.value.length),
+)
+export const poolInference: true[] = [true, true, true] satisfies [
+  Equal<typeof count, Promise<number>>,
+  Equal<typeof lengthResult, Promise<number>>,
+  Equal<ReturnType<typeof asyncPool.acquire>, Promise<Lease<string>>>,
+]
