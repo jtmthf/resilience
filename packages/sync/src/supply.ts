@@ -42,14 +42,12 @@ export class Validation<T> extends Supply<T> {
   }
 }
 
-/** The factory calls that one `warmup` started. */
+/**
+ * The first failure among the factory calls that one `warmup` started. A factory can keep its context
+ * and so this, which must not hold the calls or their resources.
+ */
 export class Warmup {
-  readonly #calls: Promise<unknown>[] = []
   #failure: { readonly reason: unknown } | undefined
-
-  add(call: Promise<unknown>): void {
-    this.#calls.push(call)
-  }
 
   /** Records a failure. Returns whether `finished` rejects with it, which it does only for the first. */
   fail(reason: unknown): boolean {
@@ -59,9 +57,9 @@ export class Warmup {
   }
 
   /** Resolves once every call succeeds, or rejects with the first failure. */
-  async finished(): Promise<void> {
+  async finished(calls: readonly Promise<unknown>[]): Promise<void> {
     try {
-      await Promise.all(this.#calls)
+      await Promise.all(calls)
     } catch (error) {
       // Calls that failed in the same turn can reach Promise.all in another order.
       throw this.#failure === undefined ? error : this.#failure.reason

@@ -125,12 +125,13 @@ export class ResourcePool<T> {
     checkInteger(count, { name: 'Warmup count', min: 0, max: this.#max })
     if (this.#closed) throw new ClosedError('The resource pool was closed')
     const warmup = new Warmup()
+    const started: Promise<T>[] = []
     while (!this.closed && this.size < count && this.size < this.#max) {
       const creation = new Creation<T>(warmup)
       this.#demand.addSpare(creation)
-      warmup.add(this.#start(creation))
+      started.push(this.#start(creation))
     }
-    await warmup.finished()
+    await warmup.finished(started)
   }
 
   /** Change capacity immediately, preserving owners. Zero pauses new reservations. */
