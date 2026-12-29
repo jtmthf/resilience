@@ -5,7 +5,7 @@ import {
   type CancellationScope,
 } from '@resiliencejs/cancellation'
 import { Deadline, type TimeSource } from '@resiliencejs/time'
-import { Singleflight } from '../src/index.js'
+import { Singleflight, type FlightContext } from '../src/index.js'
 import { interruption } from './interruption-source.js'
 import { lateClock, lateScope, second } from './late-clock.js'
 import { microtasks } from './microtasks.js'
@@ -238,6 +238,16 @@ it('ends the signal of the work once it finishes', async () => {
   })
   expect(signal.aborted).toBe(true)
   expect(signal.reason).toBeInstanceOf(ScopeDisposedError)
+})
+
+it('gives work left running an ended signal even if it first reads it after the flight finished', async () => {
+  const flights = new Singleflight<string, FlightContext>()
+  const context = await flights.run('ada', (received) => received)
+  // Another flight for the key does not bring the signal back.
+  const next = flights.run('ada', (received) => received)
+  expect(context.signal.reason).toBeInstanceOf(ScopeDisposedError)
+  expect(context.signal).toBe(context.signal)
+  await next
 })
 
 it('reports a deadline that expired before the work finished even if its timer is late', async () => {
