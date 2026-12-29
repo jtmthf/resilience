@@ -653,33 +653,28 @@ while owning work through completion. The child does not read its context.
 
 ## Task group failures
 
-Measured for #172 against f932442 on Node.js v24.24.0, Apple M2, darwin 27.3.0 arm64. Other work
-kept the machine's load average between 14 and 33, so these times are only a rough guide and
-do not compare with the table above. Instructions and allocation depend little on load.
+Measured for #172 at d282d18 against 504e20b, on Node.js v26.15.1, Apple M2, darwin 27.3.0 arm64.
 
-One asynchronous child that succeeds (`task-group`). Instructions are the difference between runs of
-2,500,000 and 500,000 groups with `node --single-threaded`, from `/usr/bin/time -l`, three times each.
+One asynchronous child that succeeds (`task-group`). Six pairs alternated which revision ran first.
+Instructions are the difference between runs of 2,500,000 and 500,000 groups with
+`node --single-threaded`, from `/usr/bin/time -l`, three times each.
 
-| Revision | Instructions/op |    µs/op, three pairs | KB/op |
-| -------- | --------------: | --------------------: | ----: |
-| f932442  |   13,107–13,213 | 1.370 / 1.538 / 1.512 | 1.922 |
-| #172     |   12,488–12,558 | 1.503 / 1.551 / 1.717 | 2.121 |
+| Revision | µs/op |       Range | KB/op | Instructions/op |
+| -------- | ----: | ----------: | ----: | --------------: |
+| 504e20b  | 0.499 | 0.494–0.502 | 1.559 |   13,650–13,683 |
+| d282d18  | 0.502 | 0.497–0.506 | 1.637 |   12,304–12,317 |
 
-Instructions fell by about 4%. The paired times ranged from 1% to 14% slower, too noisy to settle
-the 5% threshold, so repeat them on an idle machine. Allocation rose by 10.3%, which reaches the 10%
-trigger. The extra 0.2 KB holds each child's place in spawn order and the group's failure state.
-They let a join combine independent failures in spawn order and let disposal report each one once.
-Moving the closure errors of refused spawns out of the group and merging fields cut the first
-version's 2.193 KB to this.
+The median paired time ratio was 1.007 and allocation rose by 5%, so neither reached a trigger. The
+extra memory holds each child's place in spawn order and the group's failure state.
 
-One of two children fails and the other rejects once it is aborted (`task-group-failure`). The
-hand-written version shares an `AbortController` and awaits `Promise.allSettled`. It neither closes
-to new work, combines independent failures nor reports to a disposal.
+One of two children fails and the other rejects once it is aborted (`task-group-failure`), three
+rounds. The hand-written version shares an `AbortController` and awaits `Promise.allSettled`. It
+does not close to new work, combine independent failures or report to a disposal.
 
-| Library      | µs/op |       Range |       KB/op |
-| ------------ | ----: | ----------: | ----------: |
-| hand-written | 3.279 | 3.219–3.544 |       3.902 |
-| resilience   | 7.052 | 6.810–7.928 | 6.485–7.262 |
+| Library      | µs/op |       Range | KB/op |
+| ------------ | ----: | ----------: | ----: |
+| hand-written | 0.978 | 0.962–0.983 | 3.405 |
+| resilience   | 2.169 | 2.149–2.202 | 6.208 |
 
 ## Singleflight
 
