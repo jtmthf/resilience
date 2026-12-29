@@ -127,7 +127,8 @@ class BarrierRules {
       this.#enforceAll(round)
       if (this.#isOpen(round)) this.#break('reset')
     }
-    if (this.broken) this.#open()
+    // A listener can already have opened, and broken, a later round.
+    if (this.#round === round && this.broken) this.#open()
   }
 
   close(): void {

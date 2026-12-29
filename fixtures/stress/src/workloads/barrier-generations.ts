@@ -45,6 +45,7 @@ export function barrierGenerations({
 
       for (let round = 0; round < size; round++) {
         const ending = chooseEnding(random.next())
+        const breaks = ending === 'interrupt'
         const victim = Math.floor(random.next() * (PARTICIPANTS - 1))
         trace.record('round', { round, ending, victim })
         const sources = Array.from({ length: PARTICIPANTS }, () =>
@@ -57,14 +58,14 @@ export function barrierGenerations({
           if (round % TRACKING_INTERVAL === 0) probe.track(arrival)
           return arrival.then(() => 'released', describeOutcome)
         })
-        if (ending === 'interrupt') sources[victim]?.interrupt(round)
+        if (breaks) sources[victim]?.interrupt(round)
         if (ending === 'reset') barrier.reset()
-        if (barrier.broken !== (ending === 'interrupt')) {
-          throw new Error(`Expected broken=${ending === 'interrupt'} after ${ending}`)
+        if (barrier.broken !== breaks) {
+          throw new Error(`Expected broken=${breaks} after ${ending}`)
         }
         // Whoever is left has been released or rejected, so this must leave the next round alone.
         for (const source of sources) source.interrupt(-1)
-        if (barrier.broken !== (ending === 'interrupt')) {
+        if (barrier.broken !== breaks) {
           throw new Error(`A late interruption changed the round after ${ending}`)
         }
         const expected = {
@@ -78,7 +79,7 @@ export function barrierGenerations({
             throw new Error(`Expected participant ${participant} ${wanted}, received ${outcome}`)
           }
         }
-        if (ending === 'interrupt') barrier.reset()
+        if (breaks) barrier.reset()
         counts[ending]++
         for (const source of sources) source.dispose()
         if (round % 1_024 === 0) await nextTurn()

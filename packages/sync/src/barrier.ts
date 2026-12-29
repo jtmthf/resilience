@@ -12,7 +12,7 @@ interface Round {
 
 type State =
   | Round
-  | { readonly status: 'broken'; readonly error: BrokenBarrierError }
+  | { readonly status: 'broken'; readonly round: Round; readonly error: BrokenBarrierError }
   | { readonly status: 'closed' }
 
 function openRound(): Round {
@@ -89,21 +89,24 @@ export class Barrier {
         fail(interruption.reason)
         return Promise.reject(interruption.reason)
       }
+      if (state.status === 'closed') return Promise.reject(new ClosedError())
+      if (state.status === 'broken') return Promise.reject(state.error)
+      // The last arrival never pends, so it need not follow its sources.
+      const last = state.waiters.length + 1 === this.#participants
+      const waiter = new Waiter(last ? undefined : options, fail)
+      if (waiter.ended) return waiter.promise
+      // Listeners of an interruption can arrive at a full round before it breaks. They break with it.
+      state.waiters.push(waiter)
+      if (!last || this.#complete(state)) return waiter.promise
+      // The listeners that ran may have interrupted this arrival too. Its own reason comes first.
+      waiter.promise.catch(nothing)
+      const late = interruptionOf(options)
+      return late === undefined ? waiter.promise.then() : Promise.reject(late.reason)
     } catch (error) {
       // The options are invalid or the clock behind the scope's deadline failed.
       fail(error)
       return Promise.reject(error)
     }
-    if (state.status === 'closed') return Promise.reject(new ClosedError())
-    if (state.status === 'broken') return Promise.reject(state.error)
-    // The last arrival never pends, so it need not follow its sources.
-    const last = state.waiters.length + 1 === this.#participants
-    const waiter = new Waiter(last ? undefined : options, fail)
-    if (waiter.ended) return waiter.promise
-    // Listeners of an interruption can arrive at a full round before it breaks. They break with it.
-    state.waiters.push(waiter)
-    if (last) this.#complete(state)
-    return waiter.promise
   }
 
   /**
@@ -113,13 +116,13 @@ export class Barrier {
    */
   reset(): void {
     const state = this.#state
-    if (state.status === 'open') {
-      if (state.waiters.length === 0) return
-      catchUp(state)
-      if (this.#state === state) this.#break(state, new BrokenBarrierError('The barrier was reset'))
-    }
-    // Ending the waits can run listeners that close the barrier or have already reset it.
-    if (this.#state.status === 'broken') this.#state = openRound()
+    if (state.status === 'broken') this.#state = openRound()
+    if (state.status !== 'open' || state.waiters.length === 0) return
+    catchUp(state)
+    if (this.#state === state) this.#break(state, new BrokenBarrierError('The barrier was reset'))
+    // Ending the waits can run listeners that close the barrier or reset it, and break a later round.
+    const ended = this.#state
+    if (ended.status === 'broken' && ended.round === state) this.#state = openRound()
   }
 
   /** Permanently rejects pending and future arrivals with a `ClosedError`. Repeated calls have no effect. */
@@ -131,13 +134,14 @@ export class Barrier {
     if (state.status === 'open' && state.waiters.length > 0) rejectAll(state, new ClosedError())
   }
 
-  /** Releases the round, unless catching up finds an interruption or runs a listener that ends it. */
-  #complete(round: Round): void {
+  /** Releases the round and returns true, unless catching up finds an interruption or runs a listener that ends it. */
+  #complete(round: Round): boolean {
     catchUp(round)
-    if (this.#state !== round) return
+    if (this.#state !== round) return false
     this.#state = openRound()
     for (const waiter of round.waiters) waiter.resolve(nothing)
     for (const waiter of round.waiters) waiter.release()
+    return true
   }
 
   /** Breaks the round that a failed arrival was meant for. A round that is already over stays as it ended. */
@@ -148,7 +152,7 @@ export class Barrier {
 
   #break(round: Round, error: BrokenBarrierError): void {
     // Change the state first, so that further interruptions neither replace the cause nor break it again.
-    this.#state = { status: 'broken', error }
+    this.#state = { status: 'broken', round, error }
     rejectAll(round, error)
   }
 }

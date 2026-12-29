@@ -32,7 +32,7 @@ The [property test](../../packages/sync/tests/barrier.property.portable.test.ts)
 | ------------------ | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | `SharedOutcome`    | Nobody succeeds in a round that failed another participant                               | `keeps the reason of its signal/scope and breaks the round…`                |
 | `ReleasedTogether` | A round completes with exactly the required participants and releases them in one step   | `releases every participant in arrival order…`, `keeps an extra arrival…`   |
-| `OutcomeFinal`     | The outcome and cause of a round that is over never change                               | `leaves the reason to each of several interrupted participants`             |
+| `OutcomeFinal`     | The outcome and cause of a round that is over never change                               | `leaves the reason to each of several…`, `leaves a completed round alone`   |
 | `Isolation`        | A round ends before the next opens                                                       | `breaks an occupied round without a cause before it opens the next`         |
 | `BrokenRefuses`    | A caller only waits in the current round, and only while it is open                      | `keeps the reason of its signal/scope and breaks the round…`                |
 | `OwnCause`         | Only a round's own participant or a reset breaks it                                      | `leaves the next round alone…`, `leaves the round alone that a listener…`   |
@@ -68,6 +68,7 @@ Each configuration breaks one rule and must produce a counterexample.
 | [`ignore-overdue`](Barrier.ignore-overdue.cfg)                                       | Look for earlier interruptions before completing         | `InterruptionWins`           |
 | [`late-notification`](Barrier.late-notification.cfg)                                 | Ignore interruptions of participants that were released  | `OwnCause`                   |
 | [`break-successor`](Barrier.break-successor.cfg)                                     | Break only the round that a failed arrival was meant for | `OwnCause`                   |
+| [`replace-cause`](Barrier.replace-cause.cfg)                                         | Keep the first cause of a broken round                   | `OutcomeFinal`               |
 | [`join-broken`](Barrier.join-broken.cfg)                                             | Refuse arrivals while broken                             | `BrokenRefuses`              |
 | [`abandon`](Barrier.abandon.cfg)                                                     | Break an occupied round before opening the next          | `Isolation`                  |
 | [`hide-cause`](Barrier.hide-cause.cfg)                                               | Look for earlier interruptions before resetting          | `FirstCause`                 |

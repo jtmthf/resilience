@@ -22,6 +22,7 @@ export class ClosedError extends ResilienceError {
     return typeof value === 'object' && value !== null && CLOSED_ERROR in value
   }
 }
+
 const BROKEN_BARRIER_ERROR = Symbol.for('@resiliencejs/BrokenBarrierError')
 
 /**

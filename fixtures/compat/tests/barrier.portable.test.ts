@@ -1,4 +1,3 @@
-import { Barrier, BrokenBarrierError } from '@resiliencejs/sync'
 import { expect, it } from '@fixture/test-runner'
 import { migrate, type Phase } from './barrier-example.ts'
 
@@ -36,17 +35,4 @@ it('stops every shard when one fails or the caller gives up', async () => {
     migrate({ shards: ['a', 'b'], phases: [interrupted, switchOver] }, { signal }),
   ).rejects.toBe('gave up')
   expect(switched).toEqual([])
-})
-
-it('refuses arrivals from the interruption of one participant until a reset', async () => {
-  const barrier = new Barrier(2)
-  const controller = new AbortController()
-  const interrupted = barrier.arriveAndWait({ signal: controller.signal })
-  controller.abort('left')
-  await expect(interrupted).rejects.toBe('left')
-  expect(barrier.broken).toBe(true)
-  const refusal: unknown = await barrier.arriveAndWait().catch((error: unknown) => error)
-  expect(BrokenBarrierError.is(refusal) && refusal.cause).toBe('left')
-  barrier.reset()
-  await Promise.all([barrier.arriveAndWait(), barrier.arriveAndWait()])
 })

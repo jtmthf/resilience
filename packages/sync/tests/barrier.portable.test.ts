@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@fixture/test-runner'
 import { createCancellationScope, DeadlineExceededError } from '@resiliencejs/cancellation'
-import { Deadline } from '@resiliencejs/time'
+import { Deadline, type TimeSource } from '@resiliencejs/time'
 import { Barrier, BrokenBarrierError, ClosedError } from '../src/index.js'
 import { interruption } from './interruption-source.js'
 import { lateClock, lateScope, second } from './late-clock.js'
@@ -138,6 +138,40 @@ describe('an interrupted participant of a Barrier', () => {
     expect(await causeOf(peer)).toBe(reason)
   })
 
+  it('breaks the round when its clock fails while it arrives', async () => {
+    const { time: clock } = lateClock()
+    const failure = new Error('clock failed')
+    let readsLeft = Infinity
+    const time: TimeSource = {
+      wallNow: () => clock.wallNow(),
+      monotonicNow() {
+        if (readsLeft-- <= 0) throw failure
+        return clock.monotonicNow()
+      },
+      schedule: (delay, callback) => clock.schedule(delay, callback),
+      sleep: (delay, signal) => clock.sleep(delay, signal),
+    }
+    const scope = createCancellationScope({ deadline: Deadline.after(second, time), time })
+    const barrier = new Barrier(3)
+    const peer = barrier.arriveAndWait()
+    readsLeft = 1
+    expect(await outcomeOf(barrier.arriveAndWait({ scope }))).toBe(failure)
+    expect(barrier.broken).toBe(true)
+    expect(await causeOf(peer)).toBe(failure)
+  })
+
+  it('keeps its reason if a listener interrupts it as it makes the final arrival', async () => {
+    const { scope, expire } = lateScope()
+    const controller = new AbortController()
+    scope.signal.addEventListener('abort', () => controller.abort('stopped too'))
+    const barrier = new Barrier(2)
+    const overdue = barrier.arriveAndWait({ scope })
+    expire()
+    const last = barrier.arriveAndWait({ signal: controller.signal })
+    expect(await outcomeOf(last)).toBe('stopped too')
+    expect(await outcomeOf(overdue)).toBeInstanceOf(DeadlineExceededError)
+  })
+
   it('leaves the reason to each of several interrupted participants', async () => {
     const barrier = new Barrier(4)
     const first = interruption('signal')
@@ -270,6 +304,25 @@ describe('resetting a Barrier', () => {
     expect(await outcomeOf(overdue)).toBeInstanceOf(DeadlineExceededError)
     await barrier.arriveAndWait()
     await Promise.all(next)
+  })
+})
+
+describe('a reset whose listener resets first', () => {
+  it('keeps the breakage of the round that the listener opened', async () => {
+    const { scope, expire } = lateScope()
+    const barrier = new Barrier(2)
+    const next: Promise<void>[] = []
+    scope.signal.addEventListener('abort', () => {
+      barrier.reset()
+      next.push(barrier.arriveAndWait({ signal: AbortSignal.abort('stopped') }))
+    })
+    const overdue = barrier.arriveAndWait({ scope })
+    expire()
+    barrier.reset()
+    expect(barrier.broken).toBe(true)
+    expect(await outcomeOf(overdue)).toBeInstanceOf(DeadlineExceededError)
+    expect(await Promise.all(next.map(outcomeOf))).toEqual(['stopped'])
+    expect(await causeOf(barrier.arriveAndWait())).toBe('stopped')
   })
 })
 

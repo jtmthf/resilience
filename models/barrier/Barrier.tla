@@ -107,7 +107,8 @@ Interrupt(t) ==
   /\ st[t] = "waiting"
   /\ st' = [st EXCEPT ![t] = "interrupted"]
   /\ overdue' = overdue \ {t}
-  /\ IF status[at[t]] = "open" /\ Bug # "leaveQuietly"
+  /\ IF \/ status[at[t]] = "open" /\ Bug # "leaveQuietly"
+        \/ status[at[t]] = "broken" /\ Bug = "replaceCause"
      THEN Break(at[t], t)
      ELSE UNCHANGED <<status, cause>>
   /\ UNCHANGED <<round, closed, calls, at>>
