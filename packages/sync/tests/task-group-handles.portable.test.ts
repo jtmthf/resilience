@@ -241,3 +241,20 @@ it('reports a handle that breaks while it is cancelled or followed', async () =>
   if (!(error instanceof AggregateError)) throw new Error('Expected an AggregateError')
   expect(error.errors).toEqual([unstoppable, lost])
 })
+
+it('fails a child once if its handle cannot be followed', async () => {
+  const group = new TaskGroup()
+  const reason = new Error('no quiescence')
+  // Observed here, so the host reports a rejection only if the group derives another promise.
+  const outcome = Promise.reject(new Error('unobserved'))
+  outcome.catch(() => {})
+  const child = group.track(() => ({
+    cancel() {},
+    outcome,
+    get quiescence(): Promise<void> {
+      throw reason
+    },
+  }))
+  expect(await outcomeOf(child)).toBe(reason)
+  expect(await outcomeOf(group.join())).toBe(reason)
+})

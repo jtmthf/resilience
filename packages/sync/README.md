@@ -1026,15 +1026,15 @@ export async function runClaimed(job: Job): Promise<string> {
 ```
 
 - The group observes every child, even if you ignore the promise from `spawn` or
-  catch its rejection. Handle an expected failure inside the child.
-- Once every child has settled, one failure rejects the join unchanged. Several
+  `track` or catch its rejection. Handle an expected failure inside the child.
+- Once every child has finished, one failure rejects the join unchanged. Several
   reject it with an `AggregateError` whose `errors` follow spawn order. Children
   that reject with the same reason count as one failure.
 - After the group is cancelled, a child that rejects with `signal.reason` or
   with an `AbortError` caused by it is not a failure. Neither is a child whose
-  `spawn` the cancelled group refused. The same goes for an `AggregateError` or
-  `SuppressedError` made up only of such rejections and without a `cause` of its
-  own. Any other rejection is a failure and outranks the cancellation reason.
+  `spawn` or `track` the cancelled group refused. The same goes for an
+  `AggregateError` or `SuppressedError` made up only of such rejections and
+  without a `cause` of its own. Any other rejection is a failure and outranks the cancellation reason.
   Rethrow `signal.reason` unchanged if you catch it.
 - If the callback of `withTaskGroup` throws, the group cancels its children in
   either mode and waits for them. The callback's error comes first in the
@@ -1047,6 +1047,10 @@ export async function runClaimed(job: Job): Promise<string> {
   `join` rejects with a `ScopeDisposedError`.
 - If the block throws while disposal also rejects, JavaScript combines both in a
   `SuppressedError`. Await `join()` inside the block to handle failures there.
+
+A child must return all its asynchronous work. Detached work cannot be joined.
+A child awaiting its own group's join deadlocks, and a child that ignores
+cancellation can keep the group waiting indefinitely.
 
 ### Tracking operations
 
@@ -1095,11 +1099,10 @@ export function countActivity(
   it. It must return the handle itself, because the group cannot follow work
   behind a promise for one.
 - Cancelling the group cancels the operation, so there is no need to pass it the
-  group's signal. If the operation belongs to another, pass that context as its
-  `parent`.
+  group's signal or deadline. If the operation belongs to another, pass that
+  context as its `parent`.
+- An operation that enforces its own deadline fails with its own error, even if
+  the group's deadline passes at the same time. A `RepetitionTimeoutError` also
+  counts as a failure, because it carries the last outcome.
 - Any object with `cancel`, `outcome` and `quiescence` works, as described by
   `TrackableHandle`. This package does not depend on `@resiliencejs/execution`.
-
-A child must return all its asynchronous work. Detached work cannot be joined.
-A child awaiting its own group's join deadlocks, and a child that ignores
-cancellation can keep the group waiting indefinitely.
