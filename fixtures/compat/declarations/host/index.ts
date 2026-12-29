@@ -1,6 +1,6 @@
 import { createCancellationScope } from '@resiliencejs/cancellation'
 import { execute } from '@resiliencejs/execution'
-import { AsyncSignal, Condition } from '@resiliencejs/sync'
+import { AsyncSignal, Condition, Singleflight } from '@resiliencejs/sync'
 import { Duration, MonotonicInstant, WallClockInstant, type TimeSource } from '@resiliencejs/time'
 import { systemTimeSource } from '@resiliencejs/time/system'
 import { createVirtualClock } from '@resiliencejs/time/testing'
@@ -22,6 +22,12 @@ export async function waitWithUsing(signal: AbortSignal): Promise<void> {
   using scope = createCancellationScope({ signal })
   ready.set()
   await ready.wait({ signal, scope })
+}
+
+export async function closeFlightsWithUsing(): Promise<number> {
+  await using flights = new Singleflight<string, number>()
+  const closed: boolean = flights.closed
+  return closed ? flights.size : flights.pending
 }
 
 // The built declarations accept native disposables and preserve their type.

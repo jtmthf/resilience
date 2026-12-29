@@ -1,11 +1,12 @@
 import { expect, it } from '@fixture/test-runner'
 import {
+  CancellationError,
   createCancellationScope,
   ScopeDisposedError,
   type CancellationScope,
 } from '@resiliencejs/cancellation'
 import { Deadline, type TimeSource } from '@resiliencejs/time'
-import { Singleflight, type FlightContext } from '../src/index.js'
+import { ClosedError, Singleflight, type FlightContext } from '../src/index.js'
 import { interruption } from './interruption-source.js'
 import { lateClock, lateScope, second } from './late-clock.js'
 import { microtasks } from './microtasks.js'
@@ -129,17 +130,174 @@ it.each([
   },
 )
 
-it('keeps the key until the work finishes, even if every caller has left', async () => {
+it('keeps the key until the work finishes, then starts a fresh flight for later callers', async () => {
   const flights = new Singleflight<string, string>()
-  const gate = Promise.withResolvers<string>()
+  const oldGate = Promise.withResolvers<string>()
+  const freshGate = Promise.withResolvers<string>()
+  const signals: AbortSignal[] = []
   const { options, interrupt } = interruption('signal')
-  const left = flights.run('ada', () => gate.promise, options)
+  const left = flights.run(
+    'ada',
+    ({ signal }) => {
+      signals.push(signal)
+      return oldGate.promise
+    },
+    options,
+  )
   interrupt('left')
   expect(await outcomeOf(left)).toBe('left')
-  const late = flights.run('ada', unexpected)
-  gate.resolve('Ada')
-  expect(await late).toBe('Ada')
-  expect(await flights.run('ada', () => 'fresh')).toBe('fresh')
+  expect(flights.size).toBe(1)
+  expect(flights.pending).toBe(0)
+  expect(signals.map(({ aborted }) => aborted)).toEqual([true])
+  expect(CancellationError.is(signals[0]?.reason)).toBe(true)
+
+  let freshStarted = 0
+  const late = flights.run('ada', () => {
+    freshStarted++
+    return freshGate.promise
+  })
+  expect(freshStarted).toBe(0)
+  expect(flights.pending).toBe(1)
+  oldGate.resolve('Ada')
+  await microtasks(2)
+  expect(freshStarted).toBe(1)
+  freshGate.resolve('Grace')
+  expect(await late).toBe('Grace')
+  expect(flights.size).toBe(0)
+  expect(flights.pending).toBe(0)
+})
+
+it('never shares an abandoned error or cancellation with a fresh flight', async () => {
+  const flights = new Singleflight<string, string>()
+  const oldGate = Promise.withResolvers<string>()
+  const freshGate = Promise.withResolvers<string>()
+  const signals: AbortSignal[] = []
+  const { options, interrupt } = interruption('scope')
+  const abandoned = flights.run(
+    'ada',
+    ({ signal }) => {
+      signals.push(signal)
+      return oldGate.promise
+    },
+    options,
+  )
+  interrupt('left')
+  expect(await outcomeOf(abandoned)).toBe('left')
+
+  let settled = false
+  const replacement = flights.run('ada', ({ signal }) => {
+    signals.push(signal)
+    return freshGate.promise
+  })
+  void replacement.then(
+    () => {
+      settled = true
+    },
+    () => {
+      settled = true
+    },
+  )
+  await microtasks(2)
+  expect(settled).toBe(false)
+  expect(signals.map(({ aborted }) => aborted)).toEqual([true])
+
+  // The abandoned work failing does not reject the replacement.
+  oldGate.reject('abandoned failure')
+  await microtasks(3)
+  expect(settled).toBe(false)
+  expect(signals.map(({ aborted }) => aborted)).toEqual([true, false])
+  freshGate.resolve('Grace')
+  expect(await replacement).toBe('Grace')
+  expect(flights.size).toBe(0)
+  expect(flights.pending).toBe(0)
+})
+
+it('keeps uncooperative work exclusive across repeated interruption of queued callers', async () => {
+  const flights = new Singleflight<string, string>()
+  const oldGate = Promise.withResolvers<string>()
+  const signals: AbortSignal[] = []
+  const first = interruption('signal')
+  const abandoned = flights.run(
+    'ada',
+    ({ signal }) => {
+      signals.push(signal)
+      return oldGate.promise
+    },
+    first.options,
+  )
+  first.interrupt('left')
+  expect(await outcomeOf(abandoned)).toBe('left')
+  // The work ignores its aborted signal and keeps the key.
+  expect(flights.size).toBe(1)
+  expect(flights.pending).toBe(0)
+
+  const starts: string[] = []
+  const reasons: string[] = []
+  for (const reason of ['one', 'two', 'three']) {
+    const source = interruption(reasons.length % 2 === 0 ? 'signal' : 'scope')
+    reasons.push(reason)
+    const wait = flights.run(
+      'ada',
+      () => {
+        starts.push(reason)
+        return reason
+      },
+      source.options,
+    )
+    expect(flights.pending).toBe(1)
+    source.interrupt(reason)
+    expect(await outcomeOf(wait)).toBe(reason)
+  }
+  expect(starts).toEqual([])
+  expect(flights.pending).toBe(0)
+  expect(flights.size).toBe(1)
+
+  const last = flights.run('ada', () => {
+    starts.push('final')
+    return 'done'
+  })
+  expect(flights.pending).toBe(1)
+  oldGate.resolve('old result')
+  expect(await last).toBe('done')
+  expect(starts).toEqual(['final'])
+  expect(flights.size).toBe(0)
+  expect(flights.pending).toBe(0)
+})
+
+it('runs the first surviving queued caller work for the fresh flight', async () => {
+  const flights = new Singleflight<string, string>()
+  const oldGate = Promise.withResolvers<string>()
+  const first = interruption('signal')
+  const abandoned = flights.run('ada', () => oldGate.promise, first.options)
+  first.interrupt('left')
+  expect(await outcomeOf(abandoned)).toBe('left')
+
+  const starts: string[] = []
+  const gone = interruption('scope')
+  const queued = flights.run(
+    'ada',
+    () => {
+      starts.push('gone')
+      return 'gone'
+    },
+    gone.options,
+  )
+  const next = flights.run('ada', () => {
+    starts.push('second')
+    return 'second'
+  })
+  const third = flights.run('ada', () => {
+    starts.push('third')
+    return 'third'
+  })
+  gone.interrupt('gone')
+  expect(await outcomeOf(queued)).toBe('gone')
+  expect(flights.pending).toBe(2)
+  oldGate.resolve('old')
+  expect(await Promise.all([next, third])).toEqual(['second', 'second'])
+  expect(starts).toEqual(['second'])
+  expect(flights.size).toBe(0)
+  expect(flights.pending).toBe(0)
 })
 
 it('calls no work for a caller that was already interrupted', async () => {
@@ -221,13 +379,19 @@ it('starts the work when its caller is interrupted while calling it', async () =
     'ada',
     () => {
       interrupt('during')
-      return Promise.resolve('Ada')
+      return Promise.resolve('old')
     },
     options,
   )
-  const other = flights.run('ada', unexpected)
+  const started: string[] = []
+  const other = flights.run('ada', () => {
+    started.push('fresh')
+    return 'fresh'
+  })
+  expect(started).toEqual([])
   expect(await outcomeOf(interrupted)).toBe('during')
-  expect(await other).toBe('Ada')
+  expect(await other).toBe('fresh')
+  expect(started).toEqual(['fresh'])
 })
 
 it('ends the signal of the work once it finishes', async () => {
@@ -306,4 +470,148 @@ it('interrupts every caller of a shared scope while another keeps waiting', asyn
   expect(await Promise.all(shared.map(outcomeOf))).toEqual(['stopped', 'stopped', 'stopped'])
   gate.resolve('Ada')
   expect(await other).toBe('Ada')
+})
+
+it('keeps a replacement started while an abandoned flight finishes', async () => {
+  const flights = new Singleflight<string, string>()
+  const oldGate = Promise.withResolvers<string>()
+  const first = interruption('signal')
+  const abandoned = flights.run('ada', () => oldGate.promise, first.options)
+  first.interrupt('left')
+  expect(await outcomeOf(abandoned)).toBe('left')
+
+  const { scope, expire } = lateScope()
+  const nested: Promise<string>[] = []
+  scope.signal.addEventListener('abort', () => {
+    nested.push(flights.run('ada', () => 'replacement'))
+  })
+  const queued = flights.run('ada', unexpected, { scope })
+  expire()
+  oldGate.resolve('old')
+  expect(await outcomeOf(queued)).toBe(scope.cancellation?.reason)
+  expect(nested).toHaveLength(1)
+  expect(await nested[0]).toBe('replacement')
+  expect(flights.size).toBe(0)
+  expect(flights.pending).toBe(0)
+})
+
+it('reports read-only size, pending and closed snapshots', async () => {
+  const flights = new Singleflight<string, string>()
+  expect([flights.size, flights.pending, flights.closed]).toEqual([0, 0, false])
+  const gate = Promise.withResolvers<string>()
+  const first = flights.run('ada', () => gate.promise)
+  const shared = flights.run('ada', unexpected)
+  expect([flights.size, flights.pending, flights.closed]).toEqual([1, 2, false])
+  const other = flights.run('bob', () => 'Bob')
+  expect(await other).toBe('Bob')
+  expect([flights.size, flights.pending, flights.closed]).toEqual([1, 2, false])
+  gate.resolve('Ada')
+  expect(await Promise.all([first, shared])).toEqual(['Ada', 'Ada'])
+  expect([flights.size, flights.pending, flights.closed]).toEqual([0, 0, false])
+})
+
+it('closes new callers, interrupts waiters, cancels active work and drains', async () => {
+  const flights = new Singleflight<string, string>()
+  const gate = Promise.withResolvers<string>()
+  const signals: AbortSignal[] = []
+  const first = flights.run('ada', ({ signal }) => {
+    signals.push(signal)
+    return gate.promise
+  })
+  const other = flights.run('ada', unexpected)
+  const closing = flights.close()
+  expect(flights.closed).toBe(true)
+  expect(flights.pending).toBe(0)
+  await Promise.all([
+    expect(first).rejects.toBeInstanceOf(ClosedError),
+    expect(other).rejects.toBeInstanceOf(ClosedError),
+  ])
+  expect(signals[0]?.aborted).toBe(true)
+  expect(CancellationError.is(signals[0]?.reason)).toBe(true)
+  expect(flights.size).toBe(1)
+
+  let drained = false
+  void closing.then(() => {
+    drained = true
+  })
+  await microtasks(3)
+  expect(drained).toBe(false)
+  await expect(flights.run('ada', unexpected)).rejects.toBeInstanceOf(ClosedError)
+  gate.resolve('Ada')
+  await closing
+  expect(drained).toBe(true)
+  expect(flights.size).toBe(0)
+  expect(flights.close()).toBe(closing)
+})
+
+it('closes queued callers behind abandoned work without starting a fresh flight', async () => {
+  const flights = new Singleflight<string, string>()
+  const oldGate = Promise.withResolvers<string>()
+  const first = interruption('signal')
+  const abandoned = flights.run('ada', () => oldGate.promise, first.options)
+  first.interrupt('left')
+  expect(await outcomeOf(abandoned)).toBe('left')
+
+  let started = false
+  const queued = flights.run('ada', () => {
+    started = true
+    return 'fresh'
+  })
+  const closing = flights.close()
+  expect(flights.pending).toBe(0)
+  await expect(queued).rejects.toBeInstanceOf(ClosedError)
+  let drained = false
+  void closing.then(() => {
+    drained = true
+  })
+  await microtasks(3)
+  expect(drained).toBe(false)
+  expect(flights.size).toBe(1)
+  oldGate.resolve('old')
+  await closing
+  expect(drained).toBe(true)
+  expect(started).toBe(false)
+  expect(flights.size).toBe(0)
+})
+
+it('drains before asynchronous disposal completes', async () => {
+  const flights = new Singleflight<string, string>()
+  const gate = Promise.withResolvers<string>()
+  const wait = flights.run('ada', () => gate.promise)
+  const disposal = flights[Symbol.asyncDispose]()
+  expect(flights.closed).toBe(true)
+  await expect(wait).rejects.toBeInstanceOf(ClosedError)
+  let disposed = false
+  void disposal.then(() => {
+    disposed = true
+  })
+  await microtasks(3)
+  expect(disposed).toBe(false)
+  gate.resolve('Ada')
+  await disposal
+  expect(disposed).toBe(true)
+  expect(flights.size).toBe(0)
+})
+
+it('reports an overdue deadline before closing its wait', async () => {
+  const flights = new Singleflight<string, string>()
+  const gate = Promise.withResolvers<string>()
+  const { scope, expire } = lateScope()
+  const late = flights.run('ada', () => gate.promise, { scope })
+  expire()
+  const closing = flights.close()
+  expect(await outcomeOf(late)).toBe(scope.cancellation?.reason)
+  gate.resolve('Ada')
+  await closing
+  expect(flights.closed).toBe(true)
+  expect(flights.size).toBe(0)
+})
+
+it('closes an idle flight immediately and repeatedly', async () => {
+  const flights = new Singleflight<string, string>()
+  const first = flights.close()
+  expect(flights.close()).toBe(first)
+  await first
+  expect(flights.closed).toBe(true)
+  await expect(flights.run('ada', unexpected)).rejects.toBeInstanceOf(ClosedError)
 })

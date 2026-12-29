@@ -203,10 +203,16 @@ it('uses no host subscription or timer for a flight whose callers have no signal
   const flights = new Singleflight<string, string>()
   const scope = createCancellationScope()
   await Promise.all([flights.run('ada', () => 'Ada'), flights.run('ada', () => 'Ada', { scope })])
+  const closing = flights.close()
+  const { signal } = new AbortController()
+  await expect(flights.run('ada', () => 'Ada', { signal, scope })).rejects.toMatchObject({
+    code: 'ERR_CLOSED',
+  })
+  await closing
   expectHostUnused()
 })
 
-it.each(['success', 'failure', 'interruption'] as const)(
+it.each(['success', 'failure', 'interruption', 'close'] as const)(
   'detaches from the signal once a shared wait ends by %s',
   async (ending) => {
     const flights = new Singleflight<string, string>()
@@ -220,10 +226,16 @@ it.each(['success', 'failure', 'interruption'] as const)(
     const wait = flights.run('ada', () => gate.promise, { signal, scope })
     expect(subscribe).toHaveBeenCalledOnce()
     expect(unsubscribe).not.toHaveBeenCalled()
+    const closing = ending === 'close' ? flights.close() : undefined
     if (ending === 'success') gate.resolve('Ada')
     else if (ending === 'failure') gate.reject('unavailable')
-    else scope.cancel()
+    else if (ending === 'interruption') scope.cancel()
     await Promise.allSettled([wait])
+    if (closing !== undefined) {
+      expect(unsubscribe).toHaveBeenCalledOnce()
+      gate.resolve('Ada')
+      await closing
+    }
     expect(unsubscribe).toHaveBeenCalledOnce()
   },
 )

@@ -21,4 +21,9 @@ export class UserDirectory {
   find(id: string, options?: WaitOptions): Promise<User> {
     return this.#lookups.run(id, ({ signal }) => this.#fetchUser(id, signal), options)
   }
+
+  /** Stops lookups, cancels outstanding requests and waits for them to finish. */
+  close(): Promise<void> {
+    return this.#lookups.close()
+  }
 }

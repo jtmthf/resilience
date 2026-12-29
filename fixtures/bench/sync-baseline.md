@@ -698,3 +698,6 @@ that promise. Creating the scope only when the work reads its signal allocated 7
 clear gain in time, which did not justify a separate case for work that first reads its signal after the flight.
 
 The existing primitives and execution packages have not changed, so their scenarios were not measured again.
+
+`flight-abandoned` and `flight-closed` cover the abandonment and draining paths added in #182. They have no
+recorded results yet ([#187](https://github.com/jtmthf/resilience/issues/187)).

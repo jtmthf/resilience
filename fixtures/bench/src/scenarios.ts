@@ -649,6 +649,55 @@ class HandWrittenFlights {
   }
 }
 
+/** The least code that waits for one flight to finish before starting the next for its key. */
+class HandWrittenAbandonedFlights {
+  readonly #outstanding = new Map<string, Promise<string>>()
+
+  run(key: string, work: Run): Promise<string> {
+    const previous = this.#outstanding.get(key)
+    if (previous === undefined) return this.#start(key, work)
+    return previous.catch(() => {}).then(() => this.#start(key, work))
+  }
+
+  #start(key: string, work: Run): Promise<string> {
+    const outcome = work()
+    this.#outstanding.set(key, outcome)
+    const clear = (): void => {
+      if (this.#outstanding.get(key) === outcome) this.#outstanding.delete(key)
+    }
+    void outcome.then(clear, clear)
+    return outcome
+  }
+}
+
+/** The least code that closes flights, rejects their callers and waits for active work. */
+class HandWrittenClosedFlights {
+  #closed = false
+  #outstanding: Promise<string> | undefined
+  #rejectWaiter: ((reason: unknown) => void) | undefined
+
+  run(work: Run): Promise<string> {
+    if (this.#closed) return Promise.reject(error)
+    const outcome = work()
+    this.#outstanding = outcome
+    return new Promise<string>((resolve, reject) => {
+      this.#rejectWaiter = reject
+      outcome.then(resolve, reject)
+    })
+  }
+
+  close(): Promise<void> {
+    this.#closed = true
+    this.#rejectWaiter?.(error)
+    const outcome = this.#outstanding
+    if (outcome === undefined) return Promise.resolve()
+    return outcome.then(
+      () => {},
+      () => {},
+    )
+  }
+}
+
 function flightLibraries(count: number): Scenario['libraries'] {
   const nextKey = keysOf(count)
   const handWritten = new HandWrittenFlights()
@@ -662,6 +711,75 @@ function flightLibraries(count: number): Scenario['libraries'] {
     'resilience (scope)': () => flights.run(nextKey(), succeed, { scope: liveScope }),
     'resilience (signal)': () => flights.run(nextKey(), succeed, { signal: liveSignal }),
     'p-memoize (no cache)': () => memoized(nextKey()),
+  }
+}
+
+function flightAbandonedLibraries(count: number): Scenario['libraries'] {
+  const nextKey = keysOf(count)
+  const handWritten = new HandWrittenAbandonedFlights()
+  const flights = new Singleflight<string, string>()
+  const oldWork = async (): Promise<string> => {
+    workCalls++
+    await Promise.resolve()
+    return 'abandoned'
+  }
+  const freshWork = (): Promise<string> => {
+    workCalls++
+    return Promise.resolve(VALUE)
+  }
+  return {
+    'hand-written': (): Promise<string> => {
+      const key = nextKey()
+      void handWritten.run(key, oldWork)
+      return handWritten.run(key, freshWork)
+    },
+    'resilience (signal)': (): Promise<string> => {
+      const key = nextKey()
+      const controller = new AbortController()
+      const old = flights.run(key, oldWork, { signal: controller.signal })
+      void old.catch(() => {})
+      controller.abort(error)
+      return flights.run(key, freshWork)
+    },
+    'resilience (scope)': (): Promise<string> => {
+      const key = nextKey()
+      const scope = createCancellationScope()
+      const old = flights.run(key, oldWork, { scope })
+      void old.catch(() => {})
+      scope.cancel(error)
+      return flights.run(key, freshWork)
+    },
+  }
+}
+
+function flightClosedLibraries(): Scenario['libraries'] {
+  return {
+    'hand-written': async (): Promise<string> => {
+      const flights = new HandWrittenClosedFlights()
+      const gate = Promise.withResolvers<string>()
+      const wait = flights.run(() => {
+        workCalls++
+        return gate.promise
+      })
+      void wait.catch(() => {})
+      const closing = flights.close()
+      gate.resolve(VALUE)
+      await Promise.allSettled([wait, closing])
+      return VALUE
+    },
+    resilience: async (): Promise<string> => {
+      const flights = new Singleflight<string, string>()
+      const gate = Promise.withResolvers<string>()
+      const wait = flights.run('ada', () => {
+        workCalls++
+        return gate.promise
+      })
+      void wait.catch(() => {})
+      const closing = flights.close()
+      gate.resolve(VALUE)
+      await Promise.allSettled([wait, closing])
+      return VALUE
+    },
   }
 }
 
@@ -1052,6 +1170,22 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
     calls: 1,
     concurrency: 1_000,
     libraries: flightLibraries(1),
+  },
+  'flight-abandoned': {
+    description:
+      'Abandon one flight, then start a replacement that waits for the abandoned work to finish.',
+    expected: VALUE,
+    calls: 2,
+    concurrency: 1,
+    libraries: flightAbandonedLibraries(10),
+  },
+  'flight-closed': {
+    description:
+      'Construct one flight, close it while its work is active, reject its waiter and drain.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: flightClosedLibraries(),
   },
   'semaphore-cancellation': {
     description:

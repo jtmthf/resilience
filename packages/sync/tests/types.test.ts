@@ -310,6 +310,12 @@ export function rejectedFlights(
   void flights.run(1, () => 1)
   // @ts-expect-error a signal belongs under a named option
   void flights.run('a', () => 1, controller.signal)
+  // @ts-expect-error size is read-only
+  flights.size = 0
+  // @ts-expect-error pending is read-only
+  flights.pending = 0
+  // @ts-expect-error closed is read-only
+  flights.closed = true
 }
 
 it('shares results of one type and gives the work a signal', async () => {
@@ -325,5 +331,10 @@ it('shares results of one type and gives the work a signal', async () => {
   })
   expectTypeOf(sync).toEqualTypeOf<Promise<number>>()
   expectTypeOf(shared).toEqualTypeOf<Promise<number>>()
+  expectTypeOf(flights.size).toEqualTypeOf<number>()
+  expectTypeOf(flights.pending).toEqualTypeOf<number>()
+  expectTypeOf(flights.closed).toEqualTypeOf<boolean>()
+  expectTypeOf<Singleflight<string, number>['close']>().returns.toEqualTypeOf<Promise<void>>()
+  expectTypeOf(flights).toExtend<AsyncDisposable>()
   await Promise.all([sync, shared])
 })
