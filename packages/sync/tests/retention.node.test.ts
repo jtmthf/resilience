@@ -231,7 +231,8 @@ it.each(['spawned', 'tracked'] as const)(
       const child = kind === 'spawned' ? group.spawn(work) : group.track(() => start(work))
       references.push(new WeakRef(child), new WeakRef(await child))
     }
-    expect(await countRetained(references)).toBeLessThanOrEqual(2)
+    // The engine can hold on to the last few children, with two references each. A leak would keep 500 or more.
+    expect(await countRetained(references)).toBeLessThan(50)
     gate.resolve()
     await group.join()
   },

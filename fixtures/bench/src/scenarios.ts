@@ -73,6 +73,11 @@ function succeed(): Promise<string> {
   return Promise.resolve(VALUE)
 }
 
+function succeedNow(): string {
+  workCalls++
+  return VALUE
+}
+
 /** Reads the signal as fetch would, since some libraries create it only on demand. */
 function succeedWithSignal(signal?: AbortSignal): Promise<string> {
   workCalls++
@@ -90,6 +95,32 @@ function untilAborted(signal: AbortSignal): Promise<never> {
   return new Promise((_, reject) => {
     signal.addEventListener('abort', () => reject(signal.reason), { once: true })
   })
+}
+
+/** Starts a fixed list of children together. The caller keeps no result of any of them. */
+function fanOut(count: number): Scenario {
+  const startAll = (): Promise<string>[] => Array.from({ length: count }, succeed)
+  return {
+    description: `Start ${count} asynchronous children together and wait for them all. The time is for the whole list.`,
+    expected: VALUE,
+    calls: count,
+    concurrency: 1,
+    libraries: {
+      'Promise.all': async (): Promise<string> => {
+        await Promise.all(startAll())
+        return VALUE
+      },
+      'Promise.allSettled': async (): Promise<string> => {
+        await Promise.allSettled(startAll())
+        return VALUE
+      },
+      resilience: (): Promise<string> =>
+        withTaskGroup((group) => {
+          for (let i = 0; i < count; i++) void group.spawn(succeed)
+          return VALUE
+        }),
+    },
+  }
 }
 
 function messageOf(cause: unknown): string {
@@ -1549,6 +1580,117 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
           void group.spawn(succeed)
           return VALUE
         }),
+    },
+  },
+  'task-group-sync': {
+    description: 'Run one synchronous child and wait for completion.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'Promise.all': async () => {
+        // oxlint-disable-next-line unicorn/no-single-promise-in-promise-methods, typescript/await-thenable -- Measure how Promise.all handles a synchronous child.
+        await Promise.all([succeedNow()])
+        return VALUE
+      },
+      'Promise.allSettled': async () => {
+        // oxlint-disable-next-line typescript/await-thenable -- Measure how Promise.allSettled handles a synchronous child.
+        await Promise.allSettled([succeedNow()])
+        return VALUE
+      },
+      resilience: () =>
+        withTaskGroup((group) => {
+          void group.spawn(succeedNow)
+          return VALUE
+        }),
+    },
+  },
+  'task-group-fan-out-10': fanOut(10),
+  'task-group-fan-out-100': fanOut(100),
+  'task-group-fan-out-1000': fanOut(1_000),
+  'task-group-churn': {
+    description:
+      'Run 1,000 asynchronous children one after another, then wait for them all. The time is for the whole sequence.',
+    expected: VALUE,
+    calls: 1_000,
+    concurrency: 1,
+    libraries: {
+      'hand-written': async () => {
+        for (let i = 0; i < 1_000; i++) await succeed()
+        return VALUE
+      },
+      'Promise.all': async () => {
+        const children: Promise<string>[] = []
+        for (let i = 0; i < 1_000; i++) {
+          const child = succeed()
+          children.push(child)
+          await child
+        }
+        await Promise.all(children)
+        return VALUE
+      },
+      resilience: () =>
+        withTaskGroup(async (group) => {
+          for (let i = 0; i < 1_000; i++) await group.spawn(succeed)
+          return VALUE
+        }),
+    },
+  },
+  'task-group-nested': {
+    description:
+      'Start 10 nested lists of 10 asynchronous children and wait for them all. The time is for the whole tree.',
+    expected: VALUE,
+    calls: 100,
+    concurrency: 1,
+    libraries: {
+      'Promise.all': async () => {
+        await Promise.all(
+          Array.from({ length: 10 }, () => Promise.all(Array.from({ length: 10 }, succeed))),
+        )
+        return VALUE
+      },
+      'Promise.allSettled': async () => {
+        await Promise.allSettled(
+          Array.from({ length: 10 }, () => Promise.allSettled(Array.from({ length: 10 }, succeed))),
+        )
+        return VALUE
+      },
+      resilience: () =>
+        withTaskGroup((group) => {
+          for (let i = 0; i < 10; i++) {
+            void group.spawn(({ signal }) =>
+              withTaskGroup(
+                (nested) => {
+                  for (let j = 0; j < 10; j++) void nested.spawn(succeed)
+                },
+                { signal },
+              ),
+            )
+          }
+          return VALUE
+        }),
+    },
+  },
+  'task-group-cancel': {
+    description:
+      'Cancel 1,000 children that each listen for it and wait for them all. The time is for the whole list.',
+    expected: error.message,
+    calls: 1_000,
+    concurrency: 1,
+    libraries: {
+      'Promise.allSettled': async () => {
+        const controller = new AbortController()
+        const { signal } = controller
+        const children = Array.from({ length: 1_000 }, () => untilAborted(signal))
+        controller.abort(error)
+        await Promise.allSettled(children)
+        return messageOf(signal.reason)
+      },
+      resilience: () =>
+        withTaskGroup((group) => {
+          for (let i = 0; i < 1_000; i++) void group.spawn(({ signal }) => untilAborted(signal))
+          group.cancel(error)
+        }).then(() => VALUE, messageOf),
     },
   },
   'task-group-failure': {
