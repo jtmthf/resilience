@@ -432,3 +432,9 @@ export const collectedGroup: Promise<string> = withTaskGroup(
     failureMode: 'collect',
   },
 )
+
+type Shared = 'Mutex' | 'Permit' | 'Semaphore' | 'Singleflight' | 'TaskGroup' | 'withTaskGroup'
+export const sharedSynchronization: Equal<
+  Pick<typeof core, Shared>,
+  Pick<typeof import('@resiliencejs/sync'), Shared>
+> = true

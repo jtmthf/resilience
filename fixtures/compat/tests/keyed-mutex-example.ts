@@ -24,6 +24,11 @@ export class Accounts {
     this.#store = store
   }
 
+  /** Accounts with an update in progress or waiting. */
+  get activeAccounts(): number {
+    return this.#updates.size
+  }
+
   /** Interrupting it skips the update unless it has already started. */
   deposit({ to, amount }: Deposit, options?: WaitOptions): Promise<void> {
     return this.#updates.runExclusive(

@@ -33,9 +33,11 @@ it('updates other accounts while one is slow', async () => {
   const slow = accounts.deposit({ to: 'slow', amount: 1 })
   await accounts.deposit({ to: 'bob', amount: 5 })
   expect(balances()).toEqual({ slow: 1, bob: 5 })
+  expect(accounts.activeAccounts).toBe(1)
   loading.resolve()
   await slow
   expect(balances()).toEqual({ slow: 2, bob: 5 })
+  expect(accounts.activeAccounts).toBe(0)
 })
 
 it('completes opposite transfers, because both take the accounts in the same order', async () => {

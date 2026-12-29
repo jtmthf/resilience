@@ -119,3 +119,11 @@ export type {
 } from '@resiliencejs/schedule'
 export { Deadline, Duration, MonotonicInstant, WallClockInstant } from '@resiliencejs/time'
 export type { Clock, DurationUnit, TimeSource } from '@resiliencejs/time'
+export {
+  Mutex,
+  Permit,
+  Semaphore,
+  Singleflight,
+  TaskGroup,
+  withTaskGroup,
+} from '@resiliencejs/sync'
