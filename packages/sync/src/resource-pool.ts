@@ -253,10 +253,10 @@ export class ResourcePool<T> {
    * the snapshots still count. Repeated calls have no effect.
    */
   close(): void {
-    // This can run listeners that use or close the pool.
-    for (const { waiter } of this.#requests()) waiter.catchUp()
     if (this.#closed) return
+    // Set first, because applying late interruptions can run listeners that use or close the pool.
     this.#closed = true
+    for (const { waiter } of this.#requests()) waiter.catchUp()
     const requests = this.#requests()
     const creations = this.#spare.toArray()
     for (const { supply } of requests) {

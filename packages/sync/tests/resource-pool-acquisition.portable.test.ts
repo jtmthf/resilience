@@ -621,6 +621,29 @@ describe('ResourcePool closure', () => {
     expect(snapshot(pool)).toEqual({ ...empty, capacity: 3, closed: true })
   })
 
+  it('interrupts overdue callers without nesting when their listeners close it too', async () => {
+    const pool = new ResourcePool({ max: 1, create: () => 'a' })
+    const owner = await pool.acquire()
+    let depth = 0
+    let deepest = 0
+    const callers = Array.from({ length: 300 }, () => {
+      const { scope, expire } = lateScope()
+      scope.signal.addEventListener('abort', () => {
+        deepest = Math.max(deepest, ++depth)
+        pool.close()
+        depth--
+      })
+      return { expire, wait: track(pool.acquire({ scope })) }
+    })
+    for (const { expire } of callers) expire()
+    pool.close()
+    expect(deepest).toBe(1)
+    await settle()
+    expect(callers.every(({ wait }) => DeadlineExceededError.is(wait.outcome))).toBe(true)
+    await owner.release()
+    expect(snapshot(pool)).toEqual({ ...empty, capacity: 1, closed: true })
+  })
+
   it('applies overdue deadlines before it closes', async () => {
     const { pool } = controlledPool(1)
     const { scope, expire } = lateScope()
