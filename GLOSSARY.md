@@ -238,7 +238,7 @@ A check that a recycled resource is still healthy before its **Resource pool** l
 An irreversible decision to retire the borrowed resource when its **Lease** ends. The borrower retains access until release.
 
 **Quarantined slot**:
-A unit of **Resource pool** capacity withheld because destruction failed and the resource might still exist.
+A unit of **Resource pool** capacity withheld because destruction failed and the resource might still exist. Confirmation of its independent destruction or pool closure ends its quarantine.
 
 **Singleflight**:
 Coordination that lets callers share one outstanding execution per key. Each **Waiter** can leave independently.

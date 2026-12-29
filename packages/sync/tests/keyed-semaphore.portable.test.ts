@@ -2,6 +2,7 @@ import { describe, expect, it } from '@fixture/test-runner'
 import { ClosedError, KeyedSemaphore, type Permit } from '../src/index.js'
 import { interruption } from './interruption-source.js'
 import { outcomeOf } from './outcome-of.js'
+import { expectOverdueCallersWithoutNesting } from './overdue-callers.js'
 
 /** Takes capacity that must be free. */
 function take(
@@ -229,6 +230,17 @@ it('closes every key at once, returning reservations and keeping owners', async 
   expect(semaphore.size).toBe(1)
   expect(await Promise.all(waits.map(outcomeOf))).toEqual(waits.map(() => 'closed'))
   expect(started).toBe(false)
+  expect(owner.release()).toBe(true)
+  expect(semaphore.size).toBe(0)
+})
+
+it('interrupts overdue callers without nesting when their listeners close it too', async () => {
+  const semaphore = new KeyedSemaphore<string>(1)
+  const owner = take(semaphore, { key: 'a' })
+  await expectOverdueCallersWithoutNesting(
+    (options) => semaphore.acquire('a', options),
+    () => semaphore.close(),
+  )
   expect(owner.release()).toBe(true)
   expect(semaphore.size).toBe(0)
 })

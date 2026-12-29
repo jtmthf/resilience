@@ -1,4 +1,5 @@
 import { describe, expect, it } from '@fixture/test-runner'
+import { DeadlineExceededError } from '@resiliencejs/cancellation'
 import { ClosedError, LeaseReleasedError, ResourcePool } from '../src/index.js'
 import { createVirtualClock } from '@resiliencejs/time/testing'
 import { lateClock, lateScope, second } from './late-clock.js'
@@ -263,6 +264,26 @@ describe('ResourcePool interruption during validation', () => {
     expect(last.outcome).toBe(1)
   })
 
+  it('leaves a resource idle rather than check it for an overdue caller', async () => {
+    const { pool, checks, check, counts, fill } = controlledPool(3)
+    await fill(3)
+    const first = track(pool.acquire())
+    const { scope, expire } = lateScope()
+    const overdue = track(pool.acquire({ scope }))
+    await settle()
+    expire()
+    // The first caller takes over the other check, so the overdue one needs another supply.
+    check(0).resolve(false)
+    await settle()
+    expect(overdue.outcome).toBeInstanceOf(DeadlineExceededError)
+    expect(checks).toHaveLength(2)
+    expect(counts()).toEqual({ ...empty, size: 2, idle: 1, pending: 1, validating: 1 })
+    check(1).resolve(true)
+    await settle()
+    expect(first.outcome).toBe(check(1).value)
+    await first.lease?.release()
+  })
+
   it('stores a healthy candidate that nobody needs and checks it again later', async () => {
     const { pool, checks, check, counts, fill } = controlledPool(1)
     await fill(1)
@@ -314,7 +335,7 @@ describe('ResourcePool interruption during validation', () => {
     const checked = track(pool.acquire())
     await settle()
     const unchecked = track(pool.acquire())
-    pool.close()
+    void pool.close()
     await settle()
     expect(checked.outcome).toBeInstanceOf(ClosedError)
     expect(unchecked.outcome).toBeInstanceOf(ClosedError)
@@ -348,7 +369,7 @@ describe('ResourcePool interruption during validation', () => {
     await pool.use(() => {})
     await Promise.all(inner)
     expect(pool.size).toBe(pool.idle)
-    action = () => pool.close()
+    action = () => void pool.close()
     await expect(pool.use(() => {})).rejects.toBeInstanceOf(ClosedError)
     await settle()
     expect(pool.size).toBe(0)
@@ -424,7 +445,7 @@ describe('ResourcePool validation while capacity and idle time change', () => {
     await settle()
     expect([pool.size, pool.idle, pool.pending]).toEqual([1, 1, 0])
     expect(await pool.use((value) => value)).toBe(1)
-    pool.close()
+    void pool.close()
     expect(clock.pendingTimerCount).toBe(0)
   })
 })

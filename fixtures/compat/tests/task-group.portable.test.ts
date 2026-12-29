@@ -1,6 +1,11 @@
 import { expect, it } from '@fixture/test-runner'
+import { DeadlineExceededError } from '@resiliencejs/cancellation'
+import { ResourcePool } from '@resiliencejs/sync'
+import { Duration } from '@resiliencejs/time'
+import { createVirtualClock } from '@resiliencejs/time/testing'
 import { preparePage } from './task-group-example.ts'
 import { publish, runClaimed } from './task-group-failures-example.ts'
+import { countActivity, type Connection } from './task-group-handles-example.ts'
 
 it('prepares assets alongside the title before returning it', async () => {
   const assets = Promise.withResolvers<void>()
@@ -55,4 +60,41 @@ it('stops renewing the claim before returning the result of the job', async () =
   })
   events.push(result)
   expect(events).toEqual(['stopped', 'report'])
+})
+
+it('counts both tables on one connection', async () => {
+  const pool = new ResourcePool<Connection>({
+    max: 1,
+    create: () => ({ query: (sql) => Promise.resolve(sql.endsWith('orders') ? 3 : 1) }),
+  })
+  const activity: { orders: number; returns: number } = await countActivity(pool)
+  expect(activity).toEqual({ orders: 3, returns: 1 })
+  expect(pool.idle).toBe(1)
+})
+
+it('keeps the connection until a query that ignored its timeout stops', async () => {
+  const time = createVirtualClock()
+  const started = Promise.withResolvers<void>()
+  const slow = Promise.withResolvers<number>()
+  const stopped = Promise.withResolvers<void>()
+  const pool = new ResourcePool<Connection>({
+    max: 1,
+    create: () => ({
+      query(sql, signal) {
+        if (sql.endsWith('orders')) return Promise.resolve(3)
+        signal.addEventListener('abort', () => stopped.resolve())
+        started.resolve()
+        return slow.promise
+      },
+    }),
+  })
+  const counting = countActivity(pool, { runtime: { time } }).catch((error: unknown) => error)
+  await started.promise
+  time.advanceBy(Duration.seconds(2))
+  await stopped.promise
+  for (let turn = 0; turn < 50; turn++) await Promise.resolve()
+  expect(pool.leased).toBe(1)
+  slow.resolve(1)
+  expect(DeadlineExceededError.is(await counting)).toBe(true)
+  expect(pool.leased).toBe(0)
 })

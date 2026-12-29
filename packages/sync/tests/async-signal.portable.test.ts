@@ -1,5 +1,7 @@
 import { describe, expect, it } from '@fixture/test-runner'
 import { AsyncSignal, ClosedError } from '../src/index.js'
+import { lateScope } from './late-clock.js'
+import { expectOverdueCallersWithoutNesting } from './overdue-callers.js'
 
 type Outcome =
   | { readonly kind: 'pending' }
@@ -100,6 +102,65 @@ describe('AsyncSignal', () => {
     ready.close()
     await wait
   })
+
+  it('interrupts overdue callers without nesting when their listeners close it too', async () => {
+    const ready = new AsyncSignal()
+    await expectOverdueCallersWithoutNesting(
+      (options) => ready.wait(options),
+      () => ready.close(),
+    )
+  })
+
+  it('interrupts overdue callers without nesting when their listeners set it', async () => {
+    const ready = new AsyncSignal()
+    await expectOverdueCallersWithoutNesting(
+      (options) => ready.wait(options),
+      () => ready.set(),
+    )
+    // Every waiter left, so the set stays remembered for the next one.
+    await ready.wait()
+  })
+
+  it('serves a set that an earlier listener requested before a later one closes', async () => {
+    const ready = new AsyncSignal({ autoReset: true })
+    const [early, late] = [lateScope(), lateScope()]
+    const waits = [
+      track(ready.wait({ scope: early.scope })),
+      track(ready.wait()),
+      track(ready.wait({ scope: late.scope })),
+    ]
+    early.scope.signal.addEventListener('abort', () => ready.set())
+    late.scope.signal.addEventListener('abort', () => ready.close())
+    early.expire()
+    late.expire()
+    ready.close()
+    await flush()
+    const [overdue, middle, closing] = waits.map((outcome) => outcome())
+    expect(overdue).toMatchObject({ kind: 'rejected', reason: { name: 'DeadlineExceededError' } })
+    expect(middle).toEqual({ kind: 'ready' })
+    expect(closing).toMatchObject({ kind: 'rejected', reason: { name: 'DeadlineExceededError' } })
+  })
+
+  it.each([false, true])(
+    'stays closed when a listener sets and then closes it during a set (autoReset: %s)',
+    async (autoReset) => {
+      const ready = new AsyncSignal({ autoReset })
+      const { scope, expire } = lateScope()
+      scope.signal.addEventListener('abort', () => {
+        ready.set()
+        ready.close()
+      })
+      const overdue = track(ready.wait({ scope }))
+      const next = track(ready.wait())
+      expire()
+      ready.set()
+      const later = track(ready.wait())
+      await flush()
+      expect(overdue()).toMatchObject({ reason: { name: 'DeadlineExceededError' } })
+      expect(next()).toEqual({ kind: 'ready' })
+      expect(later()).toMatchObject({ reason: { name: 'ClosedError' } })
+    },
+  )
 })
 
 describe('AsyncSignal with automatic reset', () => {
@@ -137,6 +198,16 @@ describe('AsyncSignal with automatic reset', () => {
     await flush()
     expect(woken()).toEqual({ kind: 'ready' })
     expect(later()).toEqual({ kind: 'pending' })
+  })
+
+  it('interrupts overdue callers without nesting when their listeners set it', async () => {
+    const ready = new AsyncSignal({ autoReset: true })
+    await expectOverdueCallersWithoutNesting(
+      (options) => ready.wait(options),
+      () => ready.set(),
+    )
+    // Every waiter left, so the set stays remembered for the next one.
+    await ready.wait()
   })
 
   it('discards a remembered indication on closing but keeps a wake', async () => {

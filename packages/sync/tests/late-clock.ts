@@ -33,6 +33,15 @@ export function lateClock(): {
   }
 }
 
+/** A {@link lateClock} that calls back when a timer is cancelled, as a host's own clock could. */
+export function cancelClock(onCancel: () => void): {
+  readonly time: TimeSource
+  readonly advance: () => void
+} {
+  const { time, advance } = lateClock()
+  return { time: { ...time, schedule: () => ({ cancel: onCancel }) }, advance }
+}
+
 /** A scope whose deadline passes when told to, but whose timer never fires. */
 export function lateScope(): { readonly scope: CancellationScope; readonly expire: () => void } {
   const { time, advance } = lateClock()

@@ -95,7 +95,8 @@ export function whenIdle(semaphore: Semaphore, onIdle: () => void): void {
 
 /**
  * Applies late interruptions to every waiting caller. This can run listeners that
- * use or close the semaphores, so check their state again before closing them.
+ * use or close the semaphores, so a caller must already have recorded whatever
+ * closure it applies before it calls this.
  */
 export function catchUp(semaphores: readonly Semaphore[]): void {
   for (const semaphore of semaphores) {
@@ -246,8 +247,11 @@ export class Semaphore {
    * Owners keep their permits. Repeated calls have no effect.
    */
   close(): void {
+    if (this.#closed) return
+    // Set first, because applying late interruptions can run listeners that use or close this.
+    this.#closed = true
     catchUp([this])
-    if (!this.#closed) closeTogether([this])
+    closeTogether([this])
   }
 
   /** Stops admission and gives up every request, which the caller must then reject and release. */

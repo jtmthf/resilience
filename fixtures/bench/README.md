@@ -24,6 +24,16 @@ an estimate from a separate run with a larger young generation.
 - `async-mutex` and `async-sema` appear where they can do the same job. `async-sema` has no weights.
   Neither can interrupt one waiting caller, and `async-mutex` can set its free units but tracks no
   capacity, so `semaphore-resize` and `semaphore-cancellation` compare with hand-written code only.
+- `task-group`, `task-group-sync`, `task-group-fan-out-*`, `task-group-nested`, `task-group-churn` and
+  `task-group-cancel` compare with native composition, which guarantees less.
+  `Promise.all` rejects on the first failure while its siblings still run, and cannot stop them.
+  `Promise.allSettled` waits for every child, but reports failures only as results to inspect. Both
+  take a list fixed in advance and offer no way to cancel or to stop waiting. A group accepts children
+  until it closes, cancels siblings when one fails, combines independent failures, lets each join be
+  interrupted and forgets successful children while others run. Every version discards the
+  results here. In `task-group-churn`, `Promise.all` also pays to keep every promise until the end, and
+  the `hand-written` loop owns only the child it awaits. `task-group-cancel` shares an `AbortController`
+  and leaves out `Promise.all`, which would not wait for the cancelled children.
 - `recovery` runs 1,000 operations at once, because one alone would mostly measure its 1 ms timers.
   Its time per operation is throughput, not latency.
 - Results from different machines or Node.js versions are not comparable.
@@ -34,7 +44,9 @@ The [Phase 4 baseline](baseline.md) records all five execution scenarios. The
 [synchronization baseline](sync-baseline.md) records the `deferred` comparison with native
 `Promise.withResolvers()`, the `signal-*`, `latch*` and `barrier*` comparisons with hand-written code, and the
 semaphore, mutex, read-write lock and keyed mutex comparisons with hand-written code, `async-mutex` and `async-sema`, the `task-group` comparison with native promise composition, the `task-group-failure` comparison with hand-written code, and the `flight-*` comparisons with hand-written code and `p-memoize`. The `keyed-weighted-*`,
-`pool-validate` and `pool-replace` scenarios have no recorded results yet ([#187](https://github.com/jtmthf/resilience/issues/187)). Use them to identify the work and guarantees to preserve. For a
+`pool-validate`, `pool-replace`, `pool-warm-resize`, `pool-expire`, `pool-shutdown`, `pool-reconcile`,
+`task-group-sync`, `task-group-fan-out-*`, `task-group-churn`, `task-group-nested`,
+`task-group-cancel` and `task-group-track*` scenarios have no recorded results yet ([#187](https://github.com/jtmthf/resilience/issues/187)). Use them to identify the work and guarantees to preserve. For a
 decision about a change, measure both revisions locally.
 
 1. Use clean checkouts of the base and candidate on the same idle machine, with the same Node

@@ -1,5 +1,6 @@
 import { createVirtualClock } from '@resiliencejs/time/testing'
-import { lateClock, second } from './late-clock.js'
+import { cancelClock, lateClock, second } from './late-clock.js'
+import { microtasks } from './microtasks.js'
 import { expect, it } from '@fixture/test-runner'
 import { ResourcePool } from '../src/index.js'
 
@@ -138,7 +139,7 @@ it('retires each slot once when expiry triggers a resize and a return during cle
   expect(next.value).toBe(4)
   expect(pool.size).toBe(1)
   await next.release()
-  pool.close()
+  await pool.close()
   expect(time.pendingTimerCount).toBe(0)
 })
 
@@ -184,7 +185,7 @@ it('retires remaining idle excess if a failed destruction consumes the last slot
   await pool.warmup(2)
   pool.resize(1)
   await Promise.resolve()
-  expect(pool.destructionFailures).toEqual([failure])
+  expect(pool.destructionFailures.map(({ error }) => error)).toEqual([failure])
   expect(pool.idle).toBe(0)
 })
 
@@ -236,7 +237,7 @@ it('returns a candidate interrupted while cancelling the idle timer', async () =
   await expect(pool.acquire({ signal: controller.signal })).rejects.toBe('left')
   expect(pool.idle).toBe(1)
   expect(clock.pendingTimerCount).toBe(1)
-  pool.close()
+  await pool.close()
 })
 
 it('preserves an existing reservation across a pause and retires it on return', async () => {
@@ -250,4 +251,76 @@ it('preserves an existing reservation across a pause and retires it on return', 
   expect(reserved.value).toBe(1)
   await reserved.release()
   expect(pool.size).toBe(0)
+})
+
+it('reserves a retired slot before timer cancellation can reenter close()', async () => {
+  const destruction = Promise.withResolvers<void>()
+  let cancelAction = () => {}
+  const { time, advance } = cancelClock(() => cancelAction())
+  let closeStarted: Promise<void> | undefined
+  const pool: ResourcePool<number> = new ResourcePool({
+    max: 1,
+    time,
+    idleTimeout: second,
+    create: () => 1,
+    destroy: () => destruction.promise,
+  })
+  await pool.warmup(1)
+  advance()
+
+  try {
+    cancelAction = () => {
+      closeStarted ??= pool.close()
+    }
+    // Retiring the expired resource during acquire disarms the idle timer inside #retire.
+    void pool.acquire().catch(() => {})
+    await microtasks(10)
+    expect(closeStarted).toBeDefined()
+    let settled = false
+    void closeStarted?.then(() => {
+      settled = true
+    })
+    await microtasks(5)
+    expect(settled).toBe(false)
+    expect(pool.destroying).toBe(1)
+    destruction.resolve()
+    await closeStarted
+    expect(pool.size).toBe(0)
+  } finally {
+    destruction.resolve()
+  }
+})
+
+it('reserves a retired slot before timer cancellation can reenter acquire()', async () => {
+  const destruction = Promise.withResolvers<void>()
+  const factory = Promise.withResolvers<number>()
+  let cancelAction = () => {}
+  let creates = 0
+  const { time, advance } = cancelClock(() => cancelAction())
+  const pool: ResourcePool<number> = new ResourcePool({
+    max: 1,
+    time,
+    idleTimeout: second,
+    create: () => {
+      creates++
+      return creates === 1 ? 1 : factory.promise
+    },
+    destroy: () => destruction.promise,
+  })
+  await pool.warmup(1)
+  advance()
+
+  cancelAction = () => {
+    void pool.acquire().catch(() => {})
+  }
+  try {
+    void pool.acquire().catch(() => {})
+    await microtasks(10)
+    expect(pool.size).toBeLessThanOrEqual(1)
+    expect(pool.creating).toBe(0)
+  } finally {
+    destruction.resolve()
+    factory.resolve(2)
+    await pool.close()
+  }
 })

@@ -43,11 +43,47 @@ export class Validation<T> extends Supply<T> {
 }
 
 /**
+ * The first failure among the factory calls that one `warmup` started. A factory can keep its context
+ * and so this, which must not hold the calls or their resources.
+ */
+export class Warmup {
+  #failure: { readonly reason: unknown } | undefined
+
+  /** Records a failure. Returns whether `finished` rejects with it, which it does only for the first. */
+  fail(reason: unknown): boolean {
+    if (this.#failure !== undefined) return false
+    this.#failure = { reason }
+    return true
+  }
+
+  /** Resolves once every call succeeds, or rejects with the first failure. */
+  async finished(calls: readonly Promise<unknown>[]): Promise<void> {
+    try {
+      await Promise.all(calls)
+    } catch (error) {
+      // Calls that failed in the same turn can reach Promise.all in another order.
+      throw this.#failure === undefined ? error : this.#failure.reason
+    }
+  }
+}
+
+/**
  * An unfinished factory call. Its recipient receives a failure. The failure of one told to stop
  * says nothing about any other caller.
  */
 export class Creation<T> extends Supply<T> {
   #controller: AbortController | undefined
+  readonly #warmup: Warmup | undefined
+
+  constructor(warmup?: Warmup) {
+    super()
+    this.#warmup = warmup
+  }
+
+  /** Tells the `warmup` that started this call, if any. Returns whether it rejects with the failure. */
+  failWarmup(reason: unknown): boolean {
+    return this.#warmup?.fail(reason) === true
+  }
 
   /** Created on first use, because many factories never read it. */
   get signal(): AbortSignal {
@@ -62,9 +98,36 @@ export class Creation<T> extends Supply<T> {
     this.#controller ??= new AbortController()
     this.#controller.abort(reason)
   }
+
+  /** Calls the factory now and delivers its settlement. It settles in a later microtask. */
+  start({
+    create,
+    created,
+    failed,
+  }: {
+    readonly create: (context: CreateContext) => T | PromiseLike<T>
+    readonly created: (value: T) => void
+    readonly failed: (error: unknown) => void
+  }): Promise<T> {
+    let promise: Promise<T>
+    try {
+      promise = Promise.resolve(create(contextOf(this)))
+    } catch (error) {
+      promise = Promise.reject(error)
+    }
+    promise.then(created, failed)
+    return promise
+  }
+
+  /** Whether a failure only passes on this creation's cancellation, such as an abort error. */
+  isCancellation(error: unknown): boolean {
+    const signal = this.#controller?.signal
+    if (signal?.aborted !== true) return false
+    return error === signal.reason || (error instanceof Error && error.name === 'AbortError')
+  }
 }
 
-export function contextOf<T>(creation: Creation<T>): CreateContext {
+function contextOf<T>(creation: Creation<T>): CreateContext {
   return {
     get signal(): NativeSignal {
       return creation.signal

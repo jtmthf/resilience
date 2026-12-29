@@ -1,5 +1,6 @@
 import { expect, expectTypeOf, it } from 'vitest'
 import type { CancellationScope } from '@resiliencejs/cancellation'
+import { start, type ExecutionHandle } from '@resiliencejs/execution'
 import {
   AsyncSignal,
   Barrier,
@@ -12,12 +13,15 @@ import {
   Mutex,
   ReadWriteLock,
   ResourcePool,
+  type DestructionFailure,
+  type ResourcePoolDiagnostic,
   type ResourcePoolOptions,
   Semaphore,
   Singleflight,
   withTaskGroup,
   type TaskGroup,
   type TaskGroupOptions,
+  type TrackableHandle,
   type AcquireOptions,
   type AsyncSignalOptions,
   type CreateContext,
@@ -308,6 +312,28 @@ it('infers native promises for children and the scope result', async () => {
   expectTypeOf<TaskGroupOptions['failureMode']>().toEqualTypeOf<'cancel' | 'collect' | undefined>()
 })
 
+export function rejectedHandles(group: TaskGroup): void {
+  // @ts-expect-error track needs a handle, and spawn takes a promise
+  void group.track(() => Promise.resolve(1))
+  // @ts-expect-error the factory must return its handle synchronously
+  void group.track(async () => Promise.resolve(start(() => 1)))
+  // @ts-expect-error the work must not start before the group has registered it
+  void group.track(start(() => 1))
+}
+
+it('infers the success type of a tracked handle without naming the execution package', async () => {
+  expectTypeOf<ExecutionHandle<Date>>().toExtend<TrackableHandle<Date>>()
+  const result = withTaskGroup((group) => {
+    const row = group.track(({ signal }) => start(() => Promise.resolve({ id: 1 }), { signal }))
+    expectTypeOf(row).toEqualTypeOf<Promise<{ id: number }>>()
+    const choice = group.track(() => start((): string | undefined => 'a'))
+    expectTypeOf(choice).toEqualTypeOf<Promise<string | undefined>>()
+    return row
+  })
+  expectTypeOf(result).toEqualTypeOf<Promise<{ id: number }>>()
+  expect(await result).toEqual({ id: 1 })
+})
+
 export function rejectedBorrowing(pool: ResourcePool<string>, controller: AbortController): void {
   // @ts-expect-error a signal belongs under a named option
   void pool.acquire(controller.signal)
@@ -325,6 +351,49 @@ export function rejectedCheck(): ResourcePoolOptions<string>['validate'] {
   // @ts-expect-error a check says whether the resource is healthy
   return () => 'healthy'
 }
+
+export function rejectedShutdownAndReconcile(pool: ResourcePool<string>): void {
+  // @ts-expect-error quarantined count is read-only
+  pool.quarantined = 0
+  // @ts-expect-error usable capacity follows capacity and quarantine
+  pool.usableCapacity = 1
+  // @ts-expect-error reconcile takes a failure record, not an error reason
+  pool.reconcile(new Error('no'))
+  // @ts-expect-error close does not take a callback
+  void pool.close(() => {})
+}
+
+it('types close, disposal, quarantine, reconciliation and diagnostics from the resource type', async () => {
+  const pool = new ResourcePool({
+    max: 2,
+    create: () => ({ id: 1 }),
+    onDiagnostic: (diagnostic) => {
+      expectTypeOf(diagnostic).toEqualTypeOf<ResourcePoolDiagnostic<{ id: number }>>()
+      if (diagnostic.type === 'destruction.failed') {
+        expectTypeOf(diagnostic.failure).toEqualTypeOf<DestructionFailure<{ id: number }>>()
+        expectTypeOf(diagnostic.failure.value.id).toEqualTypeOf<number>()
+      } else if (diagnostic.type === 'create.failed') {
+        expectTypeOf(diagnostic.error).toEqualTypeOf<unknown>()
+      } else {
+        expectTypeOf(diagnostic).toEqualTypeOf<never>()
+      }
+    },
+  })
+  expectTypeOf(pool.close()).toEqualTypeOf<Promise<void>>()
+  expectTypeOf(pool.close({})).toEqualTypeOf<Promise<void>>()
+  expectTypeOf<ResourcePool<{ id: number }>>().toExtend<AsyncDisposable>()
+  expectTypeOf(pool.quarantined).toEqualTypeOf<number>()
+  expectTypeOf(pool.usableCapacity).toEqualTypeOf<number>()
+  expectTypeOf(pool.destructionFailures).toEqualTypeOf<
+    readonly DestructionFailure<{ id: number }>[]
+  >()
+  const failure: DestructionFailure<{ id: number }> | undefined = pool.destructionFailures[0]
+  if (failure) {
+    expectTypeOf(pool.reconcile(failure)).toEqualTypeOf<boolean>()
+    expectTypeOf(failure.error).toEqualTypeOf<unknown>()
+  }
+  await pool.close()
+})
 
 it('infers the resource of a pool from a factory that takes a signal or nothing', async () => {
   const options: WaitOptions = {}

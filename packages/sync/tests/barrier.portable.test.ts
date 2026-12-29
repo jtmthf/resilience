@@ -5,6 +5,7 @@ import { Barrier, BrokenBarrierError, ClosedError } from '../src/index.js'
 import { interruption } from './interruption-source.js'
 import { lateClock, lateScope, second } from './late-clock.js'
 import { microtasks } from './microtasks.js'
+import { expectOverdueCallersWithoutNesting } from './overdue-callers.js'
 
 /** The rejection reason, or `released` if the round completes. */
 function outcomeOf(arrival: Promise<void>): Promise<unknown> {
@@ -395,6 +396,16 @@ describe('closing a Barrier', () => {
     expect(reason).toBeInstanceOf(DeadlineExceededError)
     expect(await causeOf(last)).toBe(reason)
     expect(await outcomeOf(barrier.arriveAndWait())).toBeInstanceOf(ClosedError)
+  })
+
+  it('interrupts overdue callers one after another when their listeners close it too', async () => {
+    const barrier = new Barrier(301)
+    // The interrupted participant breaks the round before any listener can close it,
+    // so one closure reaches everyone instead of nesting once per caller.
+    await expectOverdueCallersWithoutNesting(
+      (options) => barrier.arriveAndWait(options),
+      () => barrier.close(),
+    )
   })
 })
 

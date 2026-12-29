@@ -45,7 +45,9 @@ import {
   Permit,
   ReadWriteLock,
   ResourcePool,
+  type DestructionFailure,
   type Lease,
+  type ResourcePoolDiagnostic,
   Semaphore,
   Singleflight,
   type AcquireOptions,
@@ -395,13 +397,35 @@ export const pooled: Promise<Lease<string>> = asyncPool.acquire(waitOptions)
 export const occupied: number = asyncPool.size
 // @ts-expect-error Capacity is read-only.
 asyncPool.capacity = 2
-asyncPool.close()
+export const poolClosed: Promise<void> = asyncPool.close()
+export const poolClosingAgain: Promise<void> = asyncPool.close(waitOptions)
+export const poolQuarantined: number = asyncPool.quarantined
+export const poolUsableCapacity: number = asyncPool.usableCapacity
+export const poolFailures: readonly DestructionFailure<string>[] = asyncPool.destructionFailures
+export const poolReconciled: boolean = asyncPool.reconcile({
+  error: new Error('closed independently'),
+  value: 'item',
+})
+const diagPool = new ResourcePool({
+  max: 1,
+  create: () => ({ id: 1 }),
+  onDiagnostic: (diagnostic: ResourcePoolDiagnostic<{ id: number }>) => {
+    if (diagnostic.type === 'destruction.failed') {
+      const failure: DestructionFailure<{ id: number }> = diagnostic.failure
+      diagPool.reconcile(failure)
+    }
+  },
+})
+export const diagPoolClosing: Promise<void> = diagPool.close()
 
 export const joined: Promise<number> = withTaskGroup((group) => {
   const sync: Promise<number> = group.spawn(() => 42)
   const asyncChild: Promise<string> = group.spawn(() => Promise.resolve('ready'))
   return asyncChild.then(() => sync)
 })
+export const tracked: Promise<number> = withTaskGroup((group) =>
+  group.track(({ signal }) => compose().start(() => 42, { signal })),
+)
 export const collectedGroup: Promise<string> = withTaskGroup(
   (group) => group.spawn(() => 'ready'),
   {

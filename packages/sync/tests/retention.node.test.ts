@@ -2,6 +2,7 @@
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { createCancellationScope, type CancellationScope } from '@resiliencejs/cancellation'
+import { start } from '@resiliencejs/execution'
 import { expect, it } from 'vitest'
 import {
   AsyncSignal,
@@ -12,6 +13,7 @@ import {
   Semaphore,
   Singleflight,
   TaskGroup,
+  type CreateContext,
   type Permit,
 } from '../src/index.js'
 
@@ -218,19 +220,24 @@ it.each(['completion', 'interruption', 'reset'] as const)(
   },
 )
 
-it('releases successful children and their values while another child remains live', async () => {
-  const group = new TaskGroup()
-  const gate = Promise.withResolvers<void>()
-  void group.spawn(() => gate.promise)
-  const references: WeakRef<object>[] = []
-  for (let index = 0; index < 500; index++) {
-    const child = group.spawn(() => ({ index }))
-    references.push(new WeakRef(child), new WeakRef(await child))
-  }
-  expect(await countRetained(references)).toBeLessThanOrEqual(2)
-  gate.resolve()
-  await group.join()
-})
+it.each(['spawned', 'tracked'] as const)(
+  'releases successful %s children and their values while another child remains live',
+  async (kind) => {
+    const group = new TaskGroup()
+    const gate = Promise.withResolvers<void>()
+    void group.spawn(() => gate.promise)
+    const references: WeakRef<object>[] = []
+    for (let index = 0; index < 500; index++) {
+      const work = (): object => ({ index })
+      const child = kind === 'spawned' ? group.spawn(work) : group.track(() => start(work))
+      references.push(new WeakRef(child), new WeakRef(await child))
+    }
+    // The engine can hold on to the last few children, with two references each. A leak would keep 500 or more.
+    expect(await countRetained(references)).toBeLessThan(50)
+    gate.resolve()
+    await group.join()
+  },
+)
 
 it.each(['fulfillment', 'interruption', 'failure', 'closure'] as const)(
   'releases pool waits ended by %s while the pool, factory contexts and signal live on',
@@ -259,7 +266,7 @@ it.each(['fulfillment', 'interruption', 'failure', 'closure'] as const)(
     const references = waits.map(({ reference }) => reference)
     expect(await countRetained(references)).toBe(500)
 
-    if (ending === 'closure') pool.close()
+    if (ending === 'closure') void pool.close()
     if (ending === 'interruption') for (const { scope } of waits) scope.cancel()
     // Failed creations are replaced for the callers still waiting, so this grows as it runs.
     for (let index = 0; index < settle.length; index++) {
@@ -328,4 +335,23 @@ it('releases callers who leave a flight that never finishes', async () => {
   expect(await countRetained(references)).toBeLessThanOrEqual(2)
   // Keep the flight reachable until the count is taken.
   expect(flights).toBeInstanceOf(Singleflight)
+})
+
+it('releases the resources of a warmup while a factory keeps its context', async () => {
+  const contexts: CreateContext[] = []
+  const references: WeakRef<object>[] = []
+  const pool = new ResourcePool<object>({
+    max: 500,
+    create: (context) => {
+      contexts.push(context)
+      const resource = {}
+      references.push(new WeakRef(resource))
+      return resource
+    },
+  })
+  await pool.warmup(500)
+  await pool.close()
+  expect(await countRetained(references)).toBeLessThan(50)
+  // Keep the contexts reachable until the count is taken.
+  expect(contexts).toHaveLength(500)
 })

@@ -3,6 +3,7 @@ import { ClosedError, ReadWriteLock, type AcquireOptions } from '../src/index.js
 import { interruption } from './interruption-source.js'
 import { microtasks } from './microtasks.js'
 import { modeOf } from './lock-mode.js'
+import { expectOverdueCallersWithoutNesting } from './overdue-callers.js'
 
 const modes = ['read', 'write'] as const
 
@@ -152,6 +153,16 @@ it.each(modes)('returns a lock already reserved for a %s when it closes', async 
   lock.close()
   for (const wait of waits) await expect(wait).rejects.toBeInstanceOf(ClosedError)
   expect(started).toBe(false)
+})
+
+it('interrupts overdue callers without nesting when their listeners close it too', async () => {
+  const lock = new ReadWriteLock()
+  const owner = await lock.acquireWrite()
+  await expectOverdueCallersWithoutNesting(
+    (options) => lock.acquireRead(options),
+    () => lock.close(),
+  )
+  expect(owner.release()).toBe(true)
 })
 
 for (const mode of modes) {

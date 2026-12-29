@@ -9,7 +9,7 @@ followed by Join.
 
 - **Accounted**. Spawn adds to both live and tracked before entering user code.
   The implementation counts children before invocation and decrements once per
-  settlement (Finish). The Node retention test checks that it can forget completed
+  settlement (Finish). A tracked handle finishes at quiescence, even if its outcome settles first. The Node retention test checks that it can forget completed
   promises and values while a sibling remains live.
 - **Quiescent**. Join closes membership before inspecting the count. Deliver requires
   zero. Cancel closes membership and signals children. Interrupt withdraws only

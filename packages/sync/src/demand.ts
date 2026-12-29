@@ -1,6 +1,7 @@
-import type { Resource } from './idle-resources.js'
+import type { ClosedError } from './errors.js'
+import type { IdleResources, Resource } from './idle-resources.js'
 import { LinkedQueue } from './linked-queue.js'
-import { Supply, Validation, type Request } from './supply.js'
+import { Creation, Supply, Validation, type Request } from './supply.js'
 
 /**
  * The callers waiting for a pool and the unfinished work meant for them. Runs no callbacks, so its
@@ -138,4 +139,72 @@ export class Demand<T> {
     to.supply.recipient = to
     from.supply = undefined
   }
+}
+
+/**
+ * Ends every request of a closed pool: catches late interruptions up first, rejects and releases the
+ * waiters, and stops unfinished supplies. Returns reserved resources for the pool to retire.
+ */
+export function endDemand<T>(demand: Demand<T>, error: ClosedError): readonly Resource<T>[] {
+  for (const { waiter } of demand.requests) waiter.catchUp()
+  const { requests } = demand
+  const unfinished = [...demand.clear()]
+  const reserved: Resource<T>[] = []
+  for (const { supply } of requests) {
+    if (supply instanceof Supply) unfinished.push(supply)
+    else if (supply !== undefined) reserved.push(supply)
+  }
+  for (const { waiter } of requests) waiter.reject(error)
+  for (const { waiter } of requests) waiter.release()
+  for (const supply of unfinished) supply.stop(error)
+  return reserved
+}
+
+/** Hooks the pool supplies for a supply pass, so one object serves the whole pass. */
+export interface SupplyPass<T> {
+  readonly demand: Demand<T>
+  readonly idle: IdleResources<T>
+  readonly validate: boolean
+  readonly room: () => boolean
+  readonly check: (candidate: Resource<T>) => void
+  readonly start: (creation: Creation<T>) => void
+}
+
+/** Supplies or interrupts the first caller without a supply. Returns false if it must wait. */
+export function supplyFirst<T>({
+  demand,
+  idle,
+  validate,
+  room,
+  check,
+  start,
+}: SupplyPass<T>): boolean {
+  const request = demand.firstUnsupplied
+  if (request === undefined) return false
+  const spare = demand.firstSpare
+  // Without validation, nobody waits beside an idle resource.
+  if (validate && !(spare instanceof Validation) && idle.count > 0) {
+    // A check would be wasted on a caller whose deadline has passed.
+    if (request.waiter.catchUp()) return true
+    const candidate = idle.take()
+    if (candidate !== undefined) {
+      if (candidate !== 'expired') check(candidate)
+      // Destroying an expired resource or cancelling the idle timer can change who is first.
+      idle.disarmIfEmpty()
+      return true
+    }
+  }
+  if (spare) {
+    // An overdue caller must not capture work that could serve the next one.
+    if (request.waiter.catchUp()) return true
+    demand.assign(spare, request)
+    return true
+  }
+  if (!room()) return false
+  // A creation for a caller whose deadline has passed would only hold up the next one.
+  if (request.waiter.catchUp()) return true
+  const creation = new Creation<T>()
+  demand.assign(creation, request)
+  start(creation)
+  return true
 }

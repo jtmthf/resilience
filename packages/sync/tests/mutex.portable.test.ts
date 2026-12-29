@@ -3,6 +3,7 @@ import { describe, expect, it } from '@fixture/test-runner'
 import { ClosedError, Mutex } from '../src/index.js'
 import { interruption } from './interruption-source.js'
 import { microtasks } from './microtasks.js'
+import { expectOverdueCallersWithoutNesting } from './overdue-callers.js'
 
 it('loses no update when callers read, wait and write back', async () => {
   let balance = 100
@@ -78,6 +79,16 @@ it('closes admission without revoking ownership', async () => {
   expect(() => mutex.tryAcquire()).toThrow(ClosedError)
   expect(started).toBe(false)
   expect(owner.released).toBe(false)
+  expect(owner.release()).toBe(true)
+})
+
+it('interrupts overdue callers without nesting when their listeners close it too', async () => {
+  const mutex = new Mutex()
+  const owner = await mutex.acquire()
+  await expectOverdueCallersWithoutNesting(
+    (options) => mutex.acquire(options),
+    () => mutex.close(),
+  )
   expect(owner.release()).toBe(true)
 })
 

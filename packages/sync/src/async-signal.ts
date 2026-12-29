@@ -1,5 +1,6 @@
 import { ClosedError } from './errors.js'
 import type { DisposalHook } from './host-types.js'
+import { OperationStack } from './operation-stack.js'
 import { interruptionOf, nothing, Waiter, type WaitOptions } from './waiter.js'
 
 export interface AsyncSignalOptions {
@@ -29,6 +30,13 @@ export class AsyncSignal {
   /** No earlier ticket is waiting. Finding the first key again would rescan deleted ones in V8. */
   #oldestTicket = 0
   readonly #autoReset: boolean
+  /** Listeners that run while waits end can use the signal, so every state change goes through here. */
+  readonly #operations = new OperationStack<'set' | 'reset' | 'close'>((operation) => {
+    if (operation === 'close') return this.#commit('closed')
+    if (operation === 'set') return this.#autoReset ? this.#deliver() : this.#commit('set')
+    if (this.#state === 'set') this.#state = 'unset'
+    return true
+  })
 
   static {
     this.prototype[Symbol.dispose] = function dispose(this: AsyncSignal): void {
@@ -48,13 +56,12 @@ export class AsyncSignal {
    * through. Has no effect while the signal is already set or once it is closed.
    */
   set(): void {
-    if (this.#autoReset) this.#deliver()
-    else this.#commit('set', (waiter) => waiter.resolve(nothing))
+    this.#operations.run('set')
   }
 
   /** Makes later waits pend until the next {@link set}. Waiters already woken still proceed. */
   reset(): void {
-    if (this.#state === 'set') this.#state = 'unset'
+    this.#operations.run('reset')
   }
 
   /**
@@ -62,8 +69,7 @@ export class AsyncSignal {
    * even if the signal was set. Repeated calls have no effect.
    */
   close(): void {
-    let error: ClosedError | undefined
-    this.#commit('closed', (waiter) => waiter.reject((error ??= new ClosedError())))
+    this.#operations.run('close')
   }
 
   /**
@@ -96,35 +102,50 @@ export class AsyncSignal {
    * Gives the indication to the longest waiting caller, or remembers it if
    * nobody waits. Catching up removes a waiter whose interruption came first,
    * and its listeners can use this signal, so each turn starts from the queue
-   * as it then is.
+   * as it then is. Returns false if their operations must go first.
    */
-  #deliver(): void {
+  #deliver(): boolean {
     while (this.#waiters.size > 0) {
       const ticket = this.#oldestTicket
       const waiter = this.#waiters.get(ticket)
       if (waiter === undefined) {
         this.#oldestTicket++
-      } else if (!waiter.catchUp()) {
-        this.#waiters.delete(ticket)
-        waiter.resolve(nothing)
-        waiter.release()
-        return
+        continue
       }
+      const ended = waiter.catchUp()
+      if (this.#operations.interrupted) return false
+      if (ended) continue
+      this.#waiters.delete(ticket)
+      waiter.resolve(nothing)
+      waiter.release()
+      return true
     }
-    // Catching up can run listeners that close the signal.
+    // An operation that a listener requested can have closed the signal.
     if (this.#state !== 'closed') this.#state = 'set'
+    return true
   }
 
-  /** Changes state and ends every wait, unless the signal is closed. */
-  #commit(state: 'set' | 'closed', end: (waiter: Waiter) => void): void {
-    for (const waiter of this.#waiters.values()) waiter.catchUp()
-    // Catching up can run listeners that close the signal.
-    if (this.#state === 'closed') return
+  /**
+   * Changes state and ends every wait, unless the signal is closed. Returns
+   * false if operations that listeners requested must go first.
+   */
+  #commit(state: 'set' | 'closed'): boolean {
+    for (const waiter of this.#waiters.values()) {
+      waiter.catchUp()
+      if (this.#operations.interrupted) return false
+    }
+    // An operation that a listener requested can have closed the signal.
+    if (this.#state === 'closed') return true
     this.#state = state
     const waiters = this.#waiters
-    if (waiters.size === 0) return
+    if (waiters.size === 0) return true
     this.#waiters = new Map()
-    for (const waiter of waiters.values()) end(waiter)
+    const error = state === 'closed' ? new ClosedError() : undefined
+    for (const waiter of waiters.values()) {
+      if (error === undefined) waiter.resolve(nothing)
+      else waiter.reject(error)
+    }
     for (const waiter of waiters.values()) waiter.release()
+    return true
   }
 }
