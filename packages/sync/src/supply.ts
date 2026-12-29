@@ -56,6 +56,8 @@ export class Creation<T> extends Supply<T> {
   }
 
   override stop(reason: unknown): void {
+    // Settlement or an earlier stop has already detached the creation.
+    if (this.recipient === 'nobody') return
     super.stop(reason)
     this.#controller ??= new AbortController()
     this.#controller.abort(reason)

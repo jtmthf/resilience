@@ -54,6 +54,8 @@ class Model {
   calls = 0
   /** Factory calls told to stop. */
   readonly stopped = new Set<number>()
+  /** Whether creation was assigned or transferred to an already-overdue caller. */
+  overdueCreationCapture = false
   /** The resources passed to `validate`, in order. */
   readonly checked: number[] = []
   #max: number
@@ -95,6 +97,7 @@ class Model {
 
   /** A new or healthy resource goes to the first caller, whose own supply the recipient takes over. */
   ready(slot: Slot): void {
+    this.#skipRecipient(slot)
     if (!this.closed && this.#excess) {
       this.discard(slot)
       return
@@ -105,6 +108,7 @@ class Model {
 
   /** The last caller with a supply gives it up for the one whose resource is discarded. */
   discard(slot: Slot): void {
+    this.#skipRecipient(slot)
     this.#takeOver(
       slot,
       this.queue.findLast((caller) => this.#supplyOf(caller)),
@@ -115,6 +119,7 @@ class Model {
 
   failed(slot: Slot): void {
     const { holder } = slot
+    if (holder !== undefined && holder.overdue && slot.phase === 'creating') this.#stop(slot)
     this.#remove(slot)
     if (holder) this.#end(holder, holder.overdue ? 'interrupted' : `failed ${slot.id}`)
     this.#supply()
@@ -137,9 +142,13 @@ class Model {
     return this.slots.findLast(({ phase }) => phase === 'idle')
   }
 
-  /** Marks expiry only before assignment, matching PassDeadline in the TLA+ model. */
+  /** Marks expiry while acquisition is unfinished, matching PassDeadline in the TLA+ model. */
   expire(caller: Caller): boolean {
-    if (!caller.late || caller.overdue || caller.state !== 'waiting' || this.#supplyOf(caller)) {
+    if (
+      !caller.late ||
+      caller.overdue ||
+      (caller.state !== 'waiting' && caller.state !== 'reserved')
+    ) {
       return false
     }
     caller.overdue = true
@@ -166,7 +175,7 @@ class Model {
   turn(): void {
     const supply = this.#supplyScheduled
     this.#supplyScheduled = false
-    for (const slot of this.slots) {
+    for (const slot of this.slots.slice()) {
       if (slot.phase === 'reserved' && slot.holder) {
         if (slot.holder.overdue) this.interrupt(slot.holder)
         else this.#lend(slot, slot.holder)
@@ -229,6 +238,11 @@ class Model {
     this.stopped.add(slot.id)
   }
 
+  #assign(slot: Slot, caller: Caller): void {
+    if (slot.phase === 'creating' && caller.overdue) this.overdueCreationCapture = true
+    slot.holder = caller
+  }
+
   #spare(slot: Slot): void {
     slot.holder = undefined
     slot.spareSince = this.#spares++
@@ -245,11 +259,19 @@ class Model {
     return this.slots.find(({ holder }) => holder === caller)
   }
 
+  /** Ends an overdue recipient without aborting the work that has just settled. */
+  #skipRecipient(slot: Slot): void {
+    const { holder } = slot
+    if (holder?.overdue !== true) return
+    slot.holder = undefined
+    this.#end(holder, 'interrupted')
+  }
+
   #takeOver(slot: Slot, other: Caller | undefined): void {
     const { holder } = slot
     slot.holder = undefined
     const supply = holder && other && this.#supplyOf(other)
-    if (supply) supply.holder = holder
+    if (holder !== undefined && supply !== undefined) this.#assign(supply, holder)
   }
 
   #destroy(slot: Slot): void {
@@ -300,15 +322,17 @@ class Model {
         }
         if (spare) {
           if (spare === idle) this.#validate(spare)
-          spare.holder = caller
+          this.#assign(spare, caller)
         } else {
-          this.slots.push({
+          const slot: Slot = {
             id: this.calls++,
             phase: 'creating',
-            holder: caller,
+            holder: undefined,
             started: false,
             spareSince: 0,
-          })
+          }
+          this.#assign(slot, caller)
+          this.slots.push(slot)
         }
       }
     }
@@ -407,6 +431,7 @@ it(
             expect(factory.map(({ signal }) => signal.aborted)).toEqual(
               factory.map((_, id) => model.stopped.has(id)),
             )
+            expect(model.overdueCreationCapture).toBe(false)
           }
           // The pool hears of settled work one microtask later, which is when the model must too.
           const settle = (slot: Slot, fails: boolean) => {

@@ -348,9 +348,16 @@ export class ResourcePool<T> {
     return settling
   }
 
+  /** Marks work settled and catches its recipient up while its slot is still counted. */
+  #settle(supply: Supply<T>): Request<T> | undefined {
+    const recipient = this.#demand.settle(supply)
+    if (recipient?.waiter.catchUp() === true) return undefined
+    return recipient
+  }
+
   #created(creation: Creation<T>, value: T): void {
+    const recipient = this.#settle(creation)
     this.#creating--
-    const recipient = this.#demand.settle(creation)
     this.#ready(
       { value, invalid: false, expiry: undefined, previous: undefined, next: undefined },
       recipient,
@@ -387,8 +394,8 @@ export class ResourcePool<T> {
     } catch {
       // A check that fails cannot vouch for the resource.
     }
+    const recipient = this.#settle(validation)
     this.#validating--
-    const recipient = this.#demand.settle(validation)
     if (healthy) this.#ready(resource, recipient)
     else this.#discard(resource, recipient)
   }

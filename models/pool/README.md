@@ -10,11 +10,11 @@ Run `pnpm check:models models/pool/Pool.cfg` from the workspace root.
 
 | Configuration              | Callers | Slots | Distinct states | Result    |
 | -------------------------- | ------: | ----: | --------------: | --------- |
-| `Pool.cfg`                 |       3 |     2 |           4,433 | pass      |
+| `Pool.cfg`                 |       3 |     2 |          12,381 | pass      |
 | `Pool.large.cfg`           |       4 |     3 |               — | not rerun |
-| `Pool.sizing.cfg`          |       3 |     2 |          27,537 | pass      |
-| `Pool.validate-sizing.cfg` |       3 |     2 |          43,374 | pass      |
-| `Pool.validate.cfg`        |       3 |     2 |           6,188 | pass      |
+| `Pool.sizing.cfg`          |       3 |     2 |          66,603 | pass      |
+| `Pool.validate-sizing.cfg` |       3 |     2 |         119,552 | pass      |
+| `Pool.validate.cfg`        |       3 |     2 |          21,463 | pass      |
 | `Pool.validate.large.cfg`  |       4 |     3 |               — | not rerun |
 
 The large configurations run only when named; a dash means that this revision has no completed run to record. `Served`
@@ -42,9 +42,10 @@ The table names further [acquisition](../../packages/sync/tests/resource-pool-ac
 | `Arrive`       | `#take`, then `#enqueue` if nothing is idle           | reuses the most recently returned resource first                                    |
 | `PassDeadline` | `lateScope` expires while its timer is late           | keeps a spare creation for the next caller when the first deadline has passed       |
 | `Supply`       | `#supply`, for a check, a spare creation or a new one | never starts more creations than callers need or the maximum allows                 |
-| `Created`      | `#created`                                            | serves callers in arrival order from whichever resource is ready first              |
-| `Healthy`      | `#check`, then `#ready`                               | counts the slot and lends nothing until the check passes                            |
-| `Unhealthy`    | `#check`, then `#discard`                             | discards each unhealthy candidate once and then trusts a new resource               |
+| `PumpSupply`   | A later microtask runs `#supply`                      | keeps a spare creation for the next caller when the first deadline has passed       |
+| `Created`      | `#settle`, then `#created`                            | keeps a settled creation counted while its overdue recipient leaves                 |
+| `Healthy`      | `#check`, `#settle`, then `#ready`                    | counts the slot and lends nothing until the check passes                            |
+| `Unhealthy`    | `#check`, `#settle`, then `#discard`                  | keeps a settled check counted while its overdue recipient leaves                    |
 | `Failed`       | `#failed`                                             | hands the creation of a caller served early to the next one, with its failure       |
 | `Offer`        | `#offer`                                              | stores a resource that nobody needs any more                                        |
 | `Interrupt`    | `#withdraw`                                           | passes a reserved resource on when its caller is interrupted before the handoff     |
@@ -59,14 +60,19 @@ leaves out both, because the slot stays occupied and the resource is destroyed e
 
 When a new or healthy resource goes to an earlier caller than the one it was meant for, the later one takes over
 what the earlier one was expecting (`TakeOver`). When a candidate is unhealthy, its caller takes over from the
-newest caller with a supply, who waits for another. `AssignedFirst` justifies keeping callers with and without a
-supply, which is a creation or a check, in two queues. Nobody expects a supply whose caller was interrupted,
-because it might never settle, but a resource it ends with still goes to the oldest caller.
+newest caller with a supply, who waits for another. `CatchUpSettled` first removes an overdue recipient without
+aborting the settled work or transferring another caller's outstanding work. Production catches up while the
+settled work's lifecycle counter still occupies its slot, then routes it without another callback. `AssignedFirst`
+justifies keeping callers with and without a supply, which is a creation or a check, in two queues. Nobody expects
+a supply whose caller was interrupted, because it might never settle, but a resource it ends with still goes to
+the oldest caller.
 
 A late deadline is an `Interrupt` that `#supply` applies before assigning spare work or calling the factory, `#failed`
-before rejecting the caller and `#fulfill` before handing over the lease. `PassDeadline` models expiry only while a
-caller has no supply; `Notice` assumes that its late timer eventually fires. Supply pumps left by an offer or a
-validated return run in a later microtask, so catching up callers cannot run listeners or factories inside release.
+before rejecting the caller and `#fulfill` before handing over the lease. `PassDeadline` allows expiry before or after
+a legal assignment; `overdueCreationCapture` records only a later direct assignment or takeover to an already-overdue
+caller. `Notice` assumes that a late timer eventually fires. `PumpSupply` is a separate fair action for the supply pass
+left by an offer or validated return. `NoStrandedCaller` permits the transient state only while that pump is pending,
+so catching up callers cannot run listeners or factories inside release.
 
 ## Counterexamples
 
@@ -83,6 +89,7 @@ Each of these breaks one rule, and the check fails if TLC finds no violation.
 | `Pool.newest-first.cfg`     | A resource goes to the newest caller                               | `ArrivalOrder`      |
 | `Pool.revoke-owner.cfg`     | An interruption takes the resource from its owner                  | `OwnershipKept`     |
 | `Pool.spare-overdue.cfg`    | A spare creation is assigned before noticing the caller's deadline | `NoOverdueCreation` |
+| `Pool.takeover-overdue.cfg` | Settled work transfers a creation to an overdue recipient          | `NoOverdueCreation` |
 | `Pool.strand-grant.cfg`     | An interrupted reservation goes to idle storage past a waiter      | `NoStrandedCaller`  |
 | `Pool.strand-unhealthy.cfg` | An unhealthy candidate leaves its caller without another supply    | `NoStrandedCaller`  |
 | `Pool.strand-slot.cfg`      | An interrupted creation fails without serving those behind it      | `Served`            |
