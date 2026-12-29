@@ -1,7 +1,6 @@
-import { memoryUsage } from 'node:process'
 import type { TaskGroup, TrackableHandle } from '@resiliencejs/sync'
 import type { Workload, WorkloadReport } from '../harness.ts'
-import { createRetentionProbe, type RetentionProbe } from '../retention.ts'
+import { createHeapGrowthCheck, createRetentionProbe, type RetentionProbe } from '../retention.ts'
 import { nextTurn } from '../semaphore.ts'
 import { createTaskGroup, type TaskGroupWorkloadOptions } from '../task-group.ts'
 import { verifyRetained } from '../verify.ts'
@@ -12,8 +11,6 @@ const OUTSTANDING = 512
 const SEGMENTS = 10
 /** Shows a leak without spending the run on weak references. Odd, to reach both kinds of children. */
 const TRACKING_INTERVAL = 11
-/** Far below the 8 bytes that even a bare reference to each of 900,000 children would take. */
-const HEAP_GROWTH_LIMIT = 512 * 1_024
 
 function handleOf<T>(value: Promise<T>): TrackableHandle<T> {
   return {
@@ -98,7 +95,7 @@ export function taskGroupChildren({
       const expectedFailures: string[] = []
       const segmentSize = Math.ceil(size / SEGMENTS)
       let children = 0
-      let baseline: number | undefined
+      const checkHeapGrowth = createHeapGrowthCheck()
       let retained = 0
 
       for (let segment = 1; segment <= SEGMENTS; segment++) {
@@ -117,12 +114,7 @@ export function taskGroupChildren({
         retained = Math.max(retained, await verifyRetained({ probe, trace }))
         const kept = await failures.countRetained()
         if (kept !== segment) throw new Error(`Expected ${segment} kept failures, received ${kept}`)
-        const { heapUsed } = memoryUsage()
-        // The first segment also pays for compiling the code.
-        baseline ??= heapUsed
-        if (heapUsed - baseline > HEAP_GROWTH_LIMIT) {
-          throw new Error(`The heap grew by more than ${HEAP_GROWTH_LIMIT} bytes`)
-        }
+        checkHeapGrowth()
       }
 
       const progress = { joined: false }

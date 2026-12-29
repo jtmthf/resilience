@@ -1,6 +1,11 @@
 import type { Workload } from '../harness.ts'
 import { barrierGenerations } from './barrier-generations.ts'
 import { cancellationStorm } from './cancellation-storm.ts'
+import { flightCallers } from './flight-callers.ts'
+import { flightSequence } from './flight-sequence.ts'
+import { flightTransitions } from './flight-transitions.ts'
+import { keyedSequence } from './keyed-sequence.ts'
+import { keyedTransitions } from './keyed-transitions.ts'
 import { latchWaiters } from './latch-waiters.ts'
 import { mutexContention } from './mutex-contention.ts'
 import { poolLifecycle } from './pool-lifecycle.ts'
@@ -27,4 +32,9 @@ export const workloads: readonly Workload[] = [
   taskGroupChildren({ size: 1_000_000 }),
   taskGroupTrees({ size: 100_000 }),
   poolLifecycle({ rounds: 10_000 }),
+  keyedSequence({ size: 1_000_000 }),
+  keyedTransitions({ size: 100_000 }),
+  flightSequence({ size: 1_000_000 }),
+  flightCallers({ size: 10_000 }),
+  flightTransitions({ size: 100_000 }),
 ]

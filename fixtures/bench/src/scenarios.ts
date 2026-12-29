@@ -661,9 +661,9 @@ function mixedUnits(): number {
 
 /** The least code that hands each key over in arrival order and forgets it once it is free. */
 class HandWrittenKeyedQueue {
-  readonly #waiting = new Map<string, (() => void)[]>()
+  readonly #waiting = new Map<unknown, (() => void)[]>()
 
-  async run(key: string, work: Run): Promise<string> {
+  async run(key: unknown, work: Run): Promise<string> {
     const waiting = this.#waiting.get(key)
     if (waiting) {
       const { promise, resolve } = Promise.withResolvers<void>()
@@ -733,17 +733,29 @@ function keysOf(count: number): () => string {
   }
 }
 
-function keyedLibraries(count: number): Scenario['libraries'] {
-  const nextKey = keysOf(count)
+/** A key that nobody has used before and only its caller refers to. */
+function newKey(): object {
+  return {}
+}
+
+/** Locks that forget a free key, so that they also suit keys that never return. */
+function forgettingKeyedLibraries(nextKey: () => unknown): Scenario['libraries'] {
   const handWritten = new HandWrittenKeyedQueue()
-  const keyed = new KeyedMutex<string>()
-  const keptMutexes = new KeptLocks(() => new Mutex())
-  const keptAsyncMutexes = new KeptLocks(() => new AsyncMutex())
+  const keyed = new KeyedMutex<unknown>()
   return {
     'hand-written': () => handWritten.run(nextKey(), succeed),
     resilience: () => keyed.runExclusive(nextKey(), succeed),
     'resilience (scope)': () => keyed.runExclusive(nextKey(), succeed, { scope: liveScope }),
     'resilience (signal)': () => keyed.runExclusive(nextKey(), succeed, { signal: liveSignal }),
+  }
+}
+
+function keyedLibraries(count: number): Scenario['libraries'] {
+  const nextKey = keysOf(count)
+  const keptMutexes = new KeptLocks(() => new Mutex())
+  const keptAsyncMutexes = new KeptLocks(() => new AsyncMutex())
+  return {
+    ...forgettingKeyedLibraries(nextKey),
     'resilience (kept Mutexes)': () => keptMutexes.for(nextKey()).runExclusive(succeed),
     'async-mutex (kept)': () => keptAsyncMutexes.for(nextKey()).runExclusive(succeed),
   }
@@ -770,9 +782,9 @@ function keyedWeightedLibraries(count: number, nextWeight: () => number): Scenar
 
 /** The least code that shares outstanding work and forgets it once it finishes. */
 class HandWrittenFlights {
-  readonly #outstanding = new Map<string, Promise<string>>()
+  readonly #outstanding = new Map<unknown, Promise<string>>()
 
-  run(key: string, work: Run): Promise<string> {
+  run(key: unknown, work: Run): Promise<string> {
     const outstanding = this.#outstanding.get(key)
     if (outstanding) return outstanding
     const outcome = work().finally(() => {
@@ -832,11 +844,10 @@ class HandWrittenClosedFlights {
   }
 }
 
-function flightLibraries(count: number): Scenario['libraries'] {
-  const nextKey = keysOf(count)
+function flightLibraries(nextKey: () => unknown): Scenario['libraries'] {
   const handWritten = new HandWrittenFlights()
-  const flights = new Singleflight<string, string>()
-  const memoized = pMemoize((_key: string) => succeed(), { cache: false })
+  const flights = new Singleflight<unknown, string>()
+  const memoized = pMemoize((_key: unknown) => succeed(), { cache: false })
   return {
     'hand-written': () => handWritten.run(nextKey(), succeed),
     resilience: () => flights.run(nextKey(), succeed),
@@ -1485,6 +1496,13 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
     concurrency: 1_000,
     libraries: keyedLibraries(10),
   },
+  'keyed-unique': {
+    description: 'Hold a new object key each time through one asynchronous callback.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: forgettingKeyedLibraries(newKey),
+  },
   'keyed-weighted-reuse': {
     description:
       'Hold two of the four units of one of 10 free keys at a time through one asynchronous callback.',
@@ -1515,21 +1533,35 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
     expected: VALUE,
     calls: 1,
     concurrency: 1,
-    libraries: flightLibraries(10),
+    libraries: flightLibraries(keysOf(10)),
   },
   'flight-independent': {
     description: 'Run 1,000 asynchronous callbacks at once, each for its own key.',
     expected: VALUE,
     calls: 1,
     concurrency: 1_000,
-    libraries: flightLibraries(1_000),
+    libraries: flightLibraries(keysOf(1_000)),
   },
   'flight-shared': {
     description: 'Share one asynchronous callback between 1,000 callers of one key.',
     expected: VALUE,
     calls: 1,
     concurrency: 1_000,
-    libraries: flightLibraries(1),
+    libraries: flightLibraries(keysOf(1)),
+  },
+  'flight-crowd': {
+    description: 'Share one asynchronous callback between 10,000 callers of one key.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 10_000,
+    libraries: flightLibraries(keysOf(1)),
+  },
+  'flight-unique': {
+    description: 'Run one asynchronous callback at a time, each for a new object key.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: flightLibraries(newKey),
   },
   'flight-abandoned': {
     description:
