@@ -4,6 +4,7 @@ export { CountdownLatch } from './countdown-latch.js'
 export { Deferred } from './deferred.js'
 export { BrokenBarrierError, ClosedError, LeaseReleasedError } from './errors.js'
 export { KeyedMutex } from './keyed-mutex.js'
+export { KeyedSemaphore } from './keyed-semaphore.js'
 export { Mutex } from './mutex.js'
 export { ReadWriteLock } from './read-write-lock.js'
 export {
