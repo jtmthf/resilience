@@ -12,7 +12,10 @@ import {
 import type { ResourcePool } from '@resiliencejs/sync'
 
 export interface HttpSession {
-  /** Resolves with the complete body once the session is safe to reuse. */
+  /**
+   * Returns the complete body. Settle only when the session is safe to reuse,
+   * even on rejection or cancellation.
+   */
   get(url: string, signal: AbortSignal): Promise<string>
 }
 
