@@ -14,6 +14,6 @@ it('prepares two buffers with room to grow', async () => {
     expect(pool.idle).toBe(2)
     expect(await pool.use((buffer) => buffer.byteLength)).toBe(4096)
   } finally {
-    pool.close()
+    await pool.close()
   }
 })

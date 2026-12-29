@@ -35,12 +35,15 @@ class HandleHoardingGroup extends TaskGroup {
   }
 }
 
-/** Keeps a small record of every child, which holds none of the child's own objects. */
+/**
+ * Keeps a record of every child, which holds none of the child's own objects. Each one is large
+ * enough to pass the heap limit within a segment, so garbage collection cannot shift the report.
+ */
 class RecordingGroup extends TaskGroup {
-  readonly #records: { readonly order: number; readonly finished: boolean }[] = []
+  readonly #records: (readonly number[])[] = []
 
   override spawn<T>(work: (context: TaskContext) => T): Promise<Awaited<T>> {
-    this.#records.push({ order: this.#records.length, finished: true })
+    this.#records.push(Array.from({ length: 64 }, () => this.#records.length))
     return super.spawn(work)
   }
 }

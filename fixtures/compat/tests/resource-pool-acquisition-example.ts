@@ -30,7 +30,7 @@ export class Database {
   }
 
   /** Rejects queries that have yet to start. Each connection closes once its query finishes. */
-  close(): void {
-    this.#connections.close()
+  close(options?: WaitOptions): Promise<void> {
+    return this.#connections.close(options)
   }
 }

@@ -13,6 +13,7 @@ import {
   Semaphore,
   Singleflight,
   TaskGroup,
+  type CreateContext,
   type Permit,
 } from '../src/index.js'
 
@@ -265,7 +266,7 @@ it.each(['fulfillment', 'interruption', 'failure', 'closure'] as const)(
     const references = waits.map(({ reference }) => reference)
     expect(await countRetained(references)).toBe(500)
 
-    if (ending === 'closure') pool.close()
+    if (ending === 'closure') void pool.close()
     if (ending === 'interruption') for (const { scope } of waits) scope.cancel()
     // Failed creations are replaced for the callers still waiting, so this grows as it runs.
     for (let index = 0; index < settle.length; index++) {
@@ -334,4 +335,23 @@ it('releases callers who leave a flight that never finishes', async () => {
   expect(await countRetained(references)).toBeLessThanOrEqual(2)
   // Keep the flight reachable until the count is taken.
   expect(flights).toBeInstanceOf(Singleflight)
+})
+
+it('releases the resources of a warmup while a factory keeps its context', async () => {
+  const contexts: CreateContext[] = []
+  const references: WeakRef<object>[] = []
+  const pool = new ResourcePool<object>({
+    max: 500,
+    create: (context) => {
+      contexts.push(context)
+      const resource = {}
+      references.push(new WeakRef(resource))
+      return resource
+    },
+  })
+  await pool.warmup(500)
+  await pool.close()
+  expect(await countRetained(references)).toBeLessThan(50)
+  // Keep the contexts reachable until the count is taken.
+  expect(contexts).toHaveLength(500)
 })

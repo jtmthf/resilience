@@ -7,18 +7,19 @@ EXTENDS Naturals, Sequences, FiniteSets
 CONSTANTS Callers, Slots, Validates, Bug
 None == 0
 \* The slots in trusted hold a resource that is new or passed its check, and has not been idle or lent since.
-VARIABLES phase, holder, caller, queue, live, closed, trusted, capacity
-vars == <<phase, holder, caller, queue, live, closed, trusted, capacity>>
+\* The slots in failed are those whose last destruction failed and has not been confirmed.
+VARIABLES phase, holder, caller, queue, live, closed, trusted, failed, capacity
+vars == <<phase, holder, caller, queue, live, closed, trusted, failed, capacity>>
 
-Phases == {"free", "creating", "signalled", "validating", "abandoned", "idle", "reserved", "leased", "destroying"}
+Phases == {"free", "creating", "signalled", "validating", "abandoned", "idle", "reserved", "leased", "destroying", "quarantined"}
 Ended == {"returned", "interrupted", "failed", "closed"}
 
 State == [phase |-> phase, holder |-> holder, caller |-> caller,
           queue |-> queue, live |-> live, closed |-> closed, trusted |-> trusted,
-          capacity |-> capacity]
+          failed |-> failed, capacity |-> capacity]
 Become(s) == /\ phase' = s.phase /\ holder' = s.holder /\ caller' = s.caller
              /\ queue' = s.queue /\ live' = s.live /\ closed' = s.closed
-             /\ trusted' = s.trusted /\ capacity' = s.capacity
+             /\ trusted' = s.trusted /\ failed' = s.failed /\ capacity' = s.capacity
 
 Last(q) == q[Len(q)]
 In(s, p) == {x \in Slots : s.phase[x] = p}
@@ -85,7 +86,7 @@ Ready(s, x) ==
 Init == /\ capacity = Cardinality(Slots)
         /\ phase = [x \in Slots |-> "free"] /\ holder = [x \in Slots |-> None]
         /\ caller = [c \in Callers |-> "away"] /\ queue = <<>> /\ live = 0 /\ closed = FALSE
-        /\ trusted = {}
+        /\ trusted = {} /\ failed = {}
 
 Arrive(c) ==
   /\ caller[c] = "away"
@@ -136,14 +137,51 @@ Return(x) ==
 Destroyed(x) == /\ phase[x] = "destroying"
                 /\ Become(Supply([Move(State, x, "free", None) EXCEPT !.live = @ - 1]))
 
+RECURSIVE Trim(_)
+Trim(s) ==
+  IF Retained(s) > s.capacity /\ In(s, "idle") # {}
+  THEN Trim(Move(s, CHOOSE x \in In(s, "idle") : TRUE, "destroying", None))
+  ELSE s
+
+\* A failed destruction quarantines its slot while open, so neither lending nor a new creation can
+\* use it until an explicit reconcile. Once closed, quarantine has ended and the failed slot is
+\* dropped from the pool's accounting without touching the resource.
+DestroyFailed(x) ==
+  /\ phase[x] = "destroying"
+  /\ IF closed
+       THEN Become(Supply([Move(State, x, "free", None) EXCEPT !.live = @ - 1]))
+       ELSE IF Bug = "replace-quarantined"
+              THEN Become(Supply([Distrust(Move(State, x, "free", None), x) EXCEPT
+                   !.live = @ - 1, !.failed = @ \cup {x}]))
+            ELSE IF Bug = "retry-destruction"
+                   THEN Become([Distrust(Move(State, x, "destroying", None), x) EXCEPT
+                        !.failed = failed \cup {x}])
+                   ELSE Become(Trim([Distrust(Move(State, x, "quarantined", None), x) EXCEPT
+                        !.failed = failed \cup {x}]))
+
+\* Explicit confirmation of independent destruction restores one quarantined slot, exactly once.
+\* It neither runs destruction again nor touches the resource.
+Reconcile(x) ==
+  /\ ~closed
+  /\ \/ phase[x] = "quarantined"
+     \/ Bug = "reconcile-twice" /\ phase[x] = "free"
+  /\ IF Bug = "reconcile-unrelated"
+       THEN Become(Supply([Move(State, x, "idle", None) EXCEPT
+            !.failed = @ \ {x}]))
+       ELSE Become(Supply([Move(State, x, "free", None) EXCEPT
+            !.live = @ - 1, !.failed = @ \ {x}]))
+
 Close ==
   /\ ~closed
   /\ Become([State EXCEPT
        !.closed = TRUE, !.queue = <<>>,
+       !.failed = IF Bug = "close-keeps-quarantine" THEN failed ELSE {},
        !.caller = [c \in Callers |-> IF @[c] \in {"waiting", "reserved"} THEN "closed" ELSE @[c]],
        !.phase = [x \in Slots |-> CASE @[x] \in {"idle", "reserved"} -> "destroying"
                                     [] @[x] = "creating" -> "signalled"
+                                    [] @[x] = "quarantined" /\ Bug # "close-keeps-quarantine" -> "free"
                                     [] OTHER -> @[x]],
+       !.live = live - Cardinality(In(State, "quarantined")),
        !.trusted = @ \ In(State, "reserved"),
        !.holder = [x \in Slots |-> IF phase[x] = "leased" THEN @[x] ELSE None]])
 
@@ -152,20 +190,17 @@ Early(x) == Bug = "early" /\ phase[x] = "leased" /\ Become(Offer(State, x))
 
 Next == \/ \E c \in Callers : Arrive(c) \/ Interrupt(c)
         \/ \E x \in Slots : \/ Created(x) \/ Failed(x) \/ Healthy(x) \/ Unhealthy(x) \/ Fulfill(x)
-                            \/ Return(x) \/ Destroyed(x) \/ Early(x) \/ Revoke(x)
+                            \/ Return(x) \/ Destroyed(x) \/ DestroyFailed(x) \/ Reconcile(x)
+                            \/ Early(x) \/ Revoke(x)
         \/ Close
-\* Lifecycle work settles, owners return and reservations are fulfilled. Nobody has to interrupt or close.
+\* Lifecycle work settles, owners return, quarantined slots are reconciled and reservations are
+\* fulfilled. Nobody has to interrupt or close.
 Fairness == /\ \A c \in Callers : WF_vars(Arrive(c))
             /\ \A x \in Slots : /\ WF_vars(Created(x) \/ Failed(x)) /\ WF_vars(Healthy(x) \/ Unhealthy(x))
                                 /\ WF_vars(Fulfill(x))
-                                /\ WF_vars(Return(x)) /\ WF_vars(Destroyed(x))
+                                /\ WF_vars(Return(x)) /\ WF_vars(Destroyed(x) \/ DestroyFailed(x))
+                                /\ WF_vars(Reconcile(x))
 Spec == Init /\ [][Next]_vars /\ Fairness
-
-RECURSIVE Trim(_)
-Trim(s) ==
-  IF Retained(s) > s.capacity /\ In(s, "idle") # {}
-  THEN Trim(Move(s, CHOOSE x \in In(s, "idle") : TRUE, "destroying", None))
-  ELSE s
 
 Resize == /\ ~closed
           /\ \E n \in 0..Cardinality(Slots) : Become(Supply(Trim([State EXCEPT !.capacity = n])))
@@ -181,7 +216,16 @@ TypeOK == /\ capacity \in 0..Cardinality(Slots)
           /\ phase \in [Slots -> Phases] /\ holder \in [Slots -> Callers \cup {None}]
           /\ caller \in [Callers -> {"away", "waiting", "reserved", "owner"} \cup Ended]
           /\ \A c \in Callers : caller[c] = "waiting" <=> \E i \in 1..Len(queue) : queue[i] = c
-          /\ closed \in BOOLEAN /\ trusted \subseteq Slots
+          /\ closed \in BOOLEAN /\ trusted \subseteq Slots /\ failed \subseteq Slots
+\* Every slot that failed destruction and was not reconciled stays quarantined while the pool is open:
+\* it is never lent, retired as idle or reused for a new creation before confirmation.
+FailedNotLent == \A x \in failed : ~closed => phase[x] = "quarantined"
+\* Once closed, quarantine has ended.
+ClosedNotQuarantined == closed => In(State, "quarantined") = {} /\ failed = {}
+\* A quarantined slot leaves quarantine only by closing or by confirmation that frees its slot.
+QuarantineKept == [][\A x \in Slots :
+  phase[x] = "quarantined" /\ phase'[x] # "quarantined" =>
+    closed' \/ (phase'[x] \in {"free", "creating"} /\ x \notin failed' /\ x \notin trusted')]_vars
 \* Every resource that exists, or that a callback might still create, check or destroy, occupies one slot.
 Accounting == live = Cardinality({x \in Slots : phase[x] # "free"})
 \* Owners and reserved callers have exactly one resource each, and nobody shares one.
