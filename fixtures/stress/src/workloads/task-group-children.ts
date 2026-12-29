@@ -1,25 +1,19 @@
 import { memoryUsage } from 'node:process'
-import { TaskGroup, type TaskGroupOptions, type TrackableHandle } from '@resiliencejs/sync'
+import type { TaskGroup, TrackableHandle } from '@resiliencejs/sync'
 import type { Workload, WorkloadReport } from '../harness.ts'
 import { createRetentionProbe, type RetentionProbe } from '../retention.ts'
 import { nextTurn } from '../semaphore.ts'
+import { createTaskGroup, type TaskGroupWorkloadOptions } from '../task-group.ts'
 import { verifyRetained } from '../verify.ts'
 
-/** Children that stay live while the others come and go. */
-const OUTSTANDING = 64
+/** Children that stay live while the others come and go. Half of them far exceed the retained limit. */
+const OUTSTANDING = 512
 /** Retention is checked after each segment, and each ends with a failure that the group must keep. */
 const SEGMENTS = 10
 /** Shows a leak without spending the run on weak references. Odd, to reach both kinds of children. */
 const TRACKING_INTERVAL = 11
 /** Far below the 8 bytes that even a bare reference to each of 900,000 children would take. */
 const HEAP_GROWTH_LIMIT = 512 * 1_024
-
-export interface TaskGroupWorkloadOptions {
-  /** How many children to start. */
-  readonly size: number
-  /** Replaces the group, so that a test can break it. */
-  readonly create?: (options: TaskGroupOptions) => TaskGroup
-}
 
 function handleOf<T>(value: Promise<T>): TrackableHandle<T> {
   return {
@@ -40,7 +34,11 @@ async function runChild({
   group,
   id,
   probe,
-}: Omit<ChildOptions, 'probe'> & Partial<Pick<ChildOptions, 'probe'>>): Promise<void> {
+}: {
+  readonly group: TaskGroup
+  readonly id: number
+  readonly probe: RetentionProbe | undefined
+}): Promise<void> {
   const value = { id }
   let child: Promise<{ readonly id: number }>
   if (id % 2 === 0) child = group.spawn(() => value)
@@ -83,7 +81,7 @@ function verifyFailures(reason: unknown, expected: readonly string[]): void {
 
 export function taskGroupChildren({
   size,
-  create = (options): TaskGroup => new TaskGroup(options),
+  create = createTaskGroup,
 }: TaskGroupWorkloadOptions): Workload {
   return {
     name: 'task-group-children',
@@ -109,7 +107,7 @@ export function taskGroupChildren({
         for (const end = segment * segmentSize; children < end; children++) {
           trace.record('child', { id: children })
           const isTracked = children % TRACKING_INTERVAL === 0
-          await runChild({ group, id: children, ...(isTracked && { probe }) })
+          await runChild({ group, id: children, probe: isTracked ? probe : undefined })
           if (children % 4_096 === 0) await nextTurn()
         }
         trace.record('failure', { segment })

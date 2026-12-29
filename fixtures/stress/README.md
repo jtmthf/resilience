@@ -24,7 +24,7 @@ Run it after changing synchronization primitives or the cancellation and wait ma
 | `read-write-contention` |   100,000 |        `170` | The same with three readers to a writer, who must both proceed, and readers that join when a writer leaves |
 | `barrier-generations`   |   100,000 |        `169` | 100,000 rounds, some broken by an interruption or a reset, with late interruptions between them            |
 | `latch-waiters`         |   100,000 |        `170` | 100,000 waits, most of them interrupted, around independent reports, wakeup order and reclamation          |
-| `task-group-children`   | 1,000,000 |          `0` | Successful children in sequence beside 64 live ones and 10 failures, reclamation and heap growth           |
+| `task-group-children`   | 1,000,000 |          `0` | Successful children in sequence beside 512 live ones and 10 failures, reclamation and heap growth          |
 | `task-group-trees`      |   100,000 |        `174` | Nested groups that fail, are cancelled and settle late, compared with a model after each step              |
 
 The suite reports an operation count for each workload and refuses to pass one below its documented minimum. The remaining extended workloads in the [Phase 5 table](../../docs/phase-5.md#model-and-stress-gates) join this fixture as their primitives are delivered.
@@ -37,9 +37,9 @@ The two lock workloads count callers served while others waited. They keep 64 ca
 
 `latch-waiters` counts waits. An interrupted wait must leave the count alone, and the latch must wake exactly those left once its reports arrive. The last latch is probed for retention before it opens, because opening would hide interrupted waits that it still kept.
 
-`task-group-children` keeps one group open for the whole run and checks it after every tenth of the children. By then the group must have let go of every successful child, value and handle, and must still hold the reason of each failure. A limit on heap growth catches records that hold none of those objects, such as a list of finished children. When the join is waiting for its last child, the other 63 must be gone too.
+`task-group-children` keeps one group open for the whole run and checks it after every tenth of the children. By then the group must have let go of every successful child, value and handle, and must still hold the reason of each failure. A limit on heap growth catches records that hold none of those objects, such as a list of finished children. When the join is waiting for its last child, the group must have let go of the others too.
 
-`task-group-trees` counts children, including nested groups. It nests up to three groups deep in either failure mode, and joins, cancels and spawns into them at random. Children end at once, on cancellation or only when released, and a tracked child can outlive its outcome. After each step every child and group must have ended exactly as the rules say, or still be pending. The run fails unless it included explicit cancellations, interruptions, sibling failures, late settlements, nested groups and refused children. Progress assumes that every child is eventually released.
+`task-group-trees` counts children, including nested groups. It nests up to three groups deep in either failure mode, and joins, cancels and spawns into them at random. Children end at once, on cancellation or only when released, and a tracked child can outlive its outcome. After each step every child and group must have ended exactly as the rules say, or still be pending. The run fails unless live children met explicit cancellations, interruptions and sibling failures, and it included late settlements, nested groups and refused children. Progress assumes that every child is eventually released.
 
 This workload records no error stacks. V8 keeps the callers of an error reachable until its `stack` is read, so the failures that a finished group must keep would look like retained children.
 

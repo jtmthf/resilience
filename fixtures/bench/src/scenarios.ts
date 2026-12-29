@@ -1615,6 +1615,10 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
     calls: 1_000,
     concurrency: 1,
     libraries: {
+      'hand-written': async () => {
+        for (let i = 0; i < 1_000; i++) await succeed()
+        return VALUE
+      },
       'Promise.all': async () => {
         const children: Promise<string>[] = []
         for (let i = 0; i < 1_000; i++) {
@@ -1642,6 +1646,12 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
       'Promise.all': async () => {
         await Promise.all(
           Array.from({ length: 10 }, () => Promise.all(Array.from({ length: 10 }, succeed))),
+        )
+        return VALUE
+      },
+      'Promise.allSettled': async () => {
+        await Promise.allSettled(
+          Array.from({ length: 10 }, () => Promise.allSettled(Array.from({ length: 10 }, succeed))),
         )
         return VALUE
       },

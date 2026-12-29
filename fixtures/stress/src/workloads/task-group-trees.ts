@@ -2,7 +2,7 @@ import type { RandomSource } from '@resiliencejs/schedule'
 import { createSeededRandom } from '@resiliencejs/schedule/testing'
 import {
   ClosedError,
-  TaskGroup,
+  type TaskGroup,
   type TaskGroupOptions,
   type TrackableHandle,
 } from '@resiliencejs/sync'
@@ -13,34 +13,34 @@ import { createRetentionProbe, type RetentionProbe } from '../retention.ts'
 import { nextTurn, randomInteger } from '../semaphore.ts'
 import {
   combined,
-  GroupRules,
+  ModelGroup,
   SUCCESS,
-  type ChildRules,
+  type ModelChild,
   type Outcome,
 } from '../task-group-model.ts'
+import { createTaskGroup, type TaskGroupWorkloadOptions } from '../task-group.ts'
 import type { FailureTrace } from '../trace.ts'
 import { verifyRetained } from '../verify.ts'
-import type { TaskGroupWorkloadOptions } from './task-group-children.ts'
 
 /** Random actions on one tree before it is drained. */
 const ACTIONS_PER_TREE = 40
 const MAX_DEPTH = 3
 
 interface Child {
-  readonly rules: ChildRules
+  readonly model: ModelChild
   readonly settle: (outcome: Outcome) => void
   /** Ends the work that outlives the outcome of a tracked child. */
   readonly finish: () => void
 }
 
-interface StartedChild extends Omit<Child, 'rules'> {
+interface StartedChild extends Omit<Child, 'model'> {
   readonly ended: Promise<void>
 }
 
 type HandleOutcome = Awaited<TrackableHandle<void>['outcome']>
 
 interface Group {
-  readonly rules: GroupRules
+  readonly model: ModelGroup
   readonly depth: number
   readonly group: TaskGroup
   readonly join: () => void
@@ -52,6 +52,7 @@ function outcomeOf(reason: unknown): Outcome {
   return reason instanceof Error ? reason.message : describeValue(reason)
 }
 
+/** Cancellations of each kind count only if a child was live to notice. */
 function createCounts(): Record<
   'cancellations' | 'interruptions' | 'siblingFailures' | 'lateSettlements' | 'nested' | 'refusals',
   number
@@ -78,37 +79,36 @@ interface Run {
   children: number
 }
 
-/** Acts at random on one root group and those nested in it, and compares each step with the rules. */
+/** Acts at random on one root group and those nested in it, and compares each step with the model. */
 class Tree {
   readonly #run: Run
   readonly #source: InterruptionSource
   readonly #groups: [Group, ...Group[]]
   readonly #children: Child[] = []
-  readonly #outcomes = new Map<ChildRules | GroupRules, Outcome>()
+  readonly #outcomes = new Map<ModelChild | ModelGroup, Outcome>()
   #lastId = 0
 
   constructor(run: Run) {
     this.#run = run
     this.#source = createRandomSource(run.random)
-    const rules = new GroupRules({ id: this.#nextId(), cancelsSiblings: this.#chance(0.5) })
+    const model = new ModelGroup({ id: this.#nextId(), cancelsSiblings: this.#chance(0.5) })
     run.trace.record('root', {
-      group: rules.id,
-      cancelsSiblings: rules.cancelsSiblings,
+      group: model.id,
+      cancelsSiblings: model.cancelsSiblings,
       source: this.#source.kind,
     })
-    const group = this.#createGroup(rules, this.#source.waitOptions)
-    const join = (): void => this.#observe(rules, group.join())
-    this.#groups = [{ rules, depth: 1, group, join }]
+    const group = this.#createGroup(model, this.#source.waitOptions)
+    const join = (): void => this.#observe(model, group.join())
+    this.#groups = [{ model, depth: 1, group, join }]
   }
 
   async run(): Promise<void> {
-    const [{ rules: root }] = this.#groups
+    const [{ model: root }] = this.#groups
     for (let action = 0; action < ACTIONS_PER_TREE && !root.closed; action++) {
       this.#act()
       await this.#check()
     }
-    // Spawning into the closed root must fail without calling the work.
-    if (root.closed) this.#spawn(this.#groups[0])
+    if (root.closed) this.#verifyRefusal(this.#groups[0])
     await this.#drain()
     this.#source.dispose()
     for (const { group } of this.#groups) this.#run.finished.push(group)
@@ -133,8 +133,8 @@ class Tree {
       await this.#check()
     }
     while (this.#releaseAny()) await this.#check()
-    const unfinished = this.#groups.find(({ rules }) => rules.outcome === undefined)
-    if (unfinished) throw new Error(`Group ${unfinished.rules.id} never finished`)
+    const unfinished = this.#groups.find(({ model }) => model.outcome === undefined)
+    if (unfinished) throw new Error(`Group ${unfinished.model.id} never finished`)
   }
 
   #nextId(): number {
@@ -149,22 +149,21 @@ class Tree {
     return items[randomInteger(this.#run.random, { min: 0, max: items.length - 1 })]
   }
 
-  #createGroup(rules: GroupRules, interruption: TaskGroupOptions): TaskGroup {
-    const failureMode = rules.cancelsSiblings ? 'cancel' : 'collect'
+  #createGroup(model: ModelGroup, interruption: TaskGroupOptions): TaskGroup {
+    const failureMode = model.cancelsSiblings ? 'cancel' : 'collect'
     return this.#run.create({ ...interruption, failureMode })
   }
 
-  #observe(rules: ChildRules | GroupRules, ended: Promise<unknown>): void {
+  #observe(model: ModelChild | ModelGroup, ended: Promise<unknown>): void {
     ended.then(
-      () => this.#outcomes.set(rules, SUCCESS),
-      (reason: unknown) => this.#outcomes.set(rules, outcomeOf(reason)),
+      () => this.#outcomes.set(model, SUCCESS),
+      (reason: unknown) => this.#outcomes.set(model, outcomeOf(reason)),
     )
   }
 
-  /** Returns whether a closed group refused a child, as it must. */
-  #refuses({ rules, group }: Group): boolean {
-    if (!rules.closed) return false
-    this.#run.trace.record('refuse', { group: rules.id })
+  /** Checks that a closed group refuses a child without calling its work. */
+  #verifyRefusal({ model, group }: Group): void {
+    this.#run.trace.record('refuse', { group: model.id })
     const work = { called: false }
     try {
       group
@@ -174,26 +173,29 @@ class Tree {
         .catch(() => {})
     } catch (error) {
       if (!(error instanceof ClosedError)) throw error
-      if (work.called) throw new Error(`Closed group ${rules.id} called the work`)
+      if (work.called) throw new Error(`Closed group ${model.id} called the work`)
       this.#run.counts.refusals++
-      return true
+      return
     }
-    throw new Error(`Closed group ${rules.id} accepted a child`)
+    throw new Error(`Closed group ${model.id} accepted a child`)
   }
 
   #spawn(target: Group): void {
-    if (this.#refuses(target)) return
+    if (target.model.closed) {
+      this.#verifyRefusal(target)
+      return
+    }
     const id = this.#nextId()
     const [cooperative, tracked] = [this.#chance(0.5), this.#chance(0.4)]
-    this.#run.trace.record('spawn', { group: target.rules.id, child: id, cooperative, tracked })
-    const rules = target.rules.add({ id, cooperative, tracked })
+    this.#run.trace.record('spawn', { group: target.model.id, child: id, cooperative, tracked })
+    const model = target.model.add({ id, cooperative, tracked })
     const { ended, ...controls } = tracked
       ? this.#startTracked(target.group, cooperative)
       : this.#startSpawned(target.group, cooperative)
     this.#run.children++
     this.#run.probe.track(ended)
-    this.#observe(rules, ended)
-    const child: Child = { rules, ...controls }
+    this.#observe(model, ended)
+    const child: Child = { model, ...controls }
     this.#children.push(child)
     // Some children end before the caller can do anything else.
     if (this.#chance(0.2)) this.#release(child)
@@ -244,97 +246,102 @@ class Tree {
   }
 
   #nest(target: Group): void {
-    if (target.depth === MAX_DEPTH || this.#refuses(target)) return
-    const { rules: parent, depth } = target
-    const rules = new GroupRules({
+    if (target.depth === MAX_DEPTH) return
+    if (target.model.closed) {
+      this.#verifyRefusal(target)
+      return
+    }
+    const { model: parent, depth } = target
+    const model = new ModelGroup({
       id: this.#nextId(),
       parent,
       cancelsSiblings: this.#chance(0.5),
     })
     this.#run.trace.record('nest', {
       group: parent.id,
-      nested: rules.id,
-      cancelsSiblings: rules.cancelsSiblings,
+      nested: model.id,
+      cancelsSiblings: model.cancelsSiblings,
     })
     const joined = Promise.withResolvers<void>()
     const ended = target.group.spawn(({ signal }) => {
-      const group = this.#createGroup(rules, { signal })
+      const group = this.#createGroup(model, { signal })
       const join = (): void => joined.resolve(group.join())
-      this.#groups.push({ rules, depth: depth + 1, group, join })
+      this.#groups.push({ model, depth: depth + 1, group, join })
       return joined.promise
     })
     this.#run.children++
     this.#run.counts.nested++
     this.#run.probe.track(ended)
-    this.#observe(rules, ended)
+    this.#observe(model, ended)
   }
 
   /** Returns whether a child was left to release. */
   #releaseAny(): boolean {
-    const child = this.#pick(this.#children.filter(({ rules }) => rules.parent.isLive(rules)))
+    const child = this.#pick(this.#children.filter(({ model }) => model.parent.isLive(model)))
     if (child === undefined) return false
     this.#release(child)
     return true
   }
 
-  #release({ rules, settle, finish }: Child): void {
-    const { id, parent } = rules
+  #release({ model, settle, finish }: Child): void {
+    const { id, parent } = model
     const { counts, trace } = this.#run
     const wasCancelled = parent.cancellation !== undefined
     if (wasCancelled) counts.lateSettlements++
-    if (rules.outcome !== undefined) {
+    if (model.outcome !== undefined) {
       trace.record('finish', { child: id })
-      parent.finish(rules)
+      parent.finish(model)
       finish()
       return
     }
     const outcome = this.#chance(0.8) ? SUCCESS : String(this.#nextId())
     trace.record('settle', { child: id, outcome })
-    parent.settle(rules, outcome)
-    if (!wasCancelled && parent.cancellation === outcome) counts.siblingFailures++
+    const hasSiblings = parent.liveCount > 1
+    parent.settle(model, outcome)
+    if (hasSiblings && !wasCancelled && parent.cancellation === outcome) counts.siblingFailures++
     settle(outcome)
   }
 
-  #cancel({ rules, group }: Group): void {
+  #cancel({ model, group }: Group): void {
     const reason = this.#nextId()
-    this.#run.trace.record('cancel', { group: rules.id, reason })
-    this.#run.counts.cancellations++
-    rules.cancel(String(reason))
+    this.#run.trace.record('cancel', { group: model.id, reason })
+    if (model.cancellation === undefined && model.liveCount > 0) this.#run.counts.cancellations++
+    model.cancel(String(reason))
     group.cancel(reason)
   }
 
   #interrupt(): void {
-    const [{ rules }] = this.#groups
+    const [{ model }] = this.#groups
     const reason = this.#nextId()
-    this.#run.trace.record('interrupt', { group: rules.id, reason })
-    this.#run.counts.interruptions++
-    rules.cancel(String(reason))
+    this.#run.trace.record('interrupt', { group: model.id, reason })
+    if (model.liveCount > 0) this.#run.counts.interruptions++
+    model.cancel(String(reason))
     this.#source.interrupt(reason)
   }
 
-  #join({ rules, join }: Group): void {
-    if (rules.joined) return
-    this.#run.trace.record('join', { group: rules.id })
-    rules.join()
+  #join({ model, join }: Group): void {
+    if (model.joined) return
+    this.#run.trace.record('join', { group: model.id })
+    model.join()
     join()
   }
 
   async #check(): Promise<void> {
     // Outcomes pass through every nested group within the turn.
     await nextTurn()
-    for (const { rules } of [...this.#children, ...this.#groups]) {
-      const actual = this.#outcomes.get(rules)
-      if (actual === rules.outcome) continue
-      const expected = rules.outcome === undefined ? 'be pending' : `end with ${rules.outcome}`
+    for (const { model } of [...this.#children, ...this.#groups]) {
+      const actual = this.#outcomes.get(model)
+      if (actual === model.outcome) continue
+      const expected = model.outcome === undefined ? 'be pending' : `end with ${model.outcome}`
       const received = actual === undefined ? 'is pending' : `ended with ${actual}`
-      throw new Error(`Expected ${rules.kind} ${rules.id} to ${expected}, but it ${received}`)
+      throw new Error(`Expected ${model.kind} ${model.id} to ${expected}, but it ${received}`)
     }
   }
 }
 
 export function taskGroupTrees({
   size,
-  create = (options): TaskGroup => new TaskGroup(options),
+  create = createTaskGroup,
 }: TaskGroupWorkloadOptions): Workload {
   return {
     name: 'task-group-trees',
