@@ -1092,15 +1092,15 @@ export async function runClaimed(job: Job): Promise<string> {
 ```
 
 - The group observes every child, even if you ignore the promise from `spawn` or
-  catch its rejection. Handle an expected failure inside the child.
-- Once every child has settled, one failure rejects the join unchanged. Several
+  `track` or catch its rejection. Handle an expected failure inside the child.
+- Once every child has finished, one failure rejects the join unchanged. Several
   reject it with an `AggregateError` whose `errors` follow spawn order. Children
   that reject with the same reason count as one failure.
 - After the group is cancelled, a child that rejects with `signal.reason` or
   with an `AbortError` caused by it is not a failure. Neither is a child whose
-  `spawn` the cancelled group refused. The same goes for an `AggregateError` or
-  `SuppressedError` made up only of such rejections and without a `cause` of its
-  own. Any other rejection is a failure and outranks the cancellation reason.
+  `spawn` or `track` the cancelled group refused. The same goes for an
+  `AggregateError` or `SuppressedError` made up only of such rejections and
+  without a `cause` of its own. Any other rejection is a failure and outranks the cancellation reason.
   Rethrow `signal.reason` unchanged if you catch it.
 - If the callback of `withTaskGroup` throws, the group cancels its children in
   either mode and waits for them. The callback's error comes first in the
@@ -1117,3 +1117,58 @@ export async function runClaimed(job: Job): Promise<string> {
 A child must return all its asynchronous work. Detached work cannot be joined.
 A child awaiting its own group's join deadlocks, and a child that ignores
 cancellation can keep the group waiting indefinitely.
+
+### Tracking operations
+
+An operation that times out can leave its work running. `spawn` follows only the
+promise it receives, so a group could finish while that work still uses a shared
+resource. Pass `track` a function that starts the operation and returns its
+handle. In this [tested example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/task-group-handles-example.ts)
+a query that ignores its timeout keeps its connection out of the pool.
+
+```ts
+import { compose, readOnly, timeout, type ExecutionOptions } from '@resiliencejs/core'
+import { withTaskGroup, type ResourcePool } from '@resiliencejs/sync'
+
+const queries = compose(timeout('2s'))
+
+export interface Connection {
+  query(sql: string, signal: AbortSignal): Promise<number>
+}
+
+/** Count orders and returns together. A connection goes back only after both queries stop. */
+export function countActivity(
+  pool: ResourcePool<Connection>,
+  { runtime }: Pick<ExecutionOptions, 'runtime'> = {},
+): Promise<{ orders: number; returns: number }> {
+  return pool.use((connection) =>
+    withTaskGroup(async (group) => {
+      const count = (table: string): Promise<number> =>
+        group.track(() =>
+          queries.start(({ signal }) => connection.query(`select count(*) from ${table}`, signal), {
+            semantics: readOnly(),
+            runtime,
+          }),
+        )
+      const [orders, returns] = await Promise.all([count('orders'), count('returns')])
+      return { orders, returns }
+    }),
+  )
+}
+```
+
+- The promise from `track` resolves with the value of a successful outcome and
+  rejects with the error of any other. The group acts on that outcome at once,
+  but finishes only after the operation's `quiescence`.
+- The function runs immediately, after the group has registered the child. If it
+  throws, the child fails. A closed group throws `ClosedError` without calling
+  it. It must return the handle itself, because the group cannot follow work
+  behind a promise for one.
+- Cancelling the group cancels the operation, so there is no need to pass it the
+  group's signal or deadline. If the operation belongs to another, pass that
+  context as its `parent`.
+- An operation that enforces its own deadline fails with its own error, even if
+  the group's deadline passes at the same time. A `RepetitionTimeoutError` also
+  counts as a failure, because it carries the last outcome.
+- Any object with `cancel`, `outcome` and `quiescence` works, as described by
+  `TrackableHandle`. This package does not depend on `@resiliencejs/execution`.
