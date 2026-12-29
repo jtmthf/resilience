@@ -1007,6 +1007,40 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
         resourcePool.use((resource) => resource.run(), { signal: liveSignal }),
     },
   },
+  'pool-warm-resize': {
+    description: 'Warm two slots, shrink to one and serve a borrower waiting for growth.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      resilience: async () => {
+        const pool = new ResourcePool({ max: 2, create: createResource })
+        await pool.warmup(2)
+        pool.resize(1)
+        const held = await pool.acquire()
+        const waiting = pool.use((resource) => resource.run())
+        pool.resize(2)
+        const result = await waiting
+        await held.release()
+        return result
+      },
+    },
+  },
+  'pool-expire': {
+    description: 'Replace an expired idle resource before the timer turn.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      resilience: async () => {
+        const pool = new ResourcePool({ max: 1, create: createResource, idleTimeout: '0s' })
+        await pool.warmup(1)
+        const result = await pool.use((resource) => resource.run())
+        pool.close()
+        return result
+      },
+    },
+  },
   'pool-create': {
     description: 'Create a resource asynchronously, borrow it once and discard it.',
     expected: VALUE,

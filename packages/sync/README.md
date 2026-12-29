@@ -595,6 +595,35 @@ The [tested example](../../fixtures/compat/tests/resource-pool-example.ts) copie
 before returning the buffer. Never use a saved resource reference after release. Waiting
 for another lease while holding the last slot can deadlock.
 
+To prepare buffers before serving requests, call `warmup(count)`. This
+[tested example](../../fixtures/compat/tests/resource-pool-example.ts) leaves room for two more
+borrowers after startup.
+
+```ts
+export async function prepareBuffers(): Promise<ResourcePool<Uint8Array>> {
+  const pool = new ResourcePool({
+    max: 2,
+    idleTimeout: '30s',
+    create: (): Uint8Array => new Uint8Array(4096),
+  })
+  await pool.warmup(2)
+  pool.resize(4)
+  return pool
+}
+```
+
+- Warmup starts enough creations to bring occupied slots to the requested count (zero through
+  capacity). It waits for the creations it starts and rejects on factory failure. Waiting callers
+  can borrow the results immediately. Warmup sets no ongoing minimum.
+- `resize(capacity)` takes a nonnegative safe integer. Growth serves waiting callers immediately.
+  Shrink retires excess idle resources first, then excess resources as they arrive or return.
+  Existing leases remain valid. Zero pauses new lending. Creation waits for free capacity,
+  including completion of any destruction needed to free a slot.
+- Without `idleTimeout`, idle resources stay available until retired or closed. A duration or
+  duration string sets a fresh monotonic limit each time a resource becomes idle. The pool uses
+  one timer for the earliest expiry and checks again before reuse. Pass a virtual clock as
+  `time` to control expiry in tests.
+
 The second callback argument is the lease. Call `lease.invalidate()` to retire damaged
 resources on return. Ordinary application failures leave them reusable. Inside the callback,
 release and disposal do nothing so ownership lasts through unwinding.
