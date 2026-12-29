@@ -19,8 +19,8 @@ export interface CreateContext {
 export abstract class Supply<T> implements Linked<Supply<T>> {
   /**
    * The waiting caller that the work is meant for. Spare work has none until another caller needs
-   * it. Abandoned work is for nobody, because it might never settle. Any resource it still ends with
-   * goes to the first caller.
+   * it. Settled work is for nobody, and so is abandoned work, because it might never settle. Any
+   * resource that abandoned work still ends with goes to the first caller.
    */
   recipient: Request<T> | 'spare' | 'nobody' = 'spare'
   previous: Supply<T> | undefined
@@ -92,6 +92,8 @@ export class Creation<T> extends Supply<T> {
   }
 
   override stop(reason: unknown): void {
+    // Settlement or an earlier stop has already detached the creation.
+    if (this.recipient === 'nobody') return
     super.stop(reason)
     this.#controller ??= new AbortController()
     this.#controller.abort(reason)

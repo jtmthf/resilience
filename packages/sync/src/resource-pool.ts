@@ -382,9 +382,16 @@ export class ResourcePool<T> {
     })
   }
 
+  /** Marks work settled and catches its recipient up while its slot is still counted. */
+  #settle(supply: Supply<T>): Request<T> | undefined {
+    const recipient = this.#demand.settle(supply)
+    if (recipient?.waiter.catchUp() === true) return undefined
+    return recipient
+  }
+
   #created(creation: Creation<T>, value: T): void {
+    const recipient = this.#settle(creation)
     this.#creating--
-    const recipient = this.#demand.settle(creation)
     this.#ready(
       { value, invalid: false, expiry: undefined, previous: undefined, next: undefined },
       recipient,
@@ -422,8 +429,8 @@ export class ResourcePool<T> {
     } catch {
       // A check that fails cannot vouch for the resource.
     }
+    const recipient = this.#settle(validation)
     this.#validating--
-    const recipient = this.#demand.settle(validation)
     if (healthy) this.#ready(resource, recipient)
     else this.#discard(resource, recipient)
     if (this.#closed) this.#checkDrain()
@@ -463,7 +470,8 @@ export class ResourcePool<T> {
     this.#leased++
     // The last interruption check can run listeners, so it must not happen inside a release.
     void settled.then(() => this.#fulfill(request, resource))
-    if (leavesSpare) this.#supply()
+    // Catching up a caller for the spare can run listeners, so it must not happen inside a release.
+    if (leavesSpare) void settled.then(() => this.#supply())
     return settled
   }
 
@@ -501,7 +509,8 @@ export class ResourcePool<T> {
     else {
       // Checked even if every caller expects something else, because it could be ready first.
       void this.#check(new Validation(resource))
-      this.#supply()
+      // Supplying another caller can run listeners or a factory, so it must not happen inside release.
+      void settled.then(() => this.#supply())
       result = settled
     }
     if (this.#closed) this.#checkDrain()

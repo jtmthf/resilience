@@ -14,7 +14,7 @@ interface Call {
 }
 
 /** A pool whose factory calls settle when told to, whatever their signals say. */
-function controlledPool(max: number) {
+function controlledPool(max: number, validate?: (value: string) => boolean | PromiseLike<boolean>) {
   const calls: Call[] = []
   const destroyed: string[] = []
   const pool = new ResourcePool<string>({
@@ -24,6 +24,7 @@ function controlledPool(max: number) {
       calls.push({ signal, succeed: resolve, fail: reject })
       return promise
     },
+    validate,
     destroy: (value) => {
       destroyed.push(value)
     },
@@ -436,6 +437,230 @@ describe('ResourcePool interruption', () => {
     call(1).succeed('b')
     await settle()
     expect(next.outcome).toBe('b')
+  })
+
+  it('keeps a spare creation for the next caller when the first deadline has passed', async () => {
+    const events: string[] = []
+    const { pool, calls, call } = controlledPool(2)
+    const owner = track(pool.acquire())
+    call(0).succeed('a')
+    await settle()
+    const other = track(pool.acquire())
+    const { scope, expire } = lateScope()
+    scope.signal.addEventListener('abort', () => events.push('expired'))
+    const overdue = track(pool.acquire({ scope }))
+    const next = track(pool.acquire())
+    expect(calls).toHaveLength(2)
+    expire()
+    const released = owner.lease?.release()
+    events.push('returned')
+    await released
+    await settle()
+    const observed = {
+      other: other.outcome,
+      overdueRejected: DeadlineExceededError.is(overdue.outcome),
+      events: [...events],
+      abortedBeforeNotice: call(1).signal.aborted,
+      nextBeforeNotice: next.outcome,
+    }
+    // Notice the late deadline explicitly, as its eventually firing timer would.
+    expect(scope.cancellation?.source).toBe('deadline')
+    await settle()
+    const abortedAfterNotice = call(1).signal.aborted
+    const nextAfterNotice = next.outcome
+    call(1).succeed('b')
+    await settle()
+    const nextAfterCreation = next.outcome
+    await other.lease?.release()
+    await next.lease?.release()
+    expect({
+      ...observed,
+      abortedAfterNotice,
+      nextAfterNotice,
+      nextAfterCreation,
+      factoryCalls: calls.length,
+    }).toEqual({
+      other: 'a',
+      overdueRejected: true,
+      events: ['returned', 'expired'],
+      abortedBeforeNotice: false,
+      nextBeforeNotice: 'pending',
+      abortedAfterNotice: false,
+      nextAfterNotice: 'pending',
+      nextAfterCreation: 'b',
+      factoryCalls: 2,
+    })
+  })
+
+  it('keeps an outstanding creation from an overdue caller during takeover', async () => {
+    const { pool, calls, call } = controlledPool(2)
+    const first = track(pool.acquire())
+    const { scope, expire } = lateScope()
+    const overdue = track(pool.acquire({ scope }))
+    const next = track(pool.acquire())
+    expect(calls).toHaveLength(2)
+    expire()
+    call(1).succeed('b')
+    await settle()
+    const initial = [
+      first.outcome,
+      DeadlineExceededError.is(overdue.outcome),
+      call(0).signal.aborted,
+      call(1).signal.aborted,
+      next.outcome,
+    ]
+    expect(scope.cancellation?.source).toBe('deadline')
+    await settle()
+    const noticed = [call(0).signal.aborted, call(1).signal.aborted, next.outcome]
+    call(0).succeed('a')
+    await settle()
+    const final = next.outcome
+    await first.lease?.release()
+    await next.lease?.release()
+    expect({ initial, noticed, final, factoryCalls: calls.length }).toEqual({
+      initial: ['b', true, false, false, 'pending'],
+      noticed: [false, false, 'pending'],
+      final: 'a',
+      factoryCalls: 2,
+    })
+  })
+
+  it('keeps a settled creation counted while its overdue recipient leaves', async () => {
+    const { pool, calls, call } = controlledPool(2)
+    const first = track(pool.acquire())
+    const { scope, expire } = lateScope()
+    const seen: number[][] = []
+    let reentrant: TrackedLease<string> | undefined
+    scope.signal.addEventListener('abort', () => {
+      seen.push([pool.size, pool.creating, calls.length])
+      reentrant = track(pool.acquire())
+      seen.push([pool.size, pool.creating, calls.length])
+    })
+    const overdue = track(pool.acquire({ scope }))
+    expire()
+    call(1).succeed('b')
+    await settle()
+    const initial = [first.outcome, DeadlineExceededError.is(overdue.outcome), reentrant?.outcome]
+    call(0).succeed('a')
+    if (calls[2]) call(2).succeed('c')
+    await settle()
+    const final = reentrant?.outcome
+    await first.lease?.release()
+    await reentrant?.lease?.release()
+    expect({ seen, initial, final, factoryCalls: calls.length }).toEqual({
+      seen: [
+        [2, 2, 2],
+        [2, 2, 2],
+      ],
+      initial: ['b', true, 'pending'],
+      final: 'a',
+      factoryCalls: 2,
+    })
+  })
+
+  it('forgets a settled creation when a listener releases a lease as its recipient leaves', async () => {
+    const { pool, calls, call } = controlledPool(2)
+    const owner = track(pool.acquire())
+    call(0).succeed('a')
+    await settle()
+    const { scope, expire } = lateScope()
+    const overdue = track(pool.acquire({ scope }))
+    // Scopes notify their newest child first, so this runs while the overdue caller still waits.
+    createCancellationScope({ parent: scope }).signal.addEventListener('abort', () => {
+      void owner.lease?.release()
+    })
+    expire()
+    call(1).succeed('b')
+    await settle()
+    expect(overdue.outcome).toBeInstanceOf(DeadlineExceededError)
+    expect(snapshot(pool)).toEqual({ ...empty, size: 2, idle: 2 })
+    for (const lease of [await pool.acquire(), await pool.acquire()]) {
+      lease.invalidate()
+      await lease.release()
+    }
+    const later = track(pool.acquire())
+    expect(calls).toHaveLength(3)
+    call(2).succeed('c')
+    await settle()
+    expect(later.outcome).toBe('c')
+    await later.lease?.release()
+  })
+
+  it('keeps an outstanding creation from an overdue caller when a check fails', async () => {
+    const checking = Promise.withResolvers<boolean>()
+    const { pool, calls, call } = controlledPool(2, () => checking.promise)
+    const first = track(pool.acquire())
+    call(0).succeed('a')
+    const other = track(pool.acquire())
+    call(1).succeed('b')
+    await settle()
+    const { scope, expire } = lateScope()
+    const overdue = track(pool.acquire({ scope }))
+    const next = track(pool.acquire())
+    const released = first.lease?.release()
+    pool.resize(3)
+    await released
+    expect(calls).toHaveLength(3)
+    expire()
+    checking.resolve(false)
+    await settle()
+    const initial = [
+      DeadlineExceededError.is(overdue.outcome),
+      call(2).signal.aborted,
+      next.outcome,
+      calls.length,
+    ]
+    expect(scope.cancellation?.source).toBe('deadline')
+    await settle()
+    const abortedAfterNotice = call(2).signal.aborted
+    call(2).succeed('c')
+    if (calls[3]) call(3).succeed('d')
+    await settle()
+    const final = next.outcome
+    await other.lease?.release()
+    await next.lease?.release()
+    expect({ initial, abortedAfterNotice, final }).toEqual({
+      initial: [true, false, 'pending', 3],
+      abortedAfterNotice: false,
+      final: 'c',
+    })
+  })
+
+  it('keeps a settled check counted while its overdue recipient leaves', async () => {
+    const checking = Promise.withResolvers<boolean>()
+    const { pool, calls, call } = controlledPool(1, () => checking.promise)
+    const owner = track(pool.acquire())
+    call(0).succeed('a')
+    await settle()
+    const { scope, expire } = lateScope()
+    const overdue = track(pool.acquire({ scope }))
+    const released = owner.lease?.release()
+    await released
+    await settle()
+    const seen: number[][] = []
+    let reentrant: TrackedLease<string> | undefined
+    scope.signal.addEventListener('abort', () => {
+      seen.push([pool.size, pool.validating, calls.length])
+      reentrant = track(pool.acquire())
+      seen.push([pool.size, pool.validating, calls.length])
+    })
+    expire()
+    checking.resolve(false)
+    await settle()
+    const rejected = DeadlineExceededError.is(overdue.outcome)
+    call(1).succeed('b')
+    await settle()
+    const final = reentrant?.outcome
+    await reentrant?.lease?.release()
+    expect({ seen, rejected, final, factoryCalls: calls.length }).toEqual({
+      seen: [
+        [1, 1, 1],
+        [1, 1, 1],
+      ],
+      rejected: true,
+      final: 'b',
+      factoryCalls: 2,
+    })
   })
 
   it('interrupts overdue callers one after another when their listeners use the pool', async () => {

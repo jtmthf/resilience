@@ -99,7 +99,8 @@ export class Demand<T> {
     const { supply } = request
     request.supply = resource
     this.#reserved.push(request)
-    if (!(supply instanceof Supply)) return false
+    // A listener can release a lease while the caller's work settles, and settled work is no use to anyone.
+    if (!(supply instanceof Supply) || supply.recipient === 'nobody') return false
     this.addSpare(supply)
     return true
   }
@@ -182,7 +183,9 @@ export function supplyFirst<T>({
   if (request === undefined) return false
   const spare = demand.firstSpare
   // Without validation, nobody waits beside an idle resource.
-  if (validate && !(spare instanceof Validation)) {
+  if (validate && !(spare instanceof Validation) && idle.count > 0) {
+    // A check would be wasted on a caller whose deadline has passed.
+    if (request.waiter.catchUp()) return true
     const candidate = idle.take()
     if (candidate !== undefined) {
       if (candidate !== 'expired') check(candidate)
@@ -192,6 +195,8 @@ export function supplyFirst<T>({
     }
   }
   if (spare) {
+    // An overdue caller must not capture work that could serve the next one.
+    if (request.waiter.catchUp()) return true
     demand.assign(spare, request)
     return true
   }

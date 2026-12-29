@@ -11,8 +11,10 @@ import {
   record,
 } from 'fast-check'
 import { expect, it } from '@fixture/test-runner'
-import { ClosedError, ResourcePool, type Lease } from '../src/index.js'
+import { DeadlineExceededError } from '@resiliencejs/cancellation'
+import { ClosedError, ResourcePool, type Lease, type WaitOptions } from '../src/index.js'
 import { interruption } from './interruption-source.js'
+import { lateScope } from './late-clock.js'
 import { microtasks } from './microtasks.js'
 
 type Outcome = 'pending' | 'interrupted' | 'closed' | `failed ${number}` | `resource ${number}`
@@ -21,6 +23,8 @@ type Outcome = 'pending' | 'interrupted' | 'closed' | `failed ${number}` | `reso
 interface Caller {
   state: 'waiting' | 'reserved' | 'owner' | 'ended'
   outcome: Outcome
+  readonly late: boolean
+  overdue: boolean
 }
 
 /** A slot in the model, numbered by the factory call that filled it. Freed slots are removed. */
@@ -51,14 +55,16 @@ class Model {
   calls = 0
   /** Factory calls told to stop. */
   readonly stopped = new Set<number>()
+  /** Whether creation was assigned or transferred to an already-overdue caller. */
+  overdueCreationCapture = false
   /** Unclaimed lifecycle failures that settled during shutdown and must reach close. */
   readonly closeFailures: unknown[] = []
   /** The resources passed to `validate`, in order. */
   readonly checked: number[] = []
   #max: number
   readonly #validates: boolean
-  /** Checks that have yet to call `validate`, in the order they will. */
-  readonly #starting: Slot[] = []
+  /** What the pool's microtasks will do, in the order it scheduled them. */
+  readonly #scheduled: (() => void)[] = []
   #spares = 0
 
   constructor(max: number, validates: boolean) {
@@ -78,8 +84,8 @@ class Model {
     return this.callers.filter(({ state }) => state === 'waiting' || state === 'reserved').length
   }
 
-  arrive(): Caller {
-    const caller: Caller = { state: 'waiting', outcome: 'pending' }
+  arrive(late = false): Caller {
+    const caller: Caller = { state: 'waiting', outcome: 'pending', late, overdue: false }
     this.callers.push(caller)
     if (this.closed) this.#end(caller, 'closed')
     else {
@@ -93,6 +99,7 @@ class Model {
 
   /** A new or healthy resource goes to the first caller, whose own supply the recipient takes over. */
   ready(slot: Slot): void {
+    this.#skipRecipient(slot)
     if (!this.closed && this.#excess) {
       this.discard(slot)
       return
@@ -103,6 +110,7 @@ class Model {
 
   /** The last caller with a supply gives it up for the one whose resource is discarded. */
   discard(slot: Slot): void {
+    this.#skipRecipient(slot)
     this.#takeOver(
       slot,
       this.queue.findLast((caller) => this.#supplyOf(caller)),
@@ -113,8 +121,9 @@ class Model {
 
   failed(slot: Slot): void {
     const { holder } = slot
+    if (holder !== undefined && holder.overdue && slot.phase === 'creating') this.#stop(slot)
     this.#remove(slot)
-    if (holder) this.#end(holder, `failed ${slot.id}`)
+    if (holder) this.#end(holder, holder.overdue ? 'interrupted' : `failed ${slot.id}`)
     else if (this.closed) this.closeFailures.push(`failed ${slot.id}`)
     this.#supply()
   }
@@ -146,7 +155,21 @@ class Model {
     return this.slots.findLast(({ phase }) => phase === 'idle')
   }
 
+  /** Marks expiry while acquisition is unfinished, matching PassDeadline in the TLA+ model. */
+  expire(caller: Caller): boolean {
+    if (
+      !caller.late ||
+      caller.overdue ||
+      (caller.state !== 'waiting' && caller.state !== 'reserved')
+    ) {
+      return false
+    }
+    caller.overdue = true
+    return true
+  }
+
   interrupt(caller: Caller): void {
+    if (caller.late && !caller.overdue) return
     const slot = this.slots.find(({ holder }) => holder === caller)
     if (caller.state === 'waiting') {
       this.#end(caller, 'interrupted')
@@ -161,18 +184,9 @@ class Model {
     }
   }
 
-  /** A reservation becomes ownership, and a check starts, in the microtask after it was made. */
+  /** Runs the reservations, checks and supply passes scheduled by earlier synchronous turns. */
   turn(): void {
-    for (const slot of this.slots) {
-      if (slot.phase === 'reserved' && slot.holder) this.#lend(slot, slot.holder)
-    }
-    for (const slot of this.#starting.splice(0)) {
-      if (this.closed) this.#destroy(slot)
-      else {
-        slot.started = true
-        this.checked.push(slot.id)
-      }
-    }
+    for (const run of this.#scheduled.splice(0)) run()
   }
 
   release(slot: Slot, invalid: boolean): void {
@@ -180,7 +194,7 @@ class Model {
     if (invalid) this.#destroy(slot)
     else if (this.#validates && !this.closed && !this.#excess && this.queue.length > 0) {
       this.#validate(slot)
-      this.#supply()
+      this.#scheduled.push(() => this.#supply())
     } else this.#offer(slot)
   }
 
@@ -208,12 +222,30 @@ class Model {
       if (slot.phase === 'idle' || slot.phase === 'reserved') this.#destroy(slot)
     }
     for (const caller of this.callers) {
-      if (caller.state === 'waiting' || caller.state === 'reserved') this.#end(caller, 'closed')
+      if (caller.state === 'waiting' || caller.state === 'reserved') {
+        this.#end(caller, caller.overdue ? 'interrupted' : 'closed')
+      }
     }
   }
 
   #trim(): void {
     for (let idle = this.#lastIdle; idle && this.#excess; idle = this.#lastIdle) this.#destroy(idle)
+  }
+
+  #startCheck(slot: Slot): void {
+    if (this.closed) {
+      this.#destroy(slot)
+      return
+    }
+    slot.started = true
+    this.checked.push(slot.id)
+  }
+
+  #fulfill(slot: Slot, caller: Caller): void {
+    // The caller might have left since, and the resource might be reserved for another.
+    if (slot.phase !== 'reserved' || slot.holder !== caller) return
+    if (caller.overdue) this.interrupt(caller)
+    else this.#lend(slot, caller)
   }
 
   #lend(slot: Slot, caller: Caller): void {
@@ -234,6 +266,11 @@ class Model {
     this.stopped.add(slot.id)
   }
 
+  #assign(slot: Slot, caller: Caller): void {
+    if (slot.phase === 'creating' && caller.overdue) this.overdueCreationCapture = true
+    slot.holder = caller
+  }
+
   #spare(slot: Slot): void {
     slot.holder = undefined
     slot.spareSince = this.#spares++
@@ -242,7 +279,7 @@ class Model {
   #validate(slot: Slot): void {
     slot.phase = 'validating'
     slot.started = false
-    this.#starting.push(slot)
+    this.#scheduled.push(() => this.#startCheck(slot))
     this.#spare(slot)
   }
 
@@ -250,11 +287,19 @@ class Model {
     return this.slots.find(({ holder }) => holder === caller)
   }
 
+  /** Ends an overdue recipient without aborting the work that has just settled. */
+  #skipRecipient(slot: Slot): void {
+    const { holder } = slot
+    if (holder?.overdue !== true) return
+    slot.holder = undefined
+    this.#end(holder, 'interrupted')
+  }
+
   #takeOver(slot: Slot, other: Caller | undefined): void {
     const { holder } = slot
     slot.holder = undefined
     const supply = holder && other && this.#supplyOf(other)
-    if (supply) supply.holder = holder
+    if (holder !== undefined && supply !== undefined) this.#assign(supply, holder)
   }
 
   #destroy(slot: Slot): void {
@@ -275,7 +320,8 @@ class Model {
       slot.holder = first
       slot.phase = 'reserved'
       first.state = 'reserved'
-      this.#supply()
+      this.#scheduled.push(() => this.#fulfill(slot, first))
+      if (supply) this.#scheduled.push(() => this.#supply())
     } else {
       this.#remove(slot)
       slot.phase = 'idle'
@@ -296,17 +342,25 @@ class Model {
         spares.findLast(({ phase }) => phase === 'validating') ??
         idle ??
         spares.find(({ phase }) => phase === 'creating')
-      if (spare) {
-        if (spare === idle) this.#validate(spare)
-        spare.holder = caller
-      } else if (this.slots.length < this.#max) {
-        this.slots.push({
-          id: this.calls++,
-          phase: 'creating',
-          holder: caller,
-          started: false,
-          spareSince: 0,
-        })
+      if (spare || this.slots.length < this.#max) {
+        if (caller.overdue) {
+          this.interrupt(caller)
+          continue
+        }
+        if (spare) {
+          if (spare === idle) this.#validate(spare)
+          this.#assign(spare, caller)
+        } else {
+          const slot: Slot = {
+            id: this.calls++,
+            phase: 'creating',
+            holder: undefined,
+            started: false,
+            spareSince: 0,
+          }
+          this.#assign(slot, caller)
+          this.slots.push(slot)
+        }
       }
     }
   }
@@ -315,9 +369,10 @@ class Model {
 const action = oneof(
   {
     weight: 6,
-    arbitrary: record({ type: constant('acquire'), kind: constantFrom('signal', 'scope') }),
+    arbitrary: record({ type: constant('acquire'), kind: constantFrom('signal', 'scope', 'late') }),
   },
   { weight: 3, arbitrary: record({ type: constant('interrupt'), index: nat(59) }) },
+  { weight: 2, arbitrary: record({ type: constant('expire'), index: nat(59) }) },
   { weight: 5, arbitrary: record({ type: constant('settle'), index: nat(9), fails: boolean() }) },
   {
     weight: 4,
@@ -337,7 +392,8 @@ const action = oneof(
   { weight: 1, arbitrary: record({ type: constant('close') }) },
 )
 
-// Accounting, Exclusive, OnlyTrusted, NoStrandedCaller, AssignedFirst, OwnershipKept, Served and Quiescent.
+// Accounting, Exclusive, OnlyTrusted, NoStrandedCaller, AssignedFirst, NoOverdueCreation,
+// OwnershipKept, Served and Quiescent.
 it(
   'follows the checked model of the resource pool, in any microtask',
   async () => {
@@ -350,6 +406,7 @@ it(
           const model = new Model(max, validates)
           // One source each, because the order in which a shared one interrupts its callers varies.
           const interrupts = new Map<Caller, (reason: unknown) => void>()
+          const deadlines = new Map<Caller, ReturnType<typeof lateScope>>()
           const factory: (PromiseWithResolvers<number> & { readonly signal: AbortSignal })[] = []
           const destructions = new Map<number, PromiseWithResolvers<void>>()
           const checks = new Map<number, PromiseWithResolvers<boolean>>()
@@ -419,6 +476,8 @@ it(
             expect(factory.map(({ signal }) => signal.aborted)).toEqual(
               factory.map((_, id) => model.stopped.has(id)),
             )
+            // Checks the reference itself, so that it cannot agree with a pool that breaks this rule.
+            expect(model.overdueCreationCapture).toBe(false)
           }
           // The pool hears of settled work one microtask later, which is when the model must too.
           const settle = (slot: Slot, fails: boolean) => {
@@ -468,16 +527,30 @@ it(
           for (const step of actions) {
             let transition: (() => void) | undefined
             if (step.type === 'acquire') {
-              const caller = model.arrive()
-              const { options, interrupt } = interruption(step.kind)
-              interrupts.set(caller, interrupt)
+              const caller = model.arrive(step.kind === 'late')
+              let options: WaitOptions
+              if (step.kind === 'late') {
+                const deadline = lateScope()
+                deadlines.set(caller, deadline)
+                options = { scope: deadline.scope }
+                interrupts.set(caller, () => deadline.scope.cancellation)
+              } else {
+                const waiting = interruption(step.kind)
+                options = waiting.options
+                interrupts.set(caller, waiting.interrupt)
+              }
               pool.acquire(options).then(
                 (lease) => {
                   outcomes.set(caller, `resource ${lease.value}`)
                   leases.set(caller, lease)
                 },
-                (reason: unknown) =>
-                  outcomes.set(caller, ClosedError.is(reason) ? 'closed' : String(reason)),
+                (reason: unknown) => {
+                  let outcome: string
+                  if (ClosedError.is(reason)) outcome = 'closed'
+                  else if (DeadlineExceededError.is(reason)) outcome = 'interrupted'
+                  else outcome = String(reason)
+                  outcomes.set(caller, outcome)
+                },
               )
             } else if (step.type === 'interrupt') {
               const caller = model.callers[step.index % model.callers.length]
@@ -485,6 +558,9 @@ it(
                 interrupts.get(caller)?.('interrupted')
                 model.interrupt(caller)
               }
+            } else if (step.type === 'expire') {
+              const caller = model.callers[step.index % model.callers.length]
+              if (caller && model.expire(caller)) deadlines.get(caller)?.expire()
             } else if (step.type === 'settle') {
               const slot = pick(step.index, 'creating', 'signalled')
               if (slot) transition = settle(slot, step.fails)
@@ -547,7 +623,7 @@ it(
             for (const transition of transitions) transition?.()
             check()
             await microtasks(3)
-            model.turn()
+            for (let turn = 0; turn < 3; turn++) model.turn()
             check()
           }
           await microtasks(3)
