@@ -10,6 +10,7 @@ import { ClosedError, Singleflight, type FlightContext } from '../src/index.js'
 import { interruption } from './interruption-source.js'
 import { lateClock, lateScope, second } from './late-clock.js'
 import { microtasks } from './microtasks.js'
+import { expectOverdueCallersWithoutNesting } from './overdue-callers.js'
 
 /** The result or the rejection reason. */
 function outcomeOf(wait: Promise<unknown>): Promise<unknown> {
@@ -605,6 +606,17 @@ it('reports an overdue deadline before closing its wait', async () => {
   await closing
   expect(flights.closed).toBe(true)
   expect(flights.size).toBe(0)
+})
+
+it('interrupts overdue callers without nesting when their listeners close it too', async () => {
+  const flights = new Singleflight<string, string>()
+  const gate = Promise.withResolvers<string>()
+  await expectOverdueCallersWithoutNesting(
+    (options) => flights.run('ada', () => gate.promise, options),
+    () => {
+      void flights.close()
+    },
+  )
 })
 
 it('closes an idle flight immediately and repeatedly', async () => {
