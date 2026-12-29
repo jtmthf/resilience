@@ -135,26 +135,24 @@ for (const kind of ['signal', 'scope'] as const) {
       await next
       expect(started).toBe(true)
     })
-  })
-}
 
-for (const kind of ['signal', 'scope'] as const) {
-  it(`waits for itself in an unsupported recursive call until a ${kind} interrupts it`, async () => {
-    const mutex = new Mutex()
-    const { options, interrupt } = interruption(kind)
-    let ended = false
-    const outer = mutex.runExclusive(() =>
-      mutex
-        .runExclusive(() => {}, options)
-        .finally(() => {
-          ended = true
-        }),
-    )
-    await microtasks(10)
-    expect(ended).toBe(false)
-    interrupt('gave up')
-    await expect(outer).rejects.toBe('gave up')
-    expect(mutex.tryAcquire()?.release()).toBe(true)
+    it('ends an unsupported wait to acquire a mutex that the caller holds', async () => {
+      const mutex = new Mutex()
+      const { options, interrupt } = interruption(kind)
+      let ended = false
+      const outer = mutex.runExclusive(() =>
+        mutex
+          .runExclusive(() => {}, options)
+          .finally(() => {
+            ended = true
+          }),
+      )
+      await microtasks(10)
+      expect(ended).toBe(false)
+      interrupt('gave up')
+      await expect(outer).rejects.toBe('gave up')
+      expect(mutex.tryAcquire()?.release()).toBe(true)
+    })
   })
 }
 

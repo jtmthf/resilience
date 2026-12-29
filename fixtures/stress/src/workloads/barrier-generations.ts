@@ -2,7 +2,7 @@ import { createSeededRandom } from '@resiliencejs/schedule/testing'
 import { Barrier, BrokenBarrierError } from '@resiliencejs/sync'
 import { describeValue } from '../describe.ts'
 import type { Workload, WorkloadReport } from '../harness.ts'
-import { createScopeSource, createSignalSource } from '../interruption.ts'
+import { createRandomSource } from '../interruption.ts'
 import { createRetentionProbe } from '../retention.ts'
 import { nextTurn } from '../semaphore.ts'
 import { verifyRetained } from '../verify.ts'
@@ -48,9 +48,7 @@ export function barrierGenerations({
         const breaks = ending === 'interrupt'
         const victim = Math.floor(random.next() * (PARTICIPANTS - 1))
         trace.record('round', { round, ending, victim })
-        const sources = Array.from({ length: PARTICIPANTS }, () =>
-          random.next() < 0.5 ? createSignalSource() : createScopeSource(),
-        )
+        const sources = Array.from({ length: PARTICIPANTS }, () => createRandomSource(random))
         // The last participant stays away from a round that must break.
         const present = ending === 'complete' ? sources : sources.slice(0, -1)
         const outcomes = present.map(({ waitOptions }) => {

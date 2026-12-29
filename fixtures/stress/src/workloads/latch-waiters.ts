@@ -3,7 +3,7 @@ import type { RandomSource } from '@resiliencejs/schedule'
 import { CountdownLatch } from '@resiliencejs/sync'
 import { describeValue } from '../describe.ts'
 import type { Workload, WorkloadReport } from '../harness.ts'
-import { createScopeSource, createSignalSource, type InterruptionSource } from '../interruption.ts'
+import { createRandomSource, type InterruptionSource } from '../interruption.ts'
 import { createRetentionProbe, type RetentionProbe } from '../retention.ts'
 import { nextTurn, randomInteger } from '../semaphore.ts'
 import type { FailureTrace } from '../trace.ts'
@@ -89,7 +89,7 @@ class LatchRun {
   }
 
   #wait(id: number): void {
-    const source = this.#random.next() < 0.5 ? createSignalSource() : createScopeSource()
+    const source = createRandomSource(this.#random)
     const entry: PendingWait = { id, source, expected: 'pending' }
     this.#trace.record('wait', { waiter: id, source: source.kind })
     this.#pending.push(entry)

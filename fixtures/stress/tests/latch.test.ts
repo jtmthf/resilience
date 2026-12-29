@@ -1,13 +1,9 @@
-import { setFlagsFromString } from 'node:v8'
-import { runInNewContext } from 'node:vm'
 import { CountdownLatch, type WaitOptions } from '@resiliencejs/sync'
 import { expect, it } from 'vitest'
 import { executeWorkload } from '../src/harness.ts'
 import { latchWaiters } from '../src/workloads/latch-waiters.ts'
-
-// Vitest workers start without --expose-gc, which the retention probe needs.
-setFlagsFromString('--expose-gc')
-globalThis.gc = runInNewContext('gc') as NonNullable<typeof globalThis.gc>
+import { expectReplayedFailure } from './expect-replayed-failure.ts'
+import './expose-gc.ts'
 
 /** Forgets the interruption sources of every tenth waiter. */
 class DeafLatch extends CountdownLatch {
@@ -54,10 +50,5 @@ it.each([
   { defect: 'retains its waits', Defective: HoardingLatch, message: /Retained \d+ tracked/ },
 ])('reports a latch that $defect, and replays it', async ({ Defective, message }) => {
   const workload = latchWaiters({ size: 4_000, create: (count) => new Defective(count) })
-  const first = await executeWorkload(workload, { seed: 7n })
-  const replay = await executeWorkload(workload, { seed: 7n })
-  expect(first.ok).toBe(false)
-  expect(first.output).toMatch(message)
-  expect(first.output).toContain('Replay: pnpm check:stress latch-waiters --seed 7')
-  expect(replay.output).toBe(first.output)
+  await expectReplayedFailure(workload, message)
 })

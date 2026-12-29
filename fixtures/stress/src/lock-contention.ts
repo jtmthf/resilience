@@ -1,13 +1,13 @@
 import { createSeededRandom } from '@resiliencejs/schedule/testing'
 import type { RandomSource } from '@resiliencejs/schedule'
-import { Mutex, ReadWriteLock, type Permit, type WaitOptions } from '@resiliencejs/sync'
-import { describeValue } from '../describe.ts'
-import type { Workload, WorkloadReport } from '../harness.ts'
-import { createScopeSource, createSignalSource, type InterruptionSource } from '../interruption.ts'
-import { createRetentionProbe, type RetentionProbe } from '../retention.ts'
-import { nextTurn, randomInteger, releaseOnce } from '../semaphore.ts'
-import type { FailureTrace } from '../trace.ts'
-import { verifyRetained } from '../verify.ts'
+import type { Permit, WaitOptions } from '@resiliencejs/sync'
+import { describeValue } from './describe.ts'
+import type { Workload, WorkloadReport } from './harness.ts'
+import { createRandomSource, type InterruptionSource } from './interruption.ts'
+import { createRetentionProbe, type RetentionProbe } from './retention.ts'
+import { nextTurn, randomInteger, releaseOnce } from './semaphore.ts'
+import type { FailureTrace } from './trace.ts'
+import { verifyRetained } from './verify.ts'
 
 /** New callers keep this many waiting until the run drains, so that the lock is never idle. */
 const WAITING = 64
@@ -17,7 +17,7 @@ const SETTLING_TURNS = 4
 type Mode = 'read' | 'write'
 
 /** The operations that mutexes and read-write locks have in common. */
-interface ContendedLock {
+export interface ContendedLock {
   readonly acquire: (mode: Mode, options: WaitOptions) => Promise<Permit>
   readonly tryAcquire: (mode: Mode) => Permit | undefined
 }
@@ -33,13 +33,18 @@ interface Caller {
   readonly id: number
   readonly mode: Mode
   readonly source: InterruptionSource
-  /** Whether the lock should have admitted it. */
-  state: 'waiting' | 'admitted' | 'interrupted'
-  /** What it received with its permit. */
-  owned?: { readonly permit: Permit; readonly balance: number }
+  /** What the lock should have done with it. */
+  expected: 'waiting' | 'admitted' | 'interrupted'
+  /** Its permit, and the checking balance once it took the lock. */
+  owned?: { readonly permit: Permit; readonly checking: number }
 }
 
-type Coverage = 'reads' | 'writes' | 'reservationsInterrupted' | 'readersJoined'
+/** Differs between callers, so that no two updates can cancel out. */
+function amountOf({ id }: Caller): number {
+  return 1 + id
+}
+
+export type Coverage = 'reads' | 'writes' | 'reservationsInterrupted' | 'readersJoined'
 
 /** Keeps callers waiting for one lock and checks who holds it after each release or interruption. */
 class ContentionRun {
@@ -56,7 +61,9 @@ class ContentionRun {
     reservationsInterrupted: 0,
     readersJoined: 0,
   }
-  #balance = 0
+  /** Writers transfer between the balances for as long as they hold the lock. Their sum starts at zero. */
+  #checking = 0
+  #savings = 0
   #arrivals = 0
   #lastOwner = -1
   #interrupted = 0
@@ -135,8 +142,8 @@ class ContentionRun {
     const caller: Caller = {
       id: this.#arrivals++,
       mode: this.#random.next() < this.#reads ? 'read' : 'write',
-      source: this.#random.next() < 0.5 ? createSignalSource() : createScopeSource(),
-      state: 'waiting',
+      source: createRandomSource(this.#random),
+      expected: 'waiting',
     }
     const { id, mode, source } = caller
     this.#trace.record('arrive', { caller: id, mode, source: source.kind })
@@ -146,18 +153,23 @@ class ContentionRun {
     this.#probe.track(wait)
     wait.then(
       (permit) => {
-        if (caller.state !== 'admitted') {
-          this.#fail(`Caller ${id} received the lock while ${caller.state}`)
+        // These checks follow the permits, not what this run expects of the lock.
+        if (this.#checking + this.#savings !== 0) {
+          this.#fail(`Caller ${id} saw an unfinished update`)
+        }
+        if (mode === 'write') this.#checking -= amountOf(caller)
+        if (caller.expected !== 'admitted') {
+          this.#fail(`Caller ${id} received the lock while ${caller.expected}`)
         }
         if (id < this.#lastOwner) {
           this.#fail(`Caller ${id} was served after caller ${this.#lastOwner}`)
         }
         this.#lastOwner = id
-        caller.owned = { permit, balance: this.#balance }
+        caller.owned = { permit, checking: this.#checking }
       },
       (reason: unknown) => {
         this.#rejected += 1
-        if (caller.state !== 'interrupted' || reason !== id) {
+        if (caller.expected !== 'interrupted' || reason !== id) {
           this.#fail(`Caller ${id} rejected with ${describeValue(reason)}`)
         }
       },
@@ -168,7 +180,7 @@ class ContentionRun {
   #admit(): void {
     let [head] = this.#waiting
     while (head !== undefined && this.#compatible(head.mode)) {
-      head.state = 'admitted'
+      head.expected = 'admitted'
       this.#admitted.push(head)
       this.#waiting.shift()
       head = this.#waiting[0]
@@ -177,14 +189,14 @@ class ContentionRun {
 
   #releaseAny(): void {
     const index = randomInteger(this.#random, { min: 0, max: this.#admitted.length - 1 })
-    for (const { id, mode, source, owned } of this.#admitted.splice(index, 1)) {
+    for (const caller of this.#admitted.splice(index, 1)) {
+      const { id, mode, source, owned } = caller
       if (owned === undefined) throw new Error(`Caller ${id} never received its permit`)
       this.#trace.record('release', { caller: id, mode })
-      // A write spans its whole ownership, so any other write in between would be lost.
-      if (this.#balance !== owned.balance) {
+      if (this.#checking !== owned.checking) {
         throw new Error(`Caller ${id} saw another update while it held the lock`)
       }
-      if (mode === 'write') this.#balance += 1 + id
+      if (mode === 'write') this.#savings += amountOf(caller)
       this.#reached[mode === 'read' ? 'reads' : 'writes'] += 1
       releaseOnce(owned.permit)
       source.dispose()
@@ -212,9 +224,9 @@ class ContentionRun {
   }
 
   #interrupt(caller: Caller): void {
-    const { id, mode, source, state } = caller
-    this.#trace.record('interrupt', { caller: id, mode, state, source: source.kind })
-    caller.state = 'interrupted'
+    const { id, mode, source, expected } = caller
+    this.#trace.record('interrupt', { caller: id, mode, expected, source: source.kind })
+    caller.expected = 'interrupted'
     this.#interrupted += 1
     this.#admit()
     source.interrupt(id)
@@ -245,7 +257,7 @@ class ContentionRun {
   }
 }
 
-function lockContention({
+export function lockContention({
   name,
   description,
   size,
@@ -284,51 +296,14 @@ function lockContention({
       await run.drain()
       trace.record('quiescent', { served: run.served })
       const retained = await verifyRetained({ probe, trace })
-      const permit = lock.tryAcquire('write')
-      if (permit === undefined) throw new Error('A drained lock refused exclusive access')
-      releaseOnce(permit)
+      const owner = lock.tryAcquire('write')
+      if (owner === undefined) throw new Error('A drained lock refused exclusive access')
+      const next = lock.acquire('write', {})
+      trace.record('progress-wait')
+      releaseOnce(owner)
+      releaseOnce(await next)
+      trace.record('progress')
       return { operations, retained }
     },
   }
-}
-
-export function mutexContention({
-  size,
-  create = (): Mutex => new Mutex(),
-}: LockWorkloadOptions<Mutex>): Workload {
-  return lockContention({
-    name: 'mutex-contention',
-    description: 'Update one account under a mutex that callers never stop waiting for',
-    size,
-    create: () => {
-      const mutex = create()
-      return {
-        acquire: (_mode, options) => mutex.acquire(options),
-        tryAcquire: () => mutex.tryAcquire(),
-      }
-    },
-    reads: 0,
-    coverage: ['writes', 'reservationsInterrupted'],
-  })
-}
-
-export function readWriteContention({
-  size,
-  create = (): ReadWriteLock => new ReadWriteLock(),
-}: LockWorkloadOptions<ReadWriteLock>): Workload {
-  return lockContention({
-    name: 'read-write-contention',
-    description: 'Read and update one account under a lock that callers never stop waiting for',
-    size,
-    create: () => {
-      const lock = create()
-      return {
-        acquire: (mode, options) =>
-          mode === 'read' ? lock.acquireRead(options) : lock.acquireWrite(options),
-        tryAcquire: (mode) => (mode === 'read' ? lock.tryAcquireRead() : lock.tryAcquireWrite()),
-      }
-    },
-    reads: 0.75,
-    coverage: ['reads', 'writes', 'reservationsInterrupted', 'readersJoined'],
-  })
 }

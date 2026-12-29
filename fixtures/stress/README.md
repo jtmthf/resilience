@@ -31,7 +31,7 @@ The suite reports an operation count for each workload and refuses to pass one b
 
 `barrier-generations` counts completed and broken rounds, and fails unless rounds ended in all three ways. After each completed round it aborts the signals of the released participants, which must leave the next round alone.
 
-The two lock workloads count callers served while others waited. They keep 64 callers waiting, release a random owner or interrupt a caller at each step, and check that exactly the callers whose turn it is hold the lock. No writer can starve, because nobody passes a waiting caller. Every update spans its whole ownership and fails if the account changed in between. Progress assumes that every owner eventually releases.
+The two lock workloads count callers served while others waited. They keep 64 callers waiting, release a random owner or interrupt a caller at each step, and check that exactly the callers whose turn it is hold the lock. No writer can starve, because nobody passes a waiting caller. Writers transfer between two balances for as long as they hold the lock, so any overlap shows as an unfinished or changed account. Progress assumes that every owner eventually releases.
 
 `latch-waiters` counts waits. An interrupted wait must leave the count alone, and the latch must wake exactly those left once its reports arrive. The last latch is probed for retention before it opens, because opening would hide interrupted waits that it still kept.
 

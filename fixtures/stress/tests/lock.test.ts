@@ -1,25 +1,10 @@
-import { setFlagsFromString } from 'node:v8'
-import { runInNewContext } from 'node:vm'
 import { Mutex, ReadWriteLock, type Permit, type WaitOptions } from '@resiliencejs/sync'
 import { describe, expect, it } from 'vitest'
-import { executeWorkload, type Workload } from '../src/harness.ts'
-import { nextTurn } from '../src/semaphore.ts'
-import { mutexContention, readWriteContention } from '../src/workloads/lock-contention.ts'
-
-// Vitest workers start without --expose-gc, which the retention probe needs.
-setFlagsFromString('--expose-gc')
-globalThis.gc = runInNewContext('gc') as NonNullable<typeof globalThis.gc>
-
-async function expectReplayedFailure(workload: Workload, message: RegExp): Promise<void> {
-  const first = await executeWorkload(workload, { seed: 7n })
-  const replay = await executeWorkload(workload, { seed: 7n })
-  // An error that nothing observes would end the stress command before it runs the other workloads.
-  await nextTurn()
-  expect(first.ok).toBe(false)
-  expect(first.output).toMatch(message)
-  expect(first.output).toContain(`Replay: pnpm check:stress ${workload.name} --seed 7`)
-  expect(replay.output).toBe(first.output)
-}
+import { executeWorkload } from '../src/harness.ts'
+import { mutexContention } from '../src/workloads/mutex-contention.ts'
+import { readWriteContention } from '../src/workloads/read-write-contention.ts'
+import { expectReplayedFailure } from './expect-replayed-failure.ts'
+import './expose-gc.ts'
 
 /** Forgets the interruption sources of every tenth caller. */
 class DeafMutex extends Mutex {
@@ -69,6 +54,19 @@ class SerialLock extends ReadWriteLock {
   }
 }
 
+/** Delivers every tenth read permit late, so that the next reader overtakes it. */
+class OvertakenLock extends ReadWriteLock {
+  #calls = 0
+
+  override async acquireRead(options?: WaitOptions): Promise<Permit> {
+    this.#calls += 1
+    const late = this.#calls % 10 === 0
+    const permit = await super.acquireRead(options)
+    if (late) await Promise.resolve()
+    return permit
+  }
+}
+
 /** Lets a caller pass those that are waiting. */
 class BargingLock extends ReadWriteLock {
   override tryAcquireRead(): Permit | undefined {
@@ -84,7 +82,7 @@ describe('mutex contention', () => {
 
   it.each([
     { defect: 'keeps an interrupted caller', Defective: DeafMutex, message: /while interrupted/ },
-    { defect: 'admits two owners', Defective: GenerousMutex, message: /while waiting/ },
+    { defect: 'admits two owners', Defective: GenerousMutex, message: /saw an unfinished update/ },
     { defect: 'retains its waits', Defective: HoardingMutex, message: /Retained \d+ tracked/ },
   ])('reports a mutex that $defect, and replays it', async ({ Defective, message }) => {
     await expectReplayedFailure(
@@ -103,13 +101,22 @@ describe('read-write contention', () => {
   })
 
   it.each([
+    {
+      defect: 'serves readers out of order',
+      Defective: OvertakenLock,
+      message: /was served after/,
+    },
     { defect: 'lets readers pass a writer', Defective: ReaderFirstLock, message: /while waiting/ },
     {
       defect: 'serves one reader at a time',
       Defective: SerialLock,
       message: /Expected \d+ owners/,
     },
-    { defect: 'refuses nobody at once', Defective: BargingLock, message: /passed \d+ waiting/ },
+    {
+      defect: 'lets an immediate read pass waiting callers',
+      Defective: BargingLock,
+      message: /passed \d+ waiting/,
+    },
   ])('reports a lock that $defect, and replays it', async ({ Defective, message }) => {
     await expectReplayedFailure(
       readWriteContention({ size: 2_000, create: () => new Defective() }),

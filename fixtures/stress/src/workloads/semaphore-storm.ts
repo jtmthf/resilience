@@ -2,7 +2,7 @@ import { createSeededRandom } from '@resiliencejs/schedule/testing'
 import type { Permit } from '@resiliencejs/sync'
 import { describeValue } from '../describe.ts'
 import type { Workload, WorkloadReport } from '../harness.ts'
-import { createScopeSource, createSignalSource, type InterruptionSource } from '../interruption.ts'
+import { createRandomSource, type InterruptionSource } from '../interruption.ts'
 import { createRetentionProbe } from '../retention.ts'
 import {
   createSemaphore,
@@ -59,7 +59,7 @@ export function semaphoreStorm({
       const owner = await semaphore.acquire({ weight: CAPACITY })
       trace.record('queue', { waiters: size })
       for (let index = 0; index < size; index += 1) {
-        const source = random.next() < 0.5 ? createSignalSource() : createScopeSource()
+        const source = createRandomSource(random)
         sources.push(source)
         queue(source.waitOptions).then(
           () => {
