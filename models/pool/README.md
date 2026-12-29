@@ -7,14 +7,23 @@ Run `pnpm check:models models/pool/Pool.cfg` from the workspace root.
 
 ## Bounds
 
-| Configuration    | Callers | Slots | Distinct states | Result |
-| ---------------- | ------: | ----: | --------------: | ------ |
-| `Pool.cfg`       |       3 |     2 |           3,131 | pass   |
-| `Pool.large.cfg` |       4 |     3 |          80,080 | pass   |
+| Configuration     | Callers | Slots | Distinct states | Result |
+| ----------------- | ------: | ----: | --------------: | ------ |
+| `Pool.cfg`        |       3 |     2 |           3,131 | pass   |
+| `Pool.sizing.cfg` |       3 |     2 |          13,990 | pass   |
+| `Pool.large.cfg`  |       4 |     3 |          80,080 | pass   |
 
 `Pool.large.cfg` takes over a minute and runs only when named. `Served` and `Quiescent` assume that lifecycle
 work settles, owners return and the microtasks of reservations run. The model leaves out failed destruction,
 which keeps its slot forever, and does not check which idle resource is lent first.
+
+`Pool.sizing.cfg` adds changes of capacity from zero through two, a warmup creation and
+expiry of any idle resource. It checks safety only because capacity could stay zero forever.
+`Resize` trims idle excess before callbacks run and preserves reservations. `Offer` retires
+excess results and returns, counting pending destructions toward the reduction. `Displace`
+keeps outstanding creations assigned in arrival order. `Supply` then checks for spare creations.
+The [sizing tests](../../packages/sync/tests/resource-pool-sizing.portable.test.ts) cover
+the timer, reentrant cleanup and failed destruction beyond this model.
 
 ## Transitions
 
@@ -33,7 +42,7 @@ The table names further [acquisition tests](../../packages/sync/tests/resource-p
 | `Interrupt` | `#withdraw`                                   | passes a reserved resource on when its caller is interrupted before the handoff |
 | `Fulfill`   | `#fulfill`, a microtask after the reservation | leaves the lease with its owner when the interruption follows the handoff       |
 | `Return`    | `#restore`                                    | counts each slot once from creation through destruction                         |
-| `Destroyed` | The end of `#retire`                          | runs no listener or factory inside the release that frees a slot                |
+| `Destroyed` | The end of `#destroyOne`                      | runs no listener or factory inside the release that frees a slot                |
 | `Close`     | `close`                                       | rejects waiting and future callers and destroys what nobody owns                |
 
 When a new resource goes to an earlier caller than the one its creation was for, the model makes the earlier

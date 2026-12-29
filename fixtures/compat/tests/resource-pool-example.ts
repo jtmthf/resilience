@@ -9,3 +9,14 @@ export function copyChunk(bytes: Uint8Array): Promise<Uint8Array> {
     return buffer.slice(0, bytes.length)
   })
 }
+
+export async function prepareBuffers(): Promise<ResourcePool<Uint8Array>> {
+  const pool = new ResourcePool({
+    max: 2,
+    idleTimeout: '30s',
+    create: (): Uint8Array => new Uint8Array(4096),
+  })
+  await pool.warmup(2)
+  pool.resize(4)
+  return pool
+}

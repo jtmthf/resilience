@@ -1,76 +1,13 @@
+import type { DurationInput, TimeSource } from '@resiliencejs/time'
+import { IdleResources, type Resource } from './idle-resources.js'
+import { issue, hold, dispose, type Borrower, type Lease } from './lease.js'
 import { checkInteger } from './check-integer.js'
-import { ClosedError, LeaseReleasedError } from './errors.js'
-import type { AsyncDisposalHook, NativeSignal } from './host-types.js'
+import { ClosedError } from './errors.js'
+import type { NativeSignal } from './host-types.js'
 import { LinkedQueue, type Linked } from './linked-queue.js'
 import { interruptionOf, Waiter, type WaitOptions } from './waiter.js'
 
-const issuer = Symbol()
 const settled = Promise.resolve()
-
-/** A resource that occupies one slot of its pool, from creation through destruction. */
-interface Resource<T> {
-  readonly value: T
-  invalid: boolean
-}
-
-type Borrower = 'callback' | 'caller'
-
-interface Loan<T> {
-  readonly resource: Resource<T>
-  readonly borrower: Borrower
-  readonly restore: (resource: Resource<T>) => Promise<void>
-}
-
-let issue: <T>(loan: Loan<T>) => Lease<T>
-let finish: <T>(lease: Lease<T>) => Promise<void>
-
-// Install the hook only on hosts with explicit resource management.
-/* oxlint-disable typescript/no-unsafe-declaration-merging */
-// oxlint-disable-next-line no-unused-vars -- must match the class type parameter
-export interface Lease<T> extends AsyncDisposalHook {}
-export class Lease<T> {
-  /* oxlint-enable typescript/no-unsafe-declaration-merging */
-  #held: Loan<T> | undefined
-
-  private constructor(key: symbol, loan: Loan<T>) {
-    if (key !== issuer) throw new TypeError('Only a resource pool can issue a lease')
-    this.#held = loan
-  }
-  static {
-    issue = <R>(loan: Loan<R>): Lease<R> => new Lease(issuer, loan)
-    finish = (lease): Promise<void> => lease.#finish()
-    if (typeof Symbol.asyncDispose === 'symbol') {
-      Object.defineProperty(Lease.prototype, Symbol.asyncDispose, {
-        value(this: Lease<unknown>): Promise<void> {
-          return this.release()
-        },
-        configurable: true,
-        writable: true,
-      })
-    }
-  }
-  get released(): boolean {
-    return !this.#held
-  }
-  get value(): T {
-    if (!this.#held) throw new LeaseReleasedError()
-    return this.#held.resource.value
-  }
-  /** Retire the resource on return. Access continues until release. */
-  invalidate(): void {
-    if (this.#held) this.#held.resource.invalid = true
-  }
-  /** A callback's lease stays with the callback until it settles. */
-  release(): Promise<void> {
-    return this.#held?.borrower === 'callback' ? settled : this.#finish()
-  }
-  #finish(): Promise<void> {
-    const held = this.#held
-    if (!held) return settled
-    this.#held = undefined
-    return held.restore(held.resource)
-  }
-}
 
 /** What a factory can use while it creates a resource. */
 export interface CreateContext {
@@ -86,6 +23,9 @@ export interface CreateContext {
 export interface ResourcePoolOptions<T> {
   /** The most resources that can exist at once, a positive safe integer. */
   readonly max: number
+  /** How long a resource may remain idle after each return. */
+  readonly idleTimeout?: DurationInput | undefined
+  readonly time?: Pick<TimeSource, 'monotonicNow' | 'schedule'> | undefined
   readonly destroy?: ((value: T) => void | PromiseLike<void>) | undefined
   readonly create: (context: CreateContext) => T | PromiseLike<T>
 }
@@ -137,11 +77,11 @@ interface Request<T> extends Linked<Request<T>> {
  * Callers wait in arrival order for whichever resource is ready first.
  */
 export class ResourcePool<T> {
-  readonly #max: number
+  #max: number
   readonly #create: ResourcePoolOptions<T>['create']
   readonly #destroy: ResourcePoolOptions<T>['destroy']
   /** Empty while anyone waits, because a free resource goes to the first caller. */
-  readonly #idle: Resource<T>[] = []
+  readonly #idle: IdleResources<T>
   readonly #failures: unknown[] = []
   #leased = 0
   #creating = 0
@@ -157,14 +97,56 @@ export class ResourcePool<T> {
   /** Pending creations whose callers were served another way. */
   #spare = new LinkedQueue<Creation<T>>()
 
-  constructor({ max, create, destroy }: ResourcePoolOptions<T>) {
+  constructor({ max, create, destroy, idleTimeout, time }: ResourcePoolOptions<T>) {
     checkInteger(max, { name: 'Maximum', min: 1, max: Number.MAX_SAFE_INTEGER })
     if (typeof create !== 'function') throw new TypeError('Expected a resource factory')
     if (destroy !== undefined && typeof destroy !== 'function')
       throw new TypeError('Expected a destroy function')
+    this.#idle = new IdleResources({ idleTimeout, time }, (resource) => {
+      void this.#retire(resource)
+    })
     this.#max = max
     this.#destroy = destroy
     this.#create = create
+  }
+
+  /** Start enough creations to reach count occupied slots. Borrowers can use them immediately. */
+  async warmup(count: number): Promise<void> {
+    checkInteger(count, { name: 'Warmup count', min: 0, max: this.#max })
+    if (this.#closed) throw new ClosedError('The resource pool was closed')
+    const started: Promise<T>[] = []
+    while (!this.closed && this.size < count && this.size < this.#max) {
+      const creation = new Creation<T>()
+      this.#spare.push(creation)
+      started.push(this.#start(creation))
+    }
+    await Promise.all(started)
+  }
+
+  /** Change capacity immediately, preserving owners. Zero pauses new reservations. */
+  resize(capacity: number): void {
+    checkInteger(capacity, { name: 'Capacity', min: 0, max: Number.MAX_SAFE_INTEGER })
+    if (this.#closed) return
+    this.#max = capacity
+    this.#trim()
+    this.#supply()
+  }
+
+  #trim(): void {
+    // Account for the entire batch before any destroy callback can borrow from the pool.
+    const excess: Resource<T>[] = []
+    while (this.#retained > this.#max) {
+      const resource = this.#idle.pop()
+      if (!resource) break
+      this.#destroying++
+      excess.push(resource)
+    }
+    for (const resource of excess) void this.#destroyOne(resource)
+  }
+
+  // Pending destruction already pays down excess, but occupies a slot until it succeeds.
+  get #retained(): number {
+    return this.size - this.#destroying
   }
 
   /** The most slots that can be occupied at once. */
@@ -175,13 +157,13 @@ export class ResourcePool<T> {
   /** Occupied slots, including any whose destruction failed. */
   get size(): number {
     return (
-      this.#idle.length + this.#leased + this.#creating + this.#destroying + this.#failures.length
+      this.#idle.count + this.#leased + this.#creating + this.#destroying + this.#failures.length
     )
   }
 
   /** Resources ready to lend. */
   get idle(): number {
-    return this.#idle.length
+    return this.#idle.count
   }
 
   /** Resources held by borrowers or reserved for callers about to become borrowers. */
@@ -283,13 +265,26 @@ export class ResourcePool<T> {
 
   /** Lends an idle resource at once, if there is one. */
   #take(borrower: Borrower, options: WaitOptions | undefined): Lease<T> | undefined {
-    const interruption = interruptionOf(options)
-    if (interruption !== undefined) throw interruption.reason
-    if (this.#closed) throw new ClosedError('The resource pool was closed')
-    const resource = this.#idle.pop()
-    if (!resource) return undefined
-    this.#leased++
-    return this.#lend(resource, borrower)
+    for (;;) {
+      // Retiring an expired resource can close the pool or interrupt the caller.
+      const interruption = interruptionOf(options)
+      if (interruption !== undefined) throw interruption.reason
+      if (this.#closed) throw new ClosedError('The resource pool was closed')
+      const resource = this.#idle.take()
+      if (resource === undefined) return undefined
+      if (resource === 'expired') continue
+      this.#leased++
+      if (this.#idle.disarmIfEmpty()) {
+        const interrupted = interruptionOf(options)
+        if (interrupted !== undefined || this.closed) {
+          void this.#restore(resource)
+          throw interrupted !== undefined
+            ? interrupted.reason
+            : new ClosedError('The resource pool was closed')
+        }
+      }
+      return this.#lend(resource, borrower)
+    }
   }
 
   #lend(resource: Resource<T>, borrower: Borrower): Lease<T> {
@@ -356,12 +351,12 @@ export class ResourcePool<T> {
     this.#expecting.push(request)
     request.supply = creation
     creation.recipient = request
-    if (spare === undefined) this.#start(creation)
+    if (spare === undefined) void this.#start(creation)
     return true
   }
 
   /** Calls the factory at once. It settles in a later microtask, even if the factory throws. */
-  #start(creation: Creation<T>): void {
+  #start(creation: Creation<T>): Promise<T> {
     this.#creating++
     let settling: Promise<T>
     try {
@@ -373,21 +368,35 @@ export class ResourcePool<T> {
       (value) => this.#created(creation, value),
       (error: unknown) => this.#failed(creation, error),
     )
+    return settling
   }
 
   #created(creation: Creation<T>, value: T): void {
     const recipient = this.#detach(creation)
     if (recipient) {
-      // The first caller takes the resource, so any creation meant for it is now for this one.
-      const first = this.#expecting.first
+      // Normally the first caller takes the resource. If shrink consumes it instead,
+      // keep creations assigned to the oldest callers and return the newest to the queue.
+      const excess = this.#retained >= this.#max
+      const displaced = excess ? this.#expecting.last : this.#expecting.first
       recipient.supply = undefined
-      if (first?.supply instanceof Creation) {
-        recipient.supply = first.supply
+      if (displaced?.supply instanceof Creation) {
+        recipient.supply = displaced.supply
         recipient.supply.recipient = recipient
-        first.supply = undefined
+        displaced.supply = undefined
+      }
+      if (excess && displaced) {
+        this.#expecting.delete(displaced)
+        this.#unsupplied.prepend(displaced)
+        if (this.#spare.first) this.#supply()
       }
     }
-    void this.#offer({ value, invalid: false })
+    void this.#offer({
+      value,
+      invalid: false,
+      expiry: undefined,
+      previous: undefined,
+      next: undefined,
+    })
   }
 
   #failed(creation: Creation<T>, error: unknown): void {
@@ -414,7 +423,7 @@ export class ResourcePool<T> {
 
   /** Routes a resource that nobody owns to the first caller, idle storage or destruction. */
   #offer(resource: Resource<T>): Promise<void> {
-    if (this.#closed) return this.#retire(resource)
+    if (this.#closed || this.#retained >= this.#max) return this.#retire(resource)
     const queue = this.#expecting.first === undefined ? this.#unsupplied : this.#expecting
     const request = queue.first
     if (request === undefined) {
@@ -475,52 +484,34 @@ export class ResourcePool<T> {
     return resource.invalid ? this.#retire(resource) : this.#offer(resource)
   }
 
-  async #retire({ value }: Resource<T>): Promise<void> {
+  #retire(resource: Resource<T>): Promise<void> {
     this.#destroying++
+    return this.#destroyOne(resource)
+  }
+
+  // A synchronous failure can require more destruction. Unwind before trimming again.
+  #cleanup(value: T): unknown {
+    try {
+      return this.#destroy ? this.#destroy(value) : dispose(value)
+    } catch (error) {
+      return Promise.reject(error)
+    }
+  }
+
+  async #destroyOne({ value }: Resource<T>): Promise<void> {
+    this.#idle.disarmIfEmpty()
     try {
       // Awaiting even synchronous cleanup keeps the listeners and factory that run once the slot is
       // free out of the release.
-      await (this.#destroy ? this.#destroy(value) : dispose(value))
+      await this.#cleanup(value)
       this.#destroying--
     } catch (error) {
       // A failed destruction might leave a live resource. Quarantine its slot.
       this.#destroying--
       this.#failures.push(error)
+      if (!this.#closed && this.#idle.count > 0) this.#trim()
       return
     }
     this.#supply()
-  }
-}
-
-/** Holds a lease until the work settles. Work that throws synchronously rejects. */
-async function hold<T, R>(
-  lease: Lease<T>,
-  work: (value: T, lease: Lease<T>) => R,
-): Promise<Awaited<R>> {
-  try {
-    return await work(lease.value, lease)
-  } finally {
-    await finish(lease)
-  }
-}
-
-/** Calls the most specific disposal method, if any, and returns what to wait for. */
-function dispose(resource: unknown): unknown {
-  if (resource === null || (typeof resource !== 'object' && typeof resource !== 'function')) {
-    return undefined
-  }
-  const asyncDispose = cleanupHook(resource, Symbol.asyncDispose)
-  if (asyncDispose) return asyncDispose.call(resource)
-  cleanupHook(resource, Symbol.dispose)?.call(resource)
-  return undefined
-}
-
-function cleanupHook(resource: object, key: symbol): ((this: object) => unknown) | undefined {
-  if (typeof key !== 'symbol') return undefined
-  const hook: unknown = Reflect.get(resource, key)
-  if (hook === undefined || hook === null) return undefined
-  if (typeof hook !== 'function') throw new TypeError('Expected a disposal method')
-  return function (this: object): unknown {
-    return Reflect.apply(hook, this, [])
   }
 }
