@@ -616,4 +616,94 @@ describe('ResourcePool close and drain', () => {
     for (const inner of closing) expect(inner).toBe(first)
     expect(pool.close()).toBe(first)
   })
+
+  it('runs failure diagnostics and reconciled factories after release returns, even on a sync throw', async () => {
+    const events: string[] = []
+    let next = 0
+    const pool: ResourcePool<number> = new ResourcePool<number>({
+      max: 1,
+      create: () => {
+        next++
+        events.push(`create ${next}`)
+        return next
+      },
+      destroy: (value) => {
+        events.push('destroy')
+        if (value === 1) throw new Error('sync close throw')
+      },
+      onDiagnostic: (diagnostic) => {
+        events.push('diagnostic')
+        if (diagnostic.type === 'destruction.failed') pool.reconcile(diagnostic.failure)
+      },
+    })
+    const lease = await pool.acquire()
+    lease.invalidate()
+    const waiting = pool.acquire()
+    const releasing = lease.release()
+    events.push('release-returned')
+    expect(events).toEqual(['create 1', 'destroy', 'release-returned'])
+    await releasing
+    const nextLease = await waiting
+    expect(nextLease.value).toBe(2)
+    expect(events).toEqual(['create 1', 'destroy', 'release-returned', 'diagnostic', 'create 2'])
+    await nextLease.release()
+    await pool.close()
+  })
+
+  it('does not leak an unhandled shared rejection when every close call passes options', async () => {
+    const failure = new Error('shutdown destroy failed')
+    const destroyGate = Promise.withResolvers<void>()
+    const pool = new ResourcePool<number>({
+      max: 1,
+      create: () => 1,
+      destroy: () => destroyGate.promise.then(() => Promise.reject(failure)),
+    })
+    await pool.warmup(1)
+
+    const pre = new AbortController()
+    pre.abort('pre-interrupted')
+    const preClose = pool.close({ signal: pre.signal })
+    const interruptedController = new AbortController()
+    const interrupted = pool.close({ signal: interruptedController.signal })
+    const patient = pool.close({ signal: new AbortController().signal })
+
+    interruptedController.abort('interrupted mid-drain')
+    await expect(preClose).rejects.toBe('pre-interrupted')
+    await expect(interrupted).rejects.toBe('interrupted mid-drain')
+    destroyGate.resolve()
+    await expect(patient).rejects.toBe(failure)
+    // Give the host a macrotask turn to report any unhandled rejection from internal promises.
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0)
+    })
+    expect(pool.size).toBe(0)
+  })
+
+  it('fails close for genuine failures of creations outstanding from warmup at close', async () => {
+    const warmError = new Error('connect failed mid-handshake')
+    const call = Promise.withResolvers<number>()
+    let signal: AbortSignal | undefined
+    const diagnostics: string[] = []
+    const pool = new ResourcePool<number>({
+      max: 1,
+      create: (context) => {
+        signal = context.signal
+        return call.promise
+      },
+      onDiagnostic: (diagnostic) => {
+        if (diagnostic.type === 'create.failed') diagnostics.push(diagnostic.type)
+      },
+    })
+    const warming = pool.warmup(1)
+    expect(signal).toBeDefined()
+    const closing = pool.close()
+    expect(signal?.aborted).toBe(true)
+
+    call.reject(warmError)
+    await expect(warming).rejects.toBe(warmError)
+    await expect(closing).rejects.toBe(warmError)
+    expect(diagnostics).toEqual(['create.failed'])
+    expect(pool.size).toBe(0)
+    expect(pool.quarantined).toBe(0)
+  })
 })

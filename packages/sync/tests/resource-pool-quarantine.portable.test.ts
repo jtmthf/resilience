@@ -150,7 +150,7 @@ describe('ResourcePool quarantine and reconciliation', () => {
           reconciledInside = pool.reconcile(diagnostic.failure)
           throw new Error('handler boom')
         }
-        // An asynchronous handler rejection is absorbed too, though the type is void.
+        // Returning a promise tests rejection absorption despite the void handler type (no-misused-promises).
         return Promise.reject(new Error('async handler boom')) as unknown as void
       },
     })

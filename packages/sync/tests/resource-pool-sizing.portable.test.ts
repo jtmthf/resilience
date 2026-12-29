@@ -1,5 +1,7 @@
 import { createVirtualClock } from '@resiliencejs/time/testing'
+import type { TimeSource } from '@resiliencejs/time'
 import { lateClock, second } from './late-clock.js'
+import { microtasks } from './microtasks.js'
 import { expect, it } from '@fixture/test-runner'
 import { ResourcePool } from '../src/index.js'
 
@@ -250,4 +252,100 @@ it('preserves an existing reservation across a pause and retires it on return', 
   expect(reserved.value).toBe(1)
   await reserved.release()
   expect(pool.size).toBe(0)
+})
+
+it('reserves a retired slot before timer cancellation can reenter close()', async () => {
+  const base = lateClock()
+  const destruction = Promise.withResolvers<void>()
+  let cancelAction = () => {}
+  const time: TimeSource = {
+    ...base.time,
+    schedule: (delay, callback) => {
+      const handle = base.time.schedule(delay, callback)
+      return {
+        cancel() {
+          handle.cancel()
+          cancelAction()
+        },
+      }
+    },
+  }
+  let closeStarted: Promise<void> | undefined
+  const pool: ResourcePool<number> = new ResourcePool({
+    max: 1,
+    time,
+    idleTimeout: second,
+    create: () => 1,
+    destroy: () => destruction.promise,
+  })
+  await pool.warmup(1)
+  base.advance()
+
+  try {
+    cancelAction = () => {
+      closeStarted ??= pool.close()
+    }
+    // Retiring the expired resource during acquire disarms the idle timer inside #retire.
+    void pool.acquire().catch(() => {})
+    await microtasks(10)
+    expect(closeStarted).toBeDefined()
+    let settled = false
+    void closeStarted?.then(() => {
+      settled = true
+    })
+    await microtasks(5)
+    expect(settled).toBe(false)
+    expect(pool.destroying).toBe(1)
+    destruction.resolve()
+    await closeStarted
+    expect(pool.size).toBe(0)
+  } finally {
+    destruction.resolve()
+  }
+})
+
+it('reserves a retired slot before timer cancellation can reenter acquire()', async () => {
+  const base = lateClock()
+  const destruction = Promise.withResolvers<void>()
+  const factory = Promise.withResolvers<number>()
+  let cancelAction = () => {}
+  let creates = 0
+  const time: TimeSource = {
+    ...base.time,
+    schedule: (delay, callback) => {
+      const handle = base.time.schedule(delay, callback)
+      return {
+        cancel() {
+          handle.cancel()
+          cancelAction()
+        },
+      }
+    },
+  }
+  const pool: ResourcePool<number> = new ResourcePool({
+    max: 1,
+    time,
+    idleTimeout: second,
+    create: () => {
+      creates++
+      return creates === 1 ? 1 : factory.promise
+    },
+    destroy: () => destruction.promise,
+  })
+  await pool.warmup(1)
+  base.advance()
+
+  cancelAction = () => {
+    void pool.acquire().catch(() => {})
+  }
+  try {
+    void pool.acquire().catch(() => {})
+    await microtasks(10)
+    expect(pool.size).toBeLessThanOrEqual(1)
+    expect(pool.creating).toBe(0)
+  } finally {
+    destruction.resolve()
+    factory.resolve(2)
+    await pool.close()
+  }
 })

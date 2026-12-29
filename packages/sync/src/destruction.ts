@@ -36,10 +36,20 @@ export class Destruction<T> {
     return this.#execute(value)
   }
 
+  // Convert a synchronous throw into a rejection so the await below always suspends a microtask,
+  // keeping listeners and factories out of the release that started this cleanup.
+  #cleanup(value: T): unknown {
+    try {
+      return this.#destroy ? this.#destroy(value) : dispose(value)
+    } catch (error) {
+      return Promise.reject(error)
+    }
+  }
+
   async #execute(value: T): Promise<void> {
     let outcome: DestructionOutcome
     try {
-      await (this.#destroy ? this.#destroy(value) : dispose(value))
+      await this.#cleanup(value)
       outcome = { failed: false }
     } catch (error) {
       outcome = { failed: true, error }

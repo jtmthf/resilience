@@ -40,20 +40,6 @@ export class Validation<T> extends Supply<T> {
     super()
     this.resource = resource
   }
-
-  /** Runs the check after a microtask, skipped if the pool closed first. Failures are unhealthy. */
-  async run(
-    validate: ((value: T) => boolean | PromiseLike<boolean>) | undefined,
-    open: () => boolean,
-  ): Promise<boolean> {
-    await Promise.resolve()
-    try {
-      return open() && (await validate?.(this.resource.value)) === true
-    } catch {
-      // A check that fails cannot vouch for the resource.
-      return false
-    }
-  }
 }
 
 /**

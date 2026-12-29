@@ -198,7 +198,7 @@ Next == \/ \E c \in Callers : Arrive(c) \/ Interrupt(c)
 Fairness == /\ \A c \in Callers : WF_vars(Arrive(c))
             /\ \A x \in Slots : /\ WF_vars(Created(x) \/ Failed(x)) /\ WF_vars(Healthy(x) \/ Unhealthy(x))
                                 /\ WF_vars(Fulfill(x))
-                                /\ WF_vars(Return(x)) /\ WF_vars(Destroyed(x))
+                                /\ WF_vars(Return(x)) /\ WF_vars(Destroyed(x) \/ DestroyFailed(x))
                                 /\ WF_vars(Reconcile(x))
 Spec == Init /\ [][Next]_vars /\ Fairness
 

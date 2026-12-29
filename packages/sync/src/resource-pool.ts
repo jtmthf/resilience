@@ -77,7 +77,6 @@ export class ResourcePool<T> {
   #leased = 0
   #creating = 0
   #validating = 0
-  #closed = false
   #drain: CloseDrain | undefined
   #supplying = false
   readonly #demand = new Demand<T>()
@@ -276,12 +275,15 @@ export class ResourcePool<T> {
     return this.#beginClose().wait(options)
   }
 
+  get #closed(): boolean {
+    return this.#drain !== undefined
+  }
+
   #beginClose(): CloseDrain {
     if (this.#drain !== undefined) return this.#drain
     const drain = new CloseDrain()
-    // Both set before anything can run listeners that use or close the pool again.
+    // Set before anything can run listeners that use or close the pool again.
     this.#drain = drain
-    this.#closed = true
     this.#quarantine.clear()
     const reserved = endDemand(this.#demand, new ClosedError('The resource pool was closed'))
     for (const resource of reserved) {
@@ -434,12 +436,13 @@ export class ResourcePool<T> {
       recipient.waiter.release()
     }
     // A failure no caller receives is a lifecycle failure, unless it is only the cancellation of an
-    // abandoned call. Warmup callers receive their spare creations' failures from warmup itself.
-    const unclaimed =
-      recipient === undefined && !creation.warming && !creation.isCancellation(error)
+    // abandoned call. While open, warmup callers receive their spare creations' failures from
+    // warmup itself. During shutdown, any outstanding failure also belongs to close.
+    const unclaimed = recipient === undefined && !creation.isCancellation(error)
+    const reportToDiagnostic = unclaimed && (!creation.warming || this.#closed)
     if (unclaimed && this.#drain !== undefined) this.#drain.fail(error)
     this.#supply()
-    if (unclaimed && this.#onDiagnostic) {
+    if (reportToDiagnostic && this.#onDiagnostic) {
       emitDiagnostic(this.#onDiagnostic, { type: 'create.failed', error })
     }
     if (this.#closed) this.#checkDrain()
@@ -503,8 +506,9 @@ export class ResourcePool<T> {
   }
 
   #retire(resource: Resource<T>): Promise<void> {
-    this.#idle.disarmIfEmpty()
+    // Reserve the slot first: cancelling the idle timer can run callbacks that reenter the pool.
     this.#destruction.reserve()
+    this.#idle.disarmIfEmpty()
     return this.#destruction.run(resource.value)
   }
 
