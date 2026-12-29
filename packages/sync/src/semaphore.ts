@@ -1,3 +1,4 @@
+import { checkInteger } from './check-integer.js'
 import { ClosedError } from './errors.js'
 import type { DisposalHook } from './host-types.js'
 import { LinkedQueue, type Linked } from './linked-queue.js'
@@ -80,19 +81,6 @@ interface Request extends Linked<Request> {
 }
 
 const settled = Promise.resolve()
-
-interface IntegerRange {
-  readonly name: string
-  readonly min: number
-  readonly max: number
-}
-
-function checkInteger(value: number, { name, min, max }: IntegerRange): void {
-  if (typeof value !== 'number') throw new TypeError(`${name} must be a number`)
-  if (!Number.isSafeInteger(value) || value < min || value > max) {
-    throw new RangeError(`${name} must be a safe integer from ${min} to ${max}`)
-  }
-}
 
 /** Holds a permit until the work settles. Work that throws synchronously rejects. */
 async function hold<T>(permit: Permit, work: () => T): Promise<Awaited<T>> {

@@ -192,6 +192,9 @@ A remembered indication of readiness. A manual reset signal stays set until clea
 **Condition**:
 A source of notifications that shared state may have changed. Only current **Waiters** can receive a notification.
 
+**Countdown latch**:
+A gate that opens permanently once a fixed number of completions have been reported. An **Interruption** of a **Waiter** does not count as a report.
+
 **Weight**:
 The number of units of capacity requested together in one **Acquisition** and returned together on release.
 

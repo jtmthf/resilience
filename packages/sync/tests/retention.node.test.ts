@@ -3,7 +3,7 @@ import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { createCancellationScope, type CancellationScope } from '@resiliencejs/cancellation'
 import { expect, it } from 'vitest'
-import { AsyncSignal, Semaphore } from '../src/index.js'
+import { AsyncSignal, CountdownLatch, Semaphore } from '../src/index.js'
 
 setFlagsFromString('--expose-gc')
 const collectGarbage = runInNewContext('gc') as () => void
@@ -115,5 +115,31 @@ it.each(['fulfillment', 'interruption'] as const)(
     // Keep the owners reachable until the count is taken.
     expect([signal.aborted, parent.signal.aborted]).toEqual([false, false])
     expect(semaphore.inUse).toBe(ending === 'fulfillment' ? 0 : 1)
+  },
+)
+
+it.each(['opening', 'interruption'] as const)(
+  'releases latch waits ended by %s while the latch, signal and scope live on',
+  async (ending) => {
+    const latch = new CountdownLatch(1)
+    const { signal } = new AbortController()
+    const parent = createCancellationScope()
+    const wait = () => {
+      const scope = createCancellationScope({ parent })
+      const pending = latch.wait({ signal, scope: ending === 'opening' ? parent : scope })
+      // Observe the rejection without keeping the promise.
+      pending.catch(() => {})
+      return { scope, reference: new WeakRef(pending) }
+    }
+    const waits = Array.from({ length: 500 }, wait)
+    const references = waits.map(({ reference }) => reference)
+    expect(await countRetained(references)).toBe(500)
+
+    if (ending === 'opening') latch.countDown()
+    for (const { scope } of waits.splice(0)) scope.cancel()
+    expect(await countRetained(references)).toBeLessThanOrEqual(2)
+    // Keep the owners reachable until the count is taken.
+    expect([signal.aborted, parent.signal.aborted]).toEqual([false, false])
+    expect(latch.remaining).toBe(ending === 'opening' ? 0 : 1)
   },
 )

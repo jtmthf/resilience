@@ -176,6 +176,62 @@ If other consumers can change the state before you resume, recheck before acting
 Both waits accept `WaitOptions`. Calling `close()` or leaving a `using` block rejects
 pending and future waits with `ClosedError`.
 
+## Countdown latches
+
+`CountdownLatch` lets callers wait until a fixed number of reports have arrived. The last
+`countDown()` wakes every waiter and lets all later waits through.
+
+```ts
+import { CountdownLatch, type WaitOptions } from '@resiliencejs/sync'
+
+export interface Component {
+  readonly start: () => Promise<void>
+}
+
+/** Starts components together and holds requests until every one of them is ready. */
+export class Startup {
+  readonly #ready: CountdownLatch
+
+  constructor(components: readonly Component[]) {
+    this.#ready = new CountdownLatch(components.length)
+    for (const component of components) {
+      component.start().then(
+        () => this.#ready.countDown(),
+        // The last report will never come, so reject the callers instead of leaving them waiting.
+        () => this.#ready.close(),
+      )
+    }
+  }
+
+  /** How many components have yet to start. */
+  get remaining(): number {
+    return this.#ready.remaining
+  }
+
+  /** Interrupting it stops this caller's wait. The components keep starting. */
+  async request<Result>(send: () => Promise<Result>, options?: WaitOptions): Promise<Result> {
+    await this.#ready.wait(options)
+    return send()
+  }
+}
+```
+
+The [tested example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/countdown-latch-example.ts)
+runs on every supported host.
+
+- `countDown()` reports one completion and returns true. Once the latch has opened or closed, it
+  returns false and changes nothing. `remaining` tells how many reports are still needed.
+- A latch opens permanently. It cannot be reset, and closing it afterwards has no effect. With a
+  count of zero, it is open from the start.
+- An interrupted wait leaves the count unchanged. Any caller can report, whether or not it waits.
+- `close()` rejects pending and future waits with a `ClosedError` if the latch has yet to open.
+  Close it when a report will never come, as `Startup` does. Declare it with `using` to close it at
+  the end of a block.
+
+The latch counts reports, not reporters, so make sure that each task reports only once. Unsupported:
+adding to the count, and passing a result or an error to the waiters. A caller that waits before making
+a report the latch still needs waits for itself.
+
 ## Interrupting a wait
 
 Interruptible waits accept `WaitOptions`: an `AbortSignal` as `signal`, a

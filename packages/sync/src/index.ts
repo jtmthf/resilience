@@ -1,4 +1,5 @@
 export { AsyncSignal, type AsyncSignalOptions } from './async-signal.js'
+export { CountdownLatch } from './countdown-latch.js'
 export { Deferred } from './deferred.js'
 export { ClosedError, LeaseReleasedError } from './errors.js'
 export { Mutex } from './mutex.js'

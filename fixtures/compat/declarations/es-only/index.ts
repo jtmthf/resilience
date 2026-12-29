@@ -34,6 +34,7 @@ import {
   AsyncSignal,
   Condition,
   ClosedError,
+  CountdownLatch,
   Deferred,
   Mutex,
   Permit,
@@ -314,6 +315,10 @@ export const exclusiveInference: true[] = [true, true] satisfies [
   Equal<typeof exclusiveSync, Promise<User>>,
   Equal<typeof exclusiveAsync, Promise<User>>,
 ]
+
+const latch = new CountdownLatch(1)
+export const opened: Promise<void> = latch.wait(waitOptions)
+export const reported: boolean = latch.countDown()
 
 const documents = new ReadWriteLock()
 export const shared: Promise<Permit> = documents.acquireRead(waitOptions)

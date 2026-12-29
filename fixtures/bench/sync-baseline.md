@@ -476,3 +476,37 @@ the broader comparison with other pool implementations.
 | Hand-written |        0.087 | 0.086–0.094 |           0.537 |
 | Manual lease |        0.175 | 0.173–0.179 |           0.830 |
 | Callback     |        0.175 | 0.171–0.182 |           0.894 |
+
+## Countdown latches
+
+Run `pnpm bench latch latch-shared`. A latch opens once, so `latch` creates one for each operation, waits for
+it and makes the two reports that open it. `latch-shared` opens one latch that 1,000 callers are waiting for,
+and divides the time between them. The hand-written latch is a count and one promise that every waiter shares.
+It cannot close, refuse late reports or let one caller stop waiting. `CountdownLatch` does all of these, gives
+each waiter its own promise and removes an ended waiter at once. The signal and scope stay live, so their rows
+measure subscribing and detaching, not interruption.
+
+Revision 53efee5cbdb313223337856423f03a764a0961a4
+
+Node.js v26.15.1, Apple M2, darwin 27.3.0 arm64
+
+Each cell gives the first and second run. The load average was about 4. Another benchmark started during the
+second run, which was up to 10% slower throughout, including the hand-written rows.
+
+| Scenario       | Library             |         µs/op |                     Range |         KB/op |
+| -------------- | ------------------- | ------------: | ------------------------: | ------------: |
+| `latch`        | hand-written        | 0.104 / 0.108 | 0.100–0.105 / 0.107–0.115 | 0.801 / 0.802 |
+| `latch`        | resilience          | 0.169 / 0.177 | 0.169–0.173 / 0.174–0.178 | 1.528 / 1.532 |
+| `latch`        | resilience (scope)  | 0.295 / 0.317 | 0.293–0.297 / 0.311–0.318 | 2.129 / 2.131 |
+| `latch`        | resilience (signal) | 0.500 / 0.539 | 0.497–0.518 / 0.528–0.549 | 2.936 / 2.942 |
+| `latch-shared` | hand-written        | 0.102 / 0.109 | 0.101–0.102 / 0.107–0.109 | 0.570 / 0.570 |
+| `latch-shared` | resilience          | 0.186 / 0.195 | 0.185–0.189 / 0.194–0.195 | 1.142 / 1.143 |
+| `latch-shared` | resilience (scope)  | 0.376 / 0.414 | 0.372–0.380 / 0.382–0.428 | 1.655 / 1.656 |
+| `latch-shared` | resilience (signal) | 0.458 / 0.501 | 0.456–0.465 / 0.498–0.506 | 1.931 / 1.933 |
+
+A latch costs about 0.07 µs and 0.7 KB more than the hand-written one, and each extra waiter about 0.08 µs and
+0.6 KB more, mostly for its own promise and its place in the signal's queue. Following a scope or signal adds
+the same kind of cost as it does for a signal's own waits.
+
+The signal's source has not changed. The semaphore's changed only in where the check of its constructor's
+arguments is defined, so neither was measured again.
