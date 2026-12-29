@@ -1,6 +1,13 @@
 import { createCancellationScope } from '@resiliencejs/cancellation'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { AsyncSignal, Barrier, CountdownLatch, ResourcePool, Semaphore } from '../src/index.js'
+import {
+  AsyncSignal,
+  Barrier,
+  CountdownLatch,
+  ResourcePool,
+  Semaphore,
+  Singleflight,
+} from '../src/index.js'
 
 function spyOnHost() {
   return {
@@ -233,6 +240,35 @@ it.each(['fulfillment', 'failure', 'close', 'interrupt'] as const)(
     else if (ending === 'interrupt') scope.cancel()
     else if (ending === 'failure') creation.reject(new Error('refused'))
     else creation.resolve('a')
+    await Promise.allSettled([wait])
+    expect(unsubscribe).toHaveBeenCalledOnce()
+  },
+)
+
+it('uses no host subscription or timer for a flight whose callers have no signal', async () => {
+  const flights = new Singleflight<string, string>()
+  const scope = createCancellationScope()
+  await Promise.all([flights.run('ada', () => 'Ada'), flights.run('ada', () => 'Ada', { scope })])
+  expectHostUnused()
+})
+
+it.each(['success', 'failure', 'interruption'] as const)(
+  'detaches from the signal once a shared wait ends by %s',
+  async (ending) => {
+    const flights = new Singleflight<string, string>()
+    const gate = Promise.withResolvers<string>()
+    const { signal } = new AbortController()
+    const scope = createCancellationScope()
+    const composed = new AbortController().signal
+    host.compose.mockReturnValue(composed)
+    const subscribe = vi.spyOn(composed, 'addEventListener')
+    const unsubscribe = vi.spyOn(composed, 'removeEventListener')
+    const wait = flights.run('ada', () => gate.promise, { signal, scope })
+    expect(subscribe).toHaveBeenCalledOnce()
+    expect(unsubscribe).not.toHaveBeenCalled()
+    if (ending === 'success') gate.resolve('Ada')
+    else if (ending === 'failure') gate.reject('unavailable')
+    else scope.cancel()
     await Promise.allSettled([wait])
     expect(unsubscribe).toHaveBeenCalledOnce()
   },

@@ -1,4 +1,5 @@
-import { catchUp, closeTogether, Semaphore, whenIdle, type Permit } from './semaphore.js'
+import { KeyedSemaphore } from './keyed-semaphore.js'
+import type { Permit } from './semaphore.js'
 import type { WaitOptions } from './waiter.js'
 
 /**
@@ -13,20 +14,18 @@ import type { WaitOptions } from './waiter.js'
  * in the same order.
  */
 export class KeyedMutex<K> {
-  /** A one-unit semaphore for each key in use. */
-  readonly #active = new Map<K, Semaphore>()
-  #closed = false
+  readonly #semaphore = new KeyedSemaphore<K>(1)
 
   /**
    * Keys that somebody holds or waits for. An abort listener that runs while a
    * call is being refused can also see the key of that call.
    */
   get size(): number {
-    return this.#active.size
+    return this.#semaphore.size
   }
 
   get closed(): boolean {
-    return this.#closed
+    return this.#semaphore.closed
   }
 
   /**
@@ -37,10 +36,7 @@ export class KeyedMutex<K> {
   // The key and the work play obviously different roles, and match `Mutex` otherwise.
   // oxlint-disable-next-line max-params
   runExclusive<T>(key: K, work: () => T, options?: WaitOptions): Promise<Awaited<T>> {
-    const semaphore = this.#semaphoreFor(key)
-    const outcome = semaphore.run(work, options)
-    this.#forgetIfIdle(key, semaphore)
-    return outcome
+    return this.#semaphore.run(key, work, options)
   }
 
   /**
@@ -52,10 +48,7 @@ export class KeyedMutex<K> {
    * interruption follows before it resumes.
    */
   acquire(key: K, options?: WaitOptions): Promise<Permit> {
-    const semaphore = this.#semaphoreFor(key)
-    const permit = semaphore.acquire(options)
-    this.#forgetIfIdle(key, semaphore)
-    return permit
+    return this.#semaphore.acquire(key, options)
   }
 
   /**
@@ -65,7 +58,7 @@ export class KeyedMutex<K> {
    * @throws {ClosedError} if the mutex is closed.
    */
   tryAcquire(key: K): Permit | undefined {
-    return this.#semaphoreFor(key).tryAcquire()
+    return this.#semaphore.tryAcquire(key)
   }
 
   /**
@@ -73,37 +66,6 @@ export class KeyedMutex<K> {
    * `ClosedError`. Owners keep their permits. Repeated calls have no effect.
    */
   close(): void {
-    catchUp([...this.#active.values()])
-    // Catching up can run listeners that close the mutex or use more keys.
-    if (this.#closed) return
-    this.#closed = true
-    closeTogether([...this.#active.values()])
-  }
-
-  #semaphoreFor(key: K): Semaphore {
-    const active = this.#active.get(key)
-    if (active) return active
-    const semaphore = new Semaphore(1)
-    if (this.#closed) {
-      // It refuses the caller by the usual rules, so the key need not be remembered.
-      semaphore.close()
-      return semaphore
-    }
-    this.#active.set(key, semaphore)
-    // A semaphore in use is always the current one for its key, so this cannot forget another.
-    whenIdle(semaphore, () => {
-      this.#active.delete(key)
-    })
-    return semaphore
-  }
-
-  /**
-   * Forgets a key whose caller was refused before it took or waited for anything.
-   * Refusing it can run listeners that free the key and use it again, so another
-   * semaphore can have replaced this one.
-   */
-  #forgetIfIdle(key: K, semaphore: Semaphore): void {
-    if (semaphore.inUse > 0 || semaphore.pending > 0) return
-    if (this.#active.get(key) === semaphore) this.#active.delete(key)
+    this.#semaphore.close()
   }
 }

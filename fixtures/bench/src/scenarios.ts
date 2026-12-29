@@ -16,10 +16,12 @@ import {
   CountdownLatch,
   Deferred,
   KeyedMutex,
+  KeyedSemaphore,
   Mutex,
   ReadWriteLock,
   ResourcePool,
   Semaphore,
+  Singleflight,
   withTaskGroup,
   type WaitOptions,
 } from '@resiliencejs/sync'
@@ -30,6 +32,7 @@ import * as cockatiel from 'cockatiel'
 import { Effect, Schedule } from 'effect'
 import { backOff } from 'exponential-backoff'
 import CircuitBreaker from 'opossum'
+import pMemoize from 'p-memoize'
 import pRetry from 'p-retry'
 import pTimeout from 'p-timeout'
 
@@ -445,18 +448,24 @@ class HandWrittenWeightedQueue {
     this.#free = capacity
   }
 
+  get free(): number {
+    return this.#free
+  }
+
   take(weight: number): boolean {
     if (this.#waiting.length > 0 || weight > this.#free) return false
     this.#free -= weight
     return true
   }
 
+  wait(weight: number): Promise<void> {
+    const { promise, resolve } = Promise.withResolvers<void>()
+    this.#waiting.push({ weight, start: resolve })
+    return promise
+  }
+
   async run(work: Run, weight: number): Promise<string> {
-    if (!this.take(weight)) {
-      const { promise, resolve } = Promise.withResolvers<void>()
-      this.#waiting.push({ weight, start: resolve })
-      await promise
-    }
+    if (!this.take(weight)) await this.wait(weight)
     try {
       return await work()
     } finally {
@@ -583,6 +592,29 @@ class HandWrittenKeyedQueue {
   }
 }
 
+const KEY_CAPACITY = 4
+
+/** The least code that shares each key's weighted capacity in arrival order and forgets a free key. */
+class HandWrittenKeyedWeightedQueue {
+  readonly #active = new Map<string, HandWrittenWeightedQueue>()
+
+  async run(key: string, { work, weight }: { work: Run; weight: number }): Promise<string> {
+    let queue = this.#active.get(key)
+    if (queue === undefined) {
+      queue = new HandWrittenWeightedQueue(KEY_CAPACITY)
+      this.#active.set(key, queue)
+    }
+    if (!queue.take(weight)) await queue.wait(weight)
+    try {
+      return await work()
+    } finally {
+      queue.add(weight)
+      // Every weight fits a free key, so nobody can be waiting for it.
+      if (queue.free === KEY_CAPACITY) this.#active.delete(key)
+    }
+  }
+}
+
 /** A map of locks that creates one for each key and never forgets it. */
 class KeptLocks<Lock> {
   readonly #locks = new Map<string, Lock>()
@@ -624,6 +656,56 @@ function keyedLibraries(count: number): Scenario['libraries'] {
     'resilience (signal)': () => keyed.runExclusive(nextKey(), succeed, { signal: liveSignal }),
     'resilience (kept Mutexes)': () => keptMutexes.for(nextKey()).runExclusive(succeed),
     'async-mutex (kept)': () => keptAsyncMutexes.for(nextKey()).runExclusive(succeed),
+  }
+}
+
+function keyedWeightedLibraries(count: number, nextWeight: () => number): Scenario['libraries'] {
+  const nextKey = keysOf(count)
+  const handWritten = new HandWrittenKeyedWeightedQueue()
+  const keyed = new KeyedSemaphore<string>(KEY_CAPACITY)
+  const keptSemaphores = new KeptLocks(() => new Semaphore(KEY_CAPACITY))
+  const keptAsyncMutexes = new KeptLocks(() => new AsyncMutexSemaphore(KEY_CAPACITY))
+  return {
+    'hand-written': () => handWritten.run(nextKey(), { work: succeed, weight: nextWeight() }),
+    resilience: () => keyed.run(nextKey(), succeed, { weight: nextWeight() }),
+    'resilience (scope)': () =>
+      keyed.run(nextKey(), succeed, { weight: nextWeight(), scope: liveScope }),
+    'resilience (signal)': () =>
+      keyed.run(nextKey(), succeed, { weight: nextWeight(), signal: liveSignal }),
+    'resilience (kept Semaphores)': () =>
+      keptSemaphores.for(nextKey()).run(succeed, { weight: nextWeight() }),
+    'async-mutex (kept)': () => keptAsyncMutexes.for(nextKey()).runExclusive(succeed, nextWeight()),
+  }
+}
+
+/** The least code that shares outstanding work and forgets it once it finishes. */
+class HandWrittenFlights {
+  readonly #outstanding = new Map<string, Promise<string>>()
+
+  run(key: string, work: Run): Promise<string> {
+    const outstanding = this.#outstanding.get(key)
+    if (outstanding) return outstanding
+    const outcome = work().finally(() => {
+      this.#outstanding.delete(key)
+    })
+    this.#outstanding.set(key, outcome)
+    return outcome
+  }
+}
+
+function flightLibraries(count: number): Scenario['libraries'] {
+  const nextKey = keysOf(count)
+  const handWritten = new HandWrittenFlights()
+  const flights = new Singleflight<string, string>()
+  const memoized = pMemoize((_key: string) => succeed(), { cache: false })
+  return {
+    'hand-written': () => handWritten.run(nextKey(), succeed),
+    resilience: () => flights.run(nextKey(), succeed),
+    'resilience (reads signal)': () =>
+      flights.run(nextKey(), ({ signal }) => succeedWithSignal(signal)),
+    'resilience (scope)': () => flights.run(nextKey(), succeed, { scope: liveScope }),
+    'resilience (signal)': () => flights.run(nextKey(), succeed, { signal: liveSignal }),
+    'p-memoize (no cache)': () => memoized(nextKey()),
   }
 }
 
@@ -1021,6 +1103,52 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
     calls: 1,
     concurrency: 1_000,
     libraries: keyedLibraries(10),
+  },
+  'keyed-weighted-reuse': {
+    description:
+      'Hold two of the four units of one of 10 free keys at a time through one asynchronous callback.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: keyedWeightedLibraries(10, () => 2),
+  },
+  'keyed-weighted-independent': {
+    description:
+      'Hold two of the four units of 1,000 free keys at once, each through one asynchronous callback.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1_000,
+    libraries: keyedWeightedLibraries(1_000, () => 2),
+  },
+  'keyed-weighted-contended': {
+    description:
+      'Share 10 keys of four units between 1,000 callers queued at once, with weights from 1 to 4.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1_000,
+    libraries: keyedWeightedLibraries(10, mixedWeight),
+  },
+  'flight-reuse': {
+    description:
+      'Run one asynchronous callback at a time for one of 10 keys, with nobody to share it.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: flightLibraries(10),
+  },
+  'flight-independent': {
+    description: 'Run 1,000 asynchronous callbacks at once, each for its own key.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1_000,
+    libraries: flightLibraries(1_000),
+  },
+  'flight-shared': {
+    description: 'Share one asynchronous callback between 1,000 callers of one key.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1_000,
+    libraries: flightLibraries(1),
   },
   'semaphore-cancellation': {
     description:

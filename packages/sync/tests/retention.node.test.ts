@@ -7,9 +7,10 @@ import {
   AsyncSignal,
   Barrier,
   CountdownLatch,
-  KeyedMutex,
+  KeyedSemaphore,
   ResourcePool,
   Semaphore,
+  Singleflight,
   TaskGroup,
   type Permit,
 } from '../src/index.js'
@@ -128,20 +129,22 @@ it.each(['fulfillment', 'interruption'] as const)(
 )
 
 it.each(['release', 'interruption', 'closure'] as const)(
-  'releases the object keys of a keyed mutex after %s while everything else lives on',
+  'releases the object keys of a keyed semaphore after %s while everything else lives on',
   async (ending) => {
-    const mutex = new KeyedMutex<object>()
+    const semaphore = new KeyedSemaphore<object>(3)
     const controller = new AbortController()
     const { signal } = new AbortController()
     const permits: Permit[] = []
     const waits: Promise<unknown>[] = []
     const use = () => {
       const key = {}
-      const permit = mutex.tryAcquire(key)
-      if (!permit) throw new Error('Expected a free key')
-      permits.push(permit)
+      for (const weight of [1, 2]) {
+        const permit = semaphore.tryAcquire(key, { weight })
+        if (!permit) throw new Error('Expected free capacity')
+        permits.push(permit)
+      }
       const options = { signal: ending === 'interruption' ? controller.signal : signal }
-      const wait = mutex.runExclusive(key, () => {}, options)
+      const wait = semaphore.run(key, () => {}, options)
       wait.catch(() => {})
       waits.push(wait)
       return new WeakRef(key)
@@ -150,14 +153,14 @@ it.each(['release', 'interruption', 'closure'] as const)(
     expect(await countRetained(references)).toBe(500)
 
     if (ending === 'interruption') controller.abort('stopped')
-    if (ending === 'closure') mutex.close()
+    if (ending === 'closure') semaphore.close()
     for (const permit of permits) permit.release()
     await Promise.allSettled(waits)
-    expect(mutex.size).toBe(0)
+    expect(semaphore.size).toBe(0)
     expect(await countRetained(references)).toBeLessThanOrEqual(2)
     // Keep the owners reachable until the count is taken.
-    expect([permits.length, waits.length, signal.aborted]).toEqual([500, 500, false])
-    expect(mutex.closed).toBe(ending === 'closure')
+    expect([permits.length, waits.length, signal.aborted]).toEqual([1_000, 500, false])
+    expect(semaphore.closed).toBe(ending === 'closure')
   },
 )
 
@@ -274,3 +277,55 @@ it.each(['fulfillment', 'interruption', 'failure', 'closure'] as const)(
     for (const { scope } of waits) scope.dispose()
   },
 )
+
+it.each(['success', 'failure'] as const)(
+  'releases the keys and outcomes of flights after %s while everything else lives on',
+  async (ending) => {
+    const flights = new Singleflight<object, object>()
+    const { signal } = new AbortController()
+    const scope = createCancellationScope()
+    const gate = Promise.withResolvers<void>()
+    const references: WeakRef<object>[] = []
+    const share = () => {
+      const [key, outcome] = [{}, {}]
+      const load = async () => {
+        await gate.promise
+        if (ending === 'failure') throw outcome
+        return outcome
+      }
+      for (const options of [undefined, { signal }, { scope }]) {
+        const wait = flights.run(key, load, options)
+        // Observe the rejection without keeping the promise.
+        wait.catch(() => {})
+        references.push(new WeakRef(wait))
+      }
+      references.push(new WeakRef(key), new WeakRef(outcome))
+    }
+    for (let index = 0; index < 200; index++) share()
+    expect(await countRetained(references)).toBe(1_000)
+    gate.resolve()
+    // The engine can hold on to the last few flights, with five references each. A leak would keep 200.
+    expect(await countRetained(references)).toBeLessThan(50)
+    // Keep the owners reachable until the count is taken.
+    expect([signal.aborted, scope.signal.aborted]).toEqual([false, false])
+    expect(await flights.run({}, () => signal)).toBe(signal)
+  },
+)
+
+it('releases callers who leave a flight that never finishes', async () => {
+  const flights = new Singleflight<string, void>()
+  const { promise } = Promise.withResolvers<void>()
+  void flights.run('stuck', () => promise)
+  const controller = new AbortController()
+  const join = () => {
+    const wait = flights.run('stuck', () => promise, { signal: controller.signal })
+    wait.catch(() => {})
+    return new WeakRef(wait)
+  }
+  const references = Array.from({ length: 500 }, join)
+  expect(await countRetained(references)).toBe(500)
+  controller.abort('left')
+  expect(await countRetained(references)).toBeLessThanOrEqual(2)
+  // Keep the flight reachable until the count is taken.
+  expect(flights).toBeInstanceOf(Singleflight)
+})

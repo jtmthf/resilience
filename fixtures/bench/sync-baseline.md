@@ -651,6 +651,54 @@ while owning work through completion. The child does not read its context.
 | Promise.allSettled | 0.295 | 0.291–0.301 | 1.275 |
 | resilience         | 0.543 | 0.536–0.547 | 1.562 |
 
+## Singleflight
+
+Run `pnpm bench flight-reuse flight-independent flight-shared`. Every row runs the first caller's asynchronous
+callback, gives concurrent callers of the key the same outcome and forgets the key once the callback finishes.
+`flight-reuse` cycles through 10 keys one call at a time, so nobody shares. `flight-independent` runs 1,000 keys
+at once. `flight-shared` gives one key 1,000 callers.
+
+The hand-written map and `p-memoize`, with its cache disabled, return one promise to every caller. No caller can
+stop waiting, and the work gets no signal. `p-memoize` also delays the callback by a microtask. `Singleflight`
+gives each caller its own promise, which a signal, scope or deadline can end without disturbing the others, and
+gives the work a cancellation scope that belongs to no caller. In the `reads signal` rows the work checks its
+signal. The `scope` and `signal` rows pass a live interruption source with each call.
+
+Revision 202b596fe14ca6428822a0d4fe16107c1c481558
+
+Node.js v26.15.1, Apple M2, darwin 27.3.0 arm64
+
+Each cell gives the first and second run. The load average was between 4.2 and 5.4 and the second run was slower
+throughout, so compare rows only within a run.
+
+| Scenario             | Library                   |         µs/op |                     Range |         KB/op |
+| -------------------- | ------------------------- | ------------: | ------------------------: | ------------: |
+| `flight-reuse`       | hand-written              | 0.192 / 0.218 | 0.191–0.195 / 0.217–0.231 | 0.963 / 0.963 |
+| `flight-reuse`       | p-memoize (no cache)      | 0.210 / 0.232 | 0.207–0.211 / 0.231–0.232 | 1.109 / 1.109 |
+| `flight-reuse`       | resilience                | 0.620 / 0.713 | 0.620–0.634 / 0.713–0.714 | 1.964 / 1.968 |
+| `flight-reuse`       | resilience (scope)        | 0.812 / 0.977 | 0.809–0.818 / 0.944–1.302 | 2.594 / 2.595 |
+| `flight-reuse`       | resilience (signal)       | 0.953 / 1.102 | 0.952–0.955 / 1.101–1.121 | 3.373 / 3.371 |
+| `flight-reuse`       | resilience (reads signal) | 0.986 / 1.157 | 0.980–0.990 / 1.140–1.217 | 2.355 / 2.355 |
+| `flight-independent` | hand-written              | 0.233 / 0.259 | 0.232–0.252 / 0.259–0.292 | 1.008 / 1.008 |
+| `flight-independent` | p-memoize (no cache)      | 0.259 / 0.288 | 0.258–0.262 / 0.281–0.308 | 1.154 / 1.154 |
+| `flight-independent` | resilience                | 0.665 / 0.772 | 0.665–0.666 / 0.741–0.812 | 2.021 / 2.021 |
+| `flight-independent` | resilience (scope)        | 0.861 / 1.019 | 0.850–0.866 / 0.989–1.348 | 2.544 / 2.547 |
+| `flight-independent` | resilience (signal)       | 0.943 / 1.072 | 0.937–0.947 / 1.052–1.161 | 2.809 / 2.808 |
+| `flight-independent` | resilience (reads signal) | 1.020 / 1.175 | 1.019–1.028 / 1.163–1.208 | 2.381 / 2.382 |
+| `flight-shared`      | hand-written              | 0.063 / 0.068 | 0.062–0.063 / 0.068–0.069 | 0.210 / 0.210 |
+| `flight-shared`      | p-memoize (no cache)      | 0.075 / 0.080 | 0.075–0.075 / 0.080–0.083 | 0.387 / 0.387 |
+| `flight-shared`      | resilience                | 0.222 / 0.271 | 0.222–0.223 / 0.258–0.299 | 0.695 / 0.691 |
+| `flight-shared`      | resilience (reads signal) | 0.225 / 0.271 | 0.224–0.229 / 0.258–0.274 | 0.748 / 0.749 |
+| `flight-shared`      | resilience (scope)        | 0.413 / 0.482 | 0.409–0.423 / 0.479–0.509 | 1.249 / 1.247 |
+| `flight-shared`      | resilience (signal)       | 0.490 / 0.576 | 0.487–0.494 / 0.559–0.592 | 1.525 / 1.526 |
+
+A flight that nobody shares costs 0.4 to 0.5 µs and 1 KB more than the hand-written map, for its scope, its set of
+callers and the caller's own promise. Each caller that joins costs about 0.2 µs and 0.5 KB more, mostly for
+that promise. Creating the scope only when the work reads its signal allocated 7% less in `flight-reuse` without a
+clear gain in time, which did not justify a separate case for work that first reads its signal after the flight.
+
+The existing primitives and execution packages have not changed, so their scenarios were not measured again.
+
 ## Concurrent resource acquisition (#176)
 
 Run `pnpm bench pool-use pool-contended pool-create pool-cancellation`. `pool-contended` shares one warm resource
@@ -693,8 +741,9 @@ resource costs about 0.5 µs, little beside opening a real connection.
 ### Warm borrowing
 
 The pool no longer builds on a semaphore, so `pool-use` was compared with
-f932442440d07e9b913cf41f09f315438f4500d5 in three pairs, alternating which ran first, at a load average between 4 and 4.6. Each time is the median of the three
-runs in µs/op, and each ratio is the median of the paired ratios.
+f932442440d07e9b913cf41f09f315438f4500d5 in three pairs, alternating which ran first, at a load average
+between 4 and 4.6. Each time is the median of the three runs in µs/op, and each ratio is the median of the
+paired ratios.
 
 | Library            | Before | After | Time ratio | Ratio range |         KB/op | KB ratio |
 | ------------------ | -----: | ----: | ---------: | ----------: | ------------: | -------: |

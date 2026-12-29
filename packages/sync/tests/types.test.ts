@@ -8,15 +8,18 @@ import {
   CountdownLatch,
   Deferred,
   KeyedMutex,
+  KeyedSemaphore,
   Mutex,
   ReadWriteLock,
   ResourcePool,
   Semaphore,
+  Singleflight,
   withTaskGroup,
   type AcquireOptions,
   type AsyncSignalOptions,
   type CreateContext,
   type Lease,
+  type FlightContext,
   type Permit,
   type WaitOptions,
 } from '../src/index.js'
@@ -217,6 +220,36 @@ it('infers the result of exclusive work for any type of key', () => {
   expectTypeOf(mutex.size).toEqualTypeOf<number>()
 })
 
+export function rejectedTenants(
+  semaphore: KeyedSemaphore<string>,
+  controller: AbortController,
+): void {
+  // @ts-expect-error every key has the same capacity, which has no default
+  new KeyedSemaphore<string>()
+  // @ts-expect-error a key cannot have its own capacity
+  semaphore.tryAcquire('a', { capacity: 2 })
+  // @ts-expect-error every operation names its key
+  void semaphore.acquire({ weight: 1 })
+  // @ts-expect-error a weight belongs under a named option
+  void semaphore.acquire('a', 2)
+  // @ts-expect-error an immediate acquisition cannot be interrupted
+  semaphore.tryAcquire('a', { signal: controller.signal })
+  // @ts-expect-error the shared capacity is fixed
+  semaphore.capacity = 2
+}
+
+it('infers the result of limited work and takes the options of a semaphore', () => {
+  const semaphore = new KeyedSemaphore<{ readonly id: number }>(2)
+  const key = { id: 1 }
+  const options: AcquireOptions = { weight: 2 }
+  expectTypeOf(semaphore.run(key, () => 1, options)).toEqualTypeOf<Promise<number>>()
+  expectTypeOf(semaphore.run(key, () => Promise.resolve('a'))).toEqualTypeOf<Promise<string>>()
+  expectTypeOf(semaphore.acquire(key)).toEqualTypeOf<Promise<Permit>>()
+  expectTypeOf(semaphore.tryAcquire(key, { weight: 1 })).toEqualTypeOf<Permit | undefined>()
+  expectTypeOf(semaphore.capacity).toEqualTypeOf<number>()
+  expectTypeOf(semaphore.size).toEqualTypeOf<number>()
+})
+
 export function rejectedReports(latch: CountdownLatch, controller: AbortController): void {
   // @ts-expect-error a latch needs a count
   new CountdownLatch()
@@ -300,4 +333,32 @@ it('infers the resource of a pool from a factory that takes a signal or nothing'
   const used = pool.use(({ id }) => Promise.resolve(id), options)
   expectTypeOf(used).toEqualTypeOf<Promise<number>>()
   expect(await used).toBe(1)
+})
+
+export function rejectedFlights(
+  flights: Singleflight<string, number>,
+  controller: AbortController,
+): void {
+  // @ts-expect-error every caller of a key expects the same type of result
+  void flights.run('a', () => 'one')
+  // @ts-expect-error the key has the type the flights were created with
+  void flights.run(1, () => 1)
+  // @ts-expect-error a signal belongs under a named option
+  void flights.run('a', () => 1, controller.signal)
+}
+
+it('shares results of one type and gives the work a signal', async () => {
+  const flights = new Singleflight<string, number>()
+  const options: WaitOptions = {}
+  const sync = flights.run('sync', () => 1, options)
+  const shared = flights.run('async', (context) => {
+    // It can only observe cancellation, because it shares its scope with every caller.
+    expectTypeOf(context).toEqualTypeOf<{ readonly signal: AbortSignal }>()
+    expectTypeOf(context).toEqualTypeOf<FlightContext>()
+    expectTypeOf(context.signal).toEqualTypeOf<AbortSignal>()
+    return Promise.resolve(1)
+  })
+  expectTypeOf(sync).toEqualTypeOf<Promise<number>>()
+  expectTypeOf(shared).toEqualTypeOf<Promise<number>>()
+  await Promise.all([sync, shared])
 })
