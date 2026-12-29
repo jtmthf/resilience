@@ -243,7 +243,12 @@ describe('an attempt that finishes in time', () => {
       expect(aborted[0]).toBe(readsSignal ? true : undefined)
       aborted.length = 0
       const broken = start(Infinity, readsSignal)
-      await expect(broken.outcome).rejects.toThrow('No clock')
+      const outcome = await broken.outcome
+      expect(outcome).toMatchObject({
+        kind: 'failure',
+        failureSource: 'policy-exception',
+        error: { message: 'No clock' },
+      })
       expect(broken.outstandingWork).toBe(0)
       aborted.length = 0
     }

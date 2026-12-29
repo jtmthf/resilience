@@ -5,6 +5,7 @@ import { expect, it } from 'vitest'
 import { Deadline, Duration } from '@resiliencejs/time'
 import { createVirtualClock } from '@resiliencejs/time/testing'
 import { createCancellationScope } from '../src/index.js'
+import { failingTime } from './failing-time.js'
 
 setFlagsFromString('--expose-gc')
 const collectGarbage = runInNewContext('gc') as () => void
@@ -51,6 +52,40 @@ it('releases deadline timers and external subscriptions on expiry', () => {
   expect(clock.pendingTimerCount).toBe(0)
   expect(dependents(external.signal)).toBeLessThanOrEqual(1)
   expect(dependents(parent.signal)).toBe(0)
+})
+
+it('releases deadline timers and scopes disposed while their clock throws', async () => {
+  const clock = createVirtualClock()
+  const { time, fail, recover } = failingTime(clock)
+  const external = new AbortController()
+  const parent = createCancellationScope({
+    deadline: Deadline.after(Duration.seconds(10), time),
+    time,
+  })
+  const references = Array.from({ length: 500 }, () => {
+    const scope = createCancellationScope({
+      parent,
+      signal: external.signal,
+      deadline: Deadline.after(Duration.seconds(5), time),
+      time,
+    })
+    fail()
+    scope.dispose()
+    recover()
+    scope.dispose()
+    return new WeakRef(scope)
+  })
+  expect(clock.pendingTimerCount).toBe(1)
+  // A WeakRef keeps its target alive until the current job ends.
+  await new Promise((resolve) => {
+    setImmediate(resolve)
+  })
+  collectGarbage()
+  const retained = references.filter((reference) => reference.deref() !== undefined).length
+  expect(retained).toBeLessThanOrEqual(2)
+  expect([parent.signal.aborted, external.signal.aborted]).toEqual([false, false])
+  parent.dispose()
+  expect(clock.pendingTimerCount).toBe(0)
 })
 
 it.each([

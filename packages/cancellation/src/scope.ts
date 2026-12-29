@@ -76,7 +76,8 @@ export interface CancellationScope extends DisposalHook {
   /**
    * Ends the scope and its attached descendants, so none can be a parent again.
    * Cancels any still active with a {@link ScopeDisposedError}. Repeated calls
-   * have no effect.
+   * have no effect. Disposal still completes if the time source throws while
+   * checking the deadline; that error is not reported.
    */
   dispose(): void
 }
@@ -142,6 +143,24 @@ interface Follower {
   readonly scope: Scope
   readonly external: AbortSignal
   readonly outer: Follower | undefined
+}
+
+interface RecordContext {
+  /** The external signal whose abort notification is in progress, if any. */
+  readonly notifying?: AbortSignal | undefined
+  /** Whether a throwing deadline clock should be ignored. */
+  readonly ignoreClockErrors?: boolean | undefined
+}
+
+const STRICT_RECORD: RecordContext = {}
+const TOLERANT_RECORD: RecordContext = { ignoreClockErrors: true }
+
+function recordContext(
+  notifying: AbortSignal | undefined,
+  ignoreClockErrors: boolean,
+): RecordContext {
+  if (notifying === undefined) return ignoreClockErrors ? TOLERANT_RECORD : STRICT_RECORD
+  return { notifying, ignoreClockErrors }
 }
 
 /**
@@ -300,7 +319,8 @@ class Scope implements CancellationScope {
   dispose(): void {
     if (this.#disposed) return
     this.#disposed = true
-    this.#apply(new Request('disposal', createDisposalReason))
+    const ignoreClockErrors = true
+    this.#apply(new Request('disposal', createDisposalReason), ignoreClockErrors)
   }
 
   [Symbol.dispose](): void {
@@ -308,9 +328,9 @@ class Scope implements CancellationScope {
   }
 
   /** Cancels the subtree unless an earlier cancellation already won. */
-  #apply(request: Request): void {
-    if (this.#catchUp() !== undefined) return
-    this.#record(request)
+  #apply(request: Request, ignoreClockErrors = false): void {
+    if (this.#catchUp(ignoreClockErrors) !== undefined) return
+    this.#record(request, ignoreClockErrors ? TOLERANT_RECORD : STRICT_RECORD)
     this.#abort()
   }
 
@@ -328,18 +348,28 @@ class Scope implements CancellationScope {
   }
 
   /** Applies any cancellation whose notification has yet to reach this scope. */
-  #catchUp(): Request | undefined {
-    const top = this.#recordExternal() ?? this
+  #catchUp(ignoreClockErrors = false): Request | undefined {
+    const top = this.#recordExternal(undefined, ignoreClockErrors) ?? this
     if (top.#request !== undefined) top.#abort()
-    if (this.#request === undefined) this.#deadlineEnforcer.#expireIfDue()
+    if (this.#request === undefined) this.#deadlineEnforcer.#expireIfDue(ignoreClockErrors)
     return this.#request
   }
 
   /** Cancels the subtree of the scope enforcing a deadline once monotonic time reaches it. */
-  #expireIfDue(): void {
-    if (!this.#deadline.hasExpired) return
-    this.#record(deadlineRequest())
+  #expireIfDue(ignoreClockErrors = false): void {
+    if (!this.#expired(ignoreClockErrors)) return
+    this.#record(deadlineRequest(), ignoreClockErrors ? TOLERANT_RECORD : STRICT_RECORD)
     this.#abort()
+  }
+
+  #expired(ignoreClockErrors: boolean): boolean {
+    if (!ignoreClockErrors) return this.#deadline.hasExpired
+    try {
+      return this.#deadline.hasExpired
+    } catch {
+      // A faulty clock must not interrupt disposal.
+      return false
+    }
   }
 
   #deadlineFired(): void {
@@ -379,12 +409,15 @@ class Scope implements CancellationScope {
    * descendants. Ancestors following `notifying` subscribed first, so they
    * have already recorded it here.
    */
-  #recordExternal(notifying?: AbortSignal): Scope | undefined {
+  #recordExternal(notifying?: AbortSignal, ignoreClockErrors = false): Scope | undefined {
     if (this.#request !== undefined) return undefined
     const outermost = this.#abortedFollower()
     if (outermost === undefined) return undefined
     const { scope, external } = outermost
-    scope.#record(scope.#winner(externalRequest(external)), notifying)
+    scope.#record(
+      scope.#winner(externalRequest(external), ignoreClockErrors),
+      recordContext(notifying, ignoreClockErrors),
+    )
     return scope
   }
 
@@ -401,7 +434,10 @@ class Scope implements CancellationScope {
    * aborted or a descendant's own deadline expired earlier. Callers check this
    * scope's own deadline first.
    */
-  #record(request: Request, notifying?: AbortSignal): void {
+  #record(
+    request: Request,
+    { notifying, ignoreClockErrors = false }: RecordContext = STRICT_RECORD,
+  ): void {
     this.#request = request
     this.#release()
     if (this.#children === undefined) return
@@ -411,9 +447,9 @@ class Scope implements CancellationScope {
         if (child.#request !== undefined) continue
         const external = child.#external
         if (external?.aborted === true && external !== notifying) {
-          child.#request = child.#winner(externalRequest(external))
+          child.#request = child.#winner(externalRequest(external), ignoreClockErrors)
         } else if (child.#deadline !== scope.#deadline && scope.#request !== undefined) {
-          child.#request = child.#winner(scope.#request)
+          child.#request = child.#winner(scope.#request, ignoreClockErrors)
         } else {
           child.#request = scope.#request
         }
@@ -433,8 +469,8 @@ class Scope implements CancellationScope {
   // Pre-aborted inputs win at construction. A live request can arrive after a
   // deadline whose timer is still waiting for delivery, which must win whether
   // or not anything read the scope in between.
-  #winner(request: Request): Request {
-    return this.#deadline.hasExpired ? deadlineRequest() : request
+  #winner(request: Request, ignoreClockErrors = false): Request {
+    return this.#expired(ignoreClockErrors) ? deadlineRequest() : request
   }
 
   /** Aborts the recorded subtree's signals, descendants first, and releases it. */

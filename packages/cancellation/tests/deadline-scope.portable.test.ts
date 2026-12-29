@@ -7,7 +7,14 @@ import {
   WallClockInstant,
 } from '@resiliencejs/time'
 import { createVirtualClock, type VirtualClock } from '@resiliencejs/time/testing'
-import { createCancellationScope, DeadlineExceededError, ScopeDisposedError } from '../src/index.js'
+import {
+  createCancellationScope,
+  DeadlineExceededError,
+  ScopeDisposedError,
+  withCancellationScope,
+} from '../src/index.js'
+import { whenCancelled } from '../src/internal.js'
+import { failingTime } from './failing-time.js'
 
 const seconds = (quantity: number) => Duration.seconds(quantity)
 
@@ -26,6 +33,127 @@ function trackingTime(clock: VirtualClock) {
 }
 
 describe('scope deadlines', () => {
+  it('completes disposal once and ignores later inputs when the clock throws', () => {
+    const clock = createVirtualClock()
+    const { time, fail, recover } = failingTime(clock)
+    const deadline = Deadline.after(seconds(5), time)
+    const external = new AbortController()
+    const parent = createCancellationScope()
+    const scope = createCancellationScope({
+      parent,
+      signal: external.signal,
+      deadline,
+      time,
+    })
+    const sources: string[] = []
+    let signalEvents = 0
+    expect(whenCancelled(scope, (source) => sources.push(source))).toBe(true)
+    scope.signal.addEventListener('abort', () => {
+      signalEvents += 1
+    })
+    expect(clock.pendingTimerCount).toBe(1)
+
+    fail()
+    expect(() => scope.dispose()).not.toThrow()
+    expect(sources).toEqual(['disposal'])
+    expect(signalEvents).toBe(1)
+    expect(scope.signal.aborted).toBe(true)
+    expect(scope.signal.reason).toBeInstanceOf(ScopeDisposedError)
+    expect(scope.cancellation?.source).toBe('disposal')
+    expect(clock.pendingTimerCount).toBe(0)
+
+    scope.dispose()
+    recover()
+    external.abort('late external')
+    parent.cancel('late parent')
+    expect(sources).toEqual(['disposal'])
+    expect(signalEvents).toBe(1)
+    expect(scope.signal.reason).toBeInstanceOf(ScopeDisposedError)
+  })
+
+  it('disposes attached descendants and releases their timers when the clock throws', () => {
+    const clock = createVirtualClock()
+    const { time, fail } = failingTime(clock)
+    const parent = createCancellationScope({
+      deadline: Deadline.after(seconds(10), time),
+      time,
+    })
+    const child = createCancellationScope({
+      parent,
+      deadline: Deadline.after(seconds(5), time),
+      time,
+    })
+    const grandchild = createCancellationScope({ parent: child })
+    const sources: string[] = []
+    whenCancelled(child, (source) => sources.push(`child ${source}`))
+    whenCancelled(grandchild, (source) => sources.push(`grandchild ${source}`))
+    expect(clock.pendingTimerCount).toBe(2)
+
+    fail()
+    expect(() => parent.dispose()).not.toThrow()
+    expect(sources).toEqual(['grandchild disposal', 'child disposal'])
+    expect(parent.signal.reason).toBeInstanceOf(ScopeDisposedError)
+    expect(child.signal.reason).toBeInstanceOf(ScopeDisposedError)
+    expect(grandchild.signal.reason).toBeInstanceOf(ScopeDisposedError)
+    expect(clock.pendingTimerCount).toBe(0)
+    expect(() => createCancellationScope({ parent: grandchild })).toThrow(ScopeDisposedError)
+  })
+
+  it('disposes a subtree when an attached deadline clock throws during propagation', () => {
+    const clock = createVirtualClock()
+    const parentTime = failingTime(clock)
+    const childTime = failingTime(clock)
+    const parent = createCancellationScope({
+      deadline: Deadline.after(seconds(10), parentTime.time),
+      time: parentTime.time,
+    })
+    const child = createCancellationScope({
+      parent,
+      deadline: Deadline.after(seconds(5), childTime.time),
+      time: childTime.time,
+    })
+    const sources: string[] = []
+    whenCancelled(child, (source) => sources.push(source))
+    expect(clock.pendingTimerCount).toBe(2)
+
+    childTime.fail()
+    expect(() => parent.dispose()).not.toThrow()
+    expect(sources).toEqual(['disposal'])
+    expect(parent.signal.reason).toBeInstanceOf(ScopeDisposedError)
+    expect(child.signal.reason).toBeInstanceOf(ScopeDisposedError)
+    expect(clock.pendingTimerCount).toBe(0)
+  })
+
+  it('preserves the callback result and failure when disposal meets a failing clock', async () => {
+    const successClock = createVirtualClock()
+    const successTime = failingTime(successClock)
+    const successDeadline = Deadline.after(seconds(5), successTime.time)
+    await expect(
+      withCancellationScope(
+        () => {
+          successTime.fail()
+          return 'finished'
+        },
+        { deadline: successDeadline, time: successTime.time },
+      ),
+    ).resolves.toBe('finished')
+    expect(successClock.pendingTimerCount).toBe(0)
+
+    const failureClock = createVirtualClock()
+    const failureTime = failingTime(failureClock)
+    const failureDeadline = Deadline.after(seconds(5), failureTime.time)
+    await expect(
+      withCancellationScope(
+        () => {
+          failureTime.fail()
+          throw new Error('work failed')
+        },
+        { deadline: failureDeadline, time: failureTime.time },
+      ),
+    ).rejects.toThrow('work failed')
+    expect(failureClock.pendingTimerCount).toBe(0)
+  })
+
   it('releases every shared signal deadline before notifying the first scope listener', () => {
     const time = createVirtualClock()
     const controller = new AbortController()
