@@ -20,10 +20,13 @@ Run it after changing synchronization primitives or the cancellation and wait ma
 | `semaphore-transitions` | 1,000,000 |        `165` | Random acquires, releases and resizes with interruptions, compared with a model after each step |
 | `semaphore-waiters`     |   100,000 |        `165` | 100,000 simultaneous weighted waiters, arrival order, capacity and reclamation                  |
 | `semaphore-storm`       |   100,000 |        `165` | 100,000 interruptions in seeded order around waiters that must still be served in arrival order |
+| `barrier-generations`   |   100,000 |        `169` | 100,000 rounds, some broken by an interruption or a reset, with late interruptions between them |
 
 The suite reports an operation count for each workload and refuses to pass one below its documented minimum. The remaining extended workloads in the [Phase 5 table](../../docs/phase-5.md#model-and-stress-gates) join this fixture as their primitives are delivered.
 
 `semaphore-transitions` counts only successful acquisitions, releases and resizes. It alternates high and low demand, and fails if the queue never filled, never emptied or no reservation was interrupted, because defects hide in those states. Progress assumes that every owner eventually releases and that the capacity returns to the maximum.
+
+`barrier-generations` counts completed and broken rounds, and fails unless rounds ended in all three ways. After each completed round it aborts the signals of the released participants, which must leave the next round alone.
 
 ## Seeds and failure traces
 
@@ -53,7 +56,7 @@ Replay: pnpm check:stress signal-waiters --seed 0
 
 The same report is saved to `failures/<workload>-<seed>.txt` in this fixture, which Git ignores. Replay it on the revision that failed.
 
-The seeded decision sequence and the final trace entries are reproducible. Host GC scheduling is not; a retention failure should be replayed before investigating. Each workload runs with a 60 s watchdog, so a lost wakeup or interruption reports a timeout trace instead of hanging the command. The fixture's own tests in `tests/harness.test.ts` cover seed parsing, shuffled replay, bounded traces, the watchdog and the replayable failure report. `tests/semaphore.test.ts` runs each semaphore workload at a small size against semaphores with a known defect, and checks that it fails with the same report on replay.
+The seeded decision sequence and the final trace entries are reproducible. Host GC scheduling is not; a retention failure should be replayed before investigating. Each workload runs with a 60 s watchdog, so a lost wakeup or interruption reports a timeout trace instead of hanging the command. The fixture's own tests in `tests/harness.test.ts` cover seed parsing, shuffled replay, bounded traces, the watchdog and the replayable failure report. `tests/semaphore.test.ts` and `tests/barrier.test.ts` run their workloads at a small size against primitives with a known defect, and check that each fails with the same report on replay.
 
 ## Portable and host-specific checks
 
@@ -61,6 +64,7 @@ Normal CI keeps smaller versions of these workloads:
 
 - [`packages/sync/tests/stress.portable.test.ts`](../../packages/sync/tests/stress.portable.test.ts) runs on all supported hosts. It verifies queued wakeup order, reset behavior, per-waiter interruption reasons and progress after a storm without relying on GC or host memory APIs.
 - [`packages/sync/tests/semaphore.property.portable.test.ts`](../../packages/sync/tests/semaphore.property.portable.test.ts) runs on all supported hosts. It compares short random sequences with the checked model and drains queues of 100,000 callers.
+- [`packages/sync/tests/barrier.property.portable.test.ts`](../../packages/sync/tests/barrier.property.portable.test.ts) runs on all supported hosts. It compares short random sequences of barrier rounds with the rules of the checked model.
 - [`packages/sync/tests/retention.node.test.ts`](../../packages/sync/tests/retention.node.test.ts) is Node.js-only. It uses `WeakRef` and forced GC to check that waiter promises are collected while the signal and interruption sources remain live.
 
 Keep deterministic progress and conservation checks in portable tests. Put `WeakRef`, forced GC, `process.memoryUsage()` or other host-specific retention probes in a `*.node.test.ts` file or in this fixture; never in a portable test. The stress fixture probes retention only after quiescence, with all owners still reachable, and allows `RETAINED_LIMIT` stack references so an optimizer cannot cause a false failure.
@@ -72,4 +76,4 @@ Keep deterministic progress and conservation checks in portable tests. Put `Weak
 3. Check conservation, progress under the stated assumptions and cleanup at quiescence. Use `createRetentionProbe()` for the host-specific WeakRef/GC check, then keep owners reachable while counting and verify the primitive still works after quiescence.
 4. Register the workload in `src/workloads/index.ts`.
 5. Add a smaller deterministic regression to the owning package under `packages/*/tests/*.portable.test.ts`, and keep any host-specific probe in a separate `*.node.test.ts` file. Update `docs/phase-5.md` only when the public plan changes.
-6. Add or update a test for any new seed order, trace or invariant helper in `tests/harness.test.ts`, or `tests/semaphore.test.ts` for the semaphore workloads, update the table above, and run `pnpm check:stress <name>` plus `pnpm check`.
+6. Add or update a test for any new seed order, trace or invariant helper in `tests/harness.test.ts`, or beside the other tests of its primitive, update the table above, and run `pnpm check:stress <name>` plus `pnpm check`.

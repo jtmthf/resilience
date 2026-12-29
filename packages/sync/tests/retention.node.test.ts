@@ -3,7 +3,14 @@ import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { createCancellationScope, type CancellationScope } from '@resiliencejs/cancellation'
 import { expect, it } from 'vitest'
-import { AsyncSignal, CountdownLatch, KeyedMutex, Semaphore, type Permit } from '../src/index.js'
+import {
+  AsyncSignal,
+  Barrier,
+  CountdownLatch,
+  KeyedMutex,
+  Semaphore,
+  type Permit,
+} from '../src/index.js'
 
 setFlagsFromString('--expose-gc')
 const collectGarbage = runInNewContext('gc') as () => void
@@ -175,5 +182,33 @@ it.each(['opening', 'interruption'] as const)(
     // Keep the owners reachable until the count is taken.
     expect([signal.aborted, parent.signal.aborted]).toEqual([false, false])
     expect(latch.remaining).toBe(ending === 'opening' ? 0 : 1)
+  },
+)
+
+it.each(['completion', 'interruption', 'reset'] as const)(
+  'releases arrivals ended by %s while the barrier, signal and scope live on',
+  async (ending) => {
+    const barrier = new Barrier(501)
+    const { signal } = new AbortController()
+    const scope = createCancellationScope()
+    const arrive = () => {
+      const pending = barrier.arriveAndWait({ signal, scope })
+      // Observe the rejection without keeping the promise.
+      pending.catch(() => {})
+      return new WeakRef(pending)
+    }
+    const references = Array.from({ length: 500 }, arrive)
+    expect(await countRetained(references)).toBe(500)
+
+    if (ending === 'reset') barrier.reset()
+    else {
+      const last = AbortSignal.abort('stopped')
+      const options = ending === 'interruption' ? { signal: last } : undefined
+      await Promise.allSettled([barrier.arriveAndWait(options)])
+    }
+    expect(await countRetained(references)).toBeLessThanOrEqual(2)
+    // Keep the owners reachable until the count is taken.
+    expect([signal.aborted, scope.signal.aborted]).toEqual([false, false])
+    expect(barrier.broken).toBe(ending === 'interruption')
   },
 )

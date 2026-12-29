@@ -1,6 +1,6 @@
 import { createCancellationScope } from '@resiliencejs/cancellation'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { AsyncSignal, CountdownLatch, Semaphore } from '../src/index.js'
+import { AsyncSignal, Barrier, CountdownLatch, Semaphore } from '../src/index.js'
 
 function spyOnHost() {
   return {
@@ -154,5 +154,47 @@ it.each(['countDown', 'close', 'interrupt'] as const)(
     else latch[ending]()
     expect(unsubscribe).toHaveBeenCalledOnce()
     await Promise.allSettled([wait])
+  },
+)
+
+it('uses no host subscription or timer for an arrival without a signal or that never pends', async () => {
+  const barrier = new Barrier(3)
+  const { signal } = new AbortController()
+  const scope = createCancellationScope()
+  await Promise.all([
+    barrier.arriveAndWait(),
+    barrier.arriveAndWait({ scope }),
+    barrier.arriveAndWait({ signal, scope }),
+  ])
+  barrier.close()
+  await expect(barrier.arriveAndWait({ signal, scope })).rejects.toMatchObject({
+    code: 'ERR_CLOSED',
+  })
+  expectHostUnused()
+})
+
+it.each(['completion', 'reset', 'close', 'interrupt', 'peer'] as const)(
+  'detaches from the signal once an arrival ends by %s',
+  async (ending) => {
+    const barrier = new Barrier(3)
+    const { signal } = new AbortController()
+    const scope = createCancellationScope()
+    const peer = createCancellationScope()
+    const composed = new AbortController().signal
+    host.compose.mockReturnValue(composed)
+    const subscribe = vi.spyOn(composed, 'addEventListener')
+    const unsubscribe = vi.spyOn(composed, 'removeEventListener')
+    const arrivals = [
+      barrier.arriveAndWait({ signal, scope }),
+      barrier.arriveAndWait({ scope: peer }),
+    ]
+    expect(subscribe).toHaveBeenCalledOnce()
+    expect(unsubscribe).not.toHaveBeenCalled()
+    if (ending === 'completion') arrivals.push(barrier.arriveAndWait())
+    else if (ending === 'interrupt') scope.cancel()
+    else if (ending === 'peer') peer.cancel()
+    else barrier[ending]()
+    expect(unsubscribe).toHaveBeenCalledOnce()
+    await Promise.allSettled(arrivals)
   },
 )

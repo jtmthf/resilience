@@ -54,13 +54,16 @@ export class Waiter<T = void> {
   readonly promise: Promise<T>
   readonly #resolve: (value: T | PromiseLike<T>) => void
   readonly #reject: (reason: unknown) => void
-  readonly #onInterrupted: () => void
+  readonly #onInterrupted: (reason: unknown) => void
   /** A child scope, so that the earliest of the signal, the scope and its deadline wins. */
   #interruption: CancellationScope | undefined
   #ended = false
 
-  /** `onInterrupted` lets the primitive forget the waiter. It is not called for a wait that is over as it starts. */
-  constructor(options: WaitOptions | undefined, onInterrupted: () => void) {
+  /**
+   * `onInterrupted` lets the primitive forget the waiter. It runs before the
+   * constructor returns if the wait is over as it starts.
+   */
+  constructor(options: WaitOptions | undefined, onInterrupted: (reason: unknown) => void) {
     const { promise, resolve, reject } = Promise.withResolvers<T>()
     this.promise = promise
     this.#resolve = resolve
@@ -116,18 +119,18 @@ export class Waiter<T = void> {
   }
 
   #follow({ signal, scope: parent }: WaitOptions): void {
+    let reason: unknown
     try {
       const scope = createCancellationScope({ parent, signal })
       this.#interruption = scope
       if (whenCancelled(scope, () => this.#interrupt(scope))) return
-      this.#ended = true
-      this.#reject(scope.cancellation?.reason)
+      reason = scope.cancellation?.reason
     } catch (error) {
-      this.#ended = true
       // The parent can expire and be disposed by its listeners while this scope is created.
       const cancellation = parent?.cancellation
-      this.#reject(cancellation === undefined ? error : cancellation.reason)
+      reason = cancellation === undefined ? error : cancellation.reason
     }
+    this.#withdraw(reason)
   }
 
   #interrupt(scope: CancellationScope): void {
@@ -137,7 +140,7 @@ export class Waiter<T = void> {
 
   #withdraw(reason: unknown): void {
     this.#ended = true
-    this.#onInterrupted()
+    this.#onInterrupted(reason)
     this.#reject(reason)
   }
 }
