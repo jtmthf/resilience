@@ -1,6 +1,6 @@
 import { createCancellationScope } from '@resiliencejs/cancellation'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { AsyncSignal, Barrier, CountdownLatch, Semaphore } from '../src/index.js'
+import { AsyncSignal, Barrier, CountdownLatch, ResourcePool, Semaphore } from '../src/index.js'
 
 function spyOnHost() {
   return {
@@ -196,5 +196,44 @@ it.each(['completion', 'reset', 'close', 'interrupt', 'peer'] as const)(
     else barrier[ending]()
     expect(unsubscribe).toHaveBeenCalledOnce()
     await Promise.allSettled(arrivals)
+  },
+)
+
+it('uses no host subscription, timer or controller for a pool wait that never pends', async () => {
+  const pool = new ResourcePool({ max: 1, create: () => 'a' })
+  const { signal } = new AbortController()
+  const scope = createCancellationScope()
+  const controller = vi.spyOn(globalThis, 'AbortController')
+  const owner = await pool.acquire({ scope })
+  const next = pool.use((value) => value)
+  await owner.release()
+  expect(await next).toBe('a')
+  expect(await pool.use((value) => value, { signal, scope })).toBe('a')
+  expect(controller).not.toHaveBeenCalled()
+  pool.close()
+  await expect(pool.acquire({ signal, scope })).rejects.toMatchObject({ code: 'ERR_CLOSED' })
+  expectHostUnused()
+})
+
+it.each(['fulfillment', 'failure', 'close', 'interrupt'] as const)(
+  'detaches from the signal once a pool wait ends by %s',
+  async (ending) => {
+    const creation = Promise.withResolvers<string>()
+    const pool = new ResourcePool({ max: 1, create: () => creation.promise })
+    const { signal } = new AbortController()
+    const scope = createCancellationScope()
+    const composed = new AbortController().signal
+    host.compose.mockReturnValue(composed)
+    const subscribe = vi.spyOn(composed, 'addEventListener')
+    const unsubscribe = vi.spyOn(composed, 'removeEventListener')
+    const wait = pool.acquire({ signal, scope })
+    expect(subscribe).toHaveBeenCalledOnce()
+    expect(unsubscribe).not.toHaveBeenCalled()
+    if (ending === 'close') pool.close()
+    else if (ending === 'interrupt') scope.cancel()
+    else if (ending === 'failure') creation.reject(new Error('refused'))
+    else creation.resolve('a')
+    await Promise.allSettled([wait])
+    expect(unsubscribe).toHaveBeenCalledOnce()
   },
 )

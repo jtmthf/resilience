@@ -356,7 +356,7 @@ export const loaded: Promise<ExecutedResult<Result<typeof plan, 'busy'>, core.Pi
 
 const pool = new ResourcePool({ max: 1, create: () => ({ count: 0 }) })
 const asyncPool = new ResourcePool({ max: 1, create: () => Promise.resolve('item') })
-const count = pool.use((item) => item.count)
+const count = pool.use((item) => item.count, waitOptions)
 const lengthResult = asyncPool.use((item, lease) =>
   Promise.resolve(item.length + lease.value.length),
 )
@@ -365,6 +365,12 @@ export const poolInference: true[] = [true, true, true] satisfies [
   Equal<typeof lengthResult, Promise<number>>,
   Equal<ReturnType<typeof asyncPool.acquire>, Promise<Lease<string>>>,
 ]
+
+export const pooled: Promise<Lease<string>> = asyncPool.acquire(waitOptions)
+export const occupied: number = asyncPool.size
+// @ts-expect-error Capacity is read-only.
+asyncPool.capacity = 2
+asyncPool.close()
 
 export const joined: Promise<number> = withTaskGroup((group) => {
   const sync: Promise<number> = group.spawn(() => 42)

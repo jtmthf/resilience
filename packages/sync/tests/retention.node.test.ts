@@ -8,6 +8,7 @@ import {
   Barrier,
   CountdownLatch,
   KeyedMutex,
+  ResourcePool,
   Semaphore,
   TaskGroup,
   type Permit,
@@ -227,3 +228,49 @@ it('releases successful children and their values while another child remains li
   gate.resolve()
   await group.join()
 })
+
+it.each(['fulfillment', 'interruption', 'failure', 'closure'] as const)(
+  'releases pool waits ended by %s while the pool, factory contexts and signal live on',
+  async (ending) => {
+    const { signal } = new AbortController()
+    const parent = createCancellationScope()
+    const settle: { readonly succeed: (value: number) => void; readonly fail: () => void }[] = []
+    const contexts: unknown[] = []
+    const pool = new ResourcePool<number>({
+      max: 250,
+      create: (context) => {
+        contexts.push(context)
+        const { promise, resolve, reject } = Promise.withResolvers<number>()
+        settle.push({ succeed: resolve, fail: () => reject(new Error('refused')) })
+        return promise
+      },
+    })
+    const wait = () => {
+      const scope = createCancellationScope({ parent })
+      const pending = pool.use(() => {}, { signal, scope })
+      // Observe the rejection without keeping the promise.
+      pending.catch(() => {})
+      return { scope, reference: new WeakRef(pending) }
+    }
+    const waits = Array.from({ length: 500 }, wait)
+    const references = waits.map(({ reference }) => reference)
+    expect(await countRetained(references)).toBe(500)
+
+    if (ending === 'closure') pool.close()
+    if (ending === 'interruption') for (const { scope } of waits) scope.cancel()
+    // Failed creations are replaced for the callers still waiting, so this grows as it runs.
+    for (let index = 0; index < settle.length; index++) {
+      if (ending === 'failure') settle[index]?.fail()
+      else settle[index]?.succeed(index)
+      await new Promise((resolve) => {
+        setImmediate(resolve)
+      })
+    }
+    expect(pool.pending).toBe(0)
+    expect(await countRetained(references)).toBeLessThanOrEqual(2)
+    // Keep the owners reachable until the count is taken.
+    expect([signal.aborted, parent.signal.aborted]).toEqual([false, false])
+    expect(contexts).toHaveLength(ending === 'failure' ? 500 : 250)
+    for (const { scope } of waits) scope.dispose()
+  },
+)

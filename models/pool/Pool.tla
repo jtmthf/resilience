@@ -1,36 +1,129 @@
 ---- MODULE Pool ----
-EXTENDS Naturals, FiniteSets
-CONSTANT Bug
-Callers == {1, 2}
-VARIABLES phase, owners, waiting, occupied
-vars == <<phase, owners, waiting, occupied>>
+\* Each action is one synchronous turn. A caller waits in arrival order for any resource. Each
+\* unfinished creation is assigned to at most one waiting caller, who receives its failure.
+EXTENDS Naturals, Sequences, FiniteSets
+CONSTANTS Callers, Slots, Bug
+None == 0
+VARIABLES phase, holder, caller, queue, live, closed
+vars == <<phase, holder, caller, queue, live, closed>>
 
-Init == /\ phase = "empty" /\ occupied = 0
-        /\ waiting = Callers /\ owners = {}
-Start == /\ waiting # {} /\ phase = "empty"
-         /\ phase' = "creating" /\ occupied' = occupied + 1
-         /\ UNCHANGED <<waiting, owners>>
-Lend == /\ phase \in {"creating", "idle"} /\ waiting # {}
-        /\ ~(Bug = "strand" /\ phase = "idle")
-        /\ \E c \in waiting : /\ waiting' = waiting \ {c}
-                             /\ owners' = owners \cup {c}
-        /\ phase' = "leased" /\ UNCHANGED occupied
-Return == /\ phase = "leased" /\ owners' = {}
-          /\ phase' \in {"idle", "destroying"}
-          /\ occupied' = IF Bug = "free" /\ phase' = "destroying" THEN 0 ELSE occupied
-          /\ UNCHANGED waiting
-Finish == /\ phase = "destroying" /\ occupied' = occupied - 1
-          /\ phase' = "empty" /\ UNCHANGED <<waiting, owners>>
+Phases == {"free", "creating", "signalled", "idle", "reserved", "leased", "destroying"}
+Ended == {"returned", "interrupted", "failed", "closed"}
+
+State == [phase |-> phase, holder |-> holder, caller |-> caller,
+          queue |-> queue, live |-> live, closed |-> closed]
+Become(s) == /\ phase' = s.phase /\ holder' = s.holder /\ caller' = s.caller
+             /\ queue' = s.queue /\ live' = s.live /\ closed' = s.closed
+
+In(s, p) == {x \in Slots : s.phase[x] = p}
+Without(q, c) == SelectSeq(q, LAMBDA d : d # c)
+Assigned(s, c) == {x \in In(s, "creating") : s.holder[x] = c}
+Unassigned(s) == SelectSeq(s.queue, LAMBDA c : Assigned(s, c) = {})
+Move(s, x, p, c) == [s EXCEPT !.phase[x] = p, !.holder[x] = c]
+
+\* Gives each waiting caller in turn a spare creation or, if a slot is free, a new one.
+RECURSIVE Supply(_)
+Supply(s) ==
+  LET spare == {x \in In(s, "creating") : s.holder[x] = None}
+      free == In(s, "free")
+  IN IF Unassigned(s) = <<>> THEN s
+     ELSE LET c == Head(Unassigned(s))
+          IN IF spare # {} THEN Supply(Move(s, CHOOSE x \in spare : TRUE, "creating", c))
+             ELSE IF free # {}
+               THEN Supply([Move(s, CHOOSE x \in free : TRUE, "creating", c) EXCEPT !.live = @ + 1])
+             ELSE s
+
+\* Routes a resource that nobody owns to the oldest caller, idle storage or destruction.
+Offer(s, x) ==
+  IF s.closed THEN Move(s, x, "destroying", None)
+  ELSE IF s.queue = <<>> THEN Move(s, x, "idle", None)
+  ELSE LET c == Head(s.queue)
+           left == [s EXCEPT !.queue = Tail(@), !.caller[c] = "reserved",
+                             !.holder = [y \in Slots |-> IF y \in Assigned(s, c) THEN None ELSE @[y]]]
+       IN Supply(Move(left, x, "reserved", c))
+
+Init == /\ phase = [x \in Slots |-> "free"] /\ holder = [x \in Slots |-> None]
+        /\ caller = [c \in Callers |-> "away"] /\ queue = <<>> /\ live = 0 /\ closed = FALSE
+
+Arrive(c) ==
+  /\ caller[c] = "away"
+  /\ IF closed THEN Become([State EXCEPT !.caller[c] = "closed"])
+     ELSE IF In(State, "idle") # {}
+       THEN \E x \in In(State, "idle") :
+              Become(Move([State EXCEPT !.caller[c] = "owner"], x, "leased", c))
+     ELSE Become(Supply([State EXCEPT !.caller[c] = "waiting", !.queue = Append(@, c)]))
+
+Created(x) == phase[x] \in {"creating", "signalled"} /\ Become(Offer(Move(State, x, "creating", None), x))
+Failed(x) ==
+  /\ phase[x] \in {"creating", "signalled"}
+  /\ LET c == holder[x]
+         freed == [Move(State, x, "free", None) EXCEPT !.live = @ - 1]
+     IN IF c = None THEN Become(IF Bug = "strand-slot" THEN freed ELSE Supply(freed))
+        ELSE Become(Supply([freed EXCEPT !.caller[c] = "failed", !.queue = Without(@, c)]))
+
+Interrupt(c) ==
+  LET left == [State EXCEPT !.caller[c] = "interrupted", !.queue = Without(@, c)]
+  IN \/ /\ caller[c] = "waiting"
+        /\ Become([left EXCEPT
+             !.phase = [x \in Slots |-> IF x \notin Assigned(State, c) THEN @[x]
+                                        ELSE IF Bug = "forget-creation" THEN "free" ELSE "signalled"],
+             !.holder = [x \in Slots |-> IF x \in Assigned(State, c) THEN None ELSE @[x]]])
+     \/ /\ caller[c] = "reserved"
+        /\ \E x \in In(State, "reserved") :
+             /\ holder[x] = c
+             /\ Become(IF Bug = "strand-grant" THEN Move(left, x, "idle", None) ELSE Offer(left, x))
+
+Fulfill(x) == /\ phase[x] = "reserved"
+              /\ Become(Move([State EXCEPT !.caller[holder[x]] = "owner"], x, "leased", holder[x]))
+Return(x) ==
+  /\ phase[x] = "leased"
+  /\ LET left == [State EXCEPT !.caller[holder[x]] = "returned"]
+     IN \/ Become(Offer(left, x))
+        \/ Become(Move(left, x, IF Bug = "free" THEN "free" ELSE "destroying", None))
+Destroyed(x) == /\ phase[x] = "destroying"
+                /\ Become(Supply([Move(State, x, "free", None) EXCEPT !.live = @ - 1]))
+
+Close ==
+  /\ ~closed
+  /\ Become([State EXCEPT
+       !.closed = TRUE, !.queue = <<>>,
+       !.caller = [c \in Callers |-> IF @[c] \in {"waiting", "reserved"} THEN "closed" ELSE @[c]],
+       !.phase = [x \in Slots |-> CASE @[x] \in {"idle", "reserved"} -> "destroying"
+                                    [] @[x] = "creating" -> "signalled"
+                                    [] OTHER -> @[x]],
+       !.holder = [x \in Slots |-> IF phase[x] = "leased" THEN @[x] ELSE None]])
+
 \* A callback releases explicitly while its work is still running.
-Early == /\ Bug = "early" /\ phase = "leased" /\ phase' = "idle"
-         /\ UNCHANGED <<owners, waiting, occupied>>
-Step == Start \/ Lend \/ Return \/ Finish
-\* Finite arrivals, eventual return and successful lifecycle work under weak fairness.
-Spec == Init /\ [][Step \/ Early]_vars /\ WF_vars(Step)
-TypeOK == /\ phase \in {"empty", "creating", "idle", "leased", "destroying"}
-          /\ owners \subseteq Callers /\ waiting \subseteq Callers /\ occupied \in 0..1
-Accounting == /\ occupied = (IF phase = "empty" THEN 0 ELSE 1)
-              /\ Cardinality(owners) = (IF phase = "leased" THEN 1 ELSE 0)
-Exclusive == Cardinality(owners) <= 1
-Drained == <>(waiting = {} /\ owners = {} /\ phase \in {"idle", "empty"})
+Early(x) == Bug = "early" /\ phase[x] = "leased" /\ Become(Offer(State, x))
+
+Next == \/ \E c \in Callers : Arrive(c) \/ Interrupt(c)
+        \/ \E x \in Slots : Created(x) \/ Failed(x) \/ Fulfill(x) \/ Return(x) \/ Destroyed(x) \/ Early(x)
+        \/ Close
+\* Lifecycle work settles, owners return and reservations are fulfilled. Nobody has to interrupt or close.
+Fairness == /\ \A c \in Callers : WF_vars(Arrive(c))
+            /\ \A x \in Slots : /\ WF_vars(Created(x) \/ Failed(x)) /\ WF_vars(Fulfill(x))
+                                /\ WF_vars(Return(x)) /\ WF_vars(Destroyed(x))
+Spec == Init /\ [][Next]_vars /\ Fairness
+
+TypeOK == /\ phase \in [Slots -> Phases] /\ holder \in [Slots -> Callers \cup {None}]
+          /\ caller \in [Callers -> {"away", "waiting", "reserved", "owner"} \cup Ended]
+          /\ \A c \in Callers : caller[c] = "waiting" <=> \E i \in 1..Len(queue) : queue[i] = c
+          /\ closed \in BOOLEAN
+\* Every resource that exists, or that a callback might still create or destroy, occupies one slot.
+Accounting == live = Cardinality({x \in Slots : phase[x] # "free"})
+\* Owners and reserved callers have exactly one resource each, and nobody shares one.
+Exclusive == \A c \in Callers :
+  /\ Cardinality({x \in In(State, "leased") : holder[x] = c}) = (IF caller[c] = "owner" THEN 1 ELSE 0)
+  /\ Cardinality({x \in In(State, "reserved") : holder[x] = c}) = (IF caller[c] = "reserved" THEN 1 ELSE 0)
+\* Nobody waits beside an idle resource, a free slot or a creation that no one else expects.
+NoStrandedCaller ==
+  /\ queue # <<>> => In(State, "idle") = {}
+  /\ Unassigned(State) # <<>> =>
+       In(State, "free") = {} /\ \A x \in In(State, "creating") : holder[x] # None
+\* Callers with a creation are always ahead of those without, so two queues can hold them.
+AssignedFirst == \A i, j \in 1..Len(queue) :
+  i < j /\ Assigned(State, queue[j]) # {} => Assigned(State, queue[i]) # {}
+OwnershipKept == [][\A c \in Callers : caller[c] = "owner" => caller'[c] \in {"owner", "returned"}]_vars
+Served == <>[](\A c \in Callers : caller[c] \in Ended)
+Quiescent == <>[](\A x \in Slots : phase[x] \in {"free", "idle"})
 ====
