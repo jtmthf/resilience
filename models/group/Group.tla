@@ -42,6 +42,10 @@ Spec == Init /\ [][Next]_vars
              /\ (\A c \in Children : WF_vars(Finish(c)))
              /\ (\A j \in Joiners : WF_vars(Deliver(j)))
 
+TypeOK == /\ unused \subseteq Children /\ live \subseteq Children /\ tracked \subseteq Children
+          /\ closed \in BOOLEAN /\ cancelled \in BOOLEAN
+          /\ waits \in [Joiners -> {"idle", "waiting", "done", "interrupted"}]
+
 Accounted == tracked = live
 Quiescent == \A j \in Joiners : waits[j] = "done" => closed /\ live = {}
 Progress == \A j \in Joiners : waits[j] = "waiting" ~> waits[j] \in {"done", "interrupted"}

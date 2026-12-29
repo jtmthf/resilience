@@ -1,5 +1,7 @@
-import { lateScope } from './late-clock.js'
 import { expect, it } from '@fixture/test-runner'
+import { createCancellationScope } from '@resiliencejs/cancellation'
+import { Deadline, type TimeSource } from '@resiliencejs/time'
+import { lateClock, lateScope, second } from './late-clock.js'
 import { ClosedError, TaskGroup, withTaskGroup } from '../src/index.js'
 import { microtasks } from './microtasks.js'
 
@@ -121,4 +123,28 @@ it('preserves a synchronous throw through the child and repeated joins', async (
   await expect(child).rejects.toBe(reason)
   await expect(group.join()).rejects.toBe(reason)
   await expect(group.join()).rejects.toBe(reason)
+})
+
+it('delivers a clock failure at quiescence to pending and subsequent joins', async () => {
+  const { time: working } = lateClock()
+  const failure = new Error('clock failed')
+  let failing = false
+  const time: TimeSource = {
+    ...working,
+    monotonicNow() {
+      if (failing) throw failure
+      return working.monotonicNow()
+    },
+  }
+  const scope = createCancellationScope({ deadline: Deadline.after(second, time), time })
+  const group = new TaskGroup({ scope })
+  const gate = Promise.withResolvers<void>()
+  void group.spawn(() => gate.promise)
+  const pending = group.join()
+  failing = true
+  gate.resolve()
+  await expect(pending).rejects.toBe(failure)
+  failing = false
+  await expect(group.join()).rejects.toBe(failure)
+  scope.dispose()
 })

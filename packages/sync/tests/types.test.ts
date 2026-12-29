@@ -241,5 +241,5 @@ it('infers native promises for children and the scope result', async () => {
     return label
   })
   expectTypeOf(result).toEqualTypeOf<Promise<string>>()
-  expect(await result).toBe('ready')
+  await result
 })

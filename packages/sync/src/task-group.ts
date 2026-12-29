@@ -6,7 +6,7 @@ import type { WaitOptions } from './waiter.js'
 /** Shared by the children of a group. Read the signal only if work can use it. */
 export type TaskContext = Pick<CancellationScope, 'signal' | 'deadline'>
 
-type State = 'open' | 'closing' | 'done'
+type State = 'open' | 'closing' | 'finishing' | 'done'
 
 /** Owns ordinary work until every child settles, including after cancellation. */
 export class TaskGroup {
@@ -68,17 +68,32 @@ export class TaskGroup {
 
   /** Closes membership before notifying children. Cancellation never ends a child early. */
   cancel(reason?: unknown): void {
-    if (this.#state === 'done') return
+    if (this.#state === 'finishing' || this.#state === 'done') return
     this.#state = 'closing'
-    this.#cancellationScope.cancel(reason)
+    try {
+      this.#cancellationScope.cancel(reason)
+    } catch (error) {
+      this.#failure ??= { reason: error }
+    }
     this.#complete()
   }
 
   #complete(): void {
     if (this.#pending !== 0 || this.#state !== 'closing') return
-    this.#failure ??= this.#scope?.cancellation
+    // Both reads of the deadline clock can fail or reenter join through abort listeners.
+    // Keep those joins waiting until the terminal result is fixed.
+    this.#state = 'finishing'
+    try {
+      this.#failure ??= this.#scope?.cancellation
+    } catch (error) {
+      this.#failure = { reason: error }
+    }
+    try {
+      this.#scope?.dispose()
+    } catch (error) {
+      this.#failure ??= { reason: error }
+    }
     this.#state = 'done'
-    this.#scope?.dispose()
     this.#drained?.set()
   }
 
@@ -86,9 +101,9 @@ export class TaskGroup {
   async join(options?: WaitOptions): Promise<void> {
     if (this.#state === 'open') this.#state = 'closing'
     this.#complete()
-    if (this.#pending !== 0 || options !== undefined) {
+    if (this.#state !== 'done' || options !== undefined) {
       const drained = (this.#drained ??= new AsyncSignal())
-      if (this.#pending === 0) drained.set()
+      if (this.#state === 'done') drained.set()
       await drained.wait(options)
     }
     if (this.#failure !== undefined) throw this.#failure.reason
