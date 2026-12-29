@@ -17,7 +17,10 @@ export class KeyedMutex<K> {
   readonly #active = new Map<K, Semaphore>()
   #closed = false
 
-  /** Keys that somebody holds or waits for. */
+  /**
+   * Keys that somebody holds or waits for. An abort listener that runs while a
+   * call is being refused can also see the key of that call.
+   */
   get size(): number {
     return this.#active.size
   }

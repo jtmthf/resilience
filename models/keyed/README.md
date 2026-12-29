@@ -19,7 +19,7 @@ A request moves through `idle → waiting → reserved → fulfilled → holding
 | `Cleanup`    | A later `release()`, which does nothing, or `#forgetIfIdle` after a refused call, which removes only its own semaphore. The model lets it run at any later time, so it covers more cases |
 | `Close`      | `close()` rejects the waiters and reclaims the reservations of every key. Owners keep their permits, and their keys stay until release                                                   |
 
-The model leaves out interruption reasons and calls refused before they start. A refused call takes nothing, but its check can still find a replacement, which `Cleanup` covers.
+The model leaves out interruption reasons and calls refused before they start. A refused call takes nothing, but its check can still find a replacement, which `Cleanup` covers. Until that check, abort listeners that the call runs can see its key in the map with nobody using it, so `NoIdleKey` holds between turns and not inside one.
 
 ## Properties
 
