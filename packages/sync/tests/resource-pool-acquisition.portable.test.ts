@@ -438,6 +438,59 @@ describe('ResourcePool interruption', () => {
     expect(next.outcome).toBe('b')
   })
 
+  it('keeps a spare creation for the next caller when the first deadline has passed', async () => {
+    const events: string[] = []
+    const { pool, calls, call } = controlledPool(2)
+    const owner = track(pool.acquire())
+    call(0).succeed('a')
+    await settle()
+    const other = track(pool.acquire())
+    const { scope, expire } = lateScope()
+    scope.signal.addEventListener('abort', () => events.push('expired'))
+    const overdue = track(pool.acquire({ scope }))
+    const next = track(pool.acquire())
+    expect(calls).toHaveLength(2)
+    expire()
+    const released = owner.lease?.release()
+    events.push('returned')
+    await released
+    await settle()
+    const observed = {
+      other: other.outcome,
+      overdueRejected: DeadlineExceededError.is(overdue.outcome),
+      events: [...events],
+      abortedBeforeNotice: call(1).signal.aborted,
+      nextBeforeNotice: next.outcome,
+    }
+    // Notice the late deadline explicitly, as its eventually firing timer would.
+    expect(scope.cancellation?.source).toBe('deadline')
+    await settle()
+    const abortedAfterNotice = call(1).signal.aborted
+    const nextAfterNotice = next.outcome
+    call(1).succeed('b')
+    await settle()
+    const nextAfterCreation = next.outcome
+    await other.lease?.release()
+    await next.lease?.release()
+    expect({
+      ...observed,
+      abortedAfterNotice,
+      nextAfterNotice,
+      nextAfterCreation,
+      factoryCalls: calls.length,
+    }).toEqual({
+      other: 'a',
+      overdueRejected: true,
+      events: ['returned', 'expired'],
+      abortedBeforeNotice: false,
+      nextBeforeNotice: 'pending',
+      abortedAfterNotice: false,
+      nextAfterNotice: 'pending',
+      nextAfterCreation: 'b',
+      factoryCalls: 2,
+    })
+  })
+
   it('interrupts overdue callers one after another when their listeners use the pool', async () => {
     const count = 300
     const pool = new ResourcePool({ max: 1, create: () => 'a' })

@@ -7,18 +7,18 @@ EXTENDS Naturals, Sequences, FiniteSets
 CONSTANTS Callers, Slots, Validates, Bug
 None == 0
 \* The slots in trusted hold a resource that is new or passed its check, and has not been idle or lent since.
-VARIABLES phase, holder, caller, queue, live, closed, trusted, capacity
-vars == <<phase, holder, caller, queue, live, closed, trusted, capacity>>
+VARIABLES phase, holder, caller, queue, live, closed, trusted, capacity, overdue
+vars == <<phase, holder, caller, queue, live, closed, trusted, capacity, overdue>>
 
 Phases == {"free", "creating", "signalled", "validating", "abandoned", "idle", "reserved", "leased", "destroying"}
 Ended == {"returned", "interrupted", "failed", "closed"}
 
 State == [phase |-> phase, holder |-> holder, caller |-> caller,
           queue |-> queue, live |-> live, closed |-> closed, trusted |-> trusted,
-          capacity |-> capacity]
+          capacity |-> capacity, overdue |-> overdue]
 Become(s) == /\ phase' = s.phase /\ holder' = s.holder /\ caller' = s.caller
              /\ queue' = s.queue /\ live' = s.live /\ closed' = s.closed
-             /\ trusted' = s.trusted /\ capacity' = s.capacity
+             /\ trusted' = s.trusted /\ capacity' = s.capacity /\ overdue' = s.overdue
 
 Last(q) == q[Len(q)]
 In(s, p) == {x \in Slots : s.phase[x] = p}
@@ -32,8 +32,11 @@ Move(s, x, p, c) == [s EXCEPT !.phase[x] = p, !.holder[x] = c]
 Trust(s, x) == IF Validates THEN [s EXCEPT !.trusted = @ \cup {x}] ELSE s
 Distrust(s, x) == [s EXCEPT !.trusted = @ \ {x}]
 
+Skip(s, c) == [s EXCEPT !.caller[c] = "interrupted", !.queue = Without(@, c)]
+
 \* Gives each waiting caller in turn a spare check, a check of an idle resource, a spare creation or,
-\* if a slot is free, a new one. Without validation, nobody waits beside an idle resource.
+\* if a slot is free, a new one. Without validation, nobody waits beside an idle resource. A late
+\* deadline is noticed before any assignment. The broken variant misses that check only for spares.
 RECURSIVE Supply(_)
 Supply(s) ==
   LET Spare(p) == {x \in In(s, p) : s.holder[x] = None}
@@ -41,10 +44,14 @@ Supply(s) ==
   IN IF Unassigned(s) = <<>> THEN s
      ELSE LET c == IF Bug = "assign-last" THEN Last(Unassigned(s)) ELSE Head(Unassigned(s))
               Give(xs, p) == Move(s, CHOOSE x \in xs : TRUE, p, c)
-          IN IF Spare("validating") # {} THEN Supply(Give(Spare("validating"), "validating"))
-             ELSE IF In(s, "idle") # {} THEN Supply(Give(In(s, "idle"), "validating"))
-             ELSE IF Spare("creating") # {} THEN Supply(Give(Spare("creating"), "creating"))
-             ELSE IF free # {} /\ s.live < s.capacity THEN Supply([Give(free, "creating") EXCEPT !.live = @ + 1])
+              SkipOrGive(xs, p) == IF c \in s.overdue /\ Bug # "spare-overdue"
+                                   THEN Skip(s, c) ELSE Give(xs, p)
+          IN IF Spare("validating") # {} THEN Supply(SkipOrGive(Spare("validating"), "validating"))
+             ELSE IF In(s, "idle") # {} THEN Supply(SkipOrGive(In(s, "idle"), "validating"))
+             ELSE IF Spare("creating") # {} THEN Supply(SkipOrGive(Spare("creating"), "creating"))
+             ELSE IF free # {} /\ s.live < s.capacity
+               THEN IF c \in s.overdue THEN Supply(Skip(s, c))
+                    ELSE Supply([Give(free, "creating") EXCEPT !.live = @ + 1])
              ELSE s
 
 Retained(s) == s.live - Cardinality(In(s, "destroying"))
@@ -85,7 +92,7 @@ Ready(s, x) ==
 Init == /\ capacity = Cardinality(Slots)
         /\ phase = [x \in Slots |-> "free"] /\ holder = [x \in Slots |-> None]
         /\ caller = [c \in Callers |-> "away"] /\ queue = <<>> /\ live = 0 /\ closed = FALSE
-        /\ trusted = {}
+        /\ trusted = {} /\ overdue = {}
 
 Arrive(c) ==
   /\ caller[c] = "away"
@@ -100,14 +107,19 @@ Failed(x) ==
   /\ phase[x] \in {"creating", "signalled"}
   /\ LET c == holder[x]
          freed == [Move(State, x, "free", None) EXCEPT !.live = @ - 1]
+         outcome == IF c \in overdue THEN "interrupted" ELSE "failed"
      IN IF c = None THEN Become(IF Bug = "strand-slot" THEN freed ELSE Supply(freed))
-        ELSE Become(Supply([freed EXCEPT !.caller[c] = "failed", !.queue = Without(@, c)]))
+        ELSE Become(Supply([freed EXCEPT !.caller[c] = outcome, !.queue = Without(@, c)]))
 
 Healthy(x) == phase[x] \in {"validating", "abandoned"} /\ Become(Ready(State, x))
 Unhealthy(x) == phase[x] \in {"validating", "abandoned"} /\ Become(Discard(State, x))
 
+PassDeadline(c) ==
+  /\ caller[c] = "waiting" /\ Assigned(State, c) = {} /\ c \notin overdue
+  /\ Become([State EXCEPT !.overdue = @ \cup {c}])
+
 Interrupt(c) ==
-  LET left == [State EXCEPT !.caller[c] = "interrupted", !.queue = Without(@, c)]
+  LET left == Skip(State, c)
   IN \/ /\ caller[c] = "waiting"
         /\ LET checked == Assigned(State, c) \cap In(State, "validating")
                gone == [left EXCEPT
@@ -122,12 +134,15 @@ Interrupt(c) ==
              /\ holder[x] = c
              /\ Become(IF Bug = "strand-grant" THEN Move(left, x, "idle", None) ELSE Offer(left, x))
 
+Notice(c) == c \in overdue /\ caller[c] \in {"waiting", "reserved"} /\ Interrupt(c)
+
 \* An owner's interruption takes the resource from it.
 Revoke(x) == Bug = "revoke-owner" /\ phase[x] = "leased"
              /\ Become(Offer([State EXCEPT !.caller[holder[x]] = "interrupted"], x))
 
 Fulfill(x) == /\ phase[x] = "reserved"
-              /\ Become(Move([State EXCEPT !.caller[holder[x]] = "owner"], x, "leased", holder[x]))
+              /\ IF holder[x] \in overdue THEN Become(Offer(Skip(State, holder[x]), x))
+                 ELSE Become(Move([State EXCEPT !.caller[holder[x]] = "owner"], x, "leased", holder[x]))
 Return(x) ==
   /\ phase[x] = "leased"
   /\ LET left == Distrust([State EXCEPT !.caller[holder[x]] = "returned"], x)
@@ -140,7 +155,8 @@ Close ==
   /\ ~closed
   /\ Become([State EXCEPT
        !.closed = TRUE, !.queue = <<>>,
-       !.caller = [c \in Callers |-> IF @[c] \in {"waiting", "reserved"} THEN "closed" ELSE @[c]],
+       !.caller = [c \in Callers |-> IF @[c] \notin {"waiting", "reserved"} THEN @[c]
+                                      ELSE IF c \in overdue THEN "interrupted" ELSE "closed"],
        !.phase = [x \in Slots |-> CASE @[x] \in {"idle", "reserved"} -> "destroying"
                                     [] @[x] = "creating" -> "signalled"
                                     [] OTHER -> @[x]],
@@ -150,12 +166,13 @@ Close ==
 \* A callback releases explicitly while its work is still running.
 Early(x) == Bug = "early" /\ phase[x] = "leased" /\ Become(Offer(State, x))
 
-Next == \/ \E c \in Callers : Arrive(c) \/ Interrupt(c)
+Next == \/ \E c \in Callers : Arrive(c) \/ PassDeadline(c) \/ Interrupt(c)
         \/ \E x \in Slots : \/ Created(x) \/ Failed(x) \/ Healthy(x) \/ Unhealthy(x) \/ Fulfill(x)
                             \/ Return(x) \/ Destroyed(x) \/ Early(x) \/ Revoke(x)
         \/ Close
-\* Lifecycle work settles, owners return and reservations are fulfilled. Nobody has to interrupt or close.
-Fairness == /\ \A c \in Callers : WF_vars(Arrive(c))
+\* Lifecycle work settles, owners return and reservations are fulfilled. Deadlines need not pass, but
+\* once one has, its timer eventually notices. Nobody else has to interrupt or close.
+Fairness == /\ \A c \in Callers : WF_vars(Arrive(c)) /\ WF_vars(Notice(c))
             /\ \A x \in Slots : /\ WF_vars(Created(x) \/ Failed(x)) /\ WF_vars(Healthy(x) \/ Unhealthy(x))
                                 /\ WF_vars(Fulfill(x))
                                 /\ WF_vars(Return(x)) /\ WF_vars(Destroyed(x))
@@ -181,7 +198,7 @@ TypeOK == /\ capacity \in 0..Cardinality(Slots)
           /\ phase \in [Slots -> Phases] /\ holder \in [Slots -> Callers \cup {None}]
           /\ caller \in [Callers -> {"away", "waiting", "reserved", "owner"} \cup Ended]
           /\ \A c \in Callers : caller[c] = "waiting" <=> \E i \in 1..Len(queue) : queue[i] = c
-          /\ closed \in BOOLEAN /\ trusted \subseteq Slots
+          /\ closed \in BOOLEAN /\ trusted \subseteq Slots /\ overdue \subseteq Callers
 \* Every resource that exists, or that a callback might still create, check or destroy, occupies one slot.
 Accounting == live = Cardinality({x \in Slots : phase[x] # "free"})
 \* Owners and reserved callers have exactly one resource each, and nobody shares one.
@@ -200,6 +217,8 @@ OnlyTrusted == Validates => In(State, "reserved") \cup In(State, "leased") \subs
 \* Callers with a supply are always ahead of those without, so two queues can hold them.
 AssignedFirst == \A i, j \in 1..Len(queue) :
   i < j /\ Assigned(State, queue[j]) # {} => Assigned(State, queue[i]) # {}
+\* Expiry is modelled only before assignment, so no overdue caller may capture a spare creation.
+NoOverdueCreation == \A c \in overdue : Assigned(State, c) \cap In(State, "creating") = {}
 ArrivalOrder == [][\A c \in Callers :
   caller[c] = "waiting" /\ caller'[c] = "reserved" => Head(queue) = c]_vars
 OwnershipKept == [][\A c \in Callers : caller[c] = "owner" => caller'[c] \in {"owner", "returned"}]_vars

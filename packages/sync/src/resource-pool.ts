@@ -318,6 +318,8 @@ export class ResourcePool<T> {
       }
     }
     if (spare) {
+      // An overdue caller must not capture work that could serve the next one.
+      if (request.waiter.catchUp()) return true
       this.#demand.assign(spare, request)
       return true
     }
@@ -416,7 +418,8 @@ export class ResourcePool<T> {
     this.#leased++
     // The last interruption check can run listeners, so it must not happen inside a release.
     void settled.then(() => this.#fulfill(request, resource))
-    if (leavesSpare) this.#supply()
+    // Catching up a caller for the spare can run listeners, so it must not happen inside a release.
+    if (leavesSpare) void settled.then(() => this.#supply())
     return settled
   }
 
@@ -452,7 +455,8 @@ export class ResourcePool<T> {
       return this.#offer(resource)
     // Checked even if every caller expects something else, because it could be ready first.
     void this.#check(new Validation(resource))
-    this.#supply()
+    // Supplying another caller can run listeners or a factory, so it must not happen inside release.
+    void settled.then(() => this.#supply())
     return settled
   }
 
