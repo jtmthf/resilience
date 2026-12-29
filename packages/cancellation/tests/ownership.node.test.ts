@@ -2,7 +2,7 @@
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { expect, it } from 'vitest'
-import { Deadline, Duration } from '@resiliencejs/time'
+import { Deadline, Duration, type TimeSource } from '@resiliencejs/time'
 import { createVirtualClock } from '@resiliencejs/time/testing'
 import { createCancellationScope } from '../src/index.js'
 
@@ -51,6 +51,49 @@ it('releases deadline timers and external subscriptions on expiry', () => {
   expect(clock.pendingTimerCount).toBe(0)
   expect(dependents(external.signal)).toBeLessThanOrEqual(1)
   expect(dependents(parent.signal)).toBe(0)
+})
+
+it('releases deadline timers and scopes disposed while their clock throws', async () => {
+  const clock = createVirtualClock()
+  let failing = false
+  const time: TimeSource = {
+    wallNow: () => clock.wallNow(),
+    monotonicNow: () => {
+      if (failing) throw new Error('clock failed')
+      return clock.monotonicNow()
+    },
+    schedule: (delay, callback) => clock.schedule(delay, callback),
+    sleep: (delay, signal) => clock.sleep(delay, signal),
+  }
+  const external = new AbortController()
+  const parent = createCancellationScope({
+    deadline: Deadline.after(Duration.seconds(10), time),
+    time,
+  })
+  const references = Array.from({ length: 500 }, () => {
+    const scope = createCancellationScope({
+      parent,
+      signal: external.signal,
+      deadline: Deadline.after(Duration.seconds(5), time),
+      time,
+    })
+    failing = true
+    scope.dispose()
+    failing = false
+    scope.dispose()
+    return new WeakRef(scope)
+  })
+  expect(clock.pendingTimerCount).toBe(1)
+  // A WeakRef keeps its target alive until the current job ends.
+  await new Promise((resolve) => {
+    setImmediate(resolve)
+  })
+  collectGarbage()
+  const retained = references.filter((reference) => reference.deref() !== undefined).length
+  expect(retained).toBeLessThanOrEqual(2)
+  expect([parent.signal.aborted, external.signal.aborted]).toEqual([false, false])
+  parent.dispose()
+  expect(clock.pendingTimerCount).toBe(0)
 })
 
 it.each([
