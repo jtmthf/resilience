@@ -398,6 +398,9 @@ export const joined: Promise<number> = withTaskGroup((group) => {
   const asyncChild: Promise<string> = group.spawn(() => Promise.resolve('ready'))
   return asyncChild.then(() => sync)
 })
+export const tracked: Promise<number> = withTaskGroup((group) =>
+  group.track(({ signal }) => compose().start(() => 42, { signal })),
+)
 export const collectedGroup: Promise<string> = withTaskGroup(
   (group) => group.spawn(() => 'ready'),
   {

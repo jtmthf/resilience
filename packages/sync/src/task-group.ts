@@ -3,7 +3,7 @@ import {
   type Cancellation,
   type CancellationScope,
 } from '@resiliencejs/cancellation'
-import { cancelAfterClockFailure } from '@resiliencejs/cancellation/internal'
+import { cancelAfterClockFailure, whenCancelled } from '@resiliencejs/cancellation/internal'
 import { AsyncSignal } from './async-signal.js'
 import { ClosedError } from './errors.js'
 import type { AsyncDisposalHook } from './host-types.js'
@@ -11,6 +11,28 @@ import type { WaitOptions } from './waiter.js'
 
 /** Shared by the children of a group. Read the signal only if work can use it. */
 export type TaskContext = Pick<CancellationScope, 'signal' | 'deadline'>
+
+type TrackableOutcome<T> =
+  | { readonly kind: 'success'; readonly value: T }
+  | { readonly kind: 'failure' | 'rejected' | 'cancelled' | 'timeout'; readonly error: unknown }
+
+/**
+ * What a group needs from work that can outlive its own result. The `ExecutionHandle` of
+ * `@resiliencejs/execution` satisfies it.
+ */
+export interface TrackableHandle<T> {
+  /** Requests that the work stop. */
+  cancel(reason?: unknown): void
+  /** How the work ended for its caller, even if some of it is still running. */
+  readonly outcome: PromiseLike<TrackableOutcome<T>>
+  /** Settles once all the work has finished and released its resources. */
+  readonly quiescence: PromiseLike<unknown>
+}
+
+function valueOf<T>(outcome: TrackableOutcome<T>): T {
+  if (outcome.kind === 'success') return outcome.value
+  throw outcome.error
+}
 
 type FailureMode = 'cancel' | 'collect'
 
@@ -28,6 +50,11 @@ interface ChildFailure {
   /** The child's position in spawn order. */
   readonly order: number
   readonly reason: unknown
+}
+
+interface TrackedChild {
+  readonly order: number
+  readonly handle: Pick<TrackableHandle<unknown>, 'cancel'>
 }
 
 interface Rejection {
@@ -91,6 +118,8 @@ export class TaskGroup {
   #pending = 0
   #drained: AsyncSignal | undefined
   #scope: CancellationScope | undefined
+  /** Handles to cancel along with the group. Absent until the first. */
+  #tracked: Set<TrackedChild> | undefined
   readonly #failureMode: FailureMode
   #spawned = 0
   #failures: ChildFailure[] | undefined
@@ -140,20 +169,16 @@ export class TaskGroup {
   }
 
   get #cancellationScope(): CancellationScope {
-    return (this.#scope ??= createCancellationScope())
+    if (this.#scope === undefined) {
+      this.#scope = createCancellationScope()
+      if (this.#tracked !== undefined) this.#follow(this.#scope, this.#tracked)
+    }
+    return this.#scope
   }
 
   /** Registers and calls work immediately. Throws ClosedError synchronously after closure. */
   spawn<T>(work: (context: TaskContext) => T): Promise<Awaited<T>> {
-    if (this.#scope?.cancellation !== undefined) {
-      const refusal = new ClosedError()
-      refusals.set(refusal, this)
-      throw refusal
-    }
-    if (this.#state !== 'open') throw new ClosedError()
-    // Counts suffice. Even a join inside work sees this child, and no result is retained.
-    this.#pending++
-    const order = this.#spawned++
+    const order = this.#admit()
     let child: Promise<Awaited<T>>
     try {
       child = Promise.resolve(work(this.#context))
@@ -164,23 +189,104 @@ export class TaskGroup {
     return child
   }
 
-  #fail(failure: ChildFailure): void {
-    if (!consistsOf(failure.reason, this.#collateralCheck())) {
-      this.#failures ??= []
-      this.#failures.push(failure)
-      if (this.#failureMode === 'cancel') this.cancel(failure.reason)
+  /**
+   * Registers a child, then calls `begin` to start work that returns a handle. The promise settles
+   * with the outcome, while the group waits for quiescence. Throws ClosedError synchronously after
+   * closure, without calling `begin`.
+   */
+  track<T>(begin: (context: TaskContext) => TrackableHandle<T>): Promise<T> {
+    const order = this.#admit()
+    let tracked: TrackedChild | undefined
+    let child: Promise<T>
+    let quiescence: Promise<unknown>
+    try {
+      const handle = begin(this.#context)
+      if (typeof handle.cancel !== 'function') {
+        throw new TypeError('Expected a handle, such as the one that start() returns')
+      }
+      child = Promise.resolve(handle.outcome).then(valueOf)
+      quiescence = Promise.resolve(handle.quiescence)
+      tracked = { order, handle }
+    } catch (error) {
+      child = Promise.reject(error)
+      quiescence = Promise.resolve()
     }
+    const report = (reason: unknown): void => this.#report({ order, reason })
+    void Promise.all([child.catch(report), quiescence.catch(report)]).then(() => {
+      if (tracked !== undefined) this.#tracked?.delete(tracked)
+      this.#finish()
+    })
+    if (tracked !== undefined) this.#forwardCancellation(tracked)
+    return child
+  }
+
+  #forwardCancellation(child: TrackedChild): void {
+    if (this.#tracked === undefined) {
+      this.#tracked = new Set()
+      if (this.#scope !== undefined) this.#follow(this.#scope, this.#tracked)
+    }
+    // The group can be cancelled while the child starts.
+    const cancellation = this.#cancellation
+    if (cancellation === undefined) this.#tracked.add(child)
+    else this.#cancelChild(child, cancellation.reason)
+  }
+
+  #follow(scope: CancellationScope, tracked: ReadonlySet<TrackedChild>): void {
+    whenCancelled(scope, () => {
+      // A finished group ends its scope too. Reading the reason would then create an unused error.
+      if (tracked.size === 0) return
+      const reason = scope.cancellation?.reason
+      for (const child of tracked) this.#cancelChild(child, reason)
+    })
+  }
+
+  #cancelChild({ order, handle }: TrackedChild, reason: unknown): void {
+    try {
+      handle.cancel(reason)
+    } catch (error) {
+      // The other children must still hear of the cancellation.
+      this.#report({ order, reason: error })
+    }
+  }
+
+  /** Counts a child before its work can reenter the group, and returns its place in spawn order. */
+  #admit(): number {
+    if (this.#scope?.cancellation !== undefined) {
+      const refusal = new ClosedError()
+      refusals.set(refusal, this)
+      throw refusal
+    }
+    if (this.#state !== 'open') throw new ClosedError()
+    // Counts suffice. Even a join inside work sees this child, and no result is retained.
+    this.#pending++
+    return this.#spawned++
+  }
+
+  #fail(failure: ChildFailure): void {
+    this.#report(failure)
     this.#finish()
+  }
+
+  /** Records a failure of a child that can still be running, unless it is collateral. */
+  #report(failure: ChildFailure): void {
+    if (consistsOf(failure.reason, this.#collateralCheck())) return
+    this.#failures ??= []
+    this.#failures.push(failure)
+    if (this.#failureMode === 'cancel') this.cancel(failure.reason)
+  }
+
+  get #cancellation(): Cancellation | undefined {
+    try {
+      return this.#scope?.cancellation
+    } catch {
+      // The deadline clock failed, so nothing has cancelled the group yet.
+      return undefined
+    }
   }
 
   /** Recognizes an error that only passes on the current cancellation of this group, if any. */
   #collateralCheck(): (error: unknown) => boolean {
-    let cancellation: Cancellation | undefined
-    try {
-      cancellation = this.#scope?.cancellation
-    } catch {
-      // The deadline clock failed, so nothing has cancelled the group yet.
-    }
+    const cancellation = this.#cancellation
     if (cancellation === undefined) return () => false
     const { reason } = cancellation
     return (error) =>

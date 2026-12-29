@@ -17,6 +17,12 @@ export {
 export type { WaitOptions } from './waiter.js'
 export { Condition } from './condition.js'
 export { ResourcePool, type CreateContext, type ResourcePoolOptions } from './resource-pool.js'
-export { TaskGroup, withTaskGroup, type TaskContext, type TaskGroupOptions } from './task-group.js'
+export {
+  TaskGroup,
+  withTaskGroup,
+  type TaskContext,
+  type TaskGroupOptions,
+  type TrackableHandle,
+} from './task-group.js'
 export { Singleflight, type FlightContext } from './singleflight.js'
 export { Lease } from './lease.js'

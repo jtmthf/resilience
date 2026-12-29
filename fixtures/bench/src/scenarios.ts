@@ -5,6 +5,7 @@ import {
   operation,
   readOnly,
   retry,
+  start,
   timeout,
   type AttemptContext,
 } from '@resiliencejs/core'
@@ -1522,6 +1523,48 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
         withTaskGroup((group) => {
           void group.spawn(({ signal }) => untilAborted(signal))
           void group.spawn(fail)
+        }).then(() => VALUE, messageOf),
+    },
+  },
+  'task-group-track': {
+    description: 'Start one operation and wait for its outcome and quiescence.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'hand-written': async () => {
+        const handle = start(succeed)
+        const outcome = await handle.outcome
+        await handle.quiescence
+        if (outcome.kind !== 'success') throw outcome.error
+        return outcome.value
+      },
+      resilience: () => withTaskGroup((group) => group.track(() => start(succeed))),
+    },
+  },
+  'task-group-track-failure': {
+    description: 'Fail one of two operations, cancel the other and wait for both to finish.',
+    expected: error.message,
+    calls: 2,
+    concurrency: 1,
+    libraries: {
+      'hand-written': async () => {
+        const handles = [start(({ signal }) => untilAborted(signal)), start(fail)]
+        let failure: { readonly error: unknown } | undefined
+        for (const { outcome } of handles) {
+          void outcome.then((ended) => {
+            if (ended.kind === 'success' || failure !== undefined) return
+            failure = ended
+            for (const handle of handles) handle.cancel(ended.error)
+          })
+        }
+        await Promise.all(handles.map(({ quiescence }) => quiescence))
+        return messageOf(failure?.error)
+      },
+      resilience: () =>
+        withTaskGroup((group) => {
+          void group.track(() => start(({ signal }) => untilAborted(signal)))
+          void group.track(() => start(fail))
         }).then(() => VALUE, messageOf),
     },
   },

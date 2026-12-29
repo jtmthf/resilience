@@ -1048,6 +1048,58 @@ export async function runClaimed(job: Job): Promise<string> {
 - If the block throws while disposal also rejects, JavaScript combines both in a
   `SuppressedError`. Await `join()` inside the block to handle failures there.
 
+### Tracking operations
+
+An operation that times out can leave its work running. `spawn` follows only the
+promise it receives, so a group could finish while that work still uses a shared
+resource. Pass `track` a function that starts the operation and returns its
+handle. In this [tested example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/task-group-handles-example.ts)
+a query that ignores its timeout keeps its connection out of the pool.
+
+```ts
+import { compose, readOnly, timeout, type ExecutionOptions } from '@resiliencejs/core'
+import { withTaskGroup, type ResourcePool } from '@resiliencejs/sync'
+
+const queries = compose(timeout('2s'))
+
+export interface Connection {
+  query(sql: string, signal: AbortSignal): Promise<number>
+}
+
+/** Count orders and returns together. A connection goes back only after both queries stop. */
+export function countActivity(
+  pool: ResourcePool<Connection>,
+  { runtime }: Pick<ExecutionOptions, 'runtime'> = {},
+): Promise<{ orders: number; returns: number }> {
+  return pool.use((connection) =>
+    withTaskGroup(async (group) => {
+      const count = (table: string): Promise<number> =>
+        group.track(() =>
+          queries.start(({ signal }) => connection.query(`select count(*) from ${table}`, signal), {
+            semantics: readOnly(),
+            runtime,
+          }),
+        )
+      const [orders, returns] = await Promise.all([count('orders'), count('returns')])
+      return { orders, returns }
+    }),
+  )
+}
+```
+
+- The promise from `track` resolves with the value of a successful outcome and
+  rejects with the error of any other. The group acts on that outcome at once,
+  but finishes only after the operation's `quiescence`.
+- The function runs immediately, after the group has registered the child. If it
+  throws, the child fails. A closed group throws `ClosedError` without calling
+  it. It must return the handle itself, because the group cannot follow work
+  behind a promise for one.
+- Cancelling the group cancels the operation, so there is no need to pass it the
+  group's signal. If the operation belongs to another, pass that context as its
+  `parent`.
+- Any object with `cancel`, `outcome` and `quiescence` works, as described by
+  `TrackableHandle`. This package does not depend on `@resiliencejs/execution`.
+
 A child must return all its asynchronous work. Detached work cannot be joined.
 A child awaiting its own group's join deadlocks, and a child that ignores
 cancellation can keep the group waiting indefinitely.
