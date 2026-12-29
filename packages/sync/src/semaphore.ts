@@ -246,8 +246,11 @@ export class Semaphore {
    * Owners keep their permits. Repeated calls have no effect.
    */
   close(): void {
+    if (this.#closed) return
+    // Set first, because applying late interruptions can run listeners that use or close this.
+    this.#closed = true
     catchUp([this])
-    if (!this.#closed) closeTogether([this])
+    closeTogether([this])
   }
 
   /** Stops admission and gives up every request, which the caller must then reject and release. */

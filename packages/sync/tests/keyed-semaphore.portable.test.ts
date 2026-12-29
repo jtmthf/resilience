@@ -1,7 +1,10 @@
 import { describe, expect, it } from '@fixture/test-runner'
+import { DeadlineExceededError } from '@resiliencejs/cancellation'
 import { ClosedError, KeyedSemaphore, type Permit } from '../src/index.js'
 import { interruption } from './interruption-source.js'
+import { microtasks } from './microtasks.js'
 import { outcomeOf } from './outcome-of.js'
+import { overdueCallers } from './overdue-callers.js'
 
 /** Takes capacity that must be free. */
 function take(
@@ -229,6 +232,24 @@ it('closes every key at once, returning reservations and keeping owners', async 
   expect(semaphore.size).toBe(1)
   expect(await Promise.all(waits.map(outcomeOf))).toEqual(waits.map(() => 'closed'))
   expect(started).toBe(false)
+  expect(owner.release()).toBe(true)
+  expect(semaphore.size).toBe(0)
+})
+
+it('interrupts overdue callers without nesting when their listeners close it too', async () => {
+  const semaphore = new KeyedSemaphore<string>(1)
+  const owner = take(semaphore, { key: 'a' })
+  const callers = overdueCallers(
+    300,
+    (options) => semaphore.acquire('a', options),
+    () => semaphore.close(),
+  )
+  callers.expire()
+  semaphore.close()
+  // A close that nested once per caller would overflow the stack in a longer queue.
+  expect(callers.depth()).toBe(1)
+  await microtasks(10)
+  expect(callers.outcomes().every((reason) => DeadlineExceededError.is(reason))).toBe(true)
   expect(owner.release()).toBe(true)
   expect(semaphore.size).toBe(0)
 })

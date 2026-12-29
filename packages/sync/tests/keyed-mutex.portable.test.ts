@@ -6,6 +6,7 @@ import { interruption } from './interruption-source.js'
 import { lateClock, second } from './late-clock.js'
 import { microtasks } from './microtasks.js'
 import { outcomeOf } from './outcome-of.js'
+import { overdueCallers } from './overdue-callers.js'
 
 /** Takes a key that must be free. */
 function take<K>(mutex: KeyedMutex<K>, key: K): Permit {
@@ -238,6 +239,24 @@ describe('closing a keyed mutex', () => {
     expect(() => mutex.tryAcquire('a')).toThrow(ClosedError)
   })
 
+  it('interrupts overdue callers without nesting when their listeners close it too', async () => {
+    const mutex = new KeyedMutex<string>()
+    const owner = take(mutex, 'a')
+    const callers = overdueCallers(
+      300,
+      (options) => mutex.acquire('a', options),
+      () => mutex.close(),
+    )
+    callers.expire()
+    mutex.close()
+    // A close that nested once per caller would overflow the stack in a longer queue.
+    expect(callers.depth()).toBe(1)
+    await microtasks(10)
+    expect(callers.outcomes().every((reason) => DeadlineExceededError.is(reason))).toBe(true)
+    expect(owner.release()).toBe(true)
+    expect(mutex.size).toBe(0)
+  })
+
   it.each(['overdue first', 'overdue last'])(
     'applies what an overdue deadline interrupts on other keys first (%s)',
     async (order) => {
@@ -250,8 +269,8 @@ describe('closing a keyed mutex', () => {
       const added: Promise<Permit>[] = []
       scope.signal.addEventListener('abort', () => {
         controller.abort('stopped too')
-        // The mutex has yet to close, so this waits and then closes with the others.
-        expect(mutex.closed).toBe(false)
+        // The mutex is closing, so this waits and then closes with the others.
+        expect(mutex.closed).toBe(true)
         added.push(mutex.acquire(early))
       })
       const waits = [
