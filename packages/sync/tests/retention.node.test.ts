@@ -9,6 +9,7 @@ import {
   CountdownLatch,
   KeyedSemaphore,
   Semaphore,
+  Singleflight,
   TaskGroup,
   type Permit,
 } from '../src/index.js'
@@ -228,4 +229,56 @@ it('releases successful children and their values while another child remains li
   expect(await countRetained(references)).toBeLessThanOrEqual(2)
   gate.resolve()
   await group.join()
+})
+
+it.each(['success', 'failure'] as const)(
+  'releases the keys and outcomes of flights after %s while everything else lives on',
+  async (ending) => {
+    const flights = new Singleflight<object, object>()
+    const { signal } = new AbortController()
+    const scope = createCancellationScope()
+    const gate = Promise.withResolvers<void>()
+    const references: WeakRef<object>[] = []
+    const share = () => {
+      const [key, outcome] = [{}, {}]
+      const load = async () => {
+        await gate.promise
+        if (ending === 'failure') throw outcome
+        return outcome
+      }
+      for (const options of [undefined, { signal }, { scope }]) {
+        const wait = flights.run(key, load, options)
+        // Observe the rejection without keeping the promise.
+        wait.catch(() => {})
+        references.push(new WeakRef(wait))
+      }
+      references.push(new WeakRef(key), new WeakRef(outcome))
+    }
+    for (let index = 0; index < 200; index++) share()
+    expect(await countRetained(references)).toBe(1_000)
+    gate.resolve()
+    // The engine can hold on to the last few flights, with five references each. A leak would keep 200.
+    expect(await countRetained(references)).toBeLessThan(50)
+    // Keep the owners reachable until the count is taken.
+    expect([signal.aborted, scope.signal.aborted]).toEqual([false, false])
+    expect(await flights.run({}, () => signal)).toBe(signal)
+  },
+)
+
+it('releases callers who leave a flight that never finishes', async () => {
+  const flights = new Singleflight<string, void>()
+  const { promise } = Promise.withResolvers<void>()
+  void flights.run('stuck', () => promise)
+  const controller = new AbortController()
+  const join = () => {
+    const wait = flights.run('stuck', () => promise, { signal: controller.signal })
+    wait.catch(() => {})
+    return new WeakRef(wait)
+  }
+  const references = Array.from({ length: 500 }, join)
+  expect(await countRetained(references)).toBe(500)
+  controller.abort('left')
+  expect(await countRetained(references)).toBeLessThanOrEqual(2)
+  // Keep the flight reachable until the count is taken.
+  expect(flights).toBeInstanceOf(Singleflight)
 })

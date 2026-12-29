@@ -47,8 +47,10 @@ import {
   ResourcePool,
   type Lease,
   Semaphore,
+  Singleflight,
   type AcquireOptions,
   type AsyncSignalOptions,
+  type FlightContext,
   type SemaphoreOptions,
   type WaitOptions,
 } from '@resiliencejs/sync'
@@ -336,6 +338,14 @@ export const tenantPermit: Promise<Permit> = tenants.acquire({ name: 'Ada' }, ac
 export const tenantNow: Permit | undefined = tenants.tryAcquire({ name: 'Ada' }, { weight: 2 })
 const tenantUser = tenants.run({ name: 'Ada' }, user, acquireOptions)
 export const tenantInference: true = true satisfies Equal<typeof tenantUser, Promise<User>>
+
+const lookups = new Singleflight<string, User>()
+const sharedUser = lookups.run('ada', user, waitOptions)
+const contextUser = lookups.run('ada', (_context: FlightContext) => ({ name: 'Ada' }))
+export const flightInference: true[] = [true, true] satisfies [
+  Equal<typeof sharedUser, Promise<User>>,
+  Equal<typeof contextUser, Promise<User>>,
+]
 
 const barrier = new Barrier(2)
 export const arrived: Promise<void> = barrier.arriveAndWait(waitOptions)
