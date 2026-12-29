@@ -708,3 +708,40 @@ waits for a key it already holds waits for itself.
 Unsupported: taking several keys in one step, a limit on how many keys are in use, removing a key that is in
 use, and acquiring a key again while holding it. The mutex does not detect a deadlock, so pass an
 interruption if you cannot guarantee the order. Like a mutex, it protects state within one process only.
+
+## Task groups
+
+Use `withTaskGroup` when the caller needs one result but all the work must finish
+before it can use that result. In this [tested example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/task-group-example.ts)
+the title and assets load together. Even a cached title waits for the assets.
+
+```ts
+import { withTaskGroup, type WaitOptions } from '@resiliencejs/sync'
+
+/** Return the page title once its assets are ready too. */
+export function preparePage(
+  page: { title(): Promise<string>; loadAssets(signal: AbortSignal): Promise<void> },
+  options?: WaitOptions,
+): Promise<string> {
+  return withTaskGroup((group) => {
+    void group.spawn(({ signal }) => page.loadAssets(signal))
+    return group.spawn(() => page.title())
+  }, options)
+}
+```
+
+For explicit membership, create a `new TaskGroup(options)`. Each `spawn(work)`
+registers the child, calls it immediately and returns a native promise for its
+result. Children can spawn more work while membership is open. A child can
+ignore its context or read its shared `signal` and inherited `deadline`.
+Pass a scope or signal in the group options to cancel the whole group.
+
+Call `join()` to close membership and wait for all children. Later spawns throw
+`ClosedError` synchronously. Repeated joins deliver the same outcome. Passing
+a signal or scope to `join` interrupts only that wait. You can join again.
+Calling `cancel(reason)` closes membership and signals the children. If they
+finish successfully, the join still rejects with the cancellation reason.
+
+A child must return all its asynchronous work. Detached work cannot be joined.
+A child awaiting its own group's join deadlocks, and a child that ignores
+cancellation can keep the group waiting indefinitely.

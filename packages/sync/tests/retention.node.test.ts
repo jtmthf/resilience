@@ -9,6 +9,7 @@ import {
   CountdownLatch,
   KeyedMutex,
   Semaphore,
+  TaskGroup,
   type Permit,
 } from '../src/index.js'
 
@@ -212,3 +213,17 @@ it.each(['completion', 'interruption', 'reset'] as const)(
     expect(barrier.broken).toBe(ending === 'interruption')
   },
 )
+
+it('releases successful children and their values while another child remains live', async () => {
+  const group = new TaskGroup()
+  const gate = Promise.withResolvers<void>()
+  void group.spawn(() => gate.promise)
+  const references: WeakRef<object>[] = []
+  for (let index = 0; index < 500; index++) {
+    const child = group.spawn(() => ({ index }))
+    references.push(new WeakRef(child), new WeakRef(await child))
+  }
+  expect(await countRetained(references)).toBeLessThanOrEqual(2)
+  gate.resolve()
+  await group.join()
+})

@@ -634,3 +634,19 @@ ratios.
 
 No row reached a trigger. The execution packages' source has not changed, so their scenarios were not
 measured again. Closing a semaphore has no scenario.
+
+## Task group · one asynchronous child
+
+Run `pnpm bench task-group`. At e8620ba with the #171 changes, Node.js v26.15.1
+on Apple M2, darwin 27.3.0 arm64, three rounds gave these medians, ranges and
+estimated allocations. Each case starts one immediately successful asynchronous
+call and returns `value` after waiting. Native composition takes a fixed list.
+`Promise.all` can reject early and `Promise.allSettled` collects outcomes.
+The group supports reentrant registration, cancellation and interruptible joins
+while owning work through completion. The child does not read its context.
+
+| Library            | µs/op |       Range | KB/op |
+| ------------------ | ----: | ----------: | ----: |
+| Promise.all        | 0.198 | 0.193–0.205 | 1.163 |
+| Promise.allSettled | 0.295 | 0.291–0.301 | 1.275 |
+| resilience         | 0.543 | 0.536–0.547 | 1.562 |

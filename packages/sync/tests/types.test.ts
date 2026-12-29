@@ -11,6 +11,7 @@ import {
   Mutex,
   ReadWriteLock,
   Semaphore,
+  withTaskGroup,
   type AcquireOptions,
   type AsyncSignalOptions,
   type Permit,
@@ -252,4 +253,16 @@ it('waits at a barrier as for a signal and narrows the error of a broken round',
   if (!BrokenBarrierError.is(error)) throw new Error('Expected a broken barrier')
   expectTypeOf(error).toEqualTypeOf<BrokenBarrierError>()
   expectTypeOf(error.cause).toEqualTypeOf<unknown>()
+})
+
+it('infers native promises for children and the scope result', async () => {
+  const result = withTaskGroup((group) => {
+    const count = group.spawn(() => 42)
+    const label = group.spawn(() => Promise.resolve('ready'))
+    expectTypeOf(count).toEqualTypeOf<Promise<number>>()
+    expectTypeOf(label).toEqualTypeOf<Promise<string>>()
+    return label
+  })
+  expectTypeOf(result).toEqualTypeOf<Promise<string>>()
+  await result
 })

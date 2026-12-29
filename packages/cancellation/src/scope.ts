@@ -314,6 +314,19 @@ class Scope implements CancellationScope {
     this.#abort()
   }
 
+  static cancelAfterClockFailure(scope: Scope, reason: unknown = new CancellationError()): void {
+    if (scope.#request === undefined) {
+      const earlier = scope.#abortedFollower()
+      scope.#record(
+        earlier === undefined
+          ? new Request('explicit', () => reason)
+          : externalRequest(earlier.external),
+      )
+    }
+    // A sibling's clock can fail after the parent records this request but before notification.
+    scope.#abort()
+  }
+
   /** Applies any cancellation whose notification has yet to reach this scope. */
   #catchUp(): Request | undefined {
     const top = this.#recordExternal() ?? this
@@ -368,14 +381,19 @@ class Scope implements CancellationScope {
    */
   #recordExternal(notifying?: AbortSignal): Scope | undefined {
     if (this.#request !== undefined) return undefined
-    let outermost: Follower | undefined
-    for (let follower = this.#follower; follower; follower = follower.outer) {
-      if (follower.external.aborted) outermost = follower
-    }
+    const outermost = this.#abortedFollower()
     if (outermost === undefined) return undefined
     const { scope, external } = outermost
     scope.#record(scope.#winner(externalRequest(external)), notifying)
     return scope
+  }
+
+  #abortedFollower(): Follower | undefined {
+    let outermost: Follower | undefined
+    for (let follower = this.#follower; follower; follower = follower.outer) {
+      if (follower.external.aborted) outermost = follower
+    }
+    return outermost
   }
 
   /**
@@ -458,6 +476,11 @@ export function whenCancelled(scope: CancellationScope, listener: CancellationLi
  */
 export function cancelLazily(scope: CancellationScope, createReason: () => unknown): void {
   Scope.cancelLazily(requireScope(scope), createReason)
+}
+
+/** Ends an owned leaf scope when cancellation or disposal failed to read its deadline. */
+export function cancelAfterClockFailure(scope: CancellationScope, reason: unknown): void {
+  Scope.cancelAfterClockFailure(requireScope(scope), reason)
 }
 
 function requireScope(scope: CancellationScope): Scope {
