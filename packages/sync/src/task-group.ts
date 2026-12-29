@@ -1,4 +1,5 @@
 import { createCancellationScope, type CancellationScope } from '@resiliencejs/cancellation'
+import { cancelAfterClockFailure } from '@resiliencejs/cancellation/internal'
 import { AsyncSignal } from './async-signal.js'
 import { ClosedError } from './errors.js'
 import type { WaitOptions } from './waiter.js'
@@ -70,10 +71,12 @@ export class TaskGroup {
   cancel(reason?: unknown): void {
     if (this.#state === 'finishing' || this.#state === 'done') return
     this.#state = 'closing'
+    const scope = this.#cancellationScope
     try {
-      this.#cancellationScope.cancel(reason)
+      scope.cancel(reason)
     } catch (error) {
       this.#failure ??= { reason: error }
+      cancelAfterClockFailure(scope, reason)
     }
     this.#complete()
   }
@@ -92,6 +95,7 @@ export class TaskGroup {
       this.#scope?.dispose()
     } catch (error) {
       this.#failure ??= { reason: error }
+      if (this.#scope !== undefined) cancelAfterClockFailure(this.#scope, error)
     }
     this.#state = 'done'
     this.#drained?.set()

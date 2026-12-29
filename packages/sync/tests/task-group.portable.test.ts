@@ -125,26 +125,42 @@ it('preserves a synchronous throw through the child and repeated joins', async (
   await expect(group.join()).rejects.toBe(reason)
 })
 
-it('delivers a clock failure at quiescence to pending and subsequent joins', async () => {
-  const { time: working } = lateClock()
-  const failure = new Error('clock failed')
-  let failing = false
-  const time: TimeSource = {
-    ...working,
-    monotonicNow() {
-      if (failing) throw failure
-      return working.monotonicNow()
-    },
-  }
-  const scope = createCancellationScope({ deadline: Deadline.after(second, time), time })
-  const group = new TaskGroup({ scope })
-  const gate = Promise.withResolvers<void>()
-  void group.spawn(() => gate.promise)
-  const pending = group.join()
-  failing = true
-  gate.resolve()
-  await expect(pending).rejects.toBe(failure)
-  failing = false
-  await expect(group.join()).rejects.toBe(failure)
-  scope.dispose()
-})
+it.each(['cancel', 'join', 'external'] as const)(
+  'ends the child signal and delivers a clock failure during %s to every join',
+  async (action) => {
+    const { time: working } = lateClock()
+    const failure = new Error('clock failed')
+    let failing = false
+    const time: TimeSource = {
+      ...working,
+      monotonicNow() {
+        if (failing) throw failure
+        return working.monotonicNow()
+      },
+    }
+    const scope = createCancellationScope({ deadline: Deadline.after(second, time), time })
+    const external = new AbortController()
+    external.signal.addEventListener('abort', () => group.cancel('later'))
+    const group = new TaskGroup({ scope, signal: external.signal })
+    const gate = Promise.withResolvers<void>()
+    const signal = await group.spawn((context) => context.signal)
+    void group.spawn(() => gate.promise)
+    const pending = group.join()
+    failing = true
+    if (action === 'external') {
+      external.abort('first')
+      expect(signal.reason).toBe('first')
+    }
+    if (action === 'cancel') {
+      group.cancel('stop')
+      expect(signal.aborted).toBe(true)
+      expect(signal.reason).toBe('stop')
+    }
+    gate.resolve()
+    await expect(pending).rejects.toBe(failure)
+    expect(signal.aborted).toBe(true)
+    failing = false
+    await expect(group.join()).rejects.toBe(failure)
+    scope.dispose()
+  },
+)
