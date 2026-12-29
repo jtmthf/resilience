@@ -9,6 +9,7 @@ import {
   Mutex,
   ReadWriteLock,
   Semaphore,
+  withTaskGroup,
   type AcquireOptions,
   type AsyncSignalOptions,
   type Permit,
@@ -229,4 +230,16 @@ it('waits for a latch as for a signal and tells whether each report counted', ()
   expectTypeOf(latch.countDown()).toEqualTypeOf<boolean>()
   expectTypeOf(latch.remaining).toEqualTypeOf<number>()
   expectTypeOf(latch).toExtend<Disposable>()
+})
+
+it('infers native promises for children and the scope result', async () => {
+  const result = withTaskGroup((group) => {
+    const count = group.spawn(() => 42)
+    const label = group.spawn(() => Promise.resolve('ready'))
+    expectTypeOf(count).toEqualTypeOf<Promise<number>>()
+    expectTypeOf(label).toEqualTypeOf<Promise<string>>()
+    return label
+  })
+  expectTypeOf(result).toEqualTypeOf<Promise<string>>()
+  await result
 })

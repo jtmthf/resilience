@@ -3,7 +3,14 @@ import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { createCancellationScope, type CancellationScope } from '@resiliencejs/cancellation'
 import { expect, it } from 'vitest'
-import { AsyncSignal, CountdownLatch, KeyedMutex, Semaphore, type Permit } from '../src/index.js'
+import {
+  AsyncSignal,
+  CountdownLatch,
+  KeyedMutex,
+  Semaphore,
+  TaskGroup,
+  type Permit,
+} from '../src/index.js'
 
 setFlagsFromString('--expose-gc')
 const collectGarbage = runInNewContext('gc') as () => void
@@ -177,3 +184,17 @@ it.each(['opening', 'interruption'] as const)(
     expect(latch.remaining).toBe(ending === 'opening' ? 0 : 1)
   },
 )
+
+it('releases successful children and their values while another child remains live', async () => {
+  const group = new TaskGroup()
+  const gate = Promise.withResolvers<void>()
+  void group.spawn(() => gate.promise)
+  const references: WeakRef<object>[] = []
+  for (let index = 0; index < 500; index++) {
+    const child = group.spawn(() => ({ index }))
+    references.push(new WeakRef(child), new WeakRef(await child))
+  }
+  expect(await countRetained(references)).toBeLessThanOrEqual(2)
+  gate.resolve()
+  await group.join()
+})

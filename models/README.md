@@ -9,6 +9,7 @@ Each directory holds a bounded [TLA+](https://lamport.azurewebsites.net/tla/tla.
 | [Automatic-reset signal](signal/README.md) | `AsyncSignal` with `autoReset`. Specializes the semaphore's handoff       |
 | [Countdown latch](latch/README.md)         | `CountdownLatch`                                                          |
 | [Keyed mutex](keyed/README.md)             | `KeyedMutex`. Adds reclaimed and replaced keys to the semaphore's handoff |
+| [Task group](group/README.md)              | Child registration, cancellation and joining                              |
 
 ## Checking the models
 
