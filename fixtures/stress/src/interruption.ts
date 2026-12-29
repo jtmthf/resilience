@@ -1,4 +1,5 @@
 import { createCancellationScope } from '@resiliencejs/cancellation'
+import type { RandomSource } from '@resiliencejs/schedule'
 import type { WaitOptions } from '@resiliencejs/sync'
 
 export interface InterruptionSource {
@@ -39,4 +40,9 @@ export function createScopeSource(): InterruptionSource {
       scope.dispose()
     },
   }
+}
+
+/** Either kind of source with equal chance. */
+export function createRandomSource(random: RandomSource): InterruptionSource {
+  return random.next() < 0.5 ? createSignalSource() : createScopeSource()
 }

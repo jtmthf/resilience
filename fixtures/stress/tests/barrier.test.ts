@@ -1,13 +1,8 @@
-import { setFlagsFromString } from 'node:v8'
-import { runInNewContext } from 'node:vm'
 import { Barrier, type WaitOptions } from '@resiliencejs/sync'
 import { expect, it } from 'vitest'
 import { executeWorkload } from '../src/harness.ts'
 import { barrierGenerations } from '../src/workloads/barrier-generations.ts'
-
-// Vitest workers start without --expose-gc, which the retention probe needs.
-setFlagsFromString('--expose-gc')
-globalThis.gc = runInNewContext('gc') as NonNullable<typeof globalThis.gc>
+import './expose-gc.ts'
 
 /** Forgets the interruption sources of every tenth participant. */
 class DeafBarrier extends Barrier {
