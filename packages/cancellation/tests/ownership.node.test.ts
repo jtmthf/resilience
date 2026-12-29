@@ -2,9 +2,10 @@
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { expect, it } from 'vitest'
-import { Deadline, Duration, type TimeSource } from '@resiliencejs/time'
+import { Deadline, Duration } from '@resiliencejs/time'
 import { createVirtualClock } from '@resiliencejs/time/testing'
 import { createCancellationScope } from '../src/index.js'
+import { failingTime } from './failing-time.js'
 
 setFlagsFromString('--expose-gc')
 const collectGarbage = runInNewContext('gc') as () => void
@@ -55,16 +56,7 @@ it('releases deadline timers and external subscriptions on expiry', () => {
 
 it('releases deadline timers and scopes disposed while their clock throws', async () => {
   const clock = createVirtualClock()
-  let failing = false
-  const time: TimeSource = {
-    wallNow: () => clock.wallNow(),
-    monotonicNow: () => {
-      if (failing) throw new Error('clock failed')
-      return clock.monotonicNow()
-    },
-    schedule: (delay, callback) => clock.schedule(delay, callback),
-    sleep: (delay, signal) => clock.sleep(delay, signal),
-  }
+  const { time, fail, recover } = failingTime(clock)
   const external = new AbortController()
   const parent = createCancellationScope({
     deadline: Deadline.after(Duration.seconds(10), time),
@@ -77,9 +69,9 @@ it('releases deadline timers and scopes disposed while their clock throws', asyn
       deadline: Deadline.after(Duration.seconds(5), time),
       time,
     })
-    failing = true
+    fail()
     scope.dispose()
-    failing = false
+    recover()
     scope.dispose()
     return new WeakRef(scope)
   })

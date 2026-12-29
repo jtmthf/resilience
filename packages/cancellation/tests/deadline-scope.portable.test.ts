@@ -14,6 +14,7 @@ import {
   withCancellationScope,
 } from '../src/index.js'
 import { whenCancelled } from '../src/internal.js'
+import { failingTime } from './failing-time.js'
 
 const seconds = (quantity: number) => Duration.seconds(quantity)
 
@@ -29,28 +30,6 @@ function trackingTime(clock: VirtualClock) {
     sleep: (delay, signal) => clock.sleep(delay, signal),
   }
   return { time, scheduled: () => scheduled }
-}
-
-function failingTime(clock: VirtualClock) {
-  let failing = false
-  const time: TimeSource = {
-    wallNow: () => clock.wallNow(),
-    monotonicNow: () => {
-      if (failing) throw new Error('clock failed')
-      return clock.monotonicNow()
-    },
-    schedule: (delay, callback) => clock.schedule(delay, callback),
-    sleep: (delay, signal) => clock.sleep(delay, signal),
-  }
-  return {
-    time,
-    fail: () => {
-      failing = true
-    },
-    recover: () => {
-      failing = false
-    },
-  }
 }
 
 describe('scope deadlines', () => {
