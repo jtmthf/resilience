@@ -81,6 +81,17 @@ function fail(): Promise<string> {
   return Promise.reject(error)
 }
 
+function untilAborted(signal: AbortSignal): Promise<never> {
+  workCalls++
+  return new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+  })
+}
+
+function messageOf(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause)
+}
+
 /** Work that succeeds on the last permitted attempt. */
 function recovering(): Run {
   let attempts = 0
@@ -1098,6 +1109,27 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
           void group.spawn(succeed)
           return VALUE
         }),
+    },
+  },
+  'task-group-failure': {
+    description: 'Fail one of two children, abort the other and report the failure once both end.',
+    expected: error.message,
+    calls: 2,
+    concurrency: 1,
+    libraries: {
+      'hand-written': async () => {
+        const controller = new AbortController()
+        const { signal } = controller
+        const children = [untilAborted(signal), fail()]
+        for (const child of children) child.catch((cause: unknown) => controller.abort(cause))
+        await Promise.allSettled(children)
+        return messageOf(signal.reason)
+      },
+      resilience: () =>
+        withTaskGroup((group) => {
+          void group.spawn(({ signal }) => untilAborted(signal))
+          void group.spawn(fail)
+        }).then(() => VALUE, messageOf),
     },
   },
   latch: {

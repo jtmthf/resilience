@@ -742,6 +742,68 @@ a signal or scope to `join` interrupts only that wait. You can join again.
 Calling `cancel(reason)` closes membership and signals the children. If they
 finish successfully, the join still rejects with the cancellation reason.
 
+### Failures and disposal
+
+By default, the first child to fail closes the group and cancels its siblings.
+Set `failureMode: 'collect'` when the children are independent and should all
+run to completion. This [tested example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/task-group-failures-example.ts)
+collects the failures of uploads, and stops a background task once a job ends.
+
+```ts
+import { TaskGroup, withTaskGroup, type WaitOptions } from '@resiliencejs/sync'
+
+export interface Mirror {
+  upload(release: string, signal: AbortSignal): Promise<void>
+}
+
+/** Upload to every mirror, even if some fail. */
+export function publish(
+  { release, mirrors }: { release: string; mirrors: readonly Mirror[] },
+  options?: WaitOptions,
+): Promise<void> {
+  return withTaskGroup(
+    (group) => {
+      for (const mirror of mirrors) {
+        void group.spawn(({ signal }) => mirror.upload(release, signal))
+      }
+    },
+    { ...options, failureMode: 'collect' },
+  )
+}
+
+export interface Job {
+  run(): Promise<string>
+  /** Renews the claim on the job until the signal aborts. */
+  renew(signal: AbortSignal): Promise<void>
+}
+
+/** Keep the claim on a job while it runs, then stop renewing it. */
+export async function runClaimed(job: Job): Promise<string> {
+  await using group = new TaskGroup()
+  void group.spawn(({ signal }) => job.renew(signal))
+  return await job.run()
+}
+```
+
+- The group observes every child, even if you ignore the promise from `spawn` or
+  catch its rejection. Handle an expected failure inside the child.
+- Once every child has settled, one failure rejects the join unchanged. Several
+  reject it with an `AggregateError` whose `errors` follow spawn order. Children
+  that reject with the same reason count as one failure.
+- After the group is cancelled, a child that rejects with `signal.reason` or with
+  an `AbortError` caused by it is not a failure. Neither is a child whose `spawn`
+  the cancelled group refused. Any other rejection is, and outranks the
+  cancellation reason. Rethrow `signal.reason` unchanged if you catch it.
+- If the callback of `withTaskGroup` throws, the group cancels its children in
+  either mode and waits for them. The callback's error comes first in the
+  `AggregateError` if children failed independently too.
+- `await using` cancels children that are still running and waits for them. That
+  cancellation is not an error. Disposal rejects with a failure or an earlier
+  cancellation that no `join` has reported, and reports it only once. An
+  interrupted `join` has not reported it.
+- If the block throws while disposal also rejects, JavaScript combines both in a
+  `SuppressedError`. Await `join()` inside the block to handle failures there.
+
 A child must return all its asynchronous work. Detached work cannot be joined.
 A child awaiting its own group's join deadlocks, and a child that ignores
 cancellation can keep the group waiting indefinitely.

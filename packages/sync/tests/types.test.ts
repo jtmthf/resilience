@@ -12,6 +12,8 @@ import {
   ReadWriteLock,
   Semaphore,
   withTaskGroup,
+  type TaskGroup,
+  type TaskGroupOptions,
   type AcquireOptions,
   type AsyncSignalOptions,
   type Permit,
@@ -265,4 +267,6 @@ it('infers native promises for children and the scope result', async () => {
   })
   expectTypeOf(result).toEqualTypeOf<Promise<string>>()
   await result
+  expectTypeOf<TaskGroup>().toExtend<AsyncDisposable>()
+  expectTypeOf<TaskGroupOptions['failureMode']>().toEqualTypeOf<'cancel' | 'collect' | undefined>()
 })
