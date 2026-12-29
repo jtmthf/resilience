@@ -131,6 +131,50 @@ describe('cancellation', () => {
     },
   )
 
+  it('excludes a refused spawn combined with the cancellation', async () => {
+    const group = new TaskGroup()
+    void group.spawn(({ signal }) =>
+      Promise.any([
+        untilAborted(signal),
+        untilAborted(signal).catch(() => group.spawn(() => 'late')),
+      ]),
+    )
+    group.cancel('stop')
+    expect(await rejection(group.join())).toBe('stop')
+  })
+
+  it('keeps a combined cancellation that has a cause of its own', async () => {
+    const group = new TaskGroup()
+    const failure = new AggregateError(['stop'], 'failed', { cause: new Error('disk full') })
+    void group.spawn(({ signal }) => untilAborted(signal).catch(() => Promise.reject(failure)))
+    group.cancel('stop')
+    expect(await rejection(group.join())).toBe(failure)
+  })
+
+  it('finishes even if inspecting an error throws', async () => {
+    const { proxy, revoke } = Proxy.revocable(new Error('hidden'), {})
+    revoke()
+    const gate = Promise.withResolvers<void>()
+    const group = new TaskGroup()
+    void group.spawn(() => gate.promise)
+    group.cancel('stop')
+    gate.reject(proxy)
+    // Matchers and promises would inspect the proxy.
+    const isProxy = (reason: unknown): boolean => reason === proxy
+    expect(await group.join().then(() => false, isProxy)).toBe(true)
+
+    let drained = false
+    const result = withTaskGroup((scope) => {
+      void scope.spawn(async ({ signal }) => {
+        await untilAborted(signal).catch(() => {})
+        drained = true
+      })
+      throw proxy
+    })
+    expect(await result.then(() => false, isProxy)).toBe(true)
+    expect(drained).toBe(true)
+  })
+
   it('keeps an independent failure combined with a cancellation', async () => {
     const group = new TaskGroup()
     const cleanup = new Error('cleanup failed')
@@ -204,6 +248,14 @@ describe('a failing callback', () => {
       { failureMode: 'collect' },
     )
     expect(combined(await rejection(result))).toEqual([first, awaited])
+  })
+
+  it('does not repeat child failures that it combined', async () => {
+    const failures = [new Error('first'), new Error('second')]
+    const result = withTaskGroup((group) =>
+      Promise.any(failures.map((failure) => group.spawn(() => Promise.reject(failure)))),
+    )
+    expect(combined(await rejection(result))).toEqual(failures)
   })
 
   it('reports the child failure that stopped it from spawning more', async () => {

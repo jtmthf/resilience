@@ -1,4 +1,8 @@
-import { createCancellationScope, type CancellationScope } from '@resiliencejs/cancellation'
+import {
+  createCancellationScope,
+  type Cancellation,
+  type CancellationScope,
+} from '@resiliencejs/cancellation'
 import { cancelAfterClockFailure } from '@resiliencejs/cancellation/internal'
 import { AsyncSignal } from './async-signal.js'
 import { ClosedError } from './errors.js'
@@ -40,19 +44,31 @@ function combine(reasons: readonly unknown[]): unknown {
   return new AggregateError(distinct, 'Several tasks in the group failed')
 }
 
-/** Whether an error only passes on an abort, however the work wrapped or combined its reason. */
-function passesOn(abortReason: unknown, error: unknown): boolean {
-  if (error === abortReason) return true
-  if (!(error instanceof Error)) return false
-  // The Node.js APIs wrap the reason.
-  if (error.name === 'AbortError') return error.cause === abortReason
-  // Promise.any() and leaving an `await using` block combine several rejections.
-  if (error instanceof AggregateError) {
-    return error.errors.length > 0 && error.errors.every((part) => passesOn(abortReason, part))
+/**
+ * Whether an error is accepted, or combines only accepted ones as `Promise.any()` and leaving an
+ * `await using` block do. An error that throws when inspected is not.
+ */
+function consistsOf(error: unknown, accepts: (part: unknown) => boolean): boolean {
+  try {
+    if (accepts(error)) return true
+    // A cause of its own can hold another failure.
+    if (!(error instanceof Error) || error.cause !== undefined) return false
+    if (error instanceof AggregateError) {
+      return error.errors.length > 0 && error.errors.every((part) => consistsOf(part, accepts))
+    }
+    // Compilers supply their own class on hosts without one, so check the shape.
+    if (error.name !== 'SuppressedError' || !('error' in error && 'suppressed' in error)) {
+      return false
+    }
+    return consistsOf(error.error, accepts) && consistsOf(error.suppressed, accepts)
+  } catch {
+    return false
   }
-  // Compilers supply their own class on hosts without one, so check the shape.
-  if (error.name !== 'SuppressedError' || !('error' in error && 'suppressed' in error)) return false
-  return passesOn(abortReason, error.error) && passesOn(abortReason, error.suppressed)
+}
+
+/** Whether work wrapped the abort reason in its own error, as the Node.js APIs do. */
+function wrapsAbortReason(error: unknown, reason: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError' && error.cause === reason
 }
 
 /** Ends a group whose callback failed. Kept off the public class. */
@@ -158,15 +174,22 @@ export class TaskGroup {
   }
 
   /** Whether an error only passes on the cancellation of this group. */
-  #isCollateral(reason: unknown): boolean {
-    if (reason instanceof ClosedError && refusals.get(reason) === this) return true
+  #isCollateral(error: unknown): boolean {
+    let cancellation: Cancellation | undefined
     try {
-      const cancellation = this.#scope?.cancellation
-      return cancellation !== undefined && passesOn(cancellation.reason, reason)
+      cancellation = this.#scope?.cancellation
     } catch {
       // The deadline clock failed, so nothing has cancelled the group yet.
-      return false
     }
+    if (cancellation === undefined) return false
+    const { reason } = cancellation
+    return consistsOf(
+      error,
+      (part) =>
+        part === reason ||
+        wrapsAbortReason(part, reason) ||
+        (part instanceof ClosedError && refusals.get(part) === this),
+    )
   }
 
   readonly #finish = (): void => {
@@ -267,7 +290,9 @@ export class TaskGroup {
     if (delivered || rejection === undefined) throw error
     this.#acknowledged = rejection
     const failures = this.#failures?.map(({ reason }) => reason) ?? []
-    if (collateral || failures.includes(error)) throw rejection.reason
+    if (collateral || consistsOf(error, (part) => failures.includes(part))) {
+      throw rejection.reason
+    }
     // The callback started before any child.
     throw combine([error, ...failures])
   }
