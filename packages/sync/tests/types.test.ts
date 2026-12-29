@@ -5,6 +5,7 @@ import {
   ClosedError,
   CountdownLatch,
   Deferred,
+  KeyedMutex,
   Mutex,
   ReadWriteLock,
   Semaphore,
@@ -182,6 +183,32 @@ it('infers the result of shared and exclusive work alike', () => {
   expectTypeOf<ReadWriteLock['write']>().toEqualTypeOf<ReadWriteLock['read']>()
   expectTypeOf<ReadWriteLock['acquireWrite']>().toEqualTypeOf<ReadWriteLock['acquireRead']>()
   expectTypeOf<ReadWriteLock['tryAcquireWrite']>().toEqualTypeOf<ReadWriteLock['tryAcquireRead']>()
+})
+
+export function rejectedKeys(mutex: KeyedMutex<string>, controller: AbortController): void {
+  // @ts-expect-error every operation names its key
+  mutex.tryAcquire()
+  // @ts-expect-error a key has the type that the mutex was created for
+  void mutex.acquire(1)
+  // @ts-expect-error a mutex has no weights
+  void mutex.acquire('a', { weight: 1 })
+  // @ts-expect-error a signal belongs under a named option
+  void mutex.runExclusive('a', () => 1, controller.signal)
+  // @ts-expect-error an immediate acquisition takes no options
+  mutex.tryAcquire('a', { signal: controller.signal })
+  // @ts-expect-error only use changes the number of keys
+  mutex.size = 0
+}
+
+it('infers the result of exclusive work for any type of key', () => {
+  const mutex = new KeyedMutex<{ readonly id: number }>()
+  const key = { id: 1 }
+  const options: WaitOptions = {}
+  expectTypeOf(mutex.runExclusive(key, () => 1, options)).toEqualTypeOf<Promise<number>>()
+  expectTypeOf(mutex.runExclusive(key, () => Promise.resolve('a'))).toEqualTypeOf<Promise<string>>()
+  expectTypeOf(mutex.acquire(key, options)).toEqualTypeOf<Promise<Permit>>()
+  expectTypeOf(mutex.tryAcquire(key)).toEqualTypeOf<Permit | undefined>()
+  expectTypeOf(mutex.size).toEqualTypeOf<number>()
 })
 
 export function rejectedReports(latch: CountdownLatch, controller: AbortController): void {

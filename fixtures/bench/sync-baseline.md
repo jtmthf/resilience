@@ -510,3 +510,75 @@ the same kind of cost as it does for a signal's own waits.
 
 The signal's source has not changed. The semaphore's changed only in where the check of its constructor's
 arguments is defined, so neither was measured again.
+
+## Keyed mutexes
+
+Run `pnpm bench keyed-reuse keyed-independent keyed-contended`. Every row holds one lock per key, serves
+callers of a key in arrival order and holds the key through an asynchronous callback, releasing it even
+if the callback fails. `keyed-reuse` cycles through 10 free keys one call at a time. `keyed-independent`
+holds 1,000 different keys at once. `keyed-contended` queues 1,000 callers on 10 keys.
+
+The hand-written map stores a queue of resolvers for each key in use and deletes it once the key is free,
+as `KeyedMutex` does. It cannot close, interrupt a caller, try without waiting or issue a permit. The rows
+marked `kept` look up a `Mutex` or an `async-mutex` lock in a map that never forgets a key. They avoid
+creating a lock for each use, but their memory grows with every key ever used.
+
+Revision 2b55af9e02f7dd7d06af59bafda0dfbd9534c059
+
+Node.js v26.15.1, Apple M2, darwin 27.3.0 arm64
+
+Each cell gives the first and second run. The load average was between 2 and 2.6.
+
+| Scenario            | Library                   |         µs/op |                     Range |         KB/op |
+| ------------------- | ------------------------- | ------------: | ------------------------: | ------------: |
+| `keyed-reuse`       | resilience (kept Mutexes) | 0.107 / 0.107 | 0.105–0.110 / 0.103–0.117 | 0.586 / 0.586 |
+| `keyed-reuse`       | hand-written              | 0.149 / 0.150 | 0.146–0.153 / 0.149–0.151 | 0.770 / 0.771 |
+| `keyed-reuse`       | resilience                | 0.173 / 0.169 | 0.170–0.175 / 0.168–0.171 | 1.045 / 1.045 |
+| `keyed-reuse`       | resilience (signal)       | 0.174 / 0.171 | 0.171–0.176 / 0.170–0.173 | 1.076 / 1.077 |
+| `keyed-reuse`       | resilience (scope)        | 0.177 / 0.178 | 0.174–0.179 / 0.174–0.179 | 1.077 / 1.076 |
+| `keyed-reuse`       | async-mutex (kept)        | 0.712 / 0.712 | 0.711–0.713 / 0.711–0.712 | 2.867 / 2.866 |
+| `keyed-independent` | resilience (kept Mutexes) | 0.140 / 0.143 | 0.140–0.141 / 0.139–0.146 | 0.699 / 0.699 |
+| `keyed-independent` | hand-written              | 0.196 / 0.197 | 0.194–0.196 / 0.195–0.199 | 0.816 / 0.816 |
+| `keyed-independent` | resilience                | 0.281 / 0.280 | 0.278–0.283 / 0.278–0.282 | 1.091 / 1.091 |
+| `keyed-independent` | resilience (signal)       | 0.284 / 0.282 | 0.279–0.299 / 0.279–0.284 | 1.122 / 1.123 |
+| `keyed-independent` | resilience (scope)        | 0.285 / 0.285 | 0.284–0.302 / 0.285–0.286 | 1.122 / 1.122 |
+| `keyed-independent` | async-mutex (kept)        | 0.819 / 0.815 | 0.806–0.826 / 0.810–0.817 | 2.989 / 2.990 |
+| `keyed-contended`   | hand-written              | 0.203 / 0.206 | 0.201–0.213 / 0.205–0.211 | 1.055 / 1.055 |
+| `keyed-contended`   | resilience                | 0.248 / 0.248 | 0.247–0.255 / 0.247–0.249 | 1.916 / 1.916 |
+| `keyed-contended`   | resilience (kept Mutexes) | 0.262 / 0.268 | 0.259–0.265 / 0.258–0.269 | 1.824 / 1.824 |
+| `keyed-contended`   | resilience (scope)        | 0.458 / 0.454 | 0.446–0.474 / 0.441–0.455 | 2.415 / 2.415 |
+| `keyed-contended`   | resilience (signal)       | 0.540 / 0.534 | 0.534–0.542 / 0.532–0.542 | 2.723 / 2.723 |
+| `keyed-contended`   | async-mutex (kept)        | 0.820 / 0.820 | 0.814–0.825 / 0.819–0.900 | 3.040 / 3.040 |
+
+Forgetting free keys costs 0.06 µs and 0.46 KB for each use of a free key, against keeping its `Mutex`,
+because every use creates a semaphore. The hand-written map pays 0.04 µs and 0.18 KB for the same. With
+1,000 keys held at once the difference is 0.14 µs. Under contention a key lasts for many callers, and the
+keyed mutex takes no longer than the kept ones.
+
+### Semaphore regression
+
+A semaphore now checks whether it is idle after each release, interruption and closure, so its hot paths
+and those of the locks built on it were compared with
+bd7e3da847c58f27c1c3051426bee272f26a58eb in nine pairs, alternating which ran first, at a load average
+of 2 to 3. Each time is the median of the nine runs in µs/op, and each ratio is the median of the paired
+ratios.
+
+| Scenario                       | Library               | Before | After | Time ratio | Ratio range |         KB/op | KB ratio |
+| ------------------------------ | --------------------- | -----: | ----: | ---------: | ----------: | ------------: | -------: |
+| `permit`                       | hand-written          |  0.043 | 0.041 |       0.96 |   0.94–1.10 | 0.096 / 0.096 |     1.00 |
+| `permit`                       | resilience            |  0.048 | 0.046 |       1.00 |   0.93–1.04 | 0.137 / 0.137 |     1.00 |
+| `semaphore`                    | resilience            |  0.095 | 0.091 |       0.96 |   0.94–1.08 | 0.586 / 0.586 |     1.00 |
+| `semaphore-contended`          | hand-written          |  0.183 | 0.182 |       1.00 |   0.98–1.04 | 1.035 / 1.035 |     1.00 |
+| `semaphore-contended`          | resilience            |  0.224 | 0.227 |       1.01 |   0.99–1.02 | 1.835 / 1.835 |     1.00 |
+| `semaphore-weighted-contended` | resilience            |  0.245 | 0.245 |       1.00 |   0.98–1.02 | 1.900 / 1.900 |     1.00 |
+| `mutex`                        | resilience            |  0.094 | 0.091 |       0.99 |   0.93–1.01 | 0.586 / 0.586 |     1.00 |
+| `semaphore-cancellation`       | hand-written (signal) |  0.741 | 0.741 |       1.00 |   0.97–1.04 | 2.038 / 2.038 |     1.00 |
+| `semaphore-cancellation`       | resilience (scope)    |  1.191 | 1.193 |       1.00 |   0.98–1.02 | 3.508 / 3.507 |     1.00 |
+| `semaphore-cancellation`       | resilience (signal)   |  3.829 | 3.836 |       1.00 |   0.98–1.02 | 5.737 / 5.736 |     1.00 |
+| `semaphore-resize`             | resilience            |  0.230 | 0.230 |       1.00 |   0.98–1.04 | 1.806 / 1.806 |     1.00 |
+| `lock-read`                    | resilience            |  0.096 | 0.094 |       0.96 |   0.91–1.04 | 0.603 / 0.603 |     1.00 |
+| `lock-write`                   | resilience            |  0.096 | 0.094 |       0.98 |   0.93–1.07 | 0.603 / 0.603 |     1.00 |
+| `lock-contended`               | resilience            |  0.250 | 0.249 |       1.00 |   0.98–1.02 | 1.866 / 1.866 |     1.00 |
+
+No row reached a trigger. The execution packages' source has not changed, so their scenarios were not
+measured again. Closing a semaphore has no scenario.

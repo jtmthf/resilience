@@ -3,7 +3,7 @@ import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { createCancellationScope, type CancellationScope } from '@resiliencejs/cancellation'
 import { expect, it } from 'vitest'
-import { AsyncSignal, CountdownLatch, Semaphore } from '../src/index.js'
+import { AsyncSignal, CountdownLatch, KeyedMutex, Semaphore, type Permit } from '../src/index.js'
 
 setFlagsFromString('--expose-gc')
 const collectGarbage = runInNewContext('gc') as () => void
@@ -115,6 +115,40 @@ it.each(['fulfillment', 'interruption'] as const)(
     // Keep the owners reachable until the count is taken.
     expect([signal.aborted, parent.signal.aborted]).toEqual([false, false])
     expect(semaphore.inUse).toBe(ending === 'fulfillment' ? 0 : 1)
+  },
+)
+
+it.each(['release', 'interruption', 'closure'] as const)(
+  'releases the object keys of a keyed mutex after %s while everything else lives on',
+  async (ending) => {
+    const mutex = new KeyedMutex<object>()
+    const controller = new AbortController()
+    const { signal } = new AbortController()
+    const permits: Permit[] = []
+    const waits: Promise<unknown>[] = []
+    const use = () => {
+      const key = {}
+      const permit = mutex.tryAcquire(key)
+      if (!permit) throw new Error('Expected a free key')
+      permits.push(permit)
+      const options = { signal: ending === 'interruption' ? controller.signal : signal }
+      const wait = mutex.runExclusive(key, () => {}, options)
+      wait.catch(() => {})
+      waits.push(wait)
+      return new WeakRef(key)
+    }
+    const references = Array.from({ length: 500 }, use)
+    expect(await countRetained(references)).toBe(500)
+
+    if (ending === 'interruption') controller.abort('stopped')
+    if (ending === 'closure') mutex.close()
+    for (const permit of permits) permit.release()
+    await Promise.allSettled(waits)
+    expect(mutex.size).toBe(0)
+    expect(await countRetained(references)).toBeLessThanOrEqual(2)
+    // Keep the owners reachable until the count is taken.
+    expect([permits.length, waits.length, signal.aborted]).toEqual([500, 500, false])
+    expect(mutex.closed).toBe(ending === 'closure')
   },
 )
 

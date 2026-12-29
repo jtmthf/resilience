@@ -36,6 +36,7 @@ import {
   ClosedError,
   CountdownLatch,
   Deferred,
+  KeyedMutex,
   Mutex,
   Permit,
   ReadWriteLock,
@@ -319,6 +320,12 @@ export const exclusiveInference: true[] = [true, true] satisfies [
 const latch = new CountdownLatch(1)
 export const opened: Promise<void> = latch.wait(waitOptions)
 export const reported: boolean = latch.countDown()
+
+const accounts = new KeyedMutex<User>()
+export const keyed: Promise<Permit> = accounts.acquire({ name: 'Ada' }, waitOptions)
+export const keyedNow: Permit | undefined = accounts.tryAcquire({ name: 'Ada' })
+const keyedUser = accounts.runExclusive({ name: 'Ada' }, user, waitOptions)
+export const keyedInference: true = true satisfies Equal<typeof keyedUser, Promise<User>>
 
 const documents = new ReadWriteLock()
 export const shared: Promise<Permit> = documents.acquireRead(waitOptions)

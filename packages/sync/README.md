@@ -549,3 +549,103 @@ An invalidated resource uses the configured `destroy(value)`, then in its absenc
 `destroy` may be asynchronous. Failed destruction withholds that slot and appears
 in `pool.destructionFailures` without changing the callback outcome. If all slots
 fail, further borrowers wait indefinitely. This version has no shutdown or recovery API.
+
+## Keyed mutexes
+
+`KeyedMutex<K>` lets one caller at a time work on each key, while callers of different keys proceed
+independently. Use it when a single [mutex](#mutexes) would make unrelated work wait, such as updates to
+different accounts. `runExclusive` holds the key until its work settles and returns the work's result,
+synchronous throw or rejection reason.
+
+```ts
+import { KeyedMutex, type WaitOptions } from '@resiliencejs/sync'
+
+export interface AccountStore {
+  readonly load: (id: string) => Promise<number>
+  /** Saves every balance in one step, or none of them. */
+  readonly save: (balances: ReadonlyMap<string, number>) => Promise<void>
+}
+
+export interface Deposit {
+  readonly to: string
+  readonly amount: number
+}
+
+export interface Transfer extends Deposit {
+  readonly from: string
+}
+
+/** Accounts that each apply one update at a time without holding up the others. */
+export class Accounts {
+  readonly #store: AccountStore
+  readonly #updates = new KeyedMutex<string>()
+
+  constructor(store: AccountStore) {
+    this.#store = store
+  }
+
+  /** Interrupting it skips the update unless it has already started. */
+  deposit({ to, amount }: Deposit, options?: WaitOptions): Promise<void> {
+    return this.#updates.runExclusive(
+      to,
+      async () => {
+        const balance = await this.#store.load(to)
+        await this.#store.save(new Map([[to, balance + amount]]))
+      },
+      options,
+    )
+  }
+
+  /** Rejects without changing either balance if the first is too low. */
+  async transfer(transfer: Transfer, options?: WaitOptions): Promise<void> {
+    const { from, to } = transfer
+    if (from === to) throw new RangeError('A transfer needs two accounts')
+    // Opposite transfers would wait for each other if each took its own account first.
+    const [first, second] = from < to ? [from, to] : [to, from]
+    await this.#updates.runExclusive(
+      first,
+      () => this.#updates.runExclusive(second, () => this.#move(transfer), options),
+      options,
+    )
+  }
+
+  /** Expects both accounts to be held. */
+  async #move({ from, to, amount }: Transfer): Promise<void> {
+    const [source, target] = await Promise.all([this.#store.load(from), this.#store.load(to)])
+    if (source < amount) throw new RangeError('Insufficient funds')
+    await this.#store.save(
+      new Map([
+        [from, source - amount],
+        [to, target + amount],
+      ]),
+    )
+  }
+}
+```
+
+The [tested accounts](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/keyed-mutex-example.ts)
+run on every supported host.
+
+- Each key follows the rules of a [mutex](#mutexes): callers wait in arrival order, work that ignores an
+  interruption keeps the key until it finishes, and failed work frees it. A slow or stuck owner delays
+  only callers of its own key.
+- For explicit ownership, `await mutex.acquire(key)` and call `permit.release()` in a `finally` block, or
+  declare the permit with `using`. `tryAcquire(key)` returns `undefined` if another caller holds the key or
+  is waiting for it.
+- Keys are compared as a `Map` compares them. An object is equal only to itself, so lock by its ID if
+  callers can hold different copies of it.
+- A key is remembered only while somebody holds it or waits for it, and forgotten in the same turn that
+  frees it. There is no timer and nothing to delete. `size` counts the remembered keys.
+- `close()` rejects waiting and future callers of every key with a `ClosedError`. Owners keep their
+  permits, and `size` reaches zero once they release them.
+
+### Holding several keys
+
+Take several keys in the same order everywhere, as `transfer` does above. Two callers that each hold one
+key and wait for the other's would wait forever, unless something interrupts one of them. Sort the keys by
+any rule that never changes, such as comparing IDs with `<`. Leave out duplicates, because a caller that
+waits for a key it already holds waits for itself.
+
+Unsupported: taking several keys in one step, a limit on how many keys are in use, removing a key that is in
+use, and acquiring a key again while holding it. The mutex does not detect a deadlock, so pass an
+interruption if you cannot guarantee the order. Like a mutex, it protects state within one process only.
