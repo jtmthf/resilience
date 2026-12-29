@@ -376,7 +376,11 @@ export const loaded: Promise<ExecutedResult<Result<typeof plan, 'busy'>, core.Pi
   })
 
 const pool = new ResourcePool({ max: 1, create: () => ({ count: 0 }) })
-const asyncPool = new ResourcePool({ max: 1, create: () => Promise.resolve('item') })
+const asyncPool = new ResourcePool({
+  max: 1,
+  create: () => Promise.resolve('item'),
+  validate: (item) => item.length > 0,
+})
 const count = pool.use((item) => item.count, waitOptions)
 const lengthResult = asyncPool.use((item, lease) =>
   Promise.resolve(item.length + lease.value.length),

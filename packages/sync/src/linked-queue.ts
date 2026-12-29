@@ -5,7 +5,7 @@ export interface Linked<Entry> {
 }
 
 /**
- * A queue in arrival order. An entry belongs to at most one queue at a time.
+ * A queue in arrival order, except for entries put first. An entry belongs to at most one queue at a time.
  *
  * A Set also deletes in constant time, but finding its first entry can scan
  * those deleted before it, which makes draining a long queue quadratic.
@@ -22,6 +22,7 @@ export class LinkedQueue<Entry extends Linked<Entry>> {
     return this.#last
   }
 
+  /** Puts an entry ahead of all others. */
   prepend(entry: Entry): void {
     entry.next = this.#first
     if (this.#first === undefined) this.#last = entry

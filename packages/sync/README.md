@@ -624,8 +624,8 @@ export async function prepareBuffers(): Promise<ResourcePool<Uint8Array>> {
   one timer for the earliest expiry and checks again before reuse. Pass a virtual clock as
   `time` to control expiry in tests.
 
-The second callback argument is the lease. Call `lease.invalidate()` to retire damaged
-resources on return. Ordinary application failures leave them reusable. Inside the callback,
+The second callback argument is the lease. Call `lease.invalidate()` to retire a
+[damaged resource](#checking-resources) on return. Ordinary application failures leave it reusable. Inside the callback,
 release and disposal do nothing so ownership lasts through unwinding.
 
 For manual ownership, write `await using lease = await buffers.acquire()` or call
@@ -699,7 +699,7 @@ runs on every supported host.
 - A factory failure rejects one caller, the one that the creation was meant for, and the pool never
   retries on that caller's behalf. When a caller is served by another resource first, its creation passes to
   the next caller without one. A failure that no caller was expecting is discarded.
-- `size` counts every occupied slot: `idle`, `leased`, `creating`, `destroying` and any whose
+- `size` counts every occupied slot: `idle`, `leased`, `creating`, `validating`, `destroying` and any whose
   destruction failed. `leased` includes resources reserved for callers about to receive them, who
   still count as `pending`. `capacity` is `max`. Reading any of them takes constant time.
 - `close()` rejects waiting and future callers with a `ClosedError`, aborts unfinished creations and
@@ -707,6 +707,72 @@ runs on every supported host.
   It does not wait. The work is over once `size` equals `destructionFailures.length`.
 
 Unsupported: a limit on how many callers wait, and borrowing without waiting.
+
+### Checking resources
+
+A resource can fail while it is idle or while a borrower uses it. Pass `validate` to check each recycled
+resource before it is lent, and call `lease.invalidate()` when a borrower finds out first.
+
+```ts
+import { ResourcePool, type WaitOptions } from '@resiliencejs/sync'
+
+export interface Connection {
+  readonly query: (sql: string) => Promise<string>
+  /** Whether the server still answers. Gives up after a second. */
+  readonly ping: () => Promise<boolean>
+  /** Whether a query failed in a way that leaves the connection unusable. */
+  readonly broken: boolean
+  readonly close: () => Promise<void>
+}
+
+/** Runs queries over connections that the server can drop at any time. */
+export class Database {
+  readonly #connections: ResourcePool<Connection>
+
+  constructor(connect: () => Promise<Connection>, maxConnections: number) {
+    this.#connections = new ResourcePool({
+      max: maxConnections,
+      create: connect,
+      validate: (connection) => connection.ping(),
+      destroy: (connection) => connection.close(),
+    })
+  }
+
+  /** A rejected query keeps its connection, unless it broke it. */
+  query(sql: string, options?: WaitOptions): Promise<string> {
+    return this.#connections.use(async (connection, lease) => {
+      try {
+        return await connection.query(sql)
+      } finally {
+        if (connection.broken) lease.invalidate()
+      }
+    }, options)
+  }
+}
+```
+
+The [tested database](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/resource-pool-validation-example.ts)
+runs on every supported host.
+
+- `validate` returns `true`, or a promise of it, for a healthy resource. Any other result, a throw or a
+  rejection discards the resource. The error is not reported, so log it in `validate` if you need it.
+- A resource that goes straight from the factory to a caller is not checked. One that has been lent, or idle
+  since its creation, is checked each time before it is lent.
+- After an unhealthy result the caller keeps its place. It gets the next idle resource that passes, or a new
+  one once a slot is free. A new resource is trusted and a factory failure rejects as usual, so an acquisition
+  cannot keep replacing resources forever.
+- Interrupting a caller does not interrupt the check. Nobody can borrow the resource until it ends. A healthy
+  resource then goes to the next caller or idle storage, and is destroyed if the pool has closed. Meanwhile,
+  new callers get another idle resource or a new one if there is room.
+- A check occupies its slot, counted by `validating`, until it settles. One that never settles holds the slot
+  forever, so give it a time limit.
+- After a shrink, a resource whose check ends while the pool exceeds its capacity is destroyed, even if healthy.
+  An idle resource that has reached its `idleTimeout` is destroyed without a check.
+- `invalidate()` cannot be undone, and repeating it has no effect. The borrower keeps access until release,
+  when the pool destroys the resource without checking it. After release it does nothing.
+
+Without `validate`, an idle resource is lent at once. With it, even a synchronous check makes the caller
+wait a few microtasks.
 
 ## Keyed mutexes
 

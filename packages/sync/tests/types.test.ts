@@ -12,6 +12,7 @@ import {
   Mutex,
   ReadWriteLock,
   ResourcePool,
+  type ResourcePoolOptions,
   Semaphore,
   Singleflight,
   withTaskGroup,
@@ -320,6 +321,11 @@ export function rejectedBorrowing(pool: ResourcePool<string>, controller: AbortC
   pool.closed = true
 }
 
+export function rejectedCheck(): ResourcePoolOptions<string>['validate'] {
+  // @ts-expect-error a check says whether the resource is healthy
+  return () => 'healthy'
+}
+
 it('infers the resource of a pool from a factory that takes a signal or nothing', async () => {
   const options: WaitOptions = {}
   const pool = new ResourcePool({
@@ -328,6 +334,10 @@ it('infers the resource of a pool from a factory that takes a signal or nothing'
       expectTypeOf(context).toEqualTypeOf<CreateContext>()
       expectTypeOf(context.signal).toEqualTypeOf<AbortSignal>()
       return Promise.resolve({ id: 1 })
+    },
+    validate: (resource) => {
+      expectTypeOf(resource).toEqualTypeOf<{ id: number }>()
+      return Promise.resolve(true)
     },
   })
   const plain = new ResourcePool({ max: 1, create: () => 'a' })

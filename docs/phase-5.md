@@ -104,7 +104,7 @@ Measure `idleTimeout` from return using injectable monotonic time. Arm at most o
 
 `close()` stops admission immediately, rejects waiters, requests cancellation of interruptible lifecycle work, destroys idle resources and retires leases on return. Both close and asynchronous disposal wait for all tracked work. Interrupting a close wait leaves cleanup running. Surface lifecycle failures through explicit diagnostics and outstanding shutdown failures through close. Preserve [application outcomes](adr/0009-separate-cleanup-failures-from-execution-outcomes.md).
 
-Expose constant-time `size`, `capacity`, `idle`, `leased`, `pending`, `creating`, `destroying` and `closed` snapshots. Avoid unused instrumentation. Benchmark warm acquisition and release without validation, callback use, lease disposal, cold creation, validation and replacement, contention, cancellation storms, expiration, shutdown and long-running memory stability.
+Expose constant-time `size`, `capacity`, `idle`, `leased`, `pending`, `creating`, `validating`, `destroying` and `closed` snapshots. Avoid unused instrumentation. Benchmark warm acquisition and release without validation, callback use, lease disposal, cold creation, validation and replacement, contention, cancellation storms, expiration, shutdown and long-running memory stability.
 
 ## Singleflight (47)
 
