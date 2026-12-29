@@ -228,6 +228,9 @@ An owner of reusable resources that lends each resource to at most one borrower 
 **Lease**:
 The exclusive right to use one resource from a **Resource pool** and the responsibility to return it. The borrower owns the lease and the pool owns the resource.
 
+**Resource validation**:
+A check that a recycled resource is still healthy before its **Resource pool** lends it. A resource that comes straight from its factory is trusted.
+
 **Lease invalidation**:
 An irreversible decision to retire the borrowed resource when its **Lease** ends. The borrower retains access until release.
 

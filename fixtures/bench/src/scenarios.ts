@@ -548,7 +548,32 @@ function useOnce(
 }
 
 const resourcePool = new ResourcePool({ max: 1, create: (): { run: Run } => ({ run: succeed }) })
+const validatingPool = new ResourcePool({
+  max: 1,
+  create: createResource,
+  validate: (): Promise<boolean> => Promise.resolve(true),
+})
+const replacingPool = new ResourcePool({
+  max: 1,
+  create: createResource,
+  validate: (): Promise<boolean> => Promise.resolve(false),
+})
 const idleResources = [{ run: succeed }]
+
+/** The least code that checks an idle resource and replaces an unhealthy one. */
+async function useChecked(
+  work: (resource: PooledResource) => Promise<string>,
+  healthy: boolean,
+): Promise<string> {
+  let resource = idleResources.pop()
+  if (!resource) throw new Error('Pool exhausted')
+  if (!(await Promise.resolve(healthy))) resource = await createResource()
+  try {
+    return await work(resource)
+  } finally {
+    idleResources.push(resource)
+  }
+}
 const handWrittenResources = new HandWrittenResources()
 const readWriteLock = new ReadWriteLock()
 // The other rows have no read-write lock, so a write takes every unit of a weighted semaphore. There are
@@ -991,6 +1016,27 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
           await lease.release()
         }
       },
+    },
+  },
+  'pool-validate': {
+    description: 'Check one warm resource asynchronously and borrow it.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'hand-written': () => useChecked((resource) => resource.run(), true),
+      resilience: () => validatingPool.use((resource) => resource.run()),
+    },
+  },
+  'pool-replace': {
+    description:
+      'Check one idle resource, discard it as unhealthy, then create and borrow another.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'hand-written': () => useChecked((resource) => resource.run(), false),
+      resilience: () => replacingPool.use((resource) => resource.run()),
     },
   },
   'pool-contended': {

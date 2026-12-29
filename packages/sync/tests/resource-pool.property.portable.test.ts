@@ -26,8 +26,12 @@ interface Caller {
 /** A slot in the model, numbered by the factory call that filled it. Freed slots are removed. */
 interface Slot {
   readonly id: number
-  phase: 'creating' | 'signalled' | 'idle' | 'reserved' | 'leased' | 'destroying'
+  phase: 'creating' | 'signalled' | 'validating' | 'idle' | 'reserved' | 'leased' | 'destroying'
   holder: Caller | undefined
+  /** Whether the pool has called `validate` for the check in progress. */
+  started: boolean
+  /** Orders the slots whose unfinished work no caller expects. */
+  spareSince: number
 }
 
 /** The rules of the model, written without regard for efficiency. */
@@ -38,10 +42,17 @@ class Model {
   calls = 0
   /** Factory calls told to stop. */
   readonly stopped = new Set<number>()
+  /** The resources passed to `validate`, in order. */
+  readonly checked: number[] = []
   readonly #max: number
+  readonly #validates: boolean
+  /** Checks that have yet to call `validate`, in the order they will. */
+  readonly #starting: Slot[] = []
+  #spares = 0
 
-  constructor(max: number) {
+  constructor(max: number, validates: boolean) {
     this.#max = max
+    this.#validates = validates
   }
 
   count(...phases: Slot['phase'][]): number {
@@ -63,14 +74,26 @@ class Model {
     else {
       // Slots move to the end when they become idle, so the last is the most recently returned.
       const idle = this.slots.findLast(({ phase }) => phase === 'idle')
-      if (idle) this.#lend(idle, caller)
+      if (idle && !this.#validates) this.#lend(idle, caller)
       else this.#supply()
     }
     return caller
   }
 
-  created(slot: Slot): void {
+  /** A new or healthy resource goes to the first caller, whose own supply the recipient takes over. */
+  ready(slot: Slot): void {
+    this.#takeOver(slot, this.queue[0])
     this.#offer(slot)
+  }
+
+  /** The last caller with a supply gives it up for the one whose candidate failed. */
+  unhealthy(slot: Slot): void {
+    this.#takeOver(
+      slot,
+      this.queue.findLast((caller) => this.#supplyOf(caller)),
+    )
+    this.#destroy(slot)
+    this.#supply()
   }
 
   failed(slot: Slot): void {
@@ -83,25 +106,37 @@ class Model {
   interrupt(caller: Caller): void {
     const slot = this.slots.find(({ holder }) => holder === caller)
     if (caller.state === 'waiting') {
-      if (slot) this.#stop(slot)
       this.#end(caller, 'interrupted')
+      if (slot?.phase === 'creating') this.#stop(slot)
+      else if (slot) this.#spare(slot)
+      this.#supply()
     } else if (caller.state === 'reserved' && slot) {
       this.#end(caller, 'interrupted')
       this.#offer(slot)
     }
   }
 
-  /** A reservation becomes ownership in the microtask after it was made. */
-  fulfill(): void {
+  /** A reservation becomes ownership, and a check starts, in the microtask after it was made. */
+  turn(): void {
     for (const slot of this.slots) {
       if (slot.phase === 'reserved' && slot.holder) this.#lend(slot, slot.holder)
+    }
+    for (const slot of this.#starting.splice(0)) {
+      if (this.closed) this.#destroy(slot)
+      else {
+        slot.started = true
+        this.checked.push(slot.id)
+      }
     }
   }
 
   release(slot: Slot, invalid: boolean): void {
     if (slot.holder) slot.holder.state = 'ended'
     if (invalid) this.#destroy(slot)
-    else this.#offer(slot)
+    else if (this.#validates && !this.closed && this.queue.length > 0) {
+      this.#validate(slot)
+      this.#supply()
+    } else this.#offer(slot)
   }
 
   destroyed(slot: Slot): void {
@@ -114,6 +149,7 @@ class Model {
     this.closed = true
     for (const slot of this.slots) {
       if (slot.phase === 'creating') this.#stop(slot)
+      if (slot.phase === 'validating') slot.holder = undefined
       if (slot.phase === 'idle' || slot.phase === 'reserved') this.#destroy(slot)
     }
     for (const caller of this.callers) {
@@ -139,6 +175,29 @@ class Model {
     this.stopped.add(slot.id)
   }
 
+  #spare(slot: Slot): void {
+    slot.holder = undefined
+    slot.spareSince = this.#spares++
+  }
+
+  #validate(slot: Slot): void {
+    slot.phase = 'validating'
+    slot.started = false
+    this.#starting.push(slot)
+    this.#spare(slot)
+  }
+
+  #supplyOf(caller: Caller): Slot | undefined {
+    return this.slots.find(({ holder }) => holder === caller)
+  }
+
+  #takeOver(slot: Slot, other: Caller | undefined): void {
+    const { holder } = slot
+    slot.holder = undefined
+    const supply = holder && other && this.#supplyOf(other)
+    if (supply) supply.holder = holder
+  }
+
   #destroy(slot: Slot): void {
     slot.phase = 'destroying'
     slot.holder = undefined
@@ -150,28 +209,45 @@ class Model {
 
   #offer(slot: Slot): void {
     const [first] = this.queue
-    slot.holder = first
     if (this.closed) this.#destroy(slot)
     else if (first) {
-      for (const other of this.slots)
-        if (other !== slot && other.holder === first) other.holder = undefined
+      const supply = this.#supplyOf(first)
+      if (supply) this.#spare(supply)
+      slot.holder = first
       slot.phase = 'reserved'
       first.state = 'reserved'
       this.#supply()
     } else {
       this.#remove(slot)
       slot.phase = 'idle'
+      slot.holder = undefined
       this.slots.push(slot)
     }
   }
 
   #supply(): void {
     for (const caller of this.queue) {
-      if (this.slots.some(({ holder }) => holder === caller)) continue
-      const spare = this.slots.find(({ phase, holder }) => phase === 'creating' && !holder)
-      if (spare) spare.holder = caller
-      else if (this.slots.length < this.#max) {
-        this.slots.push({ id: this.calls++, phase: 'creating', holder: caller })
+      if (this.#supplyOf(caller)) continue
+      // The newest spare check, then the most recently returned resource, then the oldest spare creation.
+      const spares = this.slots
+        .filter(({ holder }) => !holder)
+        .toSorted((left, right) => left.spareSince - right.spareSince)
+      const idle = this.slots.findLast(({ phase }) => phase === 'idle')
+      const spare =
+        spares.findLast(({ phase }) => phase === 'validating') ??
+        idle ??
+        spares.find(({ phase }) => phase === 'creating')
+      if (spare) {
+        if (spare === idle) this.#validate(spare)
+        spare.holder = caller
+      } else if (this.slots.length < this.#max) {
+        this.slots.push({
+          id: this.calls++,
+          phase: 'creating',
+          holder: caller,
+          started: false,
+          spareSince: 0,
+        })
       }
     }
   }
@@ -188,25 +264,32 @@ const action = oneof(
     weight: 4,
     arbitrary: record({ type: constant('release'), index: nat(9), invalid: boolean() }),
   },
+  {
+    weight: 5,
+    arbitrary: record({ type: constant('checked'), index: nat(9), healthy: boolean() }),
+  },
   { weight: 3, arbitrary: record({ type: constant('destroyed'), index: nat(9) }) },
   { weight: 5, arbitrary: record({ type: constant('microtask') }) },
   { weight: 1, arbitrary: record({ type: constant('close') }) },
 )
 
-// Accounting, Exclusive, NoStrandedCaller, AssignedFirst, OwnershipKept, Served and Quiescent.
+// Accounting, Exclusive, OnlyTrusted, NoStrandedCaller, AssignedFirst, OwnershipKept, Served and Quiescent.
 it(
   'follows the checked model of the resource pool, in any microtask',
   async () => {
     await assert(
       property(
         integer({ min: 1, max: 3 }),
+        boolean(),
         array(action, { minLength: 5, maxLength: 60 }),
-        async (max, actions) => {
-          const model = new Model(max)
+        async (max, validates, actions) => {
+          const model = new Model(max, validates)
           // One source each, because the order in which a shared one interrupts its callers varies.
           const interrupts = new Map<Caller, (reason: unknown) => void>()
           const factory: (PromiseWithResolvers<number> & { readonly signal: AbortSignal })[] = []
           const destructions = new Map<number, PromiseWithResolvers<void>>()
+          const checks = new Map<number, PromiseWithResolvers<boolean>>()
+          const checked: number[] = []
           const outcomes = new Map<Caller, string>()
           const leases = new Map<Caller, Lease<number>>()
           const pool = new ResourcePool<number>({
@@ -216,6 +299,14 @@ it(
               factory.push(call)
               return call.promise
             },
+            validate: validates
+              ? (id) => {
+                  const check = Promise.withResolvers<boolean>()
+                  checks.set(id, check)
+                  checked.push(id)
+                  return check.promise
+                }
+              : undefined,
             destroy: (id) => {
               // A second destruction of one resource would replace the first.
               expect(destructions.has(id)).toBe(false)
@@ -225,18 +316,29 @@ it(
             },
           })
           const check = () => {
-            const { size, idle, leased, pending, creating, destroying, closed } = pool
-            expect({ size, idle, leased, pending, creating, destroying, closed }).toEqual({
+            const { size, idle, leased, pending, creating, validating, destroying, closed } = pool
+            expect({
+              size,
+              idle,
+              leased,
+              pending,
+              creating,
+              validating,
+              destroying,
+              closed,
+            }).toEqual({
               size: model.slots.length,
               idle: model.count('idle'),
               leased: model.count('reserved', 'leased'),
               pending: model.pending,
               creating: model.count('creating', 'signalled'),
+              validating: model.count('validating'),
               destroying: model.count('destroying'),
               closed: model.closed,
             })
             expect(size).toBeLessThanOrEqual(max)
             expect(factory).toHaveLength(model.calls)
+            expect(checked).toEqual(model.checked)
             expect(factory.map(({ signal }) => signal.aborted)).toEqual(
               factory.map((_, id) => model.stopped.has(id)),
             )
@@ -245,7 +347,7 @@ it(
           const settle = (slot: Slot, fails: boolean) => {
             if (fails) factory[slot.id]?.reject(`failed ${slot.id}`)
             else factory[slot.id]?.resolve(slot.id)
-            return () => (fails ? model.failed(slot) : model.created(slot))
+            return () => (fails ? model.failed(slot) : model.ready(slot))
           }
           const release = (slot: Slot, invalid: boolean) => {
             const lease = slot.holder && leases.get(slot.holder)
@@ -257,12 +359,22 @@ it(
             void lease.release()
             model.release(slot, invalid)
           }
+          const finishCheck = (slot: Slot, healthy: boolean) => {
+            checks.get(slot.id)?.resolve(healthy)
+            return () => (healthy ? model.ready(slot) : model.unhealthy(slot))
+          }
           const destroyed = (slot: Slot) => {
             destructions.get(slot.id)?.resolve()
             return () => model.destroyed(slot)
           }
           const pick = (index: number, ...phases: Slot['phase'][]) => {
             const slots = model.slots.filter(({ phase }) => phases.includes(phase))
+            return slots[index % slots.length]
+          }
+          const pickCheck = (index: number) => {
+            const slots = model.slots.filter(
+              ({ phase, started }) => phase === 'validating' && started,
+            )
             return slots[index % slots.length]
           }
 
@@ -292,6 +404,9 @@ it(
             } else if (step.type === 'release') {
               const slot = pick(step.index, 'leased')
               if (slot) release(slot, step.invalid)
+            } else if (step.type === 'checked') {
+              const slot = pickCheck(step.index)
+              if (slot) transition = finishCheck(slot, step.healthy)
             } else if (step.type === 'destroyed') {
               const slot = pick(step.index, 'destroying')
               if (slot) transition = destroyed(slot)
@@ -303,28 +418,30 @@ it(
             if (transition === undefined && step.type !== 'microtask') continue
             // Awaiting a helper here would let more than one microtask pass.
             await Promise.resolve()
-            model.fulfill()
+            model.turn()
             transition?.()
             check()
           }
 
           // Every wait ends once lifecycle work settles and borrowers release.
-          for (let round = 0; round <= 2 * actions.length; round++) {
+          for (let round = 0; round <= 4 * actions.length; round++) {
             if (model.pending + model.slots.length === model.count('idle')) break
             const creating = pick(0, 'creating', 'signalled')
             const leased = pick(0, 'leased')
             if (leased) release(leased, false)
             const destroying = pick(0, 'destroying')
+            const checking = pickCheck(0)
             const transitions = [
               creating && settle(creating, false),
+              checking && finishCheck(checking, true),
               destroying && destroyed(destroying),
             ]
             await Promise.resolve()
-            model.fulfill()
+            model.turn()
             for (const transition of transitions) transition?.()
             check()
             await microtasks(3)
-            model.fulfill()
+            model.turn()
             check()
           }
           await microtasks(3)

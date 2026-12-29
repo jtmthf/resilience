@@ -18,11 +18,23 @@ export class LinkedQueue<Entry extends Linked<Entry>> {
     return this.#first
   }
 
+  get last(): Entry | undefined {
+    return this.#last
+  }
+
   push(entry: Entry): void {
     entry.previous = this.#last
     if (this.#last === undefined) this.#first = entry
     else this.#last.next = entry
     this.#last = entry
+  }
+
+  /** Puts an entry ahead of all others. */
+  unshift(entry: Entry): void {
+    entry.next = this.#first
+    if (this.#first === undefined) this.#last = entry
+    else this.#first.previous = entry
+    this.#first = entry
   }
 
   /** Removes an entry that is in this queue. */
