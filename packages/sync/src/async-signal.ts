@@ -29,6 +29,14 @@ export class AsyncSignal {
   /** No earlier ticket is waiting. Finding the first key again would rescan deleted ones in V8. */
   #oldestTicket = 0
   readonly #autoReset: boolean
+  /**
+   * A pass that ends waits. Only the pass runs an ending step: a `set()` or
+   * `close()` from the listener of a waiter it catches up joins the pass
+   * instead of ending the remaining waits again, once per overdue waiter.
+   */
+  #ending = false
+  /** Indications that listeners requested from the pass in progress, which it still delivers. */
+  #indications = 0
 
   static {
     this.prototype[Symbol.dispose] = function dispose(this: AsyncSignal): void {
@@ -48,8 +56,20 @@ export class AsyncSignal {
    * through. Has no effect while the signal is already set or once it is closed.
    */
   set(): void {
-    if (this.#autoReset) this.#deliver()
-    else this.#commit('set', (waiter) => waiter.resolve(nothing))
+    if (this.#state === 'closed') return
+    if (this.#ending) {
+      // The pass in progress reaches the same waiters. A reentrant call adds the
+      // indication it carries, or nothing when every waiter is woken anyway.
+      if (this.#autoReset) this.#indications++
+      return
+    }
+    this.#ending = true
+    try {
+      if (this.#autoReset) this.#deliverIndications(1)
+      else this.#wakeEveryWaiter()
+    } finally {
+      this.#ending = false
+    }
   }
 
   /** Makes later waits pend until the next {@link set}. Waiters already woken still proceed. */
@@ -62,8 +82,22 @@ export class AsyncSignal {
    * even if the signal was set. Repeated calls have no effect.
    */
   close(): void {
-    let error: ClosedError | undefined
-    this.#commit('closed', (waiter) => waiter.reject((error ??= new ClosedError())))
+    if (this.#state === 'closed') return
+    if (this.#ending) {
+      // The pass in progress ends the remaining waits, with this closure instead of a wake.
+      this.#state = 'closed'
+      return
+    }
+    this.#ending = true
+    try {
+      this.#catchUpWaiters()
+      // A set that the listener of an overdue waiter made still delivers its indication.
+      if (this.#autoReset) this.#deliverIndications(0)
+      this.#state = 'closed'
+      this.#endAsClosed()
+    } finally {
+      this.#ending = false
+    }
   }
 
   /**
@@ -93,34 +127,88 @@ export class AsyncSignal {
   }
 
   /**
-   * Gives the indication to the longest waiting caller, or remembers it if
-   * nobody waits. Catching up removes a waiter whose interruption came first,
-   * and its listeners can use this signal, so each turn starts from the queue
-   * as it then is.
+   * Delivers `count` indications, and any that listeners request along the way,
+   * to the longest waiting callers that survive their late interruptions.
+   * Catching up removes a waiter whose interruption came first, and its
+   * listeners can use this signal, so each delivery starts from the queue as it
+   * then is. Indications that nobody is left to take collapse into one that the
+   * next wait takes.
    */
-  #deliver(): void {
-    while (this.#waiters.size > 0) {
-      const ticket = this.#oldestTicket
-      const waiter = this.#waiters.get(ticket)
-      if (waiter === undefined) {
-        this.#oldestTicket++
-      } else if (!waiter.catchUp()) {
-        this.#waiters.delete(ticket)
-        waiter.resolve(nothing)
-        waiter.release()
+  #deliverIndications(count: number): void {
+    let indications = count
+    for (;;) {
+      // A set that a listener requested joins this pass instead of nesting another one.
+      indications += this.#indications
+      this.#indications = 0
+      if (this.#isClosed()) {
+        this.#endAsClosed()
         return
       }
+      if (indications <= 0) return
+      let found: Waiter | undefined
+      while (this.#waiters.size > 0) {
+        const waiter = this.#waiters.get(this.#oldestTicket)
+        if (waiter === undefined) {
+          this.#oldestTicket++
+        } else if (!waiter.catchUp()) {
+          found = waiter
+          break
+        }
+      }
+      if (found === undefined) {
+        // Nobody is left to wake, so however many indications were requested, one is remembered.
+        if (!this.#isClosed()) this.#state = 'set'
+        // A request that a listener made while nobody waits collapses into the same
+        // remembered indication, so it must not survive into a later pass.
+        if (this.#indications === 0) return
+        continue
+      }
+      // Catching up can run listeners that close the signal.
+      if (this.#isClosed()) {
+        this.#endAsClosed()
+        return
+      }
+      this.#waiters.delete(this.#oldestTicket)
+      found.resolve(nothing)
+      found.release()
+      indications--
     }
-    // Catching up can run listeners that close the signal.
-    if (this.#state !== 'closed') this.#state = 'set'
   }
 
-  /** Changes state and ends every wait, unless the signal is closed. */
-  #commit(state: 'set' | 'closed', end: (waiter: Waiter) => void): void {
-    for (const waiter of this.#waiters.values()) waiter.catchUp()
+  /**
+   * Whether the signal is closed. Read through a method because a listener that
+   * catching up runs can close it between two reads of the field.
+   */
+  #isClosed(): boolean {
+    return this.#state === 'closed'
+  }
+
+  /** Catches every waiter up and wakes the rest, unless a listener closed the signal. */
+  #wakeEveryWaiter(): void {
+    this.#catchUpWaiters()
     // Catching up can run listeners that close the signal.
-    if (this.#state === 'closed') return
-    this.#state = state
+    if (this.#state === 'closed') {
+      this.#endAsClosed()
+      return
+    }
+    this.#state = 'set'
+    this.#endRemaining((waiter) => waiter.resolve(nothing))
+  }
+
+  /** Applies the late interruption of every waiter. Listeners that run can use or close the signal. */
+  #catchUpWaiters(): void {
+    for (const waiter of this.#waiters.values()) waiter.catchUp()
+  }
+
+  /** Applies the late interruptions that remain, then rejects every wait left with a closure. */
+  #endAsClosed(): void {
+    this.#catchUpWaiters()
+    let error: ClosedError | undefined
+    this.#endRemaining((waiter) => waiter.reject((error ??= new ClosedError())))
+  }
+
+  /** Ends every wait that a catch-up pass has left, then stops following each interruption. */
+  #endRemaining(end: (waiter: Waiter) => void): void {
     const waiters = this.#waiters
     if (waiters.size === 0) return
     this.#waiters = new Map()

@@ -4,6 +4,7 @@ import { ClosedError, CountdownLatch, type WaitOptions } from '../src/index.js'
 import { interruption } from './interruption-source.js'
 import { lateScope } from './late-clock.js'
 import { microtasks } from './microtasks.js'
+import { overdueCallers } from './overdue-callers.js'
 
 /** The rejection reason, or `opened` if the wait fulfills. */
 function outcomeOf(wait: Promise<void>): Promise<unknown> {
@@ -194,5 +195,38 @@ describe('an interrupted wait for a CountdownLatch', () => {
     const [overdue, ...others] = await Promise.all([...waits, latch.wait()].map(outcomeOf))
     expect(overdue).toBeInstanceOf(DeadlineExceededError)
     expect(others).toEqual(['opened', 'opened', 'opened'])
+  })
+
+  it('interrupts overdue callers without nesting when their listeners close it too', async () => {
+    const latch = new CountdownLatch(2)
+    const callers = overdueCallers(
+      300,
+      (options) => latch.wait(options),
+      () => latch.close(),
+    )
+    callers.expire()
+    latch.close()
+    // A close that nested once per caller would overflow the stack in a longer queue.
+    expect(callers.depth()).toBe(1)
+    await microtasks(10)
+    expect(callers.outcomes().every((reason) => DeadlineExceededError.is(reason))).toBe(true)
+    expect(latch.countDown()).toBe(false)
+  })
+
+  it('interrupts overdue callers without nesting when their listeners report the opening count', async () => {
+    const latch = new CountdownLatch(1)
+    const callers = overdueCallers(
+      300,
+      (options) => latch.wait(options),
+      () => {
+        latch.countDown()
+      },
+    )
+    callers.expire()
+    latch.countDown()
+    // Reports that nested once per caller would overflow the stack in a longer queue.
+    expect(callers.depth()).toBe(1)
+    await microtasks(10)
+    expect(callers.outcomes().every((reason) => DeadlineExceededError.is(reason))).toBe(true)
   })
 })
