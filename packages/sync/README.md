@@ -776,7 +776,8 @@ a caller waiting for its key holds none of the shared capacity.
 Unsupported: a different capacity for some keys, changing the capacity, a limit on how many keys are in
 use, removing a key that is in use, and taking several keys in one step. Acquiring a key again while holding
 it can deadlock, and so can holding one key while waiting for another. [Take several
-keys](#holding-several-keys) in the same order everywhere.
+keys](#holding-several-keys) in the same order everywhere. The limit covers one process only, so several
+instances of a service each allow the full capacity.
 
 ## Task groups
 

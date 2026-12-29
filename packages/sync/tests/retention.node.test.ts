@@ -7,7 +7,7 @@ import {
   AsyncSignal,
   Barrier,
   CountdownLatch,
-  KeyedMutex,
+  KeyedSemaphore,
   Semaphore,
   TaskGroup,
   type Permit,
@@ -127,20 +127,22 @@ it.each(['fulfillment', 'interruption'] as const)(
 )
 
 it.each(['release', 'interruption', 'closure'] as const)(
-  'releases the object keys of a keyed mutex after %s while everything else lives on',
+  'releases the object keys of a keyed semaphore after %s while everything else lives on',
   async (ending) => {
-    const mutex = new KeyedMutex<object>()
+    const semaphore = new KeyedSemaphore<object>(3)
     const controller = new AbortController()
     const { signal } = new AbortController()
     const permits: Permit[] = []
     const waits: Promise<unknown>[] = []
     const use = () => {
       const key = {}
-      const permit = mutex.tryAcquire(key)
-      if (!permit) throw new Error('Expected a free key')
-      permits.push(permit)
+      for (const weight of [1, 2]) {
+        const permit = semaphore.tryAcquire(key, { weight })
+        if (!permit) throw new Error('Expected free capacity')
+        permits.push(permit)
+      }
       const options = { signal: ending === 'interruption' ? controller.signal : signal }
-      const wait = mutex.runExclusive(key, () => {}, options)
+      const wait = semaphore.run(key, () => {}, options)
       wait.catch(() => {})
       waits.push(wait)
       return new WeakRef(key)
@@ -149,14 +151,14 @@ it.each(['release', 'interruption', 'closure'] as const)(
     expect(await countRetained(references)).toBe(500)
 
     if (ending === 'interruption') controller.abort('stopped')
-    if (ending === 'closure') mutex.close()
+    if (ending === 'closure') semaphore.close()
     for (const permit of permits) permit.release()
     await Promise.allSettled(waits)
-    expect(mutex.size).toBe(0)
+    expect(semaphore.size).toBe(0)
     expect(await countRetained(references)).toBeLessThanOrEqual(2)
     // Keep the owners reachable until the count is taken.
-    expect([permits.length, waits.length, signal.aborted]).toEqual([500, 500, false])
-    expect(mutex.closed).toBe(ending === 'closure')
+    expect([permits.length, waits.length, signal.aborted]).toEqual([1_000, 500, false])
+    expect(semaphore.closed).toBe(ending === 'closure')
   },
 )
 

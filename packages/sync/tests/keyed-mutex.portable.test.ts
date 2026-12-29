@@ -5,14 +5,7 @@ import { ClosedError, KeyedMutex, type Permit, type WaitOptions } from '../src/i
 import { interruption } from './interruption-source.js'
 import { lateClock, second } from './late-clock.js'
 import { microtasks } from './microtasks.js'
-
-/** The rejection reason, `closed` for a closure, or `fulfilled`. */
-function outcomeOf(wait: Promise<unknown>): Promise<unknown> {
-  return wait.then(
-    () => 'fulfilled',
-    (reason: unknown) => (ClosedError.is(reason) ? 'closed' : reason),
-  )
-}
+import { outcomeOf } from './outcome-of.js'
 
 /** Takes a key that must be free. */
 function take<K>(mutex: KeyedMutex<K>, key: K): Permit {

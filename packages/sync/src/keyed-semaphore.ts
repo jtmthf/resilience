@@ -114,7 +114,8 @@ export class KeyedSemaphore<K> {
       return semaphore
     }
     this.#active.set(key, semaphore)
-    // A semaphore in use is always the current one for its key, so this cannot forget another.
+    // A semaphore in use is always the current one for its key, so this cannot forget another. Only an
+    // option getter that itself takes and frees the key could break that.
     whenIdle(semaphore, () => {
       this.#active.delete(key)
     })

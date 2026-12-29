@@ -1,14 +1,7 @@
 import { describe, expect, it } from '@fixture/test-runner'
 import { ClosedError, KeyedSemaphore, type Permit } from '../src/index.js'
 import { interruption } from './interruption-source.js'
-
-/** The rejection reason, `closed` for a closure, or `fulfilled`. */
-function outcomeOf(wait: Promise<unknown>): Promise<unknown> {
-  return wait.then(
-    () => 'fulfilled',
-    (reason: unknown) => (ClosedError.is(reason) ? 'closed' : reason),
-  )
-}
+import { outcomeOf } from './outcome-of.js'
 
 /** Takes capacity that must be free. */
 function take(
@@ -132,11 +125,29 @@ it('keeps late releases by the owners of a forgotten key away from its replaceme
   }
 })
 
+it('returns the whole weight of failed work with its original error', async () => {
+  const semaphore = new KeyedSemaphore<string>(3)
+  const reason = new Error('failed')
+  const failures: (() => unknown)[] = [
+    () => {
+      throw reason
+    },
+    () => Promise.reject(reason),
+  ]
+  for (const fail of failures) {
+    const failed = semaphore.run('a', fail, { weight: 2 })
+    const next = semaphore.run('a', () => 'next', { weight: 3 })
+    await expect(failed).rejects.toBe(reason)
+    expect(await next).toBe('next')
+    expect(semaphore.size).toBe(0)
+  }
+})
+
 for (const kind of ['signal', 'scope'] as const) {
   describe(`a weighted wait for a key interrupted by a ${kind}`, () => {
     it('admits the lighter callers of its own key that it held back', async () => {
       const semaphore = new KeyedSemaphore<string>(3)
-      const owners = ['a', 'b'].map((key) => take(semaphore, { key: key }))
+      const owners = ['a', 'b'].map((key) => take(semaphore, { key }))
       const { options, interrupt } = interruption(kind)
       const heavy = outcomeOf(semaphore.acquire('a', { ...options, weight: 3 }))
       const other = semaphore.acquire('b', { weight: 3 })

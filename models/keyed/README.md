@@ -51,7 +51,7 @@ The large configuration uses several workers, so TLC can report a slightly diffe
 
 ## Broken rules
 
-Each configuration breaks one rule and must produce a counterexample. All but `sole-owner` give each key one unit.
+Each configuration breaks one rule and must produce a counterexample. All but `sole-owner` give each key one unit. The [semaphore model](../semaphore/README.md#broken-rules) breaks the rules for weights.
 
 | Configuration                                                     | Broken rule                                      | Violated property |
 | ----------------------------------------------------------------- | ------------------------------------------------ | ----------------- |
