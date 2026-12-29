@@ -1,4 +1,5 @@
 import type { Workload } from '../harness.ts'
+import { barrierGenerations } from './barrier-generations.ts'
 import { cancellationStorm } from './cancellation-storm.ts'
 import { semaphoreCycles } from './semaphore-cycles.ts'
 import { semaphoreStorm } from './semaphore-storm.ts'
@@ -13,4 +14,5 @@ export const workloads: readonly Workload[] = [
   semaphoreTransitions({ size: 1_000_000 }),
   semaphoreWaiters({ size: 100_000 }),
   semaphoreStorm({ size: 100_000 }),
+  barrierGenerations({ size: 100_000 }),
 ]

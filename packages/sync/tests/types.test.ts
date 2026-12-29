@@ -2,6 +2,8 @@ import { expect, expectTypeOf, it } from 'vitest'
 import type { CancellationScope } from '@resiliencejs/cancellation'
 import {
   AsyncSignal,
+  Barrier,
+  BrokenBarrierError,
   ClosedError,
   CountdownLatch,
   Deferred,
@@ -230,6 +232,27 @@ it('waits for a latch as for a signal and tells whether each report counted', ()
   expectTypeOf(latch.countDown()).toEqualTypeOf<boolean>()
   expectTypeOf(latch.remaining).toEqualTypeOf<number>()
   expectTypeOf(latch).toExtend<Disposable>()
+})
+
+export function rejectedArrivals(barrier: Barrier, controller: AbortController): void {
+  // @ts-expect-error a barrier needs a number of participants
+  new Barrier()
+  // @ts-expect-error only an interruption or a reset breaks a round
+  barrier.broken = true
+  // @ts-expect-error a signal belongs under a named option
+  void barrier.arriveAndWait(controller.signal)
+}
+
+it('waits at a barrier as for a signal and narrows the error of a broken round', () => {
+  using barrier = new Barrier(1)
+  expect(barrier).toBeInstanceOf(Barrier)
+  expectTypeOf<Barrier['arriveAndWait']>().toEqualTypeOf<AsyncSignal['wait']>()
+  expectTypeOf(barrier.broken).toEqualTypeOf<boolean>()
+  expectTypeOf(barrier).toExtend<Disposable>()
+  const error: unknown = new BrokenBarrierError(undefined, { cause: 'stopped' })
+  if (!BrokenBarrierError.is(error)) throw new Error('Expected a broken barrier')
+  expectTypeOf(error).toEqualTypeOf<BrokenBarrierError>()
+  expectTypeOf(error.cause).toEqualTypeOf<unknown>()
 })
 
 it('infers native promises for children and the scope result', async () => {

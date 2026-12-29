@@ -511,6 +511,58 @@ the same kind of cost as it does for a signal's own waits.
 The signal's source has not changed. The semaphore's changed only in where the check of its constructor's
 arguments is defined, so neither was measured again.
 
+## Barriers
+
+Run `pnpm bench barrier barrier-shared`. `barrier` completes one round of two participants for each operation, at
+a barrier that lives on. `barrier-shared` completes one round of 1,000 participants and divides the time between
+them. The hand-written barrier is a count and one promise that a round shares. It cannot break, reset, close or
+let one participant stop waiting. `Barrier` does all of these, gives each participant its own promise and rejects
+the peers of an interrupted one. The signal and scope stay live, so their rows measure subscribing and detaching,
+not interruption. The last participant to arrive never subscribes.
+
+Revision bf02885d23e647dcb5e1efc67fadb1bac5e75eeb
+
+Node.js v26.15.1, Apple M2, darwin 27.3.0 arm64
+
+Each cell gives the first and second run. The load average was between 4.7 and 6, higher than for the sections
+above, so compare these rows only with each other.
+
+| Scenario         | Library             |         µs/op |                     Range |         KB/op |
+| ---------------- | ------------------- | ------------: | ------------------------: | ------------: |
+| `barrier`        | hand-written        | 0.239 / 0.234 | 0.216–0.241 / 0.223–0.262 | 1.099 / 1.099 |
+| `barrier`        | resilience          | 0.352 / 0.349 | 0.340–0.375 / 0.347–0.355 | 2.002 / 1.996 |
+| `barrier`        | resilience (scope)  | 0.581 / 0.565 | 0.557–0.589 / 0.565–0.578 | 2.610 / 2.608 |
+| `barrier`        | resilience (signal) | 1.127 / 1.142 | 1.126–1.213 / 1.127–1.169 | 3.571 / 3.554 |
+| `barrier-shared` | hand-written        | 0.163 / 0.166 | 0.156–0.201 / 0.164–0.167 | 0.554 / 0.554 |
+| `barrier-shared` | resilience          | 0.267 / 0.268 | 0.262–0.288 / 0.265–0.281 | 1.069 / 1.069 |
+| `barrier-shared` | resilience (scope)  | 0.603 / 0.613 | 0.584–0.654 / 0.590–0.623 | 1.585 / 1.585 |
+| `barrier-shared` | resilience (signal) | 0.804 / 0.775 | 0.770–0.851 / 0.762–0.810 | 1.844 / 1.843 |
+
+A round of two costs about 0.11 µs and 0.9 KB more than the hand-written one. In a large round, each participant
+costs about 0.1 µs and 0.5 KB more, mostly for its own promise.
+
+### Waiter regression
+
+A waiter now passes the reason of an interruption to its primitive, and a semaphore ignores one that comes before
+its request exists. The waits built on them were compared with e8620ba0093d3b120af22e0bc3cf3027ca9b7d10 in nine pairs, alternating which ran
+first, at a load average between 4.6 and 7. Each time is the median of the nine runs in µs/op, and each ratio is
+the median of the paired ratios.
+
+| Scenario                 | Library             | Before | After | Time ratio | Ratio range |         KB/op | KB ratio |
+| ------------------------ | ------------------- | -----: | ----: | ---------: | ----------: | ------------: | -------: |
+| `signal-interruptible`   | resilience (signal) |  0.671 | 0.670 |       0.97 |   0.95–1.06 | 2.917 / 2.919 |     1.00 |
+| `signal-interruptible`   | resilience (scope)  |  0.386 | 0.369 |       0.95 |   0.74–1.03 | 2.021 / 2.020 |     1.00 |
+| `signal-wake`            | resilience          |  0.180 | 0.180 |       1.00 |   0.85–1.04 | 1.423 / 1.424 |     1.00 |
+| `semaphore-contended`    | resilience          |  0.258 | 0.255 |       0.99 |   0.91–1.02 | 1.865 / 1.866 |     1.00 |
+| `semaphore-cancellation` | resilience (scope)  |  1.567 | 1.601 |       1.02 |   0.94–1.06 | 3.551 / 3.548 |     1.00 |
+| `semaphore-cancellation` | resilience (signal) |  6.308 | 6.338 |       0.99 |   0.95–1.03 | 5.994 / 5.993 |     1.00 |
+| `semaphore`              | resilience          |  0.126 | 0.128 |       1.03 |   0.91–1.10 | 0.722 / 0.722 |     1.00 |
+| `latch`                  | resilience          |  0.277 | 0.272 |       0.98 |   0.75–1.08 | 1.678 / 1.676 |     1.00 |
+| `latch-shared`           | resilience (scope)  |  0.656 | 0.666 |       1.00 |   0.93–1.07 | 1.656 / 1.655 |     1.00 |
+
+No row reached a trigger. The execution packages' source has not changed, so their scenarios were not measured
+again.
+
 ## Keyed mutexes
 
 Run `pnpm bench keyed-reuse keyed-independent keyed-contended`. Every row holds one lock per key, serves

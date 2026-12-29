@@ -232,6 +232,64 @@ The latch counts reports, not reporters, so make sure that each task reports onl
 adding to the count, and passing a result or an error to the waiters. A caller that waits before making
 a report the latch still needs waits for itself.
 
+## Barriers
+
+`Barrier` lets a fixed team wait for each other, round after round. The last participant to
+arrive releases the whole round, or generation, and starts a fresh one.
+
+```ts
+import { Barrier, type WaitOptions } from '@resiliencejs/sync'
+
+export type Phase = (shard: string) => Promise<void>
+
+export interface Migration {
+  readonly shards: readonly string[]
+  readonly phases: readonly Phase[]
+}
+
+/** Takes every shard through the same phases. No shard starts a phase until all have finished the last. */
+export async function migrate({ shards, phases }: Migration, options?: WaitOptions): Promise<void> {
+  if (shards.length === 0) return
+  const barrier = new Barrier(shards.length)
+  await Promise.all(
+    shards.map(async (shard) => {
+      try {
+        for (const phase of phases) {
+          await phase(shard)
+          await barrier.arriveAndWait(options)
+        }
+      } catch (error) {
+        // This shard will never arrive again, so reject the others instead of leaving them waiting.
+        barrier.close()
+        throw error
+      }
+    }),
+  )
+}
+```
+
+The [tested example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/barrier-example.ts)
+runs on every supported host.
+
+- `arriveAndWait()` fulfills once the required number of participants have arrived in the current
+  round. The next arrival belongs to the next round, even if the released callers have yet to resume.
+- An interrupted participant rejects with its original reason and breaks the round, because the
+  others could no longer complete it. They reject with a `BrokenBarrierError` whose `cause` is that
+  reason. An arrival that was already interrupted or has invalid options also breaks the round.
+- While `broken` is true, arrivals reject with the same error. `reset()` opens a fresh round.
+- Resetting an occupied round first breaks it for everyone waiting. The error then has no `cause`,
+  unless a participant had already been interrupted. With nobody waiting, `reset()` changes nothing.
+- Interrupting a participant after its release leaves later rounds alone.
+- `close()` rejects pending and future arrivals with a `ClosedError` for good. Close the barrier when
+  a participant will never arrive again, as `migrate` does. Declare it with `using` to close it at
+  the end of a block.
+
+The barrier counts arrivals, not participants, so each participant must arrive only once per round.
+Before a reset, make sure that everyone has seen the breakage. A participant that has not could
+otherwise arrive late and join the new round. Unsupported: changing the number of participants, and
+running an action or passing a value when a round completes. To wait for work that the waiters do not
+take part in, use a [countdown latch](#countdown-latches).
+
 ## Interrupting a wait
 
 Interruptible waits accept `WaitOptions`: an `AbortSignal` as `signal`, a
@@ -242,7 +300,8 @@ as `scope`, or both. Give the scope a deadline to limit how long the wait can la
   rejects with the scope's `DeadlineExceededError`, even if its timer is late.
 - A wait that starts already interrupted rejects even if the primitive is ready or closed. If both
   sources were cancelled beforehand, the scope's reason is used.
-- An interruption ends only that wait. Other waiters are unaffected.
+- An interruption ends only that wait. Other waiters are unaffected, except at a
+  [barrier](#barriers), where it breaks the round for them all.
 - A wait stops following its sources as soon as it ends. It never starts a timer, and a wait
   that need not pend subscribes to nothing.
 - As with any native promise, handle the rejection of a wait that you stop awaiting.

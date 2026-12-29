@@ -22,6 +22,32 @@ export class ClosedError extends ResilienceError {
     return typeof value === 'object' && value !== null && CLOSED_ERROR in value
   }
 }
+
+const BROKEN_BARRIER_ERROR = Symbol.for('@resiliencejs/BrokenBarrierError')
+
+/**
+ * The reason a barrier rejects the peers of an interrupted participant and
+ * later arrivals. The `cause` is that participant's reason, or absent if a
+ * reset broke the round.
+ */
+export class BrokenBarrierError extends ResilienceError {
+  readonly code = 'ERR_BROKEN_BARRIER'
+
+  constructor(message = 'The barrier was broken', options?: ErrorOptions) {
+    super(message, options)
+    this.name = 'BrokenBarrierError'
+  }
+
+  static {
+    // Defined on the prototype so subclasses inherit it and instances stay clean.
+    Object.defineProperty(this.prototype, BROKEN_BARRIER_ERROR, { value: true })
+  }
+
+  static override is(this: void, value: unknown): value is BrokenBarrierError {
+    return typeof value === 'object' && value !== null && BROKEN_BARRIER_ERROR in value
+  }
+}
+
 const LEASE_RELEASED_ERROR = Symbol.for('@resiliencejs/LeaseReleasedError')
 
 /** Reading a resource after its lease ended. */

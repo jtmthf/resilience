@@ -11,6 +11,7 @@ import {
 import { createCancellationScope } from '@resiliencejs/cancellation'
 import {
   AsyncSignal,
+  Barrier,
   Condition,
   CountdownLatch,
   Deferred,
@@ -348,6 +349,60 @@ function shareLatch(create: () => Latch, options?: WaitOptions): Run {
       })
     }
     await latch.wait(options)
+    return VALUE
+  }
+}
+
+/** The least code that releases a round and starts the next. Participants share one promise, so none can leave. */
+class HandWrittenBarrier {
+  readonly #participants: number
+  #arrived = 0
+  #round = Promise.withResolvers<void>()
+
+  constructor(participants: number) {
+    this.#participants = participants
+  }
+
+  arriveAndWait(): Promise<void> {
+    const { promise, resolve } = this.#round
+    this.#arrived++
+    if (this.#arrived === this.#participants) {
+      this.#arrived = 0
+      this.#round = Promise.withResolvers()
+      resolve()
+    }
+    return promise
+  }
+}
+
+type Meeting = Pick<Barrier, 'arriveAndWait'>
+
+/** Completes one round of two participants. */
+function meet(barrier: Meeting, options?: WaitOptions): Run {
+  return async () => {
+    workCalls++
+    const early = barrier.arriveAndWait(options)
+    await barrier.arriveAndWait(options)
+    await early
+    return VALUE
+  }
+}
+
+/** Lets every caller of a batch arrive in one round. A smaller batch is made up to a full round. */
+function shareBarrier(create: (participants: number) => Meeting, options?: WaitOptions): Run {
+  const participants = 1_000
+  const barrier = create(participants)
+  let arrived = 0
+  return async () => {
+    workCalls++
+    if (arrived === 0) {
+      queueMicrotask(() => {
+        for (; arrived < participants; arrived++) void barrier.arriveAndWait()
+        arrived = 0
+      })
+    }
+    arrived++
+    await barrier.arriveAndWait(options)
     return VALUE
   }
 }
@@ -1069,6 +1124,34 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
         scope: liveScope,
       }),
       'resilience (signal)': shareLatch(() => new CountdownLatch(1), {
+        signal: liveSignal,
+      }),
+    },
+  },
+  barrier: {
+    description: 'Complete a round of two participants at a barrier that lives on.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'hand-written': meet(new HandWrittenBarrier(2)),
+      resilience: meet(new Barrier(2)),
+      'resilience (scope)': meet(new Barrier(2), { scope: liveScope }),
+      'resilience (signal)': meet(new Barrier(2), { signal: liveSignal }),
+    },
+  },
+  'barrier-shared': {
+    description: 'Complete a round of 1,000 participants.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1_000,
+    libraries: {
+      'hand-written': shareBarrier((participants) => new HandWrittenBarrier(participants)),
+      resilience: shareBarrier((participants) => new Barrier(participants)),
+      'resilience (scope)': shareBarrier((participants) => new Barrier(participants), {
+        scope: liveScope,
+      }),
+      'resilience (signal)': shareBarrier((participants) => new Barrier(participants), {
         signal: liveSignal,
       }),
     },

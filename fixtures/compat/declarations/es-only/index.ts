@@ -32,6 +32,8 @@ import {
 import { createScriptedRandom, createSeededRandom } from '@resiliencejs/schedule/testing'
 import {
   AsyncSignal,
+  Barrier,
+  BrokenBarrierError,
   Condition,
   ClosedError,
   CountdownLatch,
@@ -327,6 +329,12 @@ export const keyed: Promise<Permit> = accounts.acquire({ name: 'Ada' }, waitOpti
 export const keyedNow: Permit | undefined = accounts.tryAcquire({ name: 'Ada' })
 const keyedUser = accounts.runExclusive({ name: 'Ada' }, user, waitOptions)
 export const keyedInference: true = true satisfies Equal<typeof keyedUser, Promise<User>>
+
+const barrier = new Barrier(2)
+export const arrived: Promise<void> = barrier.arriveAndWait(waitOptions)
+export const broken: boolean = barrier.broken
+export const brokenCause = (error: unknown): unknown =>
+  BrokenBarrierError.is(error) ? error.cause : undefined
 
 const documents = new ReadWriteLock()
 export const shared: Promise<Permit> = documents.acquireRead(waitOptions)

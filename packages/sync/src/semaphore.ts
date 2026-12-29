@@ -302,8 +302,13 @@ export class Semaphore {
     use: (permit: Permit) => T | PromiseLike<T>,
     { weight, options }: { readonly weight: number; readonly options: WaitOptions | undefined },
   ): Promise<T> {
-    const waiter = new Waiter<T>(options, () => this.#withdraw(request))
-    const request: Request = {
+    // An interruption during construction has no request to withdraw yet.
+    let request: Request | undefined = undefined
+    const waiter = new Waiter<T>(options, () => {
+      if (request !== undefined) this.#withdraw(request)
+    })
+    if (waiter.ended) return waiter.promise
+    request = {
       waiter,
       fulfill: (permit): void => waiter.resolve(() => use(permit)),
       weight,
@@ -311,7 +316,6 @@ export class Semaphore {
       previous: undefined,
       next: undefined,
     }
-    if (waiter.ended) return waiter.promise
     this.#waiting ??= new LinkedQueue()
     this.#waiting.push(request)
     this.#pending++

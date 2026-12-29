@@ -8,6 +8,7 @@ Each directory holds a bounded [TLA+](https://lamport.azurewebsites.net/tla/tla.
 | [Resource pool](pool/README.md)            | Exclusive leases and slot accounting                                      |
 | [Automatic-reset signal](signal/README.md) | `AsyncSignal` with `autoReset`. Specializes the semaphore's handoff       |
 | [Countdown latch](latch/README.md)         | `CountdownLatch`                                                          |
+| [Barrier](barrier/README.md)               | `Barrier`                                                                 |
 | [Keyed mutex](keyed/README.md)             | `KeyedMutex`. Adds reclaimed and replaced keys to the semaphore's handoff |
 | [Task group](group/README.md)              | Child registration, cancellation and joining                              |
 
@@ -19,7 +20,7 @@ Install [mise](https://mise.jdx.dev). It downloads the Java and TLC versions pin
 pnpm check:models
 ```
 
-This takes a few seconds. [CI](../.github/workflows/models.yml) runs it when the models or `@resiliencejs/sync` change. Name a configuration to see TLC's full output, including any counterexample.
+This takes about a minute. [CI](../.github/workflows/models.yml) runs it when the models or `@resiliencejs/sync` change. Name a configuration to see TLC's full output, including any counterexample.
 
 ```sh
 pnpm check:models models/semaphore/Permit.lose-grant.cfg
