@@ -33,6 +33,7 @@ import { Sema } from 'async-sema'
 import * as cockatiel from 'cockatiel'
 import { Effect, Schedule } from 'effect'
 import { backOff } from 'exponential-backoff'
+import genericPool from 'generic-pool'
 import CircuitBreaker from 'opossum'
 import pMemoize from 'p-memoize'
 import pRetry from 'p-retry'
@@ -577,6 +578,26 @@ class HandWrittenResources {
 function createResource(): Promise<PooledResource> {
   return Promise.resolve({ run: succeed })
 }
+
+const factory = { create: createResource, destroy: (): Promise<void> => Promise.resolve() }
+const generic = genericPool.createPool(factory, { max: 1 })
+const genericValidating = genericPool.createPool(
+  { ...factory, validate: () => Promise.resolve(true) },
+  { max: 1, testOnBorrow: true },
+)
+// generic-pool checks fresh resources too. Only fail candidates borrowed before.
+const genericReplacing = genericPool.createPool(
+  {
+    ...factory,
+    create: () => Promise.resolve({ run: succeed, fresh: true }),
+    validate(resource) {
+      const healthy = resource.fresh
+      resource.fresh = false
+      return Promise.resolve(healthy)
+    },
+  },
+  { max: 1, testOnBorrow: true },
+)
 
 const discardingPool = new ResourcePool({ max: 1, create: createResource })
 
@@ -1169,7 +1190,20 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
           idleResources.push(resource)
         }
       },
+      'generic-pool': () => generic.use((resource) => resource.run()),
       resilience: () => resourcePool.use((resource) => resource.run()),
+      'generic-pool (release)': async () => {
+        const resource = await generic.acquire()
+        try {
+          return await resource.run()
+        } finally {
+          await generic.release(resource)
+        }
+      },
+      'resilience (await using)': async () => {
+        await using lease = await resourcePool.acquire()
+        return await lease.value.run()
+      },
       'resilience (lease)': async () => {
         const lease = await resourcePool.acquire()
         try {
@@ -1187,6 +1221,7 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
     concurrency: 1,
     libraries: {
       'hand-written': () => useChecked((resource) => resource.run(), true),
+      'generic-pool': () => genericValidating.use((resource) => resource.run()),
       resilience: () => validatingPool.use((resource) => resource.run()),
     },
   },
@@ -1198,6 +1233,7 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
     concurrency: 1,
     libraries: {
       'hand-written': () => useChecked((resource) => resource.run(), false),
+      'generic-pool': () => genericReplacing.use((resource) => resource.run()),
       resilience: () => replacingPool.use((resource) => resource.run()),
     },
   },
@@ -1208,6 +1244,7 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
     concurrency: 1_000,
     libraries: {
       'hand-written': () => handWrittenResources.use((resource) => resource.run()),
+      'generic-pool': () => generic.use((resource) => resource.run()),
       resilience: () => resourcePool.use((resource) => resource.run()),
       'resilience (scope)': () =>
         resourcePool.use((resource) => resource.run(), { scope: liveScope }),
@@ -1350,6 +1387,14 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
     concurrency: 1,
     libraries: {
       'hand-written': async () => (await createResource()).run(),
+      'generic-pool': async () => {
+        const resource = await generic.acquire()
+        try {
+          return await resource.run()
+        } finally {
+          await generic.destroy(resource)
+        }
+      },
       resilience: () => useOnce(({ run }) => run()),
       'resilience (scope)': () => useOnce(({ run }) => run(), { scope: liveScope }),
       'resilience (signal)': () => useOnce(({ run }) => run(), { signal: liveSignal }),
