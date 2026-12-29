@@ -152,3 +152,102 @@ it('rejects invalid durations at construction and reports warmup failure without
   await expect(pool.warmup(1)).rejects.toBe(failure)
   expect(pool.size).toBe(0)
 })
+
+it('withdraws all excess idle resources before cleanup can borrow one', async () => {
+  let calls = 0
+  let waiting: Promise<number> | undefined
+  const pool: ResourcePool<number> = new ResourcePool({
+    max: 2,
+    create: () => ++calls,
+    destroy() {
+      waiting ??= pool.use((value) => value)
+    },
+  })
+  await pool.warmup(2)
+  pool.resize(0)
+  expect(pool.pending).toBe(1)
+  pool.resize(1)
+  expect(await waiting).toBe(3)
+})
+
+it('retires remaining idle excess if a failed destruction consumes the last slot', async () => {
+  let calls = 0
+  const failure = new Error('still open')
+  const pool = new ResourcePool({
+    max: 2,
+    create: () => ++calls,
+    destroy(value) {
+      if (value === 2) return Promise.reject(failure)
+      return Promise.resolve()
+    },
+  })
+  await pool.warmup(2)
+  pool.resize(1)
+  await Promise.resolve()
+  expect(pool.destructionFailures).toEqual([failure])
+  expect(pool.idle).toBe(0)
+})
+
+it('assigns a spare warmup creation when shrink displaces the first creation', async () => {
+  const spare = Promise.withResolvers<number>()
+  const controller = new AbortController()
+  let calls = 0
+  let signal: AbortSignal | undefined
+  const pool = new ResourcePool({
+    max: 2,
+    create(context) {
+      if (++calls === 1) return 1
+      signal = context.signal
+      return spare.promise
+    },
+  })
+  const waiting = pool.acquire({ signal: controller.signal })
+  const warming = pool.warmup(2)
+  pool.resize(0)
+  await Promise.resolve()
+  controller.abort('left')
+  await expect(waiting).rejects.toBe('left')
+  spare.resolve(2)
+  await warming
+  expect(signal?.aborted).toBe(true)
+})
+
+it('returns a candidate interrupted while cancelling the idle timer', async () => {
+  const clock = createVirtualClock()
+  const controller = new AbortController()
+  const pool = new ResourcePool({
+    max: 1,
+    create: () => 1,
+    idleTimeout: second,
+    time: {
+      monotonicNow: () => clock.monotonicNow(),
+      schedule(delay, callback) {
+        const timer = clock.schedule(delay, callback)
+        return {
+          cancel() {
+            timer.cancel()
+            controller.abort('left')
+          },
+        }
+      },
+    },
+  })
+  await pool.warmup(1)
+  await expect(pool.acquire({ signal: controller.signal })).rejects.toBe('left')
+  expect(pool.idle).toBe(1)
+  expect(clock.pendingTimerCount).toBe(1)
+  pool.close()
+})
+
+it('preserves an existing reservation across a pause and retires it on return', async () => {
+  const pool = new ResourcePool({ max: 1, create: () => 1 })
+  const lease = await pool.acquire()
+  const waiting = pool.acquire()
+  const returned = lease.release()
+  pool.resize(0)
+  await returned
+  const reserved = await waiting
+  expect(reserved.value).toBe(1)
+  await reserved.release()
+  expect(pool.size).toBe(0)
+})

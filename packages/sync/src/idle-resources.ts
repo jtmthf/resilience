@@ -72,10 +72,15 @@ export class IdleResources<T> {
     this.#idle.delete(resource)
     this.#idleCount--
     resource.expiry = undefined
-    if (!this.#idleCount) {
-      this.#timer?.cancel()
-      this.#timer = undefined
-    }
+  }
+
+  /** Cancel only after the removed slot has been counted in its new state. */
+  disarmIfEmpty(): boolean {
+    if (this.#idleCount > 0 || !this.#timer) return false
+    const timer = this.#timer
+    this.#timer = undefined
+    timer.cancel()
+    return true
   }
 
   // A common timeout puts deadlines in return order. Only the oldest needs a timer.

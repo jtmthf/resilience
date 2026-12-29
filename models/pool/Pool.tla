@@ -4,16 +4,16 @@
 EXTENDS Naturals, Sequences, FiniteSets
 CONSTANTS Callers, Slots, Bug
 None == 0
-VARIABLES phase, holder, caller, queue, live, closed
-vars == <<phase, holder, caller, queue, live, closed>>
+VARIABLES phase, holder, caller, queue, live, closed, capacity
+vars == <<phase, holder, caller, queue, live, closed, capacity>>
 
 Phases == {"free", "creating", "signalled", "idle", "reserved", "leased", "destroying"}
 Ended == {"returned", "interrupted", "failed", "closed"}
 
 State == [phase |-> phase, holder |-> holder, caller |-> caller,
-          queue |-> queue, live |-> live, closed |-> closed]
+          queue |-> queue, live |-> live, closed |-> closed, capacity |-> capacity]
 Become(s) == /\ phase' = s.phase /\ holder' = s.holder /\ caller' = s.caller
-             /\ queue' = s.queue /\ live' = s.live /\ closed' = s.closed
+             /\ queue' = s.queue /\ live' = s.live /\ closed' = s.closed /\ capacity' = s.capacity
 
 Last(q) == q[Len(q)]
 In(s, p) == {x \in Slots : s.phase[x] = p}
@@ -30,20 +30,34 @@ Supply(s) ==
   IN IF Unassigned(s) = <<>> THEN s
      ELSE LET c == IF Bug = "assign-last" THEN Last(Unassigned(s)) ELSE Head(Unassigned(s))
           IN IF spare # {} THEN Supply(Move(s, CHOOSE x \in spare : TRUE, "creating", c))
-             ELSE IF free # {}
+             ELSE IF free # {} /\ s.live < s.capacity
                THEN Supply([Move(s, CHOOSE x \in free : TRUE, "creating", c) EXCEPT !.live = @ + 1])
+             ELSE s
+
+Retained(s) == s.live - Cardinality(In(s, "destroying"))
+
+\* After shrink, shift an outstanding creation to the oldest caller whose result is retired.
+Displace(s) ==
+  LET assigned == SelectSeq(s.queue, LAMBDA c : Assigned(s, c) # {})
+  IN IF assigned = <<>> \/ Unassigned(s) = <<>> THEN s
+     ELSE LET c == Head(Unassigned(s))
+              d == Last(assigned)
+          IN IF SelectSeq(s.queue, LAMBDA a : a \in {c, d}) = <<c, d>>
+             THEN Move(s, CHOOSE y \in Assigned(s, d) : TRUE, "creating", c)
              ELSE s
 
 \* Routes a resource that nobody owns to the oldest caller, idle storage or destruction.
 Offer(s, x) ==
   IF s.closed THEN Move(s, x, "destroying", None)
+  ELSE IF Retained(s) > s.capacity THEN Supply(Displace(Move(s, x, "destroying", None)))
   ELSE IF s.queue = <<>> THEN Move(s, x, "idle", None)
   ELSE LET c == IF Bug = "newest-first" THEN Last(s.queue) ELSE Head(s.queue)
            left == [s EXCEPT !.queue = Without(@, c), !.caller[c] = "reserved",
                              !.holder = [y \in Slots |-> IF y \in Assigned(s, c) THEN None ELSE @[y]]]
        IN Supply(Move(left, x, "reserved", c))
 
-Init == /\ phase = [x \in Slots |-> "free"] /\ holder = [x \in Slots |-> None]
+Init == /\ capacity = Cardinality(Slots)
+        /\ phase = [x \in Slots |-> "free"] /\ holder = [x \in Slots |-> None]
         /\ caller = [c \in Callers |-> "away"] /\ queue = <<>> /\ live = 0 /\ closed = FALSE
 
 Arrive(c) ==
@@ -110,7 +124,24 @@ Fairness == /\ \A c \in Callers : WF_vars(Arrive(c))
                                 /\ WF_vars(Return(x)) /\ WF_vars(Destroyed(x))
 Spec == Init /\ [][Next]_vars /\ Fairness
 
-TypeOK == /\ phase \in [Slots -> Phases] /\ holder \in [Slots -> Callers \cup {None}]
+RECURSIVE Trim(_)
+Trim(s) ==
+  IF Retained(s) > s.capacity /\ In(s, "idle") # {}
+  THEN Trim(Move(s, CHOOSE x \in In(s, "idle") : TRUE, "destroying", None))
+  ELSE s
+
+Resize == /\ ~closed
+          /\ \E n \in 0..Cardinality(Slots) : Become(Supply(Trim([State EXCEPT !.capacity = n])))
+Warm == /\ ~closed /\ live < capacity
+        /\ \E x \in In(State, "free") :
+             Become([Move(State, x, "creating", None) EXCEPT !.live = @ + 1])
+Expire == \E x \in In(State, "idle") : Become(Move(State, x, "destroying", None))
+SizingSpec == Init /\ [][Next \/ Resize \/ Warm \/ Expire]_vars
+NoIdleExcess == Retained(State) > capacity => In(State, "idle") = {}
+CreationBound == [][live' > live => live' <= capacity']_vars
+
+TypeOK == /\ capacity \in 0..Cardinality(Slots)
+          /\ phase \in [Slots -> Phases] /\ holder \in [Slots -> Callers \cup {None}]
           /\ caller \in [Callers -> {"away", "waiting", "reserved", "owner"} \cup Ended]
           /\ \A c \in Callers : caller[c] = "waiting" <=> \E i \in 1..Len(queue) : queue[i] = c
           /\ closed \in BOOLEAN
@@ -124,7 +155,7 @@ Exclusive == \A c \in Callers :
 NoStrandedCaller ==
   /\ queue # <<>> => In(State, "idle") = {}
   /\ Unassigned(State) # <<>> =>
-       In(State, "free") = {} /\ \A x \in In(State, "creating") : holder[x] # None
+       live >= capacity /\ \A x \in In(State, "creating") : holder[x] # None
 \* Callers with a creation are always ahead of those without, so two queues can hold them.
 AssignedFirst == \A i, j \in 1..Len(queue) :
   i < j /\ Assigned(State, queue[j]) # {} => Assigned(State, queue[i]) # {}

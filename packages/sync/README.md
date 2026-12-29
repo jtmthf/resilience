@@ -617,7 +617,7 @@ export async function prepareBuffers(): Promise<ResourcePool<Uint8Array>> {
   can borrow the results immediately. Warmup sets no ongoing minimum.
 - `resize(capacity)` takes a nonnegative safe integer. Growth serves waiting callers immediately.
   Shrink retires excess idle resources first, then excess resources as they arrive or return.
-  Existing leases remain valid. Zero pauses new lending. Creation waits for free capacity,
+  Existing leases and reservations remain valid. Zero pauses new reservations and direct loans. Creation waits for free capacity,
   including completion of any destruction needed to free a slot.
 - Without `idleTimeout`, idle resources stay available until retired or closed. A duration or
   duration string sets a fresh monotonic limit each time a resource becomes idle. The pool uses

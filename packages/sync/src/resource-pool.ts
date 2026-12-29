@@ -123,17 +123,25 @@ export class ResourcePool<T> {
     await Promise.all(started)
   }
 
-  /** Change capacity immediately, preserving owners. Zero pauses lending. */
+  /** Change capacity immediately, preserving owners. Zero pauses new reservations. */
   resize(capacity: number): void {
     checkInteger(capacity, { name: 'Capacity', min: 0, max: Number.MAX_SAFE_INTEGER })
     if (this.#closed) return
     this.#max = capacity
+    this.#trim()
+    this.#supply()
+  }
+
+  #trim(): void {
+    // Account for the entire batch before any destroy callback can borrow from the pool.
+    const excess: Resource<T>[] = []
     while (this.#retained > this.#max) {
       const resource = this.#idle.pop()
       if (!resource) break
-      void this.#retire(resource)
+      this.#destroying++
+      excess.push(resource)
     }
-    this.#supply()
+    for (const resource of excess) void this.#destroyOne(resource)
   }
 
   // Pending destruction already pays down excess, but occupies a slot until it succeeds.
@@ -266,6 +274,15 @@ export class ResourcePool<T> {
       if (resource === undefined) return undefined
       if (resource === 'expired') continue
       this.#leased++
+      if (this.#idle.disarmIfEmpty()) {
+        const interrupted = interruptionOf(options)
+        if (interrupted !== undefined || this.closed) {
+          void this.#restore(resource)
+          throw interrupted !== undefined
+            ? interrupted.reason
+            : new ClosedError('The resource pool was closed')
+        }
+      }
       return this.#lend(resource, borrower)
     }
   }
@@ -370,6 +387,7 @@ export class ResourcePool<T> {
       if (excess && displaced) {
         this.#expecting.delete(displaced)
         this.#unsupplied.prepend(displaced)
+        if (this.#spare.first) this.#supply()
       }
     }
     void this.#offer({
@@ -466,17 +484,32 @@ export class ResourcePool<T> {
     return resource.invalid ? this.#retire(resource) : this.#offer(resource)
   }
 
-  async #retire({ value }: Resource<T>): Promise<void> {
+  #retire(resource: Resource<T>): Promise<void> {
     this.#destroying++
+    return this.#destroyOne(resource)
+  }
+
+  // A synchronous failure can require more destruction. Unwind before trimming again.
+  #cleanup(value: T): unknown {
+    try {
+      return this.#destroy ? this.#destroy(value) : dispose(value)
+    } catch (error) {
+      return Promise.reject(error)
+    }
+  }
+
+  async #destroyOne({ value }: Resource<T>): Promise<void> {
+    this.#idle.disarmIfEmpty()
     try {
       // Awaiting even synchronous cleanup keeps the listeners and factory that run once the slot is
       // free out of the release.
-      await (this.#destroy ? this.#destroy(value) : dispose(value))
+      await this.#cleanup(value)
       this.#destroying--
     } catch (error) {
       // A failed destruction might leave a live resource. Quarantine its slot.
       this.#destroying--
       this.#failures.push(error)
+      if (!this.#closed && this.#idle.count > 0) this.#trim()
       return
     }
     this.#supply()
