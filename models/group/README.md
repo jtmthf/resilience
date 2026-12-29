@@ -3,7 +3,9 @@
 Run `pnpm check:models models/group/*.cfg`. With three single-use child identities and two
 independent joiners TLC explored 574 distinct states. One identity can spawn another.
 A join ends by interruption or delivery of a terminal result. The model abstracts away
-the value or error delivered and the source of cancellation.
+the value or error delivered and the source of cancellation. A child failure that
+cancels its siblings is Cancel followed by Finish in one turn. Disposal is Cancel
+followed by Join.
 
 - **Accounted**. Spawn adds to both live and tracked before entering user code.
   The implementation counts children before invocation and decrements once per

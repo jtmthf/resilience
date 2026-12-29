@@ -651,6 +651,33 @@ while owning work through completion. The child does not read its context.
 | Promise.allSettled | 0.295 | 0.291–0.301 | 1.275 |
 | resilience         | 0.543 | 0.536–0.547 | 1.562 |
 
+## Task group failures
+
+Run `pnpm bench task-group task-group-failure`. Measured for #172 at d282d18 against 504e20b, on
+Node.js v26.15.1, Apple M2, darwin 27.3.0 arm64. The one-minute load average was 7 to 9, but
+`Promise.all` took 0.189–0.192 µs, no slower than in the earlier record.
+
+One asynchronous child that succeeds (`task-group`). Six pairs alternated which revision ran first.
+Instructions are the difference between runs of 2,500,000 and 500,000 groups with
+`node --single-threaded`, from `/usr/bin/time -l`, three times each.
+
+| Revision | µs/op |       Range | KB/op | Instructions/op |
+| -------- | ----: | ----------: | ----: | --------------: |
+| 504e20b  | 0.499 | 0.494–0.502 | 1.559 |   13,650–13,683 |
+| d282d18  | 0.502 | 0.497–0.506 | 1.637 |   12,304–12,317 |
+
+The median paired time ratio was 1.007 and allocation rose by 5%, so neither reached a trigger. The
+extra memory holds each child's place in spawn order and the group's failure state.
+
+One of two children fails and the other rejects once it is aborted (`task-group-failure`), three
+rounds at 6a5731a. The hand-written version shares an `AbortController` and awaits `Promise.allSettled`. It
+does not close to new work, combine independent failures or report to a disposal.
+
+| Library      | µs/op |       Range | KB/op |
+| ------------ | ----: | ----------: | ----: |
+| hand-written | 0.952 | 0.945–0.959 | 3.408 |
+| resilience   | 2.162 | 2.160–2.411 | 6.264 |
+
 ## Singleflight
 
 Run `pnpm bench flight-reuse flight-independent flight-shared`. Every row runs the first caller's asynchronous
@@ -701,3 +728,59 @@ The existing primitives and execution packages have not changed, so their scenar
 
 `flight-abandoned` and `flight-closed` cover the abandonment and draining paths added in #182. They have no
 recorded results yet ([#187](https://github.com/jtmthf/resilience/issues/187)).
+
+## Concurrent resource acquisition (#176)
+
+Run `pnpm bench pool-use pool-contended pool-create pool-cancellation`. `pool-contended` shares one warm resource
+between 1,000 callers queued at once. `pool-create` starts from an empty pool, creates a resource asynchronously,
+borrows it once and discards it. `pool-cancellation` queues 10,000 callers for a borrowed resource, each with its
+own interruption source, then interrupts them newest first. The times include creating the source.
+
+The hand-written pool for `pool-contended` hands its resource over through an array of promise resolvers. It
+cannot create, retire, close or let a caller leave. For `pool-create` the hand-written row only creates and uses
+the resource, with no pool. For `pool-cancellation` it is the queue from
+[Cancellation storms](#established-libraries-and-cancellation-storms). `ResourcePool` bounds its resources, checks for
+interruption before each handoff, removes interrupted callers in constant time and tracks creation and destruction.
+Outside `pool-cancellation` every source stays live, so those rows measure subscribing and detaching. Issue #180
+covers other pool implementations.
+
+Revision 0ddf5e65e1a9405c1defcad85ba4b32a95415e7d
+
+Node.js v24.24.0, Apple M2, darwin 27.3.0 arm64
+
+Each cell gives the first and second run. The load average was between 4 and 5.3. Most sections above used
+Node.js 26, so do not compare these rows with them.
+
+| Scenario            | Library               |         µs/op |                      Range |         KB/op |
+| ------------------- | --------------------- | ------------: | -------------------------: | ------------: |
+| `pool-contended`    | hand-written          | 0.241 / 0.232 |  0.208–0.245 / 0.217–0.254 | 1.244 / 1.244 |
+| `pool-contended`    | resilience            | 0.316 / 0.304 |  0.313–0.317 / 0.294–0.317 | 2.177 / 2.178 |
+| `pool-contended`    | resilience (scope)    | 0.555 / 0.519 |  0.470–0.623 / 0.516–0.552 | 2.754 / 2.755 |
+| `pool-contended`    | resilience (signal)   | 0.660 / 0.642 |  0.643–0.709 / 0.628–0.707 | 2.950 / 2.952 |
+| `pool-create`       | hand-written          | 0.130 / 0.127 |  0.121–0.140 / 0.119–0.139 | 0.817 / 0.818 |
+| `pool-create`       | resilience            | 0.678 / 0.625 |  0.573–0.699 / 0.569–0.651 | 3.576 / 3.577 |
+| `pool-create`       | resilience (scope)    | 0.908 / 0.793 |  0.709–0.909 / 0.721–0.852 | 4.186 / 4.255 |
+| `pool-create`       | resilience (signal)   | 1.249 / 1.230 |  1.060–1.389 / 1.076–1.255 | 5.111 / 5.137 |
+| `pool-cancellation` | hand-written (signal) | 1.394 / 1.475 |  1.155–1.425 / 1.327–1.510 | 2.199 / 2.211 |
+| `pool-cancellation` | resilience (scope)    | 1.418 / 1.305 |  1.170–1.427 / 1.278–1.409 | 3.499 / 3.511 |
+| `pool-cancellation` | resilience (signal)   | 5.609 / 5.943 | 5.007–5.627 / 5.771–10.764 | 6.036 / 6.024 |
+
+A contended handoff costs about 0.07 µs and 0.9 KB more than the hand-written one. Creating and discarding a
+resource costs about 0.5 µs, little beside opening a real connection.
+
+### Warm borrowing
+
+The pool no longer builds on a semaphore, so `pool-use` was compared with
+f932442440d07e9b913cf41f09f315438f4500d5 in three pairs, alternating which ran first, at a load average
+between 4 and 4.6. Each time is the median of the three runs in µs/op, and each ratio is the median of the
+paired ratios.
+
+| Library            | Before | After | Time ratio | Ratio range |         KB/op | KB ratio |
+| ------------------ | -----: | ----: | ---------: | ----------: | ------------: | -------: |
+| hand-written       |  0.107 | 0.094 |       0.88 |   0.83–1.06 | 0.673 / 0.673 |     1.00 |
+| resilience         |  0.202 | 0.134 |       0.67 |   0.64–0.70 | 1.507 / 1.027 |     0.68 |
+| resilience (lease) |  0.207 | 0.179 |       0.88 |   0.86–0.95 | 1.406 / 1.211 |     0.86 |
+
+No row reached a trigger. A callback saves the permit and two suspensions, well beyond the drift of the
+hand-written row. The time saved by a manual lease is within that drift, but its allocation is lower. The source of
+the other primitives has not changed, so their scenarios were not measured again.

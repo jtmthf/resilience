@@ -84,6 +84,17 @@ function fail(): Promise<string> {
   return Promise.reject(error)
 }
 
+function untilAborted(signal: AbortSignal): Promise<never> {
+  workCalls++
+  return new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+  })
+}
+
+function messageOf(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause)
+}
+
 /** Work that succeeds on the last permitted attempt. */
 function recovering(): Run {
   let attempts = 0
@@ -504,8 +515,52 @@ async function runWithSema(work: Run): Promise<string> {
 const mutex = new Mutex()
 const asyncMutex = new AsyncMutex()
 
+interface PooledResource {
+  readonly run: Run
+}
+
+/** The least code that lends one resource in arrival order. A caller cannot leave its queue. */
+class HandWrittenResources {
+  readonly #idle: PooledResource[] = [{ run: succeed }]
+  readonly #waiting: ((resource: PooledResource) => void)[] = []
+
+  async use(work: (resource: PooledResource) => Promise<string>): Promise<string> {
+    let resource = this.#idle.pop()
+    if (!resource) {
+      const { promise, resolve } = Promise.withResolvers<PooledResource>()
+      this.#waiting.push(resolve)
+      resource = await promise
+    }
+    try {
+      return await work(resource)
+    } finally {
+      const next = this.#waiting.shift()
+      if (next) next(resource)
+      else this.#idle.push(resource)
+    }
+  }
+}
+
+function createResource(): Promise<PooledResource> {
+  return Promise.resolve({ run: succeed })
+}
+
+const discardingPool = new ResourcePool({ max: 1, create: createResource })
+
+/** Borrows from a pool that is always empty, because every borrower discards its resource. */
+function useOnce(
+  work: (resource: PooledResource) => Promise<string>,
+  options?: WaitOptions,
+): Promise<string> {
+  return discardingPool.use((resource, lease) => {
+    lease.invalidate()
+    return work(resource)
+  }, options)
+}
+
 const resourcePool = new ResourcePool({ max: 1, create: (): { run: Run } => ({ run: succeed }) })
 const idleResources = [{ run: succeed }]
+const handWrittenResources = new HandWrittenResources()
 const readWriteLock = new ReadWriteLock()
 // The other rows have no read-write lock, so a write takes every unit of a weighted semaphore. There are
 // just enough for every caller to read at once, because async-mutex loops over its free units.
@@ -805,6 +860,8 @@ class HandWrittenCancellableQueue {
 const handWrittenBlocked = new HandWrittenCancellableQueue()
 const blockedSlot = new Semaphore(1)
 blockedSlot.tryAcquire()
+const blockedPool = new ResourcePool({ max: 1, create: (): string => VALUE })
+void blockedPool.acquire()
 const storm: (() => void)[] = []
 
 /** Waits, then interrupts one waiter, newest first, once every operation of the batch is waiting. */
@@ -1062,6 +1119,57 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
         } finally {
           await lease.release()
         }
+      },
+    },
+  },
+  'pool-contended': {
+    description: 'Share one warm resource between 1,000 callers queued at once.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1_000,
+    libraries: {
+      'hand-written': () => handWrittenResources.use((resource) => resource.run()),
+      resilience: () => resourcePool.use((resource) => resource.run()),
+      'resilience (scope)': () =>
+        resourcePool.use((resource) => resource.run(), { scope: liveScope }),
+      'resilience (signal)': () =>
+        resourcePool.use((resource) => resource.run(), { signal: liveSignal }),
+    },
+  },
+  'pool-create': {
+    description: 'Create a resource asynchronously, borrow it once and discard it.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'hand-written': async () => (await createResource()).run(),
+      resilience: () => useOnce(({ run }) => run()),
+      'resilience (scope)': () => useOnce(({ run }) => run(), { scope: liveScope }),
+      'resilience (signal)': () => useOnce(({ run }) => run(), { signal: liveSignal }),
+    },
+  },
+  'pool-cancellation': {
+    description:
+      'Queue 10,000 callers for a borrowed resource, each with its own interruption source, then interrupt them all.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 10_000,
+    libraries: {
+      'hand-written (signal)': () => {
+        const controller = new AbortController()
+        return interruptWait(handWrittenBlocked.acquire(controller.signal), () =>
+          controller.abort(error),
+        )
+      },
+      'resilience (signal)': () => {
+        const controller = new AbortController()
+        return interruptWait(blockedPool.acquire({ signal: controller.signal }), () =>
+          controller.abort(error),
+        )
+      },
+      'resilience (scope)': () => {
+        const scope = createCancellationScope()
+        return interruptWait(blockedPool.acquire({ scope }), () => scope.cancel(error))
       },
     },
   },
@@ -1360,6 +1468,27 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
           void group.spawn(succeed)
           return VALUE
         }),
+    },
+  },
+  'task-group-failure': {
+    description: 'Fail one of two children, abort the other and report the failure once both end.',
+    expected: error.message,
+    calls: 2,
+    concurrency: 1,
+    libraries: {
+      'hand-written': async () => {
+        const controller = new AbortController()
+        const { signal } = controller
+        const children = [untilAborted(signal), fail()]
+        for (const child of children) child.catch((cause: unknown) => controller.abort(cause))
+        await Promise.allSettled(children)
+        return messageOf(signal.reason)
+      },
+      resilience: () =>
+        withTaskGroup((group) => {
+          void group.spawn(({ signal }) => untilAborted(signal))
+          void group.spawn(fail)
+        }).then(() => VALUE, messageOf),
     },
   },
   latch: {
