@@ -11,11 +11,14 @@ import {
   KeyedSemaphore,
   Mutex,
   ReadWriteLock,
+  ResourcePool,
   Semaphore,
   Singleflight,
   withTaskGroup,
   type AcquireOptions,
   type AsyncSignalOptions,
+  type CreateContext,
+  type Lease,
   type FlightContext,
   type Permit,
   type WaitOptions,
@@ -298,6 +301,38 @@ it('infers native promises for children and the scope result', async () => {
   })
   expectTypeOf(result).toEqualTypeOf<Promise<string>>()
   await result
+})
+
+export function rejectedBorrowing(pool: ResourcePool<string>, controller: AbortController): void {
+  // @ts-expect-error a signal belongs under a named option
+  void pool.acquire(controller.signal)
+  // @ts-expect-error each acquisition takes one resource
+  void pool.acquire({ weight: 1 })
+  // @ts-expect-error the work comes first
+  void pool.use({ signal: controller.signal }, () => 1)
+  // @ts-expect-error only acquisitions change the number of waiting callers
+  pool.pending = 0
+  // @ts-expect-error only close() closes a pool
+  pool.closed = true
+}
+
+it('infers the resource of a pool from a factory that takes a signal or nothing', async () => {
+  const options: WaitOptions = {}
+  const pool = new ResourcePool({
+    max: 1,
+    create: (context) => {
+      expectTypeOf(context).toEqualTypeOf<CreateContext>()
+      expectTypeOf(context.signal).toEqualTypeOf<AbortSignal>()
+      return Promise.resolve({ id: 1 })
+    },
+  })
+  const plain = new ResourcePool({ max: 1, create: () => 'a' })
+  expectTypeOf(pool).toEqualTypeOf<ResourcePool<{ id: number }>>()
+  expectTypeOf(plain.acquire(options)).toEqualTypeOf<Promise<Lease<string>>>()
+  expectTypeOf(pool.size).toEqualTypeOf<number>()
+  const used = pool.use(({ id }) => Promise.resolve(id), options)
+  expectTypeOf(used).toEqualTypeOf<Promise<number>>()
+  expect(await used).toBe(1)
 })
 
 export function rejectedFlights(

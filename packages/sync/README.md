@@ -575,7 +575,7 @@ protects state within one process only.
 Use `ResourcePool.use` to borrow one resource until a callback returns, throws or settles.
 Each factory call should produce a distinct resource. The pool starts empty and creates
 resources on demand, up to a positive safe integer `max`. Creation and destruction both
-occupy capacity. A factory failure rejects that acquisition.
+occupy capacity.
 
 ```ts
 import { ResourcePool } from '@resiliencejs/sync'
@@ -607,7 +607,77 @@ An invalidated resource uses the configured `destroy(value)`, then in its absenc
 `Symbol.asyncDispose` or finally `Symbol.dispose` if available. Both `create` and
 `destroy` may be asynchronous. Failed destruction withholds that slot and appears
 in `pool.destructionFailures` without changing the callback outcome. If all slots
-fail, further borrowers wait indefinitely. This version has no shutdown or recovery API.
+fail, further borrowers wait until they are interrupted or the pool closes. This version cannot
+restore a quarantined slot.
+
+### Waiting for a resource
+
+Both `use` and `acquire` accept a signal, a [cancellation scope](https://github.com/jtmthf/resilience/tree/main/packages/cancellation#readme)
+or both. Creation can outlast the caller that needed it, so the pool stays responsible for the result.
+
+```ts
+import { ResourcePool, type CreateContext, type WaitOptions } from '@resiliencejs/sync'
+
+export interface Connection {
+  readonly query: (sql: string) => Promise<string>
+  readonly close: () => Promise<void>
+}
+
+/** Runs queries over a few connections, in arrival order. */
+export class Database {
+  readonly #connections: ResourcePool<Connection>
+
+  /** `connect` should give up when its signal aborts. */
+  constructor(connect: (context: CreateContext) => Promise<Connection>, maxConnections: number) {
+    this.#connections = new ResourcePool({
+      max: maxConnections,
+      create: ({ signal }) => connect({ signal }),
+      destroy: (connection) => connection.close(),
+    })
+  }
+
+  /** Interrupting it skips the query unless it has already started. */
+  query(sql: string, options?: WaitOptions): Promise<string> {
+    return this.#connections.use((connection) => connection.query(sql), options)
+  }
+
+  /** Whether another query would have to wait for one that is running. */
+  get saturated(): boolean {
+    const { idle, size, capacity } = this.#connections
+    return idle === 0 && size === capacity
+  }
+
+  /** Rejects queries that have yet to start. Each connection closes once its query finishes. */
+  close(): void {
+    this.#connections.close()
+  }
+}
+```
+
+The [tested database](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/resource-pool-acquisition-example.ts)
+runs on every supported host.
+
+- Callers wait in arrival order for whichever resource is ready first, returned or new. The most
+  recently returned idle resource is lent first.
+- An interrupted caller stops waiting at once with the original reason, and the `signal` of the
+  creation it was expecting aborts. If the factory succeeds anyway, the resource goes to the next caller or
+  idle storage, or is destroyed if the pool has closed. Until the factory settles, its slot stays occupied,
+  so a factory that ignores its signal and never settles holds that slot forever.
+- Use the signal only while creating. An interruption can coincide with a factory that has just
+  finished, so a resource that keeps following it could stop working while the pool holds it.
+- An interruption after the promise fulfills leaves the lease with its caller, even if the caller
+  has yet to resume. Work that has started keeps its resource until it finishes.
+- A factory failure rejects one caller, the one that the creation was meant for, and the pool never
+  retries on that caller's behalf. When a caller is served by another resource first, its creation passes to
+  the next caller without one. A failure that no caller was expecting is discarded.
+- `size` counts every occupied slot: `idle`, `leased`, `creating`, `destroying` and any whose
+  destruction failed. `leased` includes resources reserved for callers about to receive them, who
+  still count as `pending`. `capacity` is `max`. Reading any of them takes constant time.
+- `close()` rejects waiting and future callers with a `ClosedError`, aborts unfinished creations and
+  destroys idle resources. Borrowers keep their leases and their resources are destroyed on return.
+  It does not wait. The work is over once `size` equals `destructionFailures.length`.
+
+Unsupported: a limit on how many callers wait, and borrowing without waiting.
 
 ## Keyed mutexes
 

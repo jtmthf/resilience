@@ -47,8 +47,8 @@ export const nothing = (): void => {}
  *
  * Catching up and releasing can run abort listeners, which can interrupt other
  * waits or use the primitive again. A primitive that ends several waits
- * together therefore catches all of them up before it changes its own state,
- * ends them all, and only then releases them.
+ * together therefore catches all of them up before it ends any, ends them all,
+ * and only then releases them.
  */
 export class Waiter<T = void> {
   readonly promise: Promise<T>
