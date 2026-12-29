@@ -651,6 +651,33 @@ while owning work through completion. The child does not read its context.
 | Promise.allSettled | 0.295 | 0.291–0.301 | 1.275 |
 | resilience         | 0.543 | 0.536–0.547 | 1.562 |
 
+## Task group failures
+
+Run `pnpm bench task-group task-group-failure`. Measured for #172 at d282d18 against 504e20b, on
+Node.js v26.15.1, Apple M2, darwin 27.3.0 arm64. The one-minute load average was 7 to 9, but
+`Promise.all` took 0.189–0.192 µs, no slower than in the earlier record.
+
+One asynchronous child that succeeds (`task-group`). Six pairs alternated which revision ran first.
+Instructions are the difference between runs of 2,500,000 and 500,000 groups with
+`node --single-threaded`, from `/usr/bin/time -l`, three times each.
+
+| Revision | µs/op |       Range | KB/op | Instructions/op |
+| -------- | ----: | ----------: | ----: | --------------: |
+| 504e20b  | 0.499 | 0.494–0.502 | 1.559 |   13,650–13,683 |
+| d282d18  | 0.502 | 0.497–0.506 | 1.637 |   12,304–12,317 |
+
+The median paired time ratio was 1.007 and allocation rose by 5%, so neither reached a trigger. The
+extra memory holds each child's place in spawn order and the group's failure state.
+
+One of two children fails and the other rejects once it is aborted (`task-group-failure`), three
+rounds at 6a5731a. The hand-written version shares an `AbortController` and awaits `Promise.allSettled`. It
+does not close to new work, combine independent failures or report to a disposal.
+
+| Library      | µs/op |       Range | KB/op |
+| ------------ | ----: | ----------: | ----: |
+| hand-written | 0.952 | 0.945–0.959 | 3.408 |
+| resilience   | 2.162 | 2.160–2.411 | 6.264 |
+
 ## Singleflight
 
 Run `pnpm bench flight-reuse flight-independent flight-shared`. Every row runs the first caller's asynchronous

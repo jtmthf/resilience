@@ -15,6 +15,8 @@ import {
   Semaphore,
   Singleflight,
   withTaskGroup,
+  type TaskGroup,
+  type TaskGroupOptions,
   type AcquireOptions,
   type AsyncSignalOptions,
   type CreateContext,
@@ -301,6 +303,8 @@ it('infers native promises for children and the scope result', async () => {
   })
   expectTypeOf(result).toEqualTypeOf<Promise<string>>()
   await result
+  expectTypeOf<TaskGroup>().toExtend<AsyncDisposable>()
+  expectTypeOf<TaskGroupOptions['failureMode']>().toEqualTypeOf<'cancel' | 'collect' | undefined>()
 })
 
 export function rejectedBorrowing(pool: ResourcePool<string>, controller: AbortController): void {
