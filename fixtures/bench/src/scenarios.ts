@@ -19,6 +19,7 @@ import {
   ReadWriteLock,
   ResourcePool,
   Semaphore,
+  withTaskGroup,
   type WaitOptions,
 } from '@resiliencejs/sync'
 import { Mutex as AsyncMutex, Semaphore as AsyncMutexSemaphore } from 'async-mutex'
@@ -1020,6 +1021,28 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
         wake(resilienceSignal, () =>
           resilienceSignal.wait({ signal: liveSignal, scope: liveScope }),
         ),
+    },
+  },
+  'task-group': {
+    description: 'Start one asynchronous child and wait for completion.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'Promise.all': async () => {
+        // oxlint-disable-next-line unicorn/no-single-promise-in-promise-methods -- Measure the single-child baseline for Promise.all.
+        await Promise.all([succeed()])
+        return VALUE
+      },
+      'Promise.allSettled': async () => {
+        await Promise.allSettled([succeed()])
+        return VALUE
+      },
+      resilience: () =>
+        withTaskGroup((group) => {
+          void group.spawn(succeed)
+          return VALUE
+        }),
     },
   },
   latch: {

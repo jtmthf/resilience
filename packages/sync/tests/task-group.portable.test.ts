@@ -1,0 +1,124 @@
+import { lateScope } from './late-clock.js'
+import { expect, it } from '@fixture/test-runner'
+import { ClosedError, TaskGroup, withTaskGroup } from '../src/index.js'
+import { microtasks } from './microtasks.js'
+
+it('registers before immediate invocation, even when the child closes membership', async () => {
+  const group = new TaskGroup()
+  const gate = Promise.withResolvers<number>()
+  let reentrant: Promise<void> | undefined
+  const events: string[] = []
+  const child = group.spawn(() => {
+    events.push('started')
+    reentrant = group.join().then(() => {
+      events.push('joined')
+    })
+    return gate.promise
+  })
+  expect(events).toEqual(['started'])
+  expect(child).toBeInstanceOf(Promise)
+  expect(() => group.spawn(() => events.push('late'))).toThrow(ClosedError)
+  await microtasks(5)
+  expect(events).toEqual(['started'])
+  gate.resolve(42)
+  expect(await child).toBe(42)
+  await Promise.all([reentrant, group.join()])
+  expect(events).toEqual(['started', 'joined'])
+})
+
+it('interrupts one join without abandoning a nested child', async () => {
+  const group = new TaskGroup()
+  const gate = Promise.withResolvers<void>()
+  const controller = new AbortController()
+  await group.spawn(() => {
+    void group.spawn(() => gate.promise)
+  })
+  const first = group.join({ signal: controller.signal })
+  controller.abort('left')
+  await expect(first).rejects.toBe('left')
+  let joined = false
+  const next = group.join().then(() => {
+    joined = true
+  })
+  await microtasks(5)
+  expect(joined).toBe(false)
+  gate.resolve()
+  await next
+  expect(joined).toBe(true)
+})
+
+it('closes before signalling and waits for work that ignores cancellation', async () => {
+  const { scope } = lateScope()
+  const group = new TaskGroup({ scope })
+  const gate = Promise.withResolvers<void>()
+  const events: unknown[] = []
+  const child = group.spawn(({ deadline, signal }) => {
+    events.push(deadline)
+    signal.addEventListener('abort', () => {
+      events.push(signal.reason)
+      try {
+        void group.spawn(() => events.push('late'))
+      } catch (error) {
+        events.push(ClosedError.is(error))
+      }
+    })
+    return gate.promise
+  })
+  const reason = new Error('stop')
+  group.cancel(reason)
+  expect(events).toEqual([scope.deadline, reason, true])
+  const joined = group.join().catch((error: unknown) => events.push(error))
+  await microtasks(5)
+  expect(events).toHaveLength(3)
+  gate.resolve()
+  await child
+  await joined
+  expect(events[3]).toBe(reason)
+  await expect(group.join()).rejects.toBe(reason)
+  scope.dispose()
+})
+
+it('holds the callback result through nested group quiescence', async () => {
+  const gate = Promise.withResolvers<void>()
+  const events: string[] = []
+  const result = withTaskGroup((outer) => {
+    void outer.spawn(() =>
+      withTaskGroup((inner) => {
+        void inner.spawn(async () => {
+          await gate.promise
+          events.push('child')
+        })
+      }),
+    )
+    return 'parent'
+  }).then((value) => events.push(value))
+  await microtasks(10)
+  expect(events).toEqual([])
+  gate.resolve()
+  await result
+  expect(events).toEqual(['child', 'parent'])
+})
+
+it('enforces an overdue scope on a join without cancelling the group', async () => {
+  const { scope, expire } = lateScope()
+  const group = new TaskGroup()
+  const gate = Promise.withResolvers<void>()
+  void group.spawn(() => gate.promise)
+  const wait = group.join({ scope })
+  expire()
+  gate.resolve()
+  await expect(wait).rejects.toBe(scope.cancellation?.reason)
+  await group.join()
+  scope.dispose()
+})
+
+it('preserves a synchronous throw through the child and repeated joins', async () => {
+  const group = new TaskGroup()
+  const reason = new Error('failed')
+  const child = group.spawn(() => {
+    throw reason
+  })
+  await expect(child).rejects.toBe(reason)
+  await expect(group.join()).rejects.toBe(reason)
+  await expect(group.join()).rejects.toBe(reason)
+})

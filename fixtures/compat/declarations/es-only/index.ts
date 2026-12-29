@@ -35,6 +35,7 @@ import {
   Condition,
   ClosedError,
   CountdownLatch,
+  withTaskGroup,
   Deferred,
   KeyedMutex,
   Mutex,
@@ -356,3 +357,9 @@ export const poolInference: true[] = [true, true, true] satisfies [
   Equal<typeof lengthResult, Promise<number>>,
   Equal<ReturnType<typeof asyncPool.acquire>, Promise<Lease<string>>>,
 ]
+
+export const joined: Promise<number> = withTaskGroup((group) => {
+  const sync: Promise<number> = group.spawn(() => 42)
+  const asyncChild: Promise<string> = group.spawn(() => Promise.resolve('ready'))
+  return asyncChild.then(() => sync)
+})
