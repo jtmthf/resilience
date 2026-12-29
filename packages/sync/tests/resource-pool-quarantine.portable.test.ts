@@ -1,3 +1,5 @@
+import { createVirtualClock } from '@resiliencejs/time/testing'
+import { Duration } from '@resiliencejs/time'
 import { describe, expect, it } from '@fixture/test-runner'
 import { ResourcePool, type ResourcePoolDiagnostic } from '../src/index.js'
 import { microtasks } from './microtasks.js'
@@ -294,3 +296,51 @@ describe('ResourcePool quarantine and reconciliation', () => {
     await pool.close()
   })
 })
+
+it.each(['before', 'after'])(
+  'reuses a slot after shrinking %s expired cleanup fails',
+  async (order) => {
+    const time = createVirtualClock()
+    const cleanup = Promise.withResolvers<void>()
+    const check = Promise.withResolvers<boolean>()
+    let created = 0
+    const pool = new ResourcePool({
+      max: 1,
+      time,
+      idleTimeout: '1s',
+      create: () => ++created,
+      validate: () => check.promise,
+      destroy: (value) => (value === 1 ? cleanup.promise : undefined),
+    })
+    await pool.warmup(1)
+    const controller = new AbortController()
+    const abandoned = pool.acquire({ signal: controller.signal })
+    await microtasks(1)
+    controller.abort('left')
+    await expect(abandoned).rejects.toBe('left')
+    const waiting = pool.acquire()
+    check.resolve(true)
+    const lease = await waiting
+    expect(lease.value).toBe(1)
+    await lease.release()
+    time.advanceBy(Duration.seconds(1))
+    expect(pool.destroying).toBe(1)
+    if (order === 'before') pool.resize(0)
+    cleanup.reject('still open')
+    await microtasks(2)
+    if (order === 'after') pool.resize(0)
+    expect(pool.size).toBe(1)
+    const [failure] = pool.destructionFailures
+    if (!failure) throw new Error('Expected quarantine')
+    const replacement = pool.acquire()
+    expect(pool.reconcile(failure)).toBe(true)
+    expect(pool.size).toBe(0)
+    expect(pool.pending).toBe(1)
+    pool.resize(1)
+    const next = await replacement
+    expect(next.value).toBe(2)
+    await next.release()
+    await pool.close()
+    expect(pool.size).toBe(0)
+  },
+)
