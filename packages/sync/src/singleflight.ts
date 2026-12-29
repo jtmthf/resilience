@@ -5,7 +5,8 @@ import { Waiter, type WaitOptions } from './waiter.js'
 export type FlightContext = Pick<CancellationScope, 'signal'>
 
 /** One outstanding execution. It is the current flight of its key until its work finishes. */
-interface Flight<T> {
+interface Flight<K, T> {
+  readonly key: K
   readonly scope: CancellationScope
   /** The callers still waiting. A set lets any of them leave in constant time. */
   readonly waiters: Set<Waiter<T>>
@@ -26,7 +27,7 @@ interface Flight<T> {
  * can own, such as a permit or a lease, because every caller gets the same one.
  */
 export class Singleflight<K, T> {
-  readonly #flights = new Map<K, Flight<T>>()
+  readonly #flights = new Map<K, Flight<K, T>>()
 
   /**
    * Joins the outstanding execution for the key, or calls the work at once if
@@ -45,38 +46,49 @@ export class Singleflight<K, T> {
     work: (context: FlightContext) => T | PromiseLike<T>,
     options?: WaitOptions,
   ): Promise<T> {
-    let joined: Flight<T> | undefined
-    const waiter = new Waiter<T>(options, () => {
-      joined?.waiters.delete(waiter)
-    })
+    let joined: Flight<K, T> | undefined
+    let waiter: Waiter<T>
+    try {
+      waiter = new Waiter<T>(options, () => {
+        joined?.waiters.delete(waiter)
+      })
+    } catch (error) {
+      // The clock behind the scope's deadline failed.
+      return Promise.reject(error)
+    }
     if (waiter.ended) return waiter.promise
     joined = this.#flights.get(key)
     if (joined) joined.waiters.add(waiter)
     else {
-      joined = { scope: createCancellationScope(), waiters: new Set([waiter]) }
-      this.#start(key, joined, work)
+      joined = { key, scope: createCancellationScope(), waiters: new Set([waiter]) }
+      this.#start(joined, work)
     }
     return waiter.promise
   }
 
-  // oxlint-disable-next-line max-params -- See above.
-  #start(key: K, flight: Flight<T>, work: (context: FlightContext) => T | PromiseLike<T>): void {
+  #start(flight: Flight<K, T>, work: (context: FlightContext) => T | PromiseLike<T>): void {
+    const { key, scope } = flight
     // Reserve the key first, because the work can use it before it returns.
     this.#flights.set(key, flight)
     let outcome: Promise<T>
     try {
-      outcome = Promise.resolve(work(flight.scope))
+      // The scope itself would let the work cancel it while callers wait.
+      const context: FlightContext = {
+        get signal() {
+          return scope.signal
+        },
+      }
+      outcome = Promise.resolve(work(context))
     } catch (error) {
       outcome = Promise.reject(error)
     }
     outcome.then(
-      (value) => this.#finish(key, flight, (waiter) => waiter.resolve(() => value)),
-      (reason: unknown) => this.#finish(key, flight, (waiter) => waiter.reject(reason)),
+      (value) => this.#finish(flight, (waiter) => waiter.resolve(() => value)),
+      (reason: unknown) => this.#finish(flight, (waiter) => waiter.reject(reason)),
     )
   }
 
-  // oxlint-disable-next-line max-params -- The flight, its key and how to end each wait.
-  #finish(key: K, { scope, waiters }: Flight<T>, end: (waiter: Waiter<T>) => void): void {
+  #finish({ key, scope, waiters }: Flight<K, T>, end: (waiter: Waiter<T>) => void): void {
     // Catching up can run listeners that use the key again. They must start a fresh flight.
     this.#flights.delete(key)
     for (const waiter of waiters) waiter.catchUp()

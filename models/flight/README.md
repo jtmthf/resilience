@@ -2,7 +2,7 @@
 
 [`Singleflight.tla`](Singleflight.tla) models callers that share one flight per key. It covers who waits for a flight, what happens to work that everyone has left and which flight is current for a key. Successive flights of one key are its generations.
 
-A caller moves through `idle → joined → idle`, or `idle → queued → joined → idle` when it arrives behind an abandoned flight. A flight moves through `free → reserved → running → done → free`. Work that has finished is `done` until any late cleanup for it has run, and by then the key can have a new flight.
+A caller moves through `idle → joined → idle`, or `idle → queued → joined → idle` when it arrives behind an abandoned flight. A flight moves through `free → reserved → running → done → free`. Work that has finished is `done` while a late cleanup for it can still run, and by then the key can have a new flight. To bound the model, the next flight to finish ends that chance.
 
 [ADR 0026](../../docs/adr/0026-retain-cancelled-flights-until-work-finishes.md) decides what the last departure does. `Abandons` selects between two protocols that share every other rule.
 
@@ -19,7 +19,7 @@ A caller moves through `idle → joined → idle`, or `idle → queued → joine
 | `Finish`    | `#finish` runs in the microtask after the work's promise settles. It frees the key, then serves every caller. With `Abandons`, queued callers reserve the key together                               |
 | `Cleanup`   | A cleanup that runs after the key was freed. `#finish` runs once per flight and frees the key first, so the implementation has none. The model allows it so that a later change cannot add a bad one |
 
-The model leaves out results, errors, interruption reasons, closure and calls refused before they start. Success and failure are one action because both free the key and serve every caller.
+The model leaves out results, errors, interruption reasons, closure and calls refused before they start. Before `#finish` serves the callers, it looks for waits whose deadline has passed, which can run abort listeners that call `run()` again. `Finish` is one action, so the model leaves out that gap. The key is already free by then, so such a call starts a fresh flight, which a portable test checks. Success and failure are one action because both free the key and serve every caller.
 
 ## Properties
 

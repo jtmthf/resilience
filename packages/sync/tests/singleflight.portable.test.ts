@@ -4,9 +4,10 @@ import {
   ScopeDisposedError,
   type CancellationScope,
 } from '@resiliencejs/cancellation'
+import { Deadline, type TimeSource } from '@resiliencejs/time'
 import { Singleflight } from '../src/index.js'
 import { interruption } from './interruption-source.js'
-import { lateScope } from './late-clock.js'
+import { lateClock, lateScope, second } from './late-clock.js'
 import { microtasks } from './microtasks.js'
 
 /** The result or the rejection reason. */
@@ -181,6 +182,36 @@ it('rejects invalid options without calling the work or reserving the key', asyn
     expect(reason).toBeInstanceOf(TypeError)
   }
   expect(await fresh).toBe('fresh')
+})
+
+it('rejects with the error of a clock that fails as the wait starts, and leaves the key free', async () => {
+  const flights = new Singleflight<string, string>()
+  const { time } = lateClock()
+  const failure = new Error('clock')
+  let failing = false
+  const faulty: TimeSource = {
+    ...time,
+    monotonicNow() {
+      if (failing) throw failure
+      return time.monotonicNow()
+    },
+  }
+  const deadline = Deadline.after(second, faulty)
+  const scope = createCancellationScope({ deadline, time: faulty })
+  failing = true
+  const started: string[] = []
+  const failed = flights.run('ada', () => started.push('failed').toString(), { scope })
+  expect(await outcomeOf(failed)).toBe(failure)
+  expect(started).toEqual([])
+  expect(await flights.run('ada', () => 'fresh')).toBe('fresh')
+})
+
+it('gives the work nothing that could cancel it for every caller', async () => {
+  const flights = new Singleflight<string, readonly string[]>()
+  const members = await flights.run('ada', (context) =>
+    ['signal', 'cancel', 'dispose'].filter((name) => name in context),
+  )
+  expect(members).toEqual(['signal'])
 })
 
 it('starts the work when its caller is interrupted while calling it', async () => {
