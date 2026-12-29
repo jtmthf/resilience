@@ -33,7 +33,7 @@ function untilAborted(signal: AbortSignal): Promise<never> {
 }
 
 describe('failure modes', () => {
-  it('cancels siblings on the first failure and combines genuine failures in spawn order', async () => {
+  it('cancels siblings on the first failure and combines independent failures in spawn order', async () => {
     const group = new TaskGroup()
     const cleanup = new Error('cleanup failed')
     const first = new Error('failed first')
@@ -80,7 +80,7 @@ describe('failure modes', () => {
 })
 
 describe('cancellation', () => {
-  it('prefers a genuine failure during cancellation to the reason', async () => {
+  it('prefers an independent failure during cancellation to the reason', async () => {
     const group = new TaskGroup()
     const failure = new Error('rollback failed')
     void group.spawn(async ({ signal }) => {
@@ -111,6 +111,38 @@ describe('cancellation', () => {
       expect(await rejection(group.join())).toBe(reason)
     },
   )
+
+  it.each(['nested disposal', 'Promise.any'] as const)(
+    'excludes several rejections that %s combined if each only passes on cancellation',
+    async (form) => {
+      const group = new TaskGroup()
+      const failure = new Error('failed')
+      void group.spawn(async ({ signal }) => {
+        if (form === 'Promise.any') {
+          await Promise.any([untilAborted(signal), untilAborted(signal)])
+          return
+        }
+        await using inner = new TaskGroup({ signal })
+        void inner.spawn((context) => untilAborted(context.signal))
+        await untilAborted(signal)
+      })
+      void group.spawn(() => Promise.reject(failure))
+      expect(await rejection(group.join())).toBe(failure)
+    },
+  )
+
+  it('keeps an independent failure combined with a cancellation', async () => {
+    const group = new TaskGroup()
+    const cleanup = new Error('cleanup failed')
+    void group.spawn(({ signal }) =>
+      Promise.any([
+        untilAborted(signal),
+        untilAborted(signal).catch(() => Promise.reject(cleanup)),
+      ]),
+    )
+    group.cancel('stop')
+    expect(combined(await rejection(group.join()))).toEqual(['stop', cleanup])
+  })
 
   it('keeps the closure of another primitive as a failure', async () => {
     const group = new TaskGroup()
@@ -191,6 +223,20 @@ describe('a failing callback', () => {
       throw replacement
     })
     expect(await rejection(result)).toBe(replacement)
+  })
+
+  it('keeps a child failure that a pending join has yet to report', async () => {
+    const callback = new Error('callback failed')
+    const cleanup = new Error('cleanup failed')
+    const result = withTaskGroup((group) => {
+      void group.spawn(async ({ signal }) => {
+        await untilAborted(signal).catch(() => {})
+        throw cleanup
+      })
+      group.join().catch(() => {})
+      throw callback
+    })
+    expect(combined(await rejection(result))).toEqual([callback, cleanup])
   })
 
   it('leaves nothing for a later disposal to report', async () => {

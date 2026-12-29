@@ -792,7 +792,8 @@ export async function runClaimed(job: Job): Promise<string> {
   that reject with the same reason count as one failure.
 - After the group is cancelled, a child that rejects with `signal.reason` or with
   an `AbortError` caused by it is not a failure. Neither is a child whose `spawn`
-  the cancelled group refused. Any other rejection is, and outranks the
+  the cancelled group refused. The same goes for an `AggregateError` or
+  `SuppressedError` made up only of such rejections. Any other rejection is, and outranks the
   cancellation reason. Rethrow `signal.reason` unchanged if you catch it.
 - If the callback of `withTaskGroup` throws, the group cancels its children in
   either mode and waits for them. The callback's error comes first in the
@@ -800,7 +801,8 @@ export async function runClaimed(job: Job): Promise<string> {
 - `await using` cancels children that are still running and waits for them. That
   cancellation is not an error. Disposal rejects with a failure or an earlier
   cancellation that no `join` has reported, and reports it only once. An
-  interrupted `join` has not reported it.
+  interrupted `join` has not reported it. If disposal cancelled a child, a later
+  `join` rejects with a `ScopeDisposedError`.
 - If the block throws while disposal also rejects, JavaScript combines both in a
   `SuppressedError`. Await `join()` inside the block to handle failures there.
 

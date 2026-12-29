@@ -650,3 +650,33 @@ while owning work through completion. The child does not read its context.
 | Promise.all        | 0.198 | 0.193–0.205 | 1.163 |
 | Promise.allSettled | 0.295 | 0.291–0.301 | 1.275 |
 | resilience         | 0.543 | 0.536–0.547 | 1.562 |
+
+## Task group failures
+
+Measured for #172 against f932442 on Node.js v24.24.0, Apple M2, darwin 27.3.0 arm64. Other work
+kept the machine's load average between 14 and 33, so these times are only a rough guide and
+do not compare with the table above. Instructions and allocation depend little on load.
+
+One asynchronous child that succeeds (`task-group`). Instructions are the difference between runs of
+2,500,000 and 500,000 groups with `node --single-threaded`, from `/usr/bin/time -l`, three times each.
+
+| Revision | Instructions/op |    µs/op, three pairs | KB/op |
+| -------- | --------------: | --------------------: | ----: |
+| f932442  |   13,107–13,213 | 1.370 / 1.538 / 1.512 | 1.922 |
+| #172     |   12,488–12,558 | 1.503 / 1.551 / 1.717 | 2.121 |
+
+Instructions fell by about 4%. The paired times ranged from 1% to 14% slower, too noisy to settle
+the 5% threshold, so repeat them on an idle machine. Allocation rose by 10.3%, which reaches the 10%
+trigger. The extra 0.2 KB holds each child's place in spawn order and the group's failure state.
+They let a join combine independent failures in spawn order and let disposal report each one once.
+Moving the closure errors of refused spawns out of the group and merging fields cut the first
+version's 2.193 KB to this.
+
+One of two children fails and the other rejects once it is aborted (`task-group-failure`). The
+hand-written version shares an `AbortController` and awaits `Promise.allSettled`. It neither closes
+to new work, combines independent failures nor reports to a disposal.
+
+| Library      | µs/op |       Range |       KB/op |
+| ------------ | ----: | ----------: | ----------: |
+| hand-written | 3.279 | 3.219–3.544 |       3.902 |
+| resilience   | 7.052 | 6.810–7.928 | 6.485–7.262 |

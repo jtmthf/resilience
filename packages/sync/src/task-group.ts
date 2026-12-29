@@ -8,15 +8,17 @@ import type { WaitOptions } from './waiter.js'
 /** Shared by the children of a group. Read the signal only if work can use it. */
 export type TaskContext = Pick<CancellationScope, 'signal' | 'deadline'>
 
+type FailureMode = 'cancel' | 'collect'
+
 export interface TaskGroupOptions extends WaitOptions {
   /**
-   * What the first unexpected failure of a child does. `cancel`, the default, closes the group
+   * What the first independent failure of a child does. `cancel`, the default, closes the group
    * and requests cancellation of the other children. `collect` lets them continue.
    */
-  readonly failureMode?: 'cancel' | 'collect' | undefined
+  readonly failureMode?: FailureMode | undefined
 }
 
-const FAILURE_MODES: readonly unknown[] = ['cancel', 'collect']
+const FAILURE_MODES: readonly unknown[] = ['cancel', 'collect'] satisfies FailureMode[]
 
 interface ChildFailure {
   /** The child's position in spawn order. */
@@ -38,9 +40,19 @@ function combine(reasons: readonly unknown[]): unknown {
   return new AggregateError(distinct, 'Several tasks in the group failed')
 }
 
-/** Whether work wrapped the abort reason in its own error, as the Node.js APIs do. */
-function wrapsAbortReason(error: unknown, reason: unknown): boolean {
-  return error instanceof Error && error.name === 'AbortError' && error.cause === reason
+/** Whether an error only passes on an abort, however the work wrapped or combined its reason. */
+function passesOn(abortReason: unknown, error: unknown): boolean {
+  if (error === abortReason) return true
+  if (!(error instanceof Error)) return false
+  // The Node.js APIs wrap the reason.
+  if (error.name === 'AbortError') return error.cause === abortReason
+  // Promise.any() and leaving an `await using` block combine several rejections.
+  if (error instanceof AggregateError) {
+    return error.errors.length > 0 && error.errors.every((part) => passesOn(abortReason, part))
+  }
+  // Compilers supply their own class on hosts without one, so check the shape.
+  if (error.name !== 'SuppressedError' || !('error' in error && 'suppressed' in error)) return false
+  return passesOn(abortReason, error.error) && passesOn(abortReason, error.suppressed)
 }
 
 /** Ends a group whose callback failed. Kept off the public class. */
@@ -63,7 +75,7 @@ export class TaskGroup {
   #pending = 0
   #drained: AsyncSignal | undefined
   #scope: CancellationScope | undefined
-  readonly #failureMode: 'cancel' | 'collect'
+  readonly #failureMode: FailureMode
   #spawned = 0
   #failures: ChildFailure[] | undefined
   /**
@@ -150,8 +162,7 @@ export class TaskGroup {
     if (reason instanceof ClosedError && refusals.get(reason) === this) return true
     try {
       const cancellation = this.#scope?.cancellation
-      if (cancellation === undefined) return false
-      return reason === cancellation.reason || wrapsAbortReason(reason, cancellation.reason)
+      return cancellation !== undefined && passesOn(cancellation.reason, reason)
     } catch {
       // The deadline clock failed, so nothing has cancelled the group yet.
       return false
@@ -246,12 +257,14 @@ export class TaskGroup {
 
   /** Cancels and drains, then rejects with the callback's error and any other failure. */
   async #abandon(error: unknown): Promise<never> {
+    // A join that is still pending has yet to tell the callback anything.
+    const delivered = this.#rejection !== undefined && this.#rejection === this.#acknowledged
     const collateral = this.#isCollateral(error)
     this.cancel(error)
     await this.#drain()
     // An error thrown after a join reported the failures replaces them.
     const rejection = this.#rejection
-    if (rejection === undefined || rejection === this.#acknowledged) throw error
+    if (delivered || rejection === undefined) throw error
     this.#acknowledged = rejection
     const failures = this.#failures?.map(({ reason }) => reason) ?? []
     if (collateral || failures.includes(error)) throw rejection.reason
