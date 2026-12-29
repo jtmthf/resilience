@@ -33,6 +33,7 @@
   "devDependencies": {
     "@fixture/test-runner": "workspace:*",
     "@resiliencejs/cancellation": "workspace:^",
+    "@resiliencejs/execution": "workspace:^",
     "@resiliencejs/time": "workspace:^",
     "@types/node": "catalog:",
     "fast-check": "catalog:",

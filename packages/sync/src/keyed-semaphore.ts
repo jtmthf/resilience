@@ -97,10 +97,11 @@ export class KeyedSemaphore<K> {
    * `ClosedError`. Owners keep their permits. Repeated calls have no effect.
    */
   close(): void {
-    catchUp([...this.#active.values()])
-    // Catching up can run listeners that close this or use more keys.
     if (this.#closed) return
+    // Set first, because applying late interruptions can run listeners that use or close this.
     this.#closed = true
+    catchUp([...this.#active.values()])
+    // Catching up can run listeners that use or close this, which can change the active keys.
     closeTogether([...this.#active.values()])
   }
 

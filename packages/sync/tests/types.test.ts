@@ -1,5 +1,6 @@
 import { expect, expectTypeOf, it } from 'vitest'
 import type { CancellationScope } from '@resiliencejs/cancellation'
+import { start, type ExecutionHandle } from '@resiliencejs/execution'
 import {
   AsyncSignal,
   Barrier,
@@ -20,6 +21,7 @@ import {
   withTaskGroup,
   type TaskGroup,
   type TaskGroupOptions,
+  type TrackableHandle,
   type AcquireOptions,
   type AsyncSignalOptions,
   type CreateContext,
@@ -308,6 +310,28 @@ it('infers native promises for children and the scope result', async () => {
   await result
   expectTypeOf<TaskGroup>().toExtend<AsyncDisposable>()
   expectTypeOf<TaskGroupOptions['failureMode']>().toEqualTypeOf<'cancel' | 'collect' | undefined>()
+})
+
+export function rejectedHandles(group: TaskGroup): void {
+  // @ts-expect-error track needs a handle, and spawn takes a promise
+  void group.track(() => Promise.resolve(1))
+  // @ts-expect-error the factory must return its handle synchronously
+  void group.track(async () => Promise.resolve(start(() => 1)))
+  // @ts-expect-error the work must not start before the group has registered it
+  void group.track(start(() => 1))
+}
+
+it('infers the success type of a tracked handle without naming the execution package', async () => {
+  expectTypeOf<ExecutionHandle<Date>>().toExtend<TrackableHandle<Date>>()
+  const result = withTaskGroup((group) => {
+    const row = group.track(({ signal }) => start(() => Promise.resolve({ id: 1 }), { signal }))
+    expectTypeOf(row).toEqualTypeOf<Promise<{ id: number }>>()
+    const choice = group.track(() => start((): string | undefined => 'a'))
+    expectTypeOf(choice).toEqualTypeOf<Promise<string | undefined>>()
+    return row
+  })
+  expectTypeOf(result).toEqualTypeOf<Promise<{ id: number }>>()
+  expect(await result).toEqual({ id: 1 })
 })
 
 export function rejectedBorrowing(pool: ResourcePool<string>, controller: AbortController): void {

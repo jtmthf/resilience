@@ -597,6 +597,9 @@ importers:
       '@resiliencejs/cancellation':
         specifier: workspace:^
         version: link:../cancellation
+      '@resiliencejs/execution':
+        specifier: workspace:^
+        version: link:../execution
       '@resiliencejs/time':
         specifier: workspace:^
         version: link:../time

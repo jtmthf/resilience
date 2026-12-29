@@ -24,6 +24,12 @@ export type {
   ResourcePoolDiagnostic,
 } from './quarantine.js'
 export type { CreateContext } from './supply.js'
-export { TaskGroup, withTaskGroup, type TaskContext, type TaskGroupOptions } from './task-group.js'
+export {
+  TaskGroup,
+  withTaskGroup,
+  type TaskContext,
+  type TaskGroupOptions,
+  type TrackableHandle,
+} from './task-group.js'
 export { Singleflight, type FlightContext } from './singleflight.js'
 export { Lease } from './lease.js'
