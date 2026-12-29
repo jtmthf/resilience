@@ -84,6 +84,17 @@ function fail(): Promise<string> {
   return Promise.reject(error)
 }
 
+function untilAborted(signal: AbortSignal): Promise<never> {
+  workCalls++
+  return new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+  })
+}
+
+function messageOf(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause)
+}
+
 /** Work that succeeds on the last permitted attempt. */
 function recovering(): Run {
   let attempts = 0
@@ -1053,6 +1064,40 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
         resourcePool.use((resource) => resource.run(), { signal: liveSignal }),
     },
   },
+  'pool-warm-resize': {
+    description: 'Warm two slots, shrink to one and serve a borrower waiting for growth.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      resilience: async () => {
+        const pool = new ResourcePool({ max: 2, create: createResource })
+        await pool.warmup(2)
+        pool.resize(1)
+        const held = await pool.acquire()
+        const waiting = pool.use((resource) => resource.run())
+        pool.resize(2)
+        const result = await waiting
+        await held.release()
+        return result
+      },
+    },
+  },
+  'pool-expire': {
+    description: 'Replace an expired idle resource before the timer turn.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      resilience: async () => {
+        const pool = new ResourcePool({ max: 1, create: createResource, idleTimeout: '0s' })
+        await pool.warmup(1)
+        const result = await pool.use((resource) => resource.run())
+        pool.close()
+        return result
+      },
+    },
+  },
   'pool-create': {
     description: 'Create a resource asynchronously, borrow it once and discard it.',
     expected: VALUE,
@@ -1369,6 +1414,27 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
           void group.spawn(succeed)
           return VALUE
         }),
+    },
+  },
+  'task-group-failure': {
+    description: 'Fail one of two children, abort the other and report the failure once both end.',
+    expected: error.message,
+    calls: 2,
+    concurrency: 1,
+    libraries: {
+      'hand-written': async () => {
+        const controller = new AbortController()
+        const { signal } = controller
+        const children = [untilAborted(signal), fail()]
+        for (const child of children) child.catch((cause: unknown) => controller.abort(cause))
+        await Promise.allSettled(children)
+        return messageOf(signal.reason)
+      },
+      resilience: () =>
+        withTaskGroup((group) => {
+          void group.spawn(({ signal }) => untilAborted(signal))
+          void group.spawn(fail)
+        }).then(() => VALUE, messageOf),
     },
   },
   latch: {

@@ -595,6 +595,35 @@ The [tested example](../../fixtures/compat/tests/resource-pool-example.ts) copie
 before returning the buffer. Never use a saved resource reference after release. Waiting
 for another lease while holding the last slot can deadlock.
 
+To prepare buffers before serving requests, call `warmup(count)`. This
+[tested example](../../fixtures/compat/tests/resource-pool-example.ts) leaves room for two more
+borrowers after startup.
+
+```ts
+export async function prepareBuffers(): Promise<ResourcePool<Uint8Array>> {
+  const pool = new ResourcePool({
+    max: 2,
+    idleTimeout: '30s',
+    create: (): Uint8Array => new Uint8Array(4096),
+  })
+  await pool.warmup(2)
+  pool.resize(4)
+  return pool
+}
+```
+
+- Warmup starts enough creations to bring occupied slots to the requested count (zero through
+  capacity). It waits for the creations it starts and rejects on factory failure. Waiting callers
+  can borrow the results immediately. Warmup sets no ongoing minimum.
+- `resize(capacity)` takes a nonnegative safe integer. Growth serves waiting callers immediately.
+  Shrink retires excess idle resources first, then excess resources as they arrive or return.
+  Existing leases and reservations remain valid. Zero pauses new reservations and direct loans. Creation waits for free capacity,
+  including completion of any destruction needed to free a slot.
+- Without `idleTimeout`, idle resources stay available until retired or closed. A duration or
+  duration string sets a fresh monotonic limit each time a resource becomes idle. The pool uses
+  one timer for the earliest expiry and checks again before reuse. Pass a virtual clock as
+  `time` to control expiry in tests.
+
 The second callback argument is the lease. Call `lease.invalidate()` to retire a
 [damaged resource](#checking-resources) on return. Ordinary application failures leave it reusable. Inside the callback,
 release and disposal do nothing so ownership lasts through unwinding.
@@ -737,6 +766,8 @@ runs on every supported host.
   new callers get another idle resource or a new one if there is room.
 - A check occupies its slot, counted by `validating`, until it settles. One that never settles holds the slot
   forever, so give it a time limit.
+- After a shrink, a resource whose check ends while the pool exceeds its capacity is destroyed, even if healthy.
+  An idle resource that has reached its `idleTimeout` is destroyed without a check.
 - `invalidate()` cannot be undone, and repeating it has no effect. The borrower keeps access until release,
   when the pool destroys the resource without checking it. After release it does nothing.
 
@@ -998,6 +1029,72 @@ Call `join()` to close membership and wait for all children. Later spawns throw
 a signal or scope to `join` interrupts only that wait. You can join again.
 Calling `cancel(reason)` closes membership and signals the children. If they
 finish successfully, the join still rejects with the cancellation reason.
+
+### Failures and disposal
+
+By default, the first child to fail closes the group and cancels its siblings.
+Set `failureMode: 'collect'` when the children are independent and should all
+run to completion. This [tested example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/task-group-failures-example.ts)
+collects the failures of uploads, and stops a background task once a job ends.
+
+```ts
+import { TaskGroup, withTaskGroup, type WaitOptions } from '@resiliencejs/sync'
+
+export interface Mirror {
+  upload(release: string, signal: AbortSignal): Promise<void>
+}
+
+/** Upload to every mirror, even if some fail. */
+export function publish(
+  { release, mirrors }: { release: string; mirrors: readonly Mirror[] },
+  options?: WaitOptions,
+): Promise<void> {
+  return withTaskGroup(
+    (group) => {
+      for (const mirror of mirrors) {
+        void group.spawn(({ signal }) => mirror.upload(release, signal))
+      }
+    },
+    { ...options, failureMode: 'collect' },
+  )
+}
+
+export interface Job {
+  run(): Promise<string>
+  /** Renews the claim on the job until the signal aborts. */
+  renew(signal: AbortSignal): Promise<void>
+}
+
+/** Keep the claim on a job while it runs, then stop renewing it. */
+export async function runClaimed(job: Job): Promise<string> {
+  await using group = new TaskGroup()
+  void group.spawn(({ signal }) => job.renew(signal))
+  return await job.run()
+}
+```
+
+- The group observes every child, even if you ignore the promise from `spawn` or
+  catch its rejection. Handle an expected failure inside the child.
+- Once every child has settled, one failure rejects the join unchanged. Several
+  reject it with an `AggregateError` whose `errors` follow spawn order. Children
+  that reject with the same reason count as one failure.
+- After the group is cancelled, a child that rejects with `signal.reason` or
+  with an `AbortError` caused by it is not a failure. Neither is a child whose
+  `spawn` the cancelled group refused. The same goes for an `AggregateError` or
+  `SuppressedError` made up only of such rejections and without a `cause` of its
+  own. Any other rejection is a failure and outranks the cancellation reason.
+  Rethrow `signal.reason` unchanged if you catch it.
+- If the callback of `withTaskGroup` throws, the group cancels its children in
+  either mode and waits for them. The callback's error comes first in the
+  `AggregateError` if children failed independently too. An error that only passes
+  on their failures and cancellations, such as that of `Promise.any`, is not added.
+- `await using` cancels children that are still running and waits for them. That
+  cancellation is not an error. Disposal rejects with a failure or an earlier
+  cancellation that no `join` has reported, and reports it only once. An
+  interrupted `join` has not reported it. If disposal cancelled a child, a later
+  `join` rejects with a `ScopeDisposedError`.
+- If the block throws while disposal also rejects, JavaScript combines both in a
+  `SuppressedError`. Await `join()` inside the block to handle failures there.
 
 A child must return all its asynchronous work. Detached work cannot be joined.
 A child awaiting its own group's join deadlocks, and a child that ignores

@@ -52,7 +52,7 @@ class Model {
   readonly stopped = new Set<number>()
   /** The resources passed to `validate`, in order. */
   readonly checked: number[] = []
-  readonly #max: number
+  #max: number
   readonly #validates: boolean
   /** Checks that have yet to call `validate`, in the order they will. */
   readonly #starting: Slot[] = []
@@ -81,7 +81,7 @@ class Model {
     if (this.closed) this.#end(caller, 'closed')
     else {
       // Slots move to the end when they become idle, so the last is the most recently returned.
-      const idle = this.slots.findLast(({ phase }) => phase === 'idle')
+      const idle = this.#lastIdle
       if (idle && !this.#validates) this.#lend(idle, caller)
       else this.#supply()
     }
@@ -90,12 +90,16 @@ class Model {
 
   /** A new or healthy resource goes to the first caller, whose own supply the recipient takes over. */
   ready(slot: Slot): void {
+    if (!this.closed && this.#excess) {
+      this.discard(slot)
+      return
+    }
     this.#takeOver(slot, this.queue[0])
     this.#offer(slot)
   }
 
-  /** The last caller with a supply gives it up for the one whose candidate failed. */
-  unhealthy(slot: Slot): void {
+  /** The last caller with a supply gives it up for the one whose resource is discarded. */
+  discard(slot: Slot): void {
     this.#takeOver(
       slot,
       this.queue.findLast((caller) => this.#supplyOf(caller)),
@@ -109,6 +113,23 @@ class Model {
     this.#remove(slot)
     if (holder) this.#end(holder, `failed ${slot.id}`)
     this.#supply()
+  }
+
+  /** Destroys the most recently returned resources first. */
+  resize(capacity: number): void {
+    if (this.closed) return
+    this.#max = capacity
+    for (let idle = this.#lastIdle; idle && this.#excess; idle = this.#lastIdle) this.#destroy(idle)
+    this.#supply()
+  }
+
+  /** Slots being destroyed already count toward a reduction. */
+  get #excess(): boolean {
+    return this.slots.length - this.count('destroying') > this.#max
+  }
+
+  get #lastIdle(): Slot | undefined {
+    return this.slots.findLast(({ phase }) => phase === 'idle')
   }
 
   interrupt(caller: Caller): void {
@@ -143,7 +164,7 @@ class Model {
   release(slot: Slot, invalid: boolean): void {
     if (slot.holder) slot.holder.state = 'ended'
     if (invalid) this.#destroy(slot)
-    else if (this.#validates && !this.closed && this.queue.length > 0) {
+    else if (this.#validates && !this.closed && !this.#excess && this.queue.length > 0) {
       this.#validate(slot)
       this.#supply()
     } else this.#offer(slot)
@@ -219,7 +240,7 @@ class Model {
 
   #offer(slot: Slot): void {
     const [first] = this.queue
-    if (this.closed) this.#destroy(slot)
+    if (this.closed || this.#excess) this.#destroy(slot)
     else if (first) {
       const supply = this.#supplyOf(first)
       if (supply) this.#spare(supply)
@@ -242,7 +263,7 @@ class Model {
       const spares = this.slots
         .filter(({ holder }) => !holder)
         .toSorted((left, right) => left.spareSince - right.spareSince)
-      const idle = this.slots.findLast(({ phase }) => phase === 'idle')
+      const idle = this.#lastIdle
       const spare =
         spares.findLast(({ phase }) => phase === 'validating') ??
         idle ??
@@ -280,6 +301,7 @@ const action = oneof(
   },
   { weight: 3, arbitrary: record({ type: constant('destroyed'), index: nat(9) }) },
   { weight: 5, arbitrary: record({ type: constant('microtask') }) },
+  { weight: 1, arbitrary: record({ type: constant('resize'), capacity: nat(3) }) },
   { weight: 1, arbitrary: record({ type: constant('close') }) },
 )
 
@@ -346,7 +368,6 @@ it(
               destroying: model.count('destroying'),
               closed: model.closed,
             })
-            expect(size).toBeLessThanOrEqual(max)
             expect(factory).toHaveLength(model.calls)
             expect(checked).toEqual(model.checked)
             expect(factory.map(({ signal }) => signal.aborted)).toEqual(
@@ -371,7 +392,7 @@ it(
           }
           const finishCheck = (slot: Slot, healthy: boolean) => {
             checks.get(slot.id)?.resolve(healthy)
-            return () => (healthy ? model.ready(slot) : model.unhealthy(slot))
+            return () => (healthy ? model.ready(slot) : model.discard(slot))
           }
           const destroyed = (slot: Slot) => {
             destructions.get(slot.id)?.resolve()
@@ -420,6 +441,9 @@ it(
             } else if (step.type === 'destroyed') {
               const slot = pick(step.index, 'destroying')
               if (slot) transition = destroyed(slot)
+            } else if (step.type === 'resize') {
+              pool.resize(step.capacity)
+              model.resize(step.capacity)
             } else if (step.type === 'close') {
               pool.close()
               model.close()
@@ -433,6 +457,9 @@ it(
             check()
           }
 
+          // A pool without capacity serves nobody.
+          pool.resize(max)
+          model.resize(max)
           // Every wait ends once lifecycle work settles and borrowers release.
           for (let round = 0; round <= 4 * actions.length; round++) {
             if (model.pending + model.slots.length === model.count('idle')) break

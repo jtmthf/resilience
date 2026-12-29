@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@fixture/test-runner'
 import { ClosedError, LeaseReleasedError, ResourcePool } from '../src/index.js'
-import { lateScope } from './late-clock.js'
+import { createVirtualClock } from '@resiliencejs/time/testing'
+import { lateClock, lateScope, second } from './late-clock.js'
 import { settle, track } from './track-lease.js'
 
 /** Creates numbered resources at once. Each check settles when told to. */
@@ -354,6 +355,80 @@ describe('ResourcePool interruption during validation', () => {
   })
 })
 
+describe('ResourcePool validation while capacity and idle time change', () => {
+  it('destroys even a healthy candidate after a shrink and keeps its caller waiting', async () => {
+    const { pool, check, destroyed, fill } = controlledPool(1)
+    await fill(1)
+    const caller = track(pool.acquire())
+    await settle()
+    pool.resize(0)
+    expect(pool.validating).toBe(1)
+    check(0).resolve(true)
+    await settle()
+    expect(destroyed).toEqual([1])
+    expect([caller.outcome, pool.size]).toEqual(['pending', 0])
+    pool.resize(1)
+    await settle()
+    expect(caller.outcome).toBe(2)
+  })
+
+  it('destroys an excess resource on return without checking it', async () => {
+    const { pool, checks, destroyed } = controlledPool(1)
+    const lease = await pool.acquire()
+    track(pool.acquire())
+    pool.resize(0)
+    await lease.release()
+    expect(destroyed).toEqual([1])
+    expect(checks).toHaveLength(0)
+  })
+
+  it('replaces an expired resource without checking it, even if the timer is late', async () => {
+    const { time, advance } = lateClock()
+    let [created, checks] = [0, 0]
+    const pool = new ResourcePool({
+      max: 1,
+      time,
+      idleTimeout: second,
+      create: () => ++created,
+      validate: () => ++checks > 0,
+    })
+    await pool.warmup(1)
+    advance()
+    expect(await pool.use((value) => value)).toBe(2)
+    expect(checks).toBe(0)
+  })
+
+  it('stays consistent when cancelling the idle timer interrupts the caller', async () => {
+    const clock = createVirtualClock()
+    const controller = new AbortController()
+    const pool = new ResourcePool({
+      max: 1,
+      create: () => 1,
+      validate: () => true,
+      idleTimeout: second,
+      time: {
+        monotonicNow: () => clock.monotonicNow(),
+        schedule(delay, callback) {
+          const timer = clock.schedule(delay, callback)
+          return {
+            cancel() {
+              timer.cancel()
+              controller.abort('left')
+            },
+          }
+        },
+      },
+    })
+    await pool.warmup(1)
+    await expect(pool.acquire({ signal: controller.signal })).rejects.toBe('left')
+    await settle()
+    expect([pool.size, pool.idle, pool.pending]).toEqual([1, 1, 0])
+    expect(await pool.use((value) => value)).toBe(1)
+    pool.close()
+    expect(clock.pendingTimerCount).toBe(0)
+  })
+})
+
 describe('lease invalidation', () => {
   it('destroys the resource without a check, even if the callback fails', async () => {
     const { pool, checks, destroyed } = controlledPool(1)
@@ -376,10 +451,10 @@ describe('lease invalidation', () => {
     const first = await pool.acquire()
     const resource = first.value
     await first.release()
-    const second = await pool.acquire()
+    const next = await pool.acquire()
     first.invalidate()
     expect(() => first.value).toThrow(LeaseReleasedError)
-    await second.release()
+    await next.release()
     expect(await pool.use((value) => value)).toBe(resource)
   })
 })

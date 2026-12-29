@@ -1,27 +1,27 @@
+import type { DurationInput, TimeSource } from '@resiliencejs/time'
+import { IdleResources, type Resource } from './idle-resources.js'
+import { issue, hold, dispose, type Borrower, type Lease } from './lease.js'
 import { checkInteger } from './check-integer.js'
-import { dispose } from './dispose.js'
+import { Demand } from './demand.js'
 import { ClosedError } from './errors.js'
-import type { NativeSignal } from './host-types.js'
-import { hold, issueLease, type Borrower, type Lease, type Resource } from './lease.js'
-import { LinkedQueue, type Linked } from './linked-queue.js'
+import {
+  contextOf,
+  Creation,
+  Supply,
+  Validation,
+  type CreateContext,
+  type Request,
+} from './supply.js'
 import { interruptionOf, Waiter, type WaitOptions } from './waiter.js'
 
 const settled = Promise.resolve()
 
-/** What a factory can use while it creates a resource. */
-export interface CreateContext {
-  /**
-   * Aborts if the pool closes, or the caller expecting the creation is interrupted, while the
-   * factory runs. A caller for whom another resource is already reserved no longer expects it.
-   * The pool still takes any resource that the factory goes on to produce, so the resource itself
-   * should not follow this signal.
-   */
-  readonly signal: NativeSignal
-}
-
 export interface ResourcePoolOptions<T> {
   /** The most resources that can exist at once, a positive safe integer. */
   readonly max: number
+  /** How long a resource may remain idle after each return. */
+  readonly idleTimeout?: DurationInput | undefined
+  readonly time?: Pick<TimeSource, 'monotonicNow' | 'schedule'> | undefined
   readonly destroy?: ((value: T) => void | PromiseLike<void>) | undefined
   readonly create: (context: CreateContext) => T | PromiseLike<T>
   /**
@@ -33,77 +33,12 @@ export interface ResourcePoolOptions<T> {
   readonly validate?: ((value: T) => boolean | PromiseLike<boolean>) | undefined
 }
 
-/** Unfinished work that can end with a resource to lend. */
-abstract class Supply<T> implements Linked<Supply<T>> {
-  /**
-   * The waiting caller that the work is meant for. Spare work has none until another caller needs
-   * it. Abandoned work is for nobody, because it might never settle. Any resource it still ends with
-   * goes to the first caller.
-   */
-  recipient: Request<T> | 'spare' | 'nobody' = 'spare'
-  previous: Supply<T> | undefined
-  next: Supply<T> | undefined
-
-  /** Abandons the work, and tells it why if it can listen. */
-  stop(_reason: unknown): void {
-    this.recipient = 'nobody'
-  }
-}
-
-/** An unfinished check of a recycled resource. It continues after its caller leaves. */
-class Validation<T> extends Supply<T> {
-  readonly resource: Resource<T>
-
-  constructor(resource: Resource<T>) {
-    super()
-    this.resource = resource
-  }
-}
-
-/**
- * An unfinished factory call. Its recipient receives a failure. The failure of one told to stop
- * says nothing about any other caller.
- */
-class Creation<T> extends Supply<T> {
-  #controller: AbortController | undefined
-
-  /** Created on first use, because many factories never read it. */
-  get signal(): AbortSignal {
-    this.#controller ??= new AbortController()
-    return this.#controller.signal
-  }
-
-  override stop(reason: unknown): void {
-    super.stop(reason)
-    this.#controller ??= new AbortController()
-    this.#controller.abort(reason)
-  }
-}
-
-function contextOf<T>(creation: Creation<T>): CreateContext {
-  return {
-    get signal(): NativeSignal {
-      return creation.signal
-    },
-  }
-}
-
-/** A caller whose acquisition is pending. */
-interface Request<T> extends Linked<Request<T>> {
-  readonly waiter: Pick<Waiter<never>, 'catchUp' | 'reject' | 'release'>
-  /** Ends the wait by giving the caller the lease. */
-  readonly fulfill: (lease: Lease<T>) => void
-  readonly borrower: Borrower
-  /** The work meant for the caller, or the resource reserved for it. */
-  supply: Supply<T> | Resource<T> | undefined
-}
-
 /**
  * Lends each resource to one borrower at a time and creates more on demand, up to a maximum.
  * Callers wait in arrival order for whichever resource is ready first.
  */
 export class ResourcePool<T> {
-  readonly #max: number
+  #max: number
   readonly #create: ResourcePoolOptions<T>['create']
   readonly #destroy: ResourcePoolOptions<T>['destroy']
   readonly #validate: ResourcePoolOptions<T>['validate']
@@ -111,34 +46,69 @@ export class ResourcePool<T> {
    * While anyone waits, holds only resources that nobody needs yet, because every waiting caller has
    * a check under way. Without validation it is then empty.
    */
-  readonly #idle: Resource<T>[] = []
+  readonly #idle: IdleResources<T>
   readonly #failures: unknown[] = []
   #leased = 0
   #creating = 0
   #validating = 0
   #destroying = 0
-  #pending = 0
   #closed = false
   #supplying = false
-  // Callers in arrival order: those with a reserved resource, then a supply, then neither. A supply
-  // always goes to the first caller without one, so each queue follows the one before it.
-  #reserved = new LinkedQueue<Request<T>>()
-  #expecting = new LinkedQueue<Request<T>>()
-  #unsupplied = new LinkedQueue<Request<T>>()
-  /** Unfinished work that no caller expects, checks before creations. */
-  #spare = new LinkedQueue<Supply<T>>()
+  readonly #demand = new Demand<T>()
 
-  constructor({ max, create, destroy, validate }: ResourcePoolOptions<T>) {
+  constructor({ max, create, destroy, validate, idleTimeout, time }: ResourcePoolOptions<T>) {
     checkInteger(max, { name: 'Maximum', min: 1, max: Number.MAX_SAFE_INTEGER })
     if (typeof create !== 'function') throw new TypeError('Expected a resource factory')
     if (destroy !== undefined && typeof destroy !== 'function')
       throw new TypeError('Expected a destroy function')
     if (validate !== undefined && typeof validate !== 'function')
       throw new TypeError('Expected a validate function')
+    this.#idle = new IdleResources({ idleTimeout, time }, (resource) => {
+      void this.#retire(resource)
+    })
     this.#max = max
     this.#destroy = destroy
     this.#create = create
     this.#validate = validate
+  }
+
+  /** Start enough creations to reach count occupied slots. Borrowers can use them immediately. */
+  async warmup(count: number): Promise<void> {
+    checkInteger(count, { name: 'Warmup count', min: 0, max: this.#max })
+    if (this.#closed) throw new ClosedError('The resource pool was closed')
+    const started: Promise<T>[] = []
+    while (!this.closed && this.size < count && this.size < this.#max) {
+      const creation = new Creation<T>()
+      this.#demand.addSpare(creation)
+      started.push(this.#start(creation))
+    }
+    await Promise.all(started)
+  }
+
+  /** Change capacity immediately, preserving owners. Zero pauses new reservations. */
+  resize(capacity: number): void {
+    checkInteger(capacity, { name: 'Capacity', min: 0, max: Number.MAX_SAFE_INTEGER })
+    if (this.#closed) return
+    this.#max = capacity
+    this.#trim()
+    this.#supply()
+  }
+
+  #trim(): void {
+    // Account for the entire batch before any destroy callback can borrow from the pool.
+    const excess: Resource<T>[] = []
+    while (this.#retained > this.#max) {
+      const resource = this.#idle.pop()
+      if (!resource) break
+      this.#destroying++
+      excess.push(resource)
+    }
+    for (const resource of excess) void this.#destroyOne(resource)
+  }
+
+  // Pending destruction already pays down excess, but occupies a slot until it succeeds.
+  get #retained(): number {
+    return this.size - this.#destroying
   }
 
   /** The most slots that can be occupied at once. */
@@ -149,7 +119,7 @@ export class ResourcePool<T> {
   /** Occupied slots, including any whose destruction failed. */
   get size(): number {
     return (
-      this.#idle.length +
+      this.#idle.count +
       this.#leased +
       this.#creating +
       this.#validating +
@@ -160,7 +130,7 @@ export class ResourcePool<T> {
 
   /** Resources ready to lend, or to check first if the pool validates. */
   get idle(): number {
-    return this.#idle.length
+    return this.#idle.count
   }
 
   /** Resources held by borrowers or reserved for callers about to become borrowers. */
@@ -170,7 +140,7 @@ export class ResourcePool<T> {
 
   /** Callers that have yet to become borrowers, including those with a resource reserved. */
   get pending(): number {
-    return this.#pending
+    return this.#demand.size
   }
 
   /** Factory calls that have yet to settle, including those told to stop. */
@@ -240,9 +210,9 @@ export class ResourcePool<T> {
     if (this.#closed) return
     // Set first, because applying late interruptions can run listeners that use or close the pool.
     this.#closed = true
-    for (const { waiter } of this.#requests()) waiter.catchUp()
-    const requests = this.#requests()
-    const unfinished = this.#spare.toArray()
+    for (const { waiter } of this.#demand.requests) waiter.catchUp()
+    const { requests } = this.#demand
+    const unfinished = [...this.#demand.clear()]
     for (const { supply } of requests) {
       if (supply instanceof Supply) unfinished.push(supply)
       else if (supply !== undefined) {
@@ -250,11 +220,6 @@ export class ResourcePool<T> {
         this.#idle.push(supply)
       }
     }
-    this.#reserved = new LinkedQueue()
-    this.#expecting = new LinkedQueue()
-    this.#unsupplied = new LinkedQueue()
-    this.#spare = new LinkedQueue()
-    this.#pending = 0
 
     const error = new ClosedError('The resource pool was closed')
     for (const { waiter } of requests) waiter.reject(error)
@@ -267,17 +232,31 @@ export class ResourcePool<T> {
 
   /** Lends an idle resource at once, if there is one that needs no check. */
   #take(borrower: Borrower, options: WaitOptions | undefined): Lease<T> | undefined {
-    const interruption = interruptionOf(options)
-    if (interruption !== undefined) throw interruption.reason
-    if (this.#closed) throw new ClosedError('The resource pool was closed')
-    const resource = this.#validate ? undefined : this.#idle.pop()
-    if (!resource) return undefined
-    this.#leased++
-    return this.#lend(resource, borrower)
+    for (;;) {
+      // Retiring an expired resource can close the pool or interrupt the caller.
+      const interruption = interruptionOf(options)
+      if (interruption !== undefined) throw interruption.reason
+      if (this.#closed) throw new ClosedError('The resource pool was closed')
+      if (this.#validate) return undefined
+      const resource = this.#idle.take()
+      if (resource === undefined) return undefined
+      if (resource === 'expired') continue
+      this.#leased++
+      if (this.#idle.disarmIfEmpty()) {
+        const interrupted = interruptionOf(options)
+        if (interrupted !== undefined || this.closed) {
+          void this.#restore(resource)
+          throw interrupted !== undefined
+            ? interrupted.reason
+            : new ClosedError('The resource pool was closed')
+        }
+      }
+      return this.#lend(resource, borrower)
+    }
   }
 
   #lend(resource: Resource<T>, borrower: Borrower): Lease<T> {
-    return issueLease({ resource, borrower, restore: this.#restore })
+    return issue({ resource, borrower, restore: this.#restore })
   }
 
   /** Waits for a lease and settles as `use` does. `use` runs as ownership transfers. */
@@ -302,8 +281,7 @@ export class ResourcePool<T> {
       previous: undefined,
       next: undefined,
     }
-    this.#unsupplied.push(request)
-    this.#pending++
+    this.#demand.add(request)
     this.#supply()
     return waiter.promise
   }
@@ -326,48 +304,34 @@ export class ResourcePool<T> {
 
   /** Supplies or interrupts the first caller without a supply. Returns false if it must wait. */
   #supplyFirst(): boolean {
-    const request = this.#unsupplied.first
+    const request = this.#demand.firstUnsupplied
     if (request === undefined) return false
-    const spare = this.#findSpare()
+    const spare = this.#demand.firstSpare
+    // Without validation, nobody waits beside an idle resource.
+    if (this.#validate && !(spare instanceof Validation)) {
+      const candidate = this.#idle.take()
+      if (candidate !== undefined) {
+        if (candidate !== 'expired') void this.#check(new Validation(candidate))
+        // Destroying an expired resource or cancelling the idle timer can change who is first.
+        this.#idle.disarmIfEmpty()
+        return true
+      }
+    }
     if (spare) {
-      this.#spare.delete(spare)
-      this.#expect(request, spare)
+      this.#demand.assign(spare, request)
       return true
     }
     if (this.size >= this.#max) return false
     // A creation for a caller whose deadline has passed would only hold up the next one.
     if (request.waiter.catchUp()) return true
     const creation = new Creation<T>()
-    this.#expect(request, creation)
-    this.#start(creation)
+    this.#demand.assign(creation, request)
+    void this.#start(creation)
     return true
   }
 
-  /** Prefers a check to a creation, and starts one if a resource is idle. */
-  #findSpare(): Supply<T> | undefined {
-    if (!(this.#spare.first instanceof Validation)) {
-      const candidate = this.#idle.pop()
-      if (candidate) void this.#check(new Validation(candidate))
-    }
-    return this.#spare.first
-  }
-
-  #expect(request: Request<T>, supply: Supply<T>): void {
-    this.#unsupplied.delete(request)
-    this.#expecting.push(request)
-    request.supply = supply
-    supply.recipient = request
-  }
-
-  /** Makes work available to the next caller without any. */
-  #addSpare(supply: Supply<T>): void {
-    supply.recipient = 'spare'
-    if (supply instanceof Validation) this.#spare.unshift(supply)
-    else this.#spare.push(supply)
-  }
-
   /** Calls the factory at once. It settles in a later microtask, even if the factory throws. */
-  #start(creation: Creation<T>): void {
+  #start(creation: Creation<T>): Promise<T> {
     this.#creating++
     let settling: Promise<T>
     try {
@@ -379,25 +343,40 @@ export class ResourcePool<T> {
       (value) => this.#created(creation, value),
       (error: unknown) => this.#failed(creation, error),
     )
+    return settling
   }
 
   #created(creation: Creation<T>, value: T): void {
     this.#creating--
-    const recipient = this.#detach(creation)
-    this.#ready({ value, invalid: false }, recipient)
+    const recipient = this.#demand.settle(creation)
+    this.#ready(
+      { value, invalid: false, expiry: undefined, previous: undefined, next: undefined },
+      recipient,
+    )
   }
 
-  /** The first caller takes a new or healthy resource, so its recipient gets that caller's work. */
+  /** Routes a new or healthy resource that was meant for the recipient, if any. */
   #ready(resource: Resource<T>, recipient: Request<T> | undefined): void {
-    if (recipient) this.#handOver({ from: this.#expecting.first, to: recipient })
+    if (this.#excessive) {
+      this.#discard(resource, recipient)
+      return
+    }
+    if (recipient) this.#demand.supplyFromFirst(recipient)
     void this.#offer(resource)
+  }
+
+  /** Destroys a resource that its recipient cannot have, and finds the recipient another. */
+  #discard(resource: Resource<T>, recipient: Request<T> | undefined): void {
+    if (recipient) this.#demand.supplyFromLast(recipient)
+    void this.#retire(resource)
+    this.#supply()
   }
 
   /** Checks a recycled resource for whichever caller is next. The slot stays occupied throughout. */
   async #check(validation: Validation<T>): Promise<void> {
     const { resource } = validation
     this.#validating++
-    this.#addSpare(validation)
+    this.#demand.addSpare(validation)
     let healthy = false
     try {
       // The check can use the pool, so it must not run inside a release.
@@ -407,85 +386,37 @@ export class ResourcePool<T> {
       // A check that fails cannot vouch for the resource.
     }
     this.#validating--
-    const recipient = this.#detach(validation)
-    if (healthy) {
-      this.#ready(resource, recipient)
-      return
-    }
-    if (recipient) this.#resupply(recipient)
-    void this.#retire(resource)
-    this.#supply()
-  }
-
-  /** Gives a caller whose supply has ended the work meant for another one, if any. */
-  #handOver({
-    from,
-    to,
-  }: {
-    readonly from: Request<T> | undefined
-    readonly to: Request<T>
-  }): void {
-    to.supply = undefined
-    if (!(from?.supply instanceof Supply)) return
-    to.supply = from.supply
-    to.supply.recipient = to
-    from.supply = undefined
-  }
-
-  /**
-   * Keeps a caller waiting after its candidate proved unhealthy. It takes over the work meant for
-   * the last caller with any, who waits for a new supply instead, so the queues stay in order.
-   */
-  #resupply(request: Request<T>): void {
-    const { last } = this.#expecting
-    this.#handOver({ from: last, to: request })
-    if (last === undefined) return
-    this.#expecting.delete(last)
-    this.#unsupplied.unshift(last)
+    const recipient = this.#demand.settle(validation)
+    if (healthy) this.#ready(resource, recipient)
+    else this.#discard(resource, recipient)
   }
 
   #failed(creation: Creation<T>, error: unknown): void {
     // An overdue deadline came before the failure. Applying it can run listeners that use the pool.
     if (typeof creation.recipient === 'object') creation.recipient.waiter.catchUp()
     this.#creating--
-    const recipient = this.#detach(creation)
+    const recipient = this.#demand.settle(creation)
     if (recipient) {
-      this.#expecting.delete(recipient)
-      this.#pending--
+      this.#demand.delete(recipient)
       recipient.waiter.reject(error)
       recipient.waiter.release()
     }
     this.#supply()
   }
 
-  /** Forgets settled work, even if a factory keeps its context, and returns its recipient. */
-  #detach(supply: Supply<T>): Request<T> | undefined {
-    const { recipient } = supply
-    if (recipient === 'spare') this.#spare.delete(supply)
-    supply.recipient = 'nobody'
-    return typeof recipient === 'object' ? recipient : undefined
-  }
-
   /** Routes a resource that needs no check to the first caller, idle storage or destruction. */
   #offer(resource: Resource<T>): Promise<void> {
-    if (this.#closed) return this.#retire(resource)
-    const queue = this.#expecting.first === undefined ? this.#unsupplied : this.#expecting
-    const request = queue.first
+    if (this.#closed || this.#excessive) return this.#retire(resource)
+    const request = this.#demand.first
     if (request === undefined) {
       this.#idle.push(resource)
       return settled
     }
-    queue.delete(request)
-    const { supply } = request
-    request.supply = resource
-    this.#reserved.push(request)
+    const leavesSpare = this.#demand.reserve(resource, request)
     this.#leased++
     // The last interruption check can run listeners, so it must not happen inside a release.
     void settled.then(() => this.#fulfill(request, resource))
-    if (supply instanceof Supply) {
-      this.#addSpare(supply)
-      this.#supply()
-    }
+    if (leavesSpare) this.#supply()
     return settled
   }
 
@@ -493,62 +424,64 @@ export class ResourcePool<T> {
   #fulfill(request: Request<T>, resource: Resource<T>): void {
     const { waiter, fulfill, borrower } = request
     if (waiter.catchUp()) return
-    this.#reserved.delete(request)
-    this.#pending--
+    this.#demand.delete(request)
     fulfill(this.#lend(resource, borrower))
     waiter.release()
   }
 
   /** Removes an interrupted caller and passes on what it leaves behind. */
   #withdraw(request: Request<T>, reason: unknown): void {
-    this.#pending--
+    this.#demand.delete(request)
     const { supply } = request
-    if (supply === undefined) this.#unsupplied.delete(request)
-    else if (supply instanceof Supply) {
-      this.#expecting.delete(request)
-      supply.stop(reason)
-    } else {
-      this.#reserved.delete(request)
+    if (supply instanceof Supply) supply.stop(reason)
+    else if (supply !== undefined) {
       this.#leased--
       void this.#offer(supply)
     }
   }
 
-  /** Whether a caller is waiting that has no resource reserved. */
-  get #awaited(): boolean {
-    return this.#expecting.first !== undefined || this.#unsupplied.first !== undefined
-  }
-
-  /** Every request that has yet to end, in arrival order. */
-  #requests(): Request<T>[] {
-    return [
-      ...this.#reserved.toArray(),
-      ...this.#expecting.toArray(),
-      ...this.#unsupplied.toArray(),
-    ]
+  /** Whether a resource that is no longer counted has no slot to return to, because capacity shrank. */
+  get #excessive(): boolean {
+    return this.#retained >= this.#max
   }
 
   readonly #restore = (resource: Resource<T>): Promise<void> => {
     this.#leased--
     if (resource.invalid) return this.#retire(resource)
-    if (!this.#validate || this.#closed || !this.#awaited) return this.#offer(resource)
+    if (!this.#validate || this.#closed || this.#excessive || !this.#demand.first)
+      return this.#offer(resource)
     // Checked even if every caller expects something else, because it could be ready first.
     void this.#check(new Validation(resource))
     this.#supply()
     return settled
   }
 
-  async #retire({ value }: Resource<T>): Promise<void> {
+  #retire(resource: Resource<T>): Promise<void> {
     this.#destroying++
+    return this.#destroyOne(resource)
+  }
+
+  // A synchronous failure can require more destruction. Unwind before trimming again.
+  #cleanup(value: T): unknown {
+    try {
+      return this.#destroy ? this.#destroy(value) : dispose(value)
+    } catch (error) {
+      return Promise.reject(error)
+    }
+  }
+
+  async #destroyOne({ value }: Resource<T>): Promise<void> {
+    this.#idle.disarmIfEmpty()
     try {
       // Awaiting even synchronous cleanup keeps the listeners and factory that run once the slot is
       // free out of the release.
-      await (this.#destroy ? this.#destroy(value) : dispose(value))
+      await this.#cleanup(value)
       this.#destroying--
     } catch (error) {
       // A failed destruction might leave a live resource. Quarantine its slot.
       this.#destroying--
       this.#failures.push(error)
+      if (!this.#closed && this.#idle.count > 0) this.#trim()
       return
     }
     this.#supply()

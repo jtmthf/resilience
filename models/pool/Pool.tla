@@ -7,17 +7,18 @@ EXTENDS Naturals, Sequences, FiniteSets
 CONSTANTS Callers, Slots, Validates, Bug
 None == 0
 \* The slots in trusted hold a resource that is new or passed its check, and has not been idle or lent since.
-VARIABLES phase, holder, caller, queue, live, closed, trusted
-vars == <<phase, holder, caller, queue, live, closed, trusted>>
+VARIABLES phase, holder, caller, queue, live, closed, trusted, capacity
+vars == <<phase, holder, caller, queue, live, closed, trusted, capacity>>
 
 Phases == {"free", "creating", "signalled", "validating", "abandoned", "idle", "reserved", "leased", "destroying"}
 Ended == {"returned", "interrupted", "failed", "closed"}
 
 State == [phase |-> phase, holder |-> holder, caller |-> caller,
-          queue |-> queue, live |-> live, closed |-> closed, trusted |-> trusted]
+          queue |-> queue, live |-> live, closed |-> closed, trusted |-> trusted,
+          capacity |-> capacity]
 Become(s) == /\ phase' = s.phase /\ holder' = s.holder /\ caller' = s.caller
              /\ queue' = s.queue /\ live' = s.live /\ closed' = s.closed
-             /\ trusted' = s.trusted
+             /\ trusted' = s.trusted /\ capacity' = s.capacity
 
 Last(q) == q[Len(q)]
 In(s, p) == {x \in Slots : s.phase[x] = p}
@@ -43,12 +44,15 @@ Supply(s) ==
           IN IF Spare("validating") # {} THEN Supply(Give(Spare("validating"), "validating"))
              ELSE IF In(s, "idle") # {} THEN Supply(Give(In(s, "idle"), "validating"))
              ELSE IF Spare("creating") # {} THEN Supply(Give(Spare("creating"), "creating"))
-             ELSE IF free # {} THEN Supply([Give(free, "creating") EXCEPT !.live = @ + 1])
+             ELSE IF free # {} /\ s.live < s.capacity THEN Supply([Give(free, "creating") EXCEPT !.live = @ + 1])
              ELSE s
+
+Retained(s) == s.live - Cardinality(In(s, "destroying"))
+Excess(s) == Retained(s) > s.capacity
 
 \* Routes a trusted resource that nobody owns to the oldest caller, idle storage or destruction.
 Offer(s, x) ==
-  IF s.closed THEN Distrust(Move(s, x, "destroying", None), x)
+  IF s.closed \/ Excess(s) THEN Distrust(Move(s, x, "destroying", None), x)
   ELSE IF s.queue = <<>> THEN Distrust(Move(s, x, "idle", None), x)
   ELSE LET c == IF Bug = "newest-first" THEN Last(s.queue) ELSE Head(s.queue)
            left == [s EXCEPT !.queue = Without(@, c), !.caller[c] = "reserved",
@@ -57,7 +61,7 @@ Offer(s, x) ==
 
 \* Routes a resource back from its owner. It must pass a check before anyone waiting can have it.
 Recycle(s, x) ==
-  IF Validates /\ ~s.closed /\ s.queue # <<>> THEN Supply(Move(s, x, "validating", None))
+  IF Validates /\ ~s.closed /\ ~Excess(s) /\ s.queue # <<>> THEN Supply(Move(s, x, "validating", None))
   ELSE Offer(s, x)
 
 \* The caller expecting x takes over whatever the other caller, if any, was expecting.
@@ -66,11 +70,20 @@ TakeOver(s, x, other) ==
       given == IF c = None \/ other = None \/ other = c THEN {} ELSE Assigned(s, other)
   IN [s EXCEPT !.holder = [y \in Slots |-> IF y \in given THEN c ELSE IF y = x THEN None ELSE @[y]]]
 
+\* The caller expecting x cannot have it, because it is unhealthy or exceeds a reduced capacity. The newest
+\* caller with a supply gives it up, so that callers with one stay ahead of those without.
+Discard(s, x) ==
+  LET supplied == SelectSeq(s.queue, LAMBDA c : Assigned(s, c) # {})
+      newest == IF supplied = <<>> \/ Bug = "keep-order" THEN None ELSE Last(supplied)
+      left == Distrust(Move(TakeOver(s, x, newest), x, "destroying", None), x)
+  IN IF Bug = "strand-unhealthy" THEN left ELSE Supply(left)
+
 \* A new or healthy resource goes to the oldest caller, so the one expecting it needs another supply.
 Ready(s, x) ==
-  Offer(Trust(TakeOver(s, x, IF s.queue = <<>> THEN None ELSE Head(s.queue)), x), x)
+  IF ~s.closed /\ Excess(s) THEN Discard(s, x) ELSE Offer(Trust(TakeOver(s, x, IF s.queue = <<>> THEN None ELSE Head(s.queue)), x), x)
 
-Init == /\ phase = [x \in Slots |-> "free"] /\ holder = [x \in Slots |-> None]
+Init == /\ capacity = Cardinality(Slots)
+        /\ phase = [x \in Slots |-> "free"] /\ holder = [x \in Slots |-> None]
         /\ caller = [c \in Callers |-> "away"] /\ queue = <<>> /\ live = 0 /\ closed = FALSE
         /\ trusted = {}
 
@@ -91,13 +104,7 @@ Failed(x) ==
         ELSE Become(Supply([freed EXCEPT !.caller[c] = "failed", !.queue = Without(@, c)]))
 
 Healthy(x) == phase[x] \in {"validating", "abandoned"} /\ Become(Ready(State, x))
-\* The newest caller with a supply gives it up, so that callers with one stay ahead of those without.
-Unhealthy(x) ==
-  /\ phase[x] \in {"validating", "abandoned"}
-  /\ LET supplied == SelectSeq(queue, LAMBDA c : Assigned(State, c) # {})
-         newest == IF supplied = <<>> \/ Bug = "keep-order" THEN None ELSE Last(supplied)
-         left == Move(TakeOver(State, x, newest), x, "destroying", None)
-     IN Become(IF Bug = "strand-unhealthy" THEN left ELSE Supply(left))
+Unhealthy(x) == phase[x] \in {"validating", "abandoned"} /\ Become(Discard(State, x))
 
 Interrupt(c) ==
   LET left == [State EXCEPT !.caller[c] = "interrupted", !.queue = Without(@, c)]
@@ -154,7 +161,24 @@ Fairness == /\ \A c \in Callers : WF_vars(Arrive(c))
                                 /\ WF_vars(Return(x)) /\ WF_vars(Destroyed(x))
 Spec == Init /\ [][Next]_vars /\ Fairness
 
-TypeOK == /\ phase \in [Slots -> Phases] /\ holder \in [Slots -> Callers \cup {None}]
+RECURSIVE Trim(_)
+Trim(s) ==
+  IF Retained(s) > s.capacity /\ In(s, "idle") # {}
+  THEN Trim(Move(s, CHOOSE x \in In(s, "idle") : TRUE, "destroying", None))
+  ELSE s
+
+Resize == /\ ~closed
+          /\ \E n \in 0..Cardinality(Slots) : Become(Supply(Trim([State EXCEPT !.capacity = n])))
+Warm == /\ ~closed /\ live < capacity
+        /\ \E x \in In(State, "free") :
+             Become([Move(State, x, "creating", None) EXCEPT !.live = @ + 1])
+Expire == \E x \in In(State, "idle") : Become(Move(State, x, "destroying", None))
+SizingSpec == Init /\ [][Next \/ Resize \/ Warm \/ Expire]_vars
+NoIdleExcess == Retained(State) > capacity => In(State, "idle") = {}
+CreationBound == [][live' > live => live' <= capacity']_vars
+
+TypeOK == /\ capacity \in 0..Cardinality(Slots)
+          /\ phase \in [Slots -> Phases] /\ holder \in [Slots -> Callers \cup {None}]
           /\ caller \in [Callers -> {"away", "waiting", "reserved", "owner"} \cup Ended]
           /\ \A c \in Callers : caller[c] = "waiting" <=> \E i \in 1..Len(queue) : queue[i] = c
           /\ closed \in BOOLEAN /\ trusted \subseteq Slots
@@ -170,7 +194,7 @@ NoStrandedCaller ==
   /\ In(State, "idle") # {} =>
        \A i \in 1..Len(queue) : Assigned(State, queue[i]) \cap In(State, "validating") # {}
   /\ Unassigned(State) # <<>> =>
-       In(State, "free") = {} /\ \A x \in Supplies(State) : holder[x] # None
+       live >= capacity /\ \A x \in Supplies(State) : holder[x] # None
 \* No caller gets a recycled resource that has yet to pass its check.
 OnlyTrusted == Validates => In(State, "reserved") \cup In(State, "leased") \subseteq trusted
 \* Callers with a supply are always ahead of those without, so two queues can hold them.

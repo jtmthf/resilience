@@ -8,16 +8,26 @@ Run `pnpm check:models models/pool/Pool.cfg` from the workspace root.
 
 ## Bounds
 
-| Configuration             | Callers | Slots | Distinct states | Result |
-| ------------------------- | ------: | ----: | --------------: | ------ |
-| `Pool.cfg`                |       3 |     2 |           3,131 | pass   |
-| `Pool.large.cfg`          |       4 |     3 |          80,080 | pass   |
-| `Pool.validate.cfg`       |       3 |     2 |           4,604 | pass   |
-| `Pool.validate.large.cfg` |       4 |     3 |         143,566 | pass   |
+| Configuration              | Callers | Slots | Distinct states | Result |
+| -------------------------- | ------: | ----: | --------------: | ------ |
+| `Pool.cfg`                 |       3 |     2 |           3,131 | pass   |
+| `Pool.large.cfg`           |       4 |     3 |          80,080 | pass   |
+| `Pool.sizing.cfg`          |       3 |     2 |          13,990 | pass   |
+| `Pool.validate-sizing.cfg` |       3 |     2 |          24,250 | pass   |
+| `Pool.validate.cfg`        |       3 |     2 |           4,604 | pass   |
+| `Pool.validate.large.cfg`  |       4 |     3 |         143,566 | pass   |
 
 The large configurations take several minutes and run only when named. `Served` and `Quiescent` assume that lifecycle
 work settles, owners return and the microtasks of reservations run. The model leaves out failed destruction,
 which keeps its slot forever, and does not check which idle resource is lent first.
+
+`Pool.sizing.cfg`, and `Pool.validate-sizing.cfg` with checks, add changes of capacity from zero through two, a warmup creation and
+expiry of any idle resource. They check safety only because capacity could stay zero forever.
+`Resize` trims idle excess before callbacks run and preserves reservations. `Offer` retires
+excess returns, counting pending destructions toward the reduction. `Discard` retires an excess or unhealthy
+result and keeps the remaining supplies assigned in arrival order.
+The [sizing tests](../../packages/sync/tests/resource-pool-sizing.portable.test.ts) cover
+the timer, reentrant cleanup and failed destruction beyond this model.
 
 ## Transitions
 
@@ -32,15 +42,15 @@ The table names further [acquisition](../../packages/sync/tests/resource-pool-ac
 | `Arrive`    | `#take`, then `#enqueue` if nothing is idle           | reuses the most recently returned resource first                                    |
 | `Supply`    | `#supply`, for a check, a spare creation or a new one | never starts more creations than callers need or the maximum allows                 |
 | `Created`   | `#created`                                            | serves callers in arrival order from whichever resource is ready first              |
-| `Healthy`   | `#check`, then `#offer`                               | counts the slot and lends nothing until the check passes                            |
-| `Unhealthy` | `#check`, then `#resupply` and `#retire`              | discards each unhealthy candidate once and then trusts a new resource               |
+| `Healthy`   | `#check`, then `#ready`                               | counts the slot and lends nothing until the check passes                            |
+| `Unhealthy` | `#check`, then `#discard`                             | discards each unhealthy candidate once and then trusts a new resource               |
 | `Failed`    | `#failed`                                             | hands the creation of a caller served early to the next one, with its failure       |
 | `Offer`     | `#offer`                                              | stores a resource that nobody needs any more                                        |
 | `Interrupt` | `#withdraw`                                           | passes a reserved resource on when its caller is interrupted before the handoff     |
 | `Fulfill`   | `#fulfill`, a microtask after the reservation         | leaves the lease with its owner when the interruption follows the handoff           |
 | `Recycle`   | `#restore`, then `#check` or `#offer`                 | checks a returned resource before the next caller gets it, without delaying release |
 | `Return`    | `#restore`                                            | counts each slot once from creation through destruction                             |
-| `Destroyed` | The end of `#retire`                                  | runs no listener or factory inside the release that frees a slot                    |
+| `Destroyed` | The end of `#destroyOne`                              | runs no listener or factory inside the release that frees a slot                    |
 | `Close`     | `close`                                               | rejects waiting and future callers and destroys what nobody owns                    |
 
 A check runs a microtask after `Supply` or `Recycle` starts it, and is skipped if the pool closes first. The model

@@ -222,6 +222,9 @@ Work owned by a **Task group**. It can be a standalone activity or a tracked **L
 **Join**:
 Closing a **Task group** to new children and waiting for **Quiescence**. An **Interruption** can end an individual wait while the group continues tracking its children.
 
+**Collateral cancellation**:
+The rejection of a **Child task** that only passes on the **Cancellation** of its **Task group**. It is not an independent failure.
+
 **Resource pool**:
 An owner of reusable resources that lends each resource to at most one borrower at a time. The pool remains responsible for eventual destruction.
 

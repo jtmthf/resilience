@@ -398,3 +398,9 @@ export const joined: Promise<number> = withTaskGroup((group) => {
   const asyncChild: Promise<string> = group.spawn(() => Promise.resolve('ready'))
   return asyncChild.then(() => sync)
 })
+export const collectedGroup: Promise<string> = withTaskGroup(
+  (group) => group.spawn(() => 'ready'),
+  {
+    failureMode: 'collect',
+  },
+)

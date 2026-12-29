@@ -1,14 +1,9 @@
 import { LeaseReleasedError } from './errors.js'
 import type { AsyncDisposalHook } from './host-types.js'
+import type { Resource } from './idle-resources.js'
 
 const issuer = Symbol()
 const settled = Promise.resolve()
-
-/** A resource that occupies one slot of its pool, from creation through destruction. */
-export interface Resource<T> {
-  readonly value: T
-  invalid: boolean
-}
 
 export type Borrower = 'callback' | 'caller'
 
@@ -18,7 +13,11 @@ interface Loan<T> {
   readonly restore: (resource: Resource<T>) => Promise<void>
 }
 
-let issue: <T>(loan: Loan<T>) => Lease<T>
+export function issue<T>(loan: Loan<T>): Lease<T> {
+  return createLease(loan)
+}
+
+let createLease: <T>(loan: Loan<T>) => Lease<T>
 let finish: <T>(lease: Lease<T>) => Promise<void>
 
 // Install the hook only on hosts with explicit resource management.
@@ -34,7 +33,7 @@ export class Lease<T> {
     this.#held = loan
   }
   static {
-    issue = <R>(loan: Loan<R>): Lease<R> => new Lease(issuer, loan)
+    createLease = <R>(loan: Loan<R>): Lease<R> => new Lease(issuer, loan)
     finish = (lease): Promise<void> => lease.#finish()
     if (typeof Symbol.asyncDispose === 'symbol') {
       Object.defineProperty(Lease.prototype, Symbol.asyncDispose, {
@@ -69,11 +68,6 @@ export class Lease<T> {
   }
 }
 
-/** Only a pool may issue a lease, so the package does not export this. */
-export function issueLease<T>(loan: Loan<T>): Lease<T> {
-  return issue(loan)
-}
-
 /** Holds a lease until the work settles. Work that throws synchronously rejects. */
 export async function hold<T, R>(
   lease: Lease<T>,
@@ -83,5 +77,26 @@ export async function hold<T, R>(
     return await work(lease.value, lease)
   } finally {
     await finish(lease)
+  }
+}
+
+/** Calls the most specific disposal method, if any, and returns what to wait for. */
+export function dispose(resource: unknown): unknown {
+  if (resource === null || (typeof resource !== 'object' && typeof resource !== 'function')) {
+    return undefined
+  }
+  const asyncDispose = cleanupHook(resource, Symbol.asyncDispose)
+  if (asyncDispose) return asyncDispose.call(resource)
+  cleanupHook(resource, Symbol.dispose)?.call(resource)
+  return undefined
+}
+
+function cleanupHook(resource: object, key: symbol): ((this: object) => unknown) | undefined {
+  if (typeof key !== 'symbol') return undefined
+  const hook: unknown = Reflect.get(resource, key)
+  if (hook === undefined || hook === null) return undefined
+  if (typeof hook !== 'function') throw new TypeError('Expected a disposal method')
+  return function (this: object): unknown {
+    return Reflect.apply(hook, this, [])
   }
 }
