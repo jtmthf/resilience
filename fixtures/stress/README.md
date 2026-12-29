@@ -24,6 +24,8 @@ Run it after changing synchronization primitives or the cancellation and wait ma
 | `read-write-contention` |   100,000 |        `170` | The same with three readers to a writer, who must both proceed, and readers that join when a writer leaves |
 | `barrier-generations`   |   100,000 |        `169` | 100,000 rounds, some broken by an interruption or a reset, with late interruptions between them            |
 | `latch-waiters`         |   100,000 |        `170` | 100,000 waits, most of them interrupted, around independent reports, wakeup order and reclamation          |
+| `task-group-children`   | 1,000,000 |          `0` | Successful children in sequence beside 64 live ones and 10 failures, reclamation and heap growth           |
+| `task-group-trees`      |   100,000 |        `174` | Nested groups that fail, are cancelled and settle late, compared with a model after each step              |
 
 The suite reports an operation count for each workload and refuses to pass one below its documented minimum. The remaining extended workloads in the [Phase 5 table](../../docs/phase-5.md#model-and-stress-gates) join this fixture as their primitives are delivered.
 
@@ -34,6 +36,12 @@ The suite reports an operation count for each workload and refuses to pass one b
 The two lock workloads count callers served while others waited. They keep 64 callers waiting, release a random owner or interrupt a caller at each step, and check that exactly the callers whose turn it is hold the lock. No writer can starve, because nobody passes a waiting caller. Writers transfer between two balances for as long as they hold the lock, so any overlap shows as an unfinished or changed account. Progress assumes that every owner eventually releases.
 
 `latch-waiters` counts waits. An interrupted wait must leave the count alone, and the latch must wake exactly those left once its reports arrive. The last latch is probed for retention before it opens, because opening would hide interrupted waits that it still kept.
+
+`task-group-children` keeps one group open for the whole run and checks it after every tenth of the children. By then the group must have let go of every successful child, value and handle, and must still hold the reason of each failure. A limit on heap growth catches records that hold none of those objects, such as a list of finished children. When the join is waiting for its last child, the other 63 must be gone too.
+
+`task-group-trees` counts children, including nested groups. It nests up to three groups deep in either failure mode, and joins, cancels and spawns into them at random. Children end at once, on cancellation or only when released, and a tracked child can outlive its outcome. After each step every child and group must have ended exactly as the rules say, or still be pending. The run fails unless it included explicit cancellations, interruptions, sibling failures, late settlements, nested groups and refused children. Progress assumes that every child is eventually released.
+
+This workload records no error stacks. V8 keeps the callers of an error reachable until its `stack` is read, so the failures that a finished group must keep would look like retained children.
 
 ### Unsupported cases
 
@@ -73,17 +81,17 @@ Replay: pnpm check:stress signal-waiters --seed 0
 
 The same report is saved to `failures/<workload>-<seed>.txt` in this fixture, which Git ignores. Replay it on the revision that failed.
 
-The seeded decision sequence and the final trace entries are reproducible. Host GC scheduling is not; a retention failure should be replayed before investigating. Each workload runs with a 60 s watchdog, so a lost wakeup or interruption reports a timeout trace instead of hanging the command. The fixture's own tests in `tests/harness.test.ts` cover seed parsing, shuffled replay, bounded traces, the watchdog and the replayable failure report. `tests/semaphore.test.ts`, `tests/lock.test.ts`, `tests/barrier.test.ts` and `tests/latch.test.ts` run their workloads at a small size against primitives with a known defect, and check that each fails with the same report on replay.
+The seeded decision sequence and the final trace entries are reproducible. Host GC scheduling is not; a retention failure should be replayed before investigating. Each workload runs with a 60 s watchdog, so a lost wakeup or interruption reports a timeout trace instead of hanging the command. The fixture's own tests in `tests/harness.test.ts` cover seed parsing, shuffled replay, bounded traces, the watchdog and the replayable failure report. `tests/semaphore.test.ts`, `tests/lock.test.ts`, `tests/barrier.test.ts`, `tests/latch.test.ts` and `tests/task-group.test.ts` run their workloads at a small size against primitives with a known defect, and check that each fails with the same report on replay.
 
 ## Portable and host-specific checks
 
 Normal CI keeps smaller versions of these workloads:
 
-- [`packages/sync/tests/stress.portable.test.ts`](../../packages/sync/tests/stress.portable.test.ts) runs on all supported hosts. It verifies queued wakeup order, reset behavior, per-waiter interruption reasons and progress after a storm without relying on GC or host memory APIs.
+- [`packages/sync/tests/stress.portable.test.ts`](../../packages/sync/tests/stress.portable.test.ts) runs on all supported hosts. It verifies queued wakeup order, reset behavior, per-waiter interruption reasons, progress after a storm and the results of nested task groups without relying on GC or host memory APIs.
 - [`packages/sync/tests/semaphore.property.portable.test.ts`](../../packages/sync/tests/semaphore.property.portable.test.ts) runs on all supported hosts. It compares short random sequences with the checked model and drains queues of 100,000 callers.
 - [`packages/sync/tests/barrier.property.portable.test.ts`](../../packages/sync/tests/barrier.property.portable.test.ts) runs on all supported hosts. It compares short random sequences of barrier rounds with the rules of the checked model.
 - [`packages/sync/tests/read-write-lock.property.portable.test.ts`](../../packages/sync/tests/read-write-lock.property.portable.test.ts), [`mutex.portable.test.ts`](../../packages/sync/tests/mutex.portable.test.ts) and [`countdown-latch.property.portable.test.ts`](../../packages/sync/tests/countdown-latch.property.portable.test.ts) run on all supported hosts. They check short random sequences for exclusive updates, arrival order and independent interruption.
-- [`packages/sync/tests/retention.node.test.ts`](../../packages/sync/tests/retention.node.test.ts) is Node.js-only. It uses `WeakRef` and forced GC to check that waiter promises are collected while the signal and interruption sources remain live.
+- [`packages/sync/tests/retention.node.test.ts`](../../packages/sync/tests/retention.node.test.ts) is Node.js-only. It uses `WeakRef` and forced GC to check that waiter promises are collected while the signal and interruption sources remain live, and that a task group forgets successful children while another runs.
 
 Keep deterministic progress and conservation checks in portable tests. Put `WeakRef`, forced GC, `process.memoryUsage()` or other host-specific retention probes in a `*.node.test.ts` file or in this fixture; never in a portable test. The stress fixture probes retention only after quiescence, with all owners still reachable, and allows `RETAINED_LIMIT` stack references so an optimizer cannot cause a false failure.
 

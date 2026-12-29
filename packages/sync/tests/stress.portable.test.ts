@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@fixture/test-runner'
 import { createCancellationScope } from '@resiliencejs/cancellation'
-import { AsyncSignal } from '../src/index.js'
+import { AsyncSignal, TaskGroup, withTaskGroup } from '../src/index.js'
 
 const QUEUED_WAITERS = 1_000
 const STORM_WAITERS = 1_000
@@ -90,5 +90,58 @@ describe('AsyncSignal regression stress', () => {
     ready.set()
     await ready.wait()
     ready.close()
+  })
+})
+
+describe('TaskGroup regression stress', () => {
+  it('drains many nested groups after a failure, even when children settle late', async () => {
+    const failure = new Error('failed')
+    const cleanup = new Error('cleanup failed')
+    const release = Promise.withResolvers<void>()
+    const group = new TaskGroup()
+    let running = 0
+    let cancelled = 0
+    const nest = (index: number) =>
+      group.spawn(({ signal }) =>
+        withTaskGroup(
+          (nested) => {
+            for (let child = 0; child < 10; child++) {
+              void nested.spawn(async (context) => {
+                context.signal.addEventListener('abort', () => cancelled++, { once: true })
+                running++
+                await release.promise
+                running--
+                if (index === 40 && child === 5) throw cleanup
+              })
+            }
+          },
+          { signal },
+        ),
+      )
+    const groups = Array.from({ length: 100 }, (_, index) => nest(index))
+    const outcomes = Promise.allSettled(groups)
+    void group.spawn(() => Promise.reject(failure))
+
+    let joined = false
+    const join = group.join().catch((reason: unknown) => {
+      joined = true
+      return reason
+    })
+    await new Promise((resolve) => {
+      setTimeout(resolve)
+    })
+    expect([running, cancelled, joined]).toEqual([1_000, 1_000, false])
+
+    release.resolve()
+    const reason = await join
+    expect(running).toBe(0)
+    expect(reason).toBeInstanceOf(AggregateError)
+    expect(reason).toMatchObject({ errors: [cleanup, failure] })
+    expect(await outcomes).toEqual(
+      groups.map((_, index) => ({
+        status: 'rejected',
+        reason: index === 40 ? cleanup : failure,
+      })),
+    )
   })
 })

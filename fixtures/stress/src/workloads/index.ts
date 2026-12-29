@@ -9,6 +9,8 @@ import { semaphoreStorm } from './semaphore-storm.ts'
 import { semaphoreTransitions } from './semaphore-transitions.ts'
 import { semaphoreWaiters } from './semaphore-waiters.ts'
 import { signalWaiters } from './signal-waiters.ts'
+import { taskGroupChildren } from './task-group-children.ts'
+import { taskGroupTrees } from './task-group-trees.ts'
 
 export const workloads: readonly Workload[] = [
   signalWaiters,
@@ -21,4 +23,6 @@ export const workloads: readonly Workload[] = [
   readWriteContention({ size: 100_000 }),
   barrierGenerations({ size: 100_000 }),
   latchWaiters({ size: 100_000 }),
+  taskGroupChildren({ size: 1_000_000 }),
+  taskGroupTrees({ size: 100_000 }),
 ]
