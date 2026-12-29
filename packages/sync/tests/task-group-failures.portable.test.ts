@@ -165,17 +165,21 @@ describe('cancellation', () => {
 
     // The child ignores its signal, because Workers cannot abort one with such a reason.
     const work = Promise.withResolvers<void>()
-    let drained = false
+    let settled = false
     const result = withTaskGroup((scope) => {
-      void scope.spawn(async () => {
-        await work.promise
-        drained = true
-      })
+      void scope.spawn(() => work.promise)
       throw proxy
-    })
+    }).then(
+      () => false,
+      (reason: unknown) => {
+        settled = true
+        return isProxy(reason)
+      },
+    )
+    await microtasks(20)
+    expect(settled).toBe(false)
     work.resolve()
-    expect(await result.then(() => false, isProxy)).toBe(true)
-    expect(drained).toBe(true)
+    expect(await result).toBe(true)
   })
 
   it('keeps an independent failure combined with a cancellation', async () => {

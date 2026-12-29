@@ -913,11 +913,12 @@ export async function runClaimed(job: Job): Promise<string> {
 - Once every child has settled, one failure rejects the join unchanged. Several
   reject it with an `AggregateError` whose `errors` follow spawn order. Children
   that reject with the same reason count as one failure.
-- After the group is cancelled, a child that rejects with `signal.reason` or with
-  an `AbortError` caused by it is not a failure. Neither is a child whose `spawn`
-  the cancelled group refused. The same goes for an `AggregateError` or
-  `SuppressedError` made up only of such rejections and without a `cause` of its own. Any other rejection is a
-  failure and outranks the cancellation reason. Rethrow `signal.reason` unchanged if you catch it.
+- After the group is cancelled, a child that rejects with `signal.reason` or
+  with an `AbortError` caused by it is not a failure. Neither is a child whose
+  `spawn` the cancelled group refused. The same goes for an `AggregateError` or
+  `SuppressedError` made up only of such rejections and without a `cause` of its
+  own. Any other rejection is a failure and outranks the cancellation reason.
+  Rethrow `signal.reason` unchanged if you catch it.
 - If the callback of `withTaskGroup` throws, the group cancels its children in
   either mode and waits for them. The callback's error comes first in the
   `AggregateError` if children failed independently too. An error that only passes

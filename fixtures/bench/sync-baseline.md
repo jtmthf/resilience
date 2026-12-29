@@ -670,13 +670,13 @@ The median paired time ratio was 1.007 and allocation rose by 5%, so neither rea
 extra memory holds each child's place in spawn order and the group's failure state.
 
 One of two children fails and the other rejects once it is aborted (`task-group-failure`), three
-rounds. The hand-written version shares an `AbortController` and awaits `Promise.allSettled`. It
+rounds at 6a5731a. The hand-written version shares an `AbortController` and awaits `Promise.allSettled`. It
 does not close to new work, combine independent failures or report to a disposal.
 
 | Library      | µs/op |       Range | KB/op |
 | ------------ | ----: | ----------: | ----: |
-| hand-written | 0.978 | 0.962–0.983 | 3.405 |
-| resilience   | 2.169 | 2.149–2.202 | 6.208 |
+| hand-written | 0.952 | 0.945–0.959 | 3.408 |
+| resilience   | 2.162 | 2.160–2.411 | 6.264 |
 
 ## Singleflight
 
