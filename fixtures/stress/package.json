@@ -12,7 +12,8 @@
   "dependencies": {
     "@resiliencejs/cancellation": "workspace:^",
     "@resiliencejs/schedule": "workspace:^",
-    "@resiliencejs/sync": "workspace:^"
+    "@resiliencejs/sync": "workspace:^",
+    "@resiliencejs/time": "workspace:^"
   },
   "devDependencies": {
     "@types/node": "catalog:",

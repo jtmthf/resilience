@@ -26,6 +26,7 @@ Run it after changing synchronization primitives or the cancellation and wait ma
 | `latch-waiters`         |   100,000 |        `170` | 100,000 waits, most of them interrupted, around independent reports, wakeup order and reclamation          |
 | `task-group-children`   | 1,000,000 |          `0` | Successful children in sequence beside 512 live ones and 10 failures, reclamation and heap growth          |
 | `task-group-trees`      |   100,000 |        `174` | Nested groups that fail, are cancelled and settle late, compared with a model after each step              |
+| `pool-lifecycle`        |   110,000 |        `180` | Late creation and validation, handoff, expiry, cleanup failure, resize, reconciliation and close           |
 
 The suite reports an operation count for each workload and refuses to pass one below its documented minimum. The remaining extended workloads in the [Phase 5 table](../../docs/phase-5.md#model-and-stress-gates) join this fixture as their primitives are delivered.
 
@@ -42,6 +43,8 @@ The two lock workloads count callers served while others waited. They keep 64 ca
 `task-group-trees` counts children, including nested groups. It nests up to three groups deep in either failure mode, and joins, cancels and spawns into them at random. Children end at once, on cancellation or only when released, and a tracked child can outlive its outcome. After each step every child and group must have ended exactly as the rules say, or still be pending. The run fails unless live children met explicit cancellations, interruptions and sibling failures, and it included late settlements, nested groups and refused children. Progress assumes that every child is eventually released.
 
 This workload records no error stacks. V8 keeps the callers of an error reachable until its `stack` is read, so the failures that a finished group must keep would look like retained children.
+
+`pool-lifecycle` follows one slot in the [pool model](../../models/pool/README.md) for 10,000 rounds. For both creation and validation it counts interruption, arrival of a replacement waiter, handoff and return. Expiry, failed destruction and reconciliation add three transitions. The seed places shrink before or after cleanup fails. Progress assumes late work settles, the borrower returns, independent cleanup permits reconciliation and capacity grows again. Every 2,000 rounds the open pool must release prior resources, abandoned waits, leases and failure records. The report gives the largest retained count across these cumulative checks. A final owner returns during shutdown.
 
 ### Unsupported cases
 
@@ -81,7 +84,7 @@ Replay: pnpm check:stress signal-waiters --seed 0
 
 The same report is saved to `failures/<workload>-<seed>.txt` in this fixture, which Git ignores. Replay it on the revision that failed.
 
-The seeded decision sequence and the final trace entries are reproducible. Host GC scheduling is not; a retention failure should be replayed before investigating. Each workload runs with a 60 s watchdog, so a lost wakeup or interruption reports a timeout trace instead of hanging the command. The fixture's own tests in `tests/harness.test.ts` cover seed parsing, shuffled replay, bounded traces, the watchdog and the replayable failure report. `tests/semaphore.test.ts`, `tests/lock.test.ts`, `tests/barrier.test.ts`, `tests/latch.test.ts` and `tests/task-group.test.ts` run their workloads at a small size against primitives with a known defect, and check that each fails with the same report on replay.
+The seeded decision sequence and the final trace entries are reproducible. Host GC scheduling is not; a retention failure should be replayed before investigating. Each workload runs with a 60 s watchdog, so a lost wakeup or interruption reports a timeout trace instead of hanging the command. The fixture's own tests in `tests/harness.test.ts` cover seed parsing, shuffled replay, bounded traces, the watchdog and the replayable failure report. `tests/semaphore.test.ts`, `tests/lock.test.ts`, `tests/barrier.test.ts`, `tests/latch.test.ts` `tests/task-group.test.ts` and `tests/pool.test.ts` run their workloads at a small size against primitives with a known defect, and check that each fails with the same report on replay.
 
 ## Portable and host-specific checks
 

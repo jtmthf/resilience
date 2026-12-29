@@ -3,6 +3,7 @@ import { barrierGenerations } from './barrier-generations.ts'
 import { cancellationStorm } from './cancellation-storm.ts'
 import { latchWaiters } from './latch-waiters.ts'
 import { mutexContention } from './mutex-contention.ts'
+import { poolLifecycle } from './pool-lifecycle.ts'
 import { readWriteContention } from './read-write-contention.ts'
 import { semaphoreCycles } from './semaphore-cycles.ts'
 import { semaphoreStorm } from './semaphore-storm.ts'
@@ -25,4 +26,5 @@ export const workloads: readonly Workload[] = [
   latchWaiters({ size: 100_000 }),
   taskGroupChildren({ size: 1_000_000 }),
   taskGroupTrees({ size: 100_000 }),
+  poolLifecycle({ rounds: 10_000 }),
 ]

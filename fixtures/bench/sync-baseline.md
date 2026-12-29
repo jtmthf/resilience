@@ -784,3 +784,14 @@ paired ratios.
 No row reached a trigger. A callback saves the permit and two suspensions, well beyond the drift of the
 hand-written row. The time saved by a manual lease is within that drift, but its allocation is lower. The source of
 the other primitives has not changed, so their scenarios were not measured again.
+
+## Pool comparisons for #187
+
+Run `pnpm bench pool-use pool-validate pool-replace pool-create pool-contended`. Each process checks one successful work call before timing, warming the reusable slot. No row performs external I/O.
+
+- `pool-use` skips validation. The handwritten stack returns its single resource in a finally block. Resilience compares callback ownership, explicit release and asynchronous disposal with `await using`. Both lease paths guard access after release. generic-pool 3.9.0 offers callback use and explicit acquire/release of the raw resource. Its callback starts release on success and destroys on rejection. The explicit row awaits release.
+- `pool-validate` passes an asynchronous check. In `pool-replace` each recycled candidate fails. Handwritten code drops it and creates another. Resilience retires it while accounting for capacity and trusts the fresh result. generic-pool tests fresh resources too, so its factory marks them fresh for one successful check. This adds a check per replacement.
+- `pool-create` uses an asynchronous factory every time. The handwritten row drops the result, Resilience invalidates the lease and generic-pool explicitly destroys the borrowed resource. Its destroy callback resolves immediately. No comparison exercises failed cleanup or quarantine.
+- `pool-contended` queues 1,000 calls on one slot. All three serialize work. The handwritten FIFO has no cancellation or lifecycle management. generic-pool uses its default priority queue and raw resources. Only Resilience exercises live scope and signal subscriptions. This measures throughput across a batch.
+
+Tarn checks resources on acquisition and schedules idle reaping. generic-pool allows a validation-free callback path and explicit destruction on the same pool API, so it supplies the comparison here.
