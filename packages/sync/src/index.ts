@@ -16,7 +16,8 @@ export {
 } from './semaphore.js'
 export type { WaitOptions } from './waiter.js'
 export { Condition } from './condition.js'
-export { ResourcePool, type CreateContext, type ResourcePoolOptions } from './resource-pool.js'
+export { ResourcePool, type ResourcePoolOptions } from './resource-pool.js'
+export type { CreateContext } from './supply.js'
 export {
   TaskGroup,
   withTaskGroup,
