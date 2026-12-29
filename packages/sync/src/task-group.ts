@@ -165,7 +165,7 @@ export class TaskGroup {
   }
 
   #fail(failure: ChildFailure): void {
-    if (!this.#isCollateral(failure.reason)) {
+    if (!consistsOf(failure.reason, this.#collateralCheck())) {
       this.#failures ??= []
       this.#failures.push(failure)
       if (this.#failureMode === 'cancel') this.cancel(failure.reason)
@@ -173,23 +173,20 @@ export class TaskGroup {
     this.#finish()
   }
 
-  /** Whether an error only passes on the cancellation of this group. */
-  #isCollateral(error: unknown): boolean {
+  /** Recognizes an error that only passes on the current cancellation of this group, if any. */
+  #collateralCheck(): (error: unknown) => boolean {
     let cancellation: Cancellation | undefined
     try {
       cancellation = this.#scope?.cancellation
     } catch {
       // The deadline clock failed, so nothing has cancelled the group yet.
     }
-    if (cancellation === undefined) return false
+    if (cancellation === undefined) return () => false
     const { reason } = cancellation
-    return consistsOf(
-      error,
-      (part) =>
-        part === reason ||
-        wrapsAbortReason(part, reason) ||
-        (part instanceof ClosedError && refusals.get(part) === this),
-    )
+    return (error) =>
+      error === reason ||
+      wrapsAbortReason(error, reason) ||
+      (error instanceof ClosedError && refusals.get(error) === this)
   }
 
   readonly #finish = (): void => {
@@ -282,7 +279,8 @@ export class TaskGroup {
   async #abandon(error: unknown): Promise<never> {
     // A join that is still pending has yet to tell the callback anything.
     const delivered = this.#rejection !== undefined && this.#rejection === this.#acknowledged
-    const collateral = this.#isCollateral(error)
+    // Cancelling below can make this error the reason itself.
+    const isCollateral = this.#collateralCheck()
     this.cancel(error)
     await this.#drain()
     // An error thrown after a join reported the failures replaces them.
@@ -290,7 +288,7 @@ export class TaskGroup {
     if (delivered || rejection === undefined) throw error
     this.#acknowledged = rejection
     const failures = this.#failures?.map(({ reason }) => reason) ?? []
-    if (collateral || consistsOf(error, (part) => failures.includes(part))) {
+    if (consistsOf(error, (part) => failures.includes(part) || isCollateral(part))) {
       throw rejection.reason
     }
     // The callback started before any child.

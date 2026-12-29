@@ -653,7 +653,9 @@ while owning work through completion. The child does not read its context.
 
 ## Task group failures
 
-Measured for #172 at d282d18 against 504e20b, on Node.js v26.15.1, Apple M2, darwin 27.3.0 arm64.
+Run `pnpm bench task-group task-group-failure`. Measured for #172 at d282d18 against 504e20b, on
+Node.js v26.15.1, Apple M2, darwin 27.3.0 arm64. The one-minute load average was 7 to 9, but
+`Promise.all` took 0.189–0.192 µs, no slower than in the earlier record.
 
 One asynchronous child that succeeds (`task-group`). Six pairs alternated which revision ran first.
 Instructions are the difference between runs of 2,500,000 and 500,000 groups with

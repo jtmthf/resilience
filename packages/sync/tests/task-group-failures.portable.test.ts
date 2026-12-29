@@ -163,14 +163,17 @@ describe('cancellation', () => {
     const isProxy = (reason: unknown): boolean => reason === proxy
     expect(await group.join().then(() => false, isProxy)).toBe(true)
 
+    // The child ignores its signal, because Workers cannot abort one with such a reason.
+    const work = Promise.withResolvers<void>()
     let drained = false
     const result = withTaskGroup((scope) => {
-      void scope.spawn(async ({ signal }) => {
-        await untilAborted(signal).catch(() => {})
+      void scope.spawn(async () => {
+        await work.promise
         drained = true
       })
       throw proxy
     })
+    work.resolve()
     expect(await result.then(() => false, isProxy)).toBe(true)
     expect(drained).toBe(true)
   })
@@ -256,6 +259,27 @@ describe('a failing callback', () => {
       Promise.any(failures.map((failure) => group.spawn(() => Promise.reject(failure)))),
     )
     expect(combined(await rejection(result))).toEqual(failures)
+  })
+
+  it('does not repeat child failures that it combined with cancellations', async () => {
+    const first = new Error('first')
+    const cleanup = new Error('cleanup failed')
+    const result = withTaskGroup((group) =>
+      Promise.any([
+        group.spawn(() => Promise.reject(first)),
+        group.spawn(async ({ signal }) => {
+          await untilAborted(signal).catch(() => {})
+          const error = new Error('The operation was aborted', { cause: signal.reason })
+          error.name = 'AbortError'
+          throw error
+        }),
+        group.spawn(async ({ signal }) => {
+          await untilAborted(signal).catch(() => {})
+          throw cleanup
+        }),
+      ]),
+    )
+    expect(combined(await rejection(result))).toEqual([first, cleanup])
   })
 
   it('reports the child failure that stopped it from spawning more', async () => {
