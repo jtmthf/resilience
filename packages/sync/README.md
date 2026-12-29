@@ -709,6 +709,59 @@ Unsupported: taking several keys in one step, a limit on how many keys are in us
 use, and acquiring a key again while holding it. The mutex does not detect a deadlock, so pass an
 interruption if you cannot guarantee the order. Like a mutex, it protects state within one process only.
 
+## Singleflight
+
+When several callers need the same thing at the same time, `Singleflight` runs the work once and gives
+them all its outcome. The first caller's work runs, and callers that arrive before it finishes wait for it.
+
+```ts
+import { Singleflight, type WaitOptions } from '@resiliencejs/sync'
+
+export interface User {
+  readonly id: string
+  readonly name: string
+}
+
+/** Sends one request, which stops if the signal aborts. */
+export type FetchUser = (id: string, signal: AbortSignal) => Promise<User>
+
+/** Looks users up with at most one outstanding request for each. */
+export class UserDirectory {
+  readonly #fetchUser: FetchUser
+  readonly #lookups = new Singleflight<string, User>()
+
+  constructor(fetchUser: FetchUser) {
+    this.#fetchUser = fetchUser
+  }
+
+  /** Callers share the user they receive, so they must not change it. Interrupting a call ends only that call. */
+  find(id: string, options?: WaitOptions): Promise<User> {
+    return this.#lookups.run(id, ({ signal }) => this.#fetchUser(id, signal), options)
+  }
+}
+```
+
+The [tested directory](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/singleflight-example.ts)
+runs on every supported host.
+
+- Every caller receives the same result or error, not a copy. Only the first caller's work runs, so the key
+  must identify everything that affects the outcome, such as the user whose permissions apply.
+- Nothing is cached. The key is forgotten as soon as the work succeeds or fails, and the next caller starts
+  again. Calls made in the same turn always share, even if the work finishes without waiting.
+- `run` accepts `WaitOptions` and follows the rules in [Interrupting a wait](#interrupting-a-wait). An
+  interruption ends only that caller's wait. The first caller has no special role and can leave too.
+- Give the work the `signal` it receives, not one that belongs to a caller. It follows no caller's signal,
+  scope or deadline, and aborts once the work finishes, so anything left running can stop.
+- If every caller leaves, the work continues and keeps its key. A caller that arrives before it finishes
+  joins it. If it then fails with nobody waiting, the error is not reported.
+- Different keys proceed independently. Keys are compared as a `Map` compares them. An object is equal only
+  to itself, so use its ID if callers can hold different copies of it.
+
+Unsupported: work that waits for its own key, directly or through the work of another key, because it waits
+for itself. The flight does not detect the deadlock, but a caller can still interrupt its own wait. Do not
+share anything that only one caller can own, such as a permit or a lease. Every caller would get the same
+one, and the first to release it would take it from the others. Have each caller acquire its own.
+
 ## Task groups
 
 Use `withTaskGroup` when the caller needs one result but all the work must finish

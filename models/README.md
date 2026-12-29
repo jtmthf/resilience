@@ -10,6 +10,7 @@ Each directory holds a bounded [TLA+](https://lamport.azurewebsites.net/tla/tla.
 | [Countdown latch](latch/README.md)         | `CountdownLatch`                                                          |
 | [Barrier](barrier/README.md)               | `Barrier`                                                                 |
 | [Keyed mutex](keyed/README.md)             | `KeyedMutex`. Adds reclaimed and replaced keys to the semaphore's handoff |
+| [Singleflight](flight/README.md)           | `Singleflight`. Adds shared waits and abandoned work to a map of keys     |
 | [Task group](group/README.md)              | Child registration, cancellation and joining                              |
 
 ## Checking the models
