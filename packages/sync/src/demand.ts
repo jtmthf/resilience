@@ -98,7 +98,8 @@ export class Demand<T> {
     const { supply } = request
     request.supply = resource
     this.#reserved.push(request)
-    if (!(supply instanceof Supply)) return false
+    // A listener can release a lease while the caller's work settles, and settled work is no use to anyone.
+    if (!(supply instanceof Supply) || supply.recipient === 'nobody') return false
     this.addSpare(supply)
     return true
   }

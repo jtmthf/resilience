@@ -17,9 +17,10 @@ Run `pnpm check:models models/pool/Pool.cfg` from the workspace root.
 | `Pool.validate.cfg`        |       3 |     2 |          21,463 | pass      |
 | `Pool.validate.large.cfg`  |       4 |     3 |               — | not rerun |
 
-The large configurations run only when named; a dash means that this revision has no completed run to record. `Served`
-and `Quiescent` assume that lifecycle work settles, owners return and the microtasks of reservations run. The model leaves out failed destruction,
-which keeps its slot forever, and does not check which idle resource is lent first.
+The large configurations run only when named; a dash means that this revision has no completed run to record.
+`Served` and `Quiescent` assume that lifecycle work settles, owners return, overdue deadlines are noticed and
+the microtasks of reservations and pending supply run. The model leaves out failed destruction, which keeps its
+slot forever, and does not check which idle resource is lent first.
 
 `Pool.sizing.cfg`, and `Pool.validate-sizing.cfg` with checks, add changes of capacity from zero through two, a warmup creation and
 expiry of any idle resource. They check safety only because capacity could stay zero forever.
@@ -62,17 +63,18 @@ When a new or healthy resource goes to an earlier caller than the one it was mea
 what the earlier one was expecting (`TakeOver`). When a candidate is unhealthy, its caller takes over from the
 newest caller with a supply, who waits for another. `CatchUpSettled` first removes an overdue recipient without
 aborting the settled work or transferring another caller's outstanding work. Production catches up while the
-settled work's lifecycle counter still occupies its slot, then routes it without another callback. `AssignedFirst`
-justifies keeping callers with and without a supply, which is a creation or a check, in two queues. Nobody expects
-a supply whose caller was interrupted, because it might never settle, but a resource it ends with still goes to
-the oldest caller.
+settled work's lifecycle counter still occupies its slot, so a listener cannot start work in it. A listener that
+uses the pool during the catch-up is beyond this model, and the acquisition tests cover it. `AssignedFirst`
+justifies keeping callers with and without a supply, which is a creation or a check, in two queues. Nobody
+expects a supply whose caller was interrupted, because it might never settle, but a resource it ends with still
+goes to the oldest caller.
 
 A late deadline is an `Interrupt` that `#supply` applies before assigning spare work or calling the factory, `#failed`
 before rejecting the caller and `#fulfill` before handing over the lease. `PassDeadline` allows expiry before or after
 a legal assignment; `overdueCreationCapture` records only a later direct assignment or takeover to an already-overdue
 caller. `Notice` assumes that a late timer eventually fires. `PumpSupply` is a separate fair action for the supply pass
-left by an offer or validated return. `NoStrandedCaller` permits the transient state only while that pump is pending,
-so catching up callers cannot run listeners or factories inside release.
+left by an offer or validated return, which keeps listeners and factories out of the release. `NoStrandedCaller`
+permits the transient state only while that pump is pending.
 
 ## Counterexamples
 

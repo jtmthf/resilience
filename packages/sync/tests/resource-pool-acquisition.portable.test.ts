@@ -558,6 +558,34 @@ describe('ResourcePool interruption', () => {
     })
   })
 
+  it('forgets a settled creation when a listener releases a lease as its recipient leaves', async () => {
+    const { pool, calls, call } = controlledPool(2)
+    const owner = track(pool.acquire())
+    call(0).succeed('a')
+    await settle()
+    const { scope, expire } = lateScope()
+    const overdue = track(pool.acquire({ scope }))
+    // Scopes notify their newest child first, so this runs while the overdue caller still waits.
+    createCancellationScope({ parent: scope }).signal.addEventListener('abort', () => {
+      void owner.lease?.release()
+    })
+    expire()
+    call(1).succeed('b')
+    await settle()
+    expect(overdue.outcome).toBeInstanceOf(DeadlineExceededError)
+    expect(snapshot(pool)).toEqual({ ...empty, size: 2, idle: 2 })
+    for (const lease of [await pool.acquire(), await pool.acquire()]) {
+      lease.invalidate()
+      await lease.release()
+    }
+    const later = track(pool.acquire())
+    expect(calls).toHaveLength(3)
+    call(2).succeed('c')
+    await settle()
+    expect(later.outcome).toBe('c')
+    await later.lease?.release()
+  })
+
   it('keeps an outstanding creation from an overdue caller when a check fails', async () => {
     const checking = Promise.withResolvers<boolean>()
     const { pool, calls, call } = controlledPool(2, () => checking.promise)

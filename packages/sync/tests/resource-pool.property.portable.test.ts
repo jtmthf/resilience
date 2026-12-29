@@ -431,6 +431,7 @@ it(
             expect(factory.map(({ signal }) => signal.aborted)).toEqual(
               factory.map((_, id) => model.stopped.has(id)),
             )
+            // Checks the reference itself, so that it cannot agree with a pool that breaks this rule.
             expect(model.overdueCreationCapture).toBe(false)
           }
           // The pool hears of settled work one microtask later, which is when the model must too.

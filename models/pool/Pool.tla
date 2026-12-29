@@ -96,19 +96,19 @@ CatchUpSettled(s, x) ==
 \* The caller expecting x cannot have it, because it is unhealthy or exceeds a reduced capacity. The newest
 \* caller with a supply gives it up, so that callers with one stay ahead of those without.
 Discard(s, x) ==
-  LET checked == CatchUpSettled(s, x)
-      supplied == SelectSeq(checked.queue, LAMBDA c : Assigned(checked, c) # {})
+  LET caughtUp == CatchUpSettled(s, x)
+      supplied == SelectSeq(caughtUp.queue, LAMBDA c : Assigned(caughtUp, c) # {})
       newest == IF supplied = <<>> \/ Bug = "keep-order" THEN None ELSE Last(supplied)
-      left == Distrust(Move(TakeOver(checked, x, newest), x, "destroying", None), x)
+      left == Distrust(Move(TakeOver(caughtUp, x, newest), x, "destroying", None), x)
   IN IF Bug = "strand-unhealthy" THEN left ELSE Supply(left)
 
 \* A new or healthy resource goes to the oldest caller, so the one expecting it needs another supply.
 Ready(s, x) ==
-  LET checked == CatchUpSettled(s, x)
-      other == IF checked.queue = <<>> THEN None ELSE Head(checked.queue)
-  IN IF ~checked.closed /\ Excess(checked)
-     THEN Discard(checked, x)
-     ELSE Offer(Trust(TakeOver(checked, x, other), x), x)
+  LET caughtUp == CatchUpSettled(s, x)
+      other == IF caughtUp.queue = <<>> THEN None ELSE Head(caughtUp.queue)
+  IN IF ~caughtUp.closed /\ Excess(caughtUp)
+     THEN Discard(caughtUp, x)
+     ELSE Offer(Trust(TakeOver(caughtUp, x, other), x), x)
 
 Init == /\ capacity = Cardinality(Slots)
         /\ phase = [x \in Slots |-> "free"] /\ holder = [x \in Slots |-> None]
@@ -194,8 +194,8 @@ Next == \/ PumpSupply
         \/ \E x \in Slots : \/ Created(x) \/ Failed(x) \/ Healthy(x) \/ Unhealthy(x) \/ Fulfill(x)
                             \/ Return(x) \/ Destroyed(x) \/ Early(x) \/ Revoke(x)
         \/ Close
-\* Lifecycle work settles, owners return and reservations are fulfilled. Deadlines need not pass, but
-\* once one has, its timer eventually notices. Nobody else has to interrupt or close.
+\* Lifecycle work settles, owners return, reservations are fulfilled and pending supply
+\* runs. Deadlines need not pass, but once one has, its timer eventually notices. Nobody else has to interrupt or close.
 Fairness == /\ \A c \in Callers : WF_vars(Arrive(c)) /\ WF_vars(Notice(c))
             /\ WF_vars(PumpSupply)
             /\ \A x \in Slots : /\ WF_vars(Created(x) \/ Failed(x)) /\ WF_vars(Healthy(x) \/ Unhealthy(x))
@@ -246,10 +246,11 @@ AssignedFirst == \A i, j \in 1..Len(queue) :
 \* A monotonic record of creation assigned or transferred to an already-overdue caller. Expiry after a
 \* legal assignment is allowed, but a later assignment is not.
 NoOverdueCreation == ~overdueCreationCapture
+\* A caller is served only once everyone who arrived earlier has stopped waiting.
 ArrivalOrder == [][\A c \in Callers :
   caller[c] = "waiting" /\ caller'[c] = "reserved" =>
     \A i \in 1..Len(queue) : queue[i] = c =>
-      \A j \in 1..(i - 1) : caller[queue[j]] # "waiting" \/ queue[j] \in overdue]_vars
+      \A j \in 1..(i - 1) : caller'[queue[j]] # "waiting"]_vars
 OwnershipKept == [][\A c \in Callers : caller[c] = "owner" => caller'[c] \in {"owner", "returned"}]_vars
 Served == <>[](\A c \in Callers : caller[c] \in Ended)
 Quiescent == <>[](\A x \in Slots : phase[x] \in {"free", "idle"})
