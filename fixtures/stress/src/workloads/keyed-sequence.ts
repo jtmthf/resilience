@@ -2,7 +2,7 @@ import { KeyedMutex } from '@resiliencejs/sync'
 import type { Workload } from '../harness.ts'
 import { sequentialKeys, type KeyedRunner, type SequentialKeysOptions } from '../sequential-keys.ts'
 
-function createKeyedMutex(): KeyedRunner {
+export function createKeyedMutex(): KeyedRunner {
   const mutex = new KeyedMutex<unknown>()
   return {
     get size(): number {

@@ -1,0 +1,271 @@
+# Phase 6 · Queues and admission control
+
+The [Phase 6 specification](https://github.com/jtmthf/resilience/issues/242) covers [roadmap tasks 49–60](roadmap.md).
+The exit criterion is that a service under overload can bound
+concurrency and queue growth and keep noisy neighbors from monopolizing capacity.
+
+## Reference workloads
+
+Use a multi-tenant model gateway to exercise provider limits, interactive requests competing with background
+evaluations, weighted generations, retries and work that continues after caller cancellation. Use a shared HTTP
+client to check that applying a single concurrency limit stays simple.
+
+## Agreed foundations
+
+Queues carry arbitrary values between producers and consumers. Admission gates decide whether work can execute.
+Developers can use either primitive independently of the execution kernel. Policies apply admission to execution.
+
+A gate can admit, wait or reject. A waiting request remains eligible until admitted, rejected or interrupted.
+Gates, concurrency limiters and bulkheads use the existing weight convention, defaulting to one. Count waiting
+requests separately from the capacity they request. Execution policies allow zero waiting requests by default.
+Enabling buffering requires explicit waiting limits. Where supported, unbounded waiting requires an explicit
+choice. Standalone queues may be unbounded.
+
+Bulkheads support keys chosen by the application, including dependency, endpoint, tenant, operation and workload.
+Secure global and partition capacity together. Isolation bounds what a partition can consume. Fairness decides
+how eligible requests share capacity. Preserve the [semaphore's arrival order](adr/0024-preserve-arrival-order-for-weighted-acquisitions.md)
+and [ownership after cancellation](adr/0023-preserve-ownership-after-cancellation.md).
+
+Decisions use local state and explicit configuration and must be deterministic under controlled inputs.
+Distributed coordination, persistence, adaptive limits, rate limiting and health-driven admission belong to later phases.
+
+## Packages
+
+Keep synchronization and ownership in `@resiliencejs/sync`. Put queues, scheduling, gates, bulkheads, shedding
+and draining primitives in `@resiliencejs/admission`, independent of the execution kernel. Integrate them through
+`@resiliencejs/policies`. Measure bundle impact before selecting everyday exports for `@resiliencejs/core`.
+
+## Queues and overflow (49–50)
+
+Use one queue abstraction with convenient constructors. Configure ordering independently of capacity, overflow
+and waiting limits. Provide cancellable `enqueue` and `dequeue` and immediate `tryEnqueue` and `tryDequeue`.
+Explicit immediate results distinguish an empty queue from a queued `undefined` or `null`.
+
+Zero capacity requires direct handoff. Bound buffered items, waiting producers and waiting consumers independently.
+Reject excess waiters. An interrupted handoff preserves the item in the queue or returns responsibility to the
+producer. Ownership transfers on successful dequeue and survives subsequent cancellation.
+
+Default bounded standalone queues to waiting. Also support rejection, dropping the incoming item, evicting the
+oldest buffered item, evicting the lowest priority item where priorities exist, and application-defined overflow
+strategies. Make every discard observable and let the application recover the item.
+
+Closing stops enqueues and allows buffered items to drain. Disposal ends pending waits and sends remaining items
+through the discard mechanism. Both operations are idempotent.
+
+Custom overflow strategies receive a read-only view of the incoming item and buffered entries. They can wait,
+reject, discard the incoming item or nominate one or more buffered entries for eviction. Validate the entire set
+against count and weight limits before removing anything. Commit all evictions and insertion together.
+After commit, invoke discard handling once per discarded item and report callback failures separately.
+
+Serve waiting producers and waiting consumers in FIFO order independently of buffered item ordering.
+For positive count capacity, default the waiting producer limit to that capacity and allow an override.
+Weight-only and rendezvous queues require an explicit producer limit to enable blocking producers.
+
+Async iteration repeatedly dequeues until graceful closure and exhaustion. Leaving a loop ends only that consumer's
+participation. Offer a cancellable iterator too.
+
+## Priority and fairness (51–52)
+
+Offer FIFO, priority and fair ordering. Higher finite numbers go first, negative values are valid and the default
+priority is zero. Also support a custom comparator. Break ties by arrival order. Offer opt-in linear priority aging
+based on monotonic waiting time and document the assumptions behind eventual service.
+
+Use weighted deficit round robin across groups with configurable shares. Charge the weight of admitted work.
+Measure fairness in admitted capacity units, which can correspond to different amounts of execution time.
+Allow priority and aging within each group. Defer deeper scheduling hierarchies.
+Reset unused deficit when a group goes idle. Continuously backlogged groups can accumulate enough credit
+for their heaviest eligible request.
+
+Comparators take two values and optional immutable scheduling metadata such as arrival times, weights and
+priorities. A negative result places the first value earlier, a positive result places it later and zero preserves
+arrival order. Require consistent ordering. Built-in linear aging requires numeric priority. Reject incompatible
+options at construction. A custom scheduling strategy can use elapsed time to implement its own aging.
+
+Expose a public strategy for selecting among eligible entries. Require synchronous, deterministic decisions
+for ordering and overflow. Prohibit reentrant mutation. A thrown error or invalid selection fails the initiating
+operation without changing queue contents or capacity accounting. Preserve application errors. The library
+retains control of ownership, interruption, expiration and capacity.
+Document progress and starvation guarantees per built-in strategy. Custom strategies own their selection guarantees.
+
+Use one monotonic instant per scheduling decision for aging, expiration and strategy metadata. A strategy can
+select an entry, wait for a state change or request a future monotonic wake-up. Reject invalid wake-ups to
+prevent busy loops. Recheck interruption before ownership transfers.
+
+If autonomous scheduling fails with no initiating caller to receive the error, mark the affected scheduler as
+failed, fail its pending requests with the underlying error and expose the failure through diagnostics.
+Preserve existing ownership.
+
+## Queue deadlines (53)
+
+Separate producer waits for space, expiration of accepted items and consumer waits for delivery. Support relative
+durations and absolute monotonic deadlines. The earliest applicable limit wins. Measure relative item lifetime
+from successful enqueue and relative admission wait from the initial request.
+
+Schedule cleanup at the earliest expiration even when the queue is idle. Check eligibility again before handoff.
+Distinguish item expiration, overflow and closure. An admission wait limit produces an admission rejection.
+Caller cancellation and inherited deadline expiry remain distinguishable interruptions.
+Zero maximum wait allows immediate success only. An expired inherited deadline precludes even immediate acquisition.
+
+## Backpressure (54)
+
+Support cancellable waits for readiness. Another producer may consume the space before a notified producer
+resumes. Allow producers to pause at a high watermark and resume at a low watermark. Enforce hard limits
+independently. Express capacity and watermarks in item count, aggregate weight or both. Items weigh one by
+default. Reject an item immediately if its weight can never fit.
+
+## Gates and concurrency limiting (55–56)
+
+Successful admission transfers a permit to the caller. Policies manage the permit through quiescence of the
+protected downstream work, including abandoned attempts. A limiter outside retry holds capacity across backoff.
+A limiter inside retry acquires separately for each invocation. [Select work before acquiring semaphore capacity](adr/0032-select-admissions-before-semaphore-acquisition.md).
+
+Give admission rejection a structured reason and neutral dependency health impact. Suppress automatic retry
+by default and allow explicit retry decisions and fallback.
+
+Map a gate rejection to the existing rejected outcome using `AdmissionRejectionError`, a `RejectionError`
+subclass carrying the reason. Start no attempt for that refusal. Immediately register permit release with
+`context.defer()` before invoking the continuation. Check that a subsequent invocation can encounter capacity
+still held during earlier cleanup.
+
+Policies own gates they construct. Disposing a policy leaves any borrowed gate under its caller's ownership
+and available to other policies. Support fixed request
+attributes and synchronous selectors. Evaluate selectors once per invocation and retain the results through
+waiting and execution.
+
+Document how to track deferred work explicitly. For example, a gateway that returns a stream must keep the
+permit until generation finishes. Returning a stream alone gives the policy no way to observe that lifetime.
+Defer automatic stream wrapping and protocol-specific detection to later integrations.
+
+`tryAcquire()` returns an immediate permit or typed rejection. `acquire()` can wait and returns the same result
+shape. Preserve existing interruption behavior. Report the affected limit or partition where applicable.
+Apply the same ordering and eligibility rules to immediate requests so polling cannot bypass waiters.
+
+Resolve simultaneous conditions in order. A committed decision stands.
+
+1. Validate request arguments.
+2. Check for existing interruption.
+3. Check for closure or draining.
+4. Reject permanently impossible weights.
+5. Apply shedding and admission rules.
+6. Enforce waiting limits if the request would wait.
+
+| Reason            | Meaning                                                 |
+| ----------------- | ------------------------------------------------------- |
+| `capacity`        | Execution capacity is unavailable immediately.          |
+| `queue-full`      | Waiting capacity is exhausted.                          |
+| `weight-exceeded` | The request can never fit.                              |
+| `key-limit`       | A required new key would exceed the active-key limit.   |
+| `wait-expired`    | The gate's own wait limit elapsed.                      |
+| `shed`            | A shedding rule refused the request.                    |
+| `evicted`         | Another request displaced this waiter.                  |
+| `draining`        | The gate has stopped accepting requests during a drain. |
+| `closed`          | Admission has permanently ended.                        |
+
+Offer strict FIFO, work-conserving selection and bounded bypass. Default ordinary limiters to strict FIFO and
+fair scheduling to bounded bypass. Limit younger requests taking capacity needed by an older request.
+Protect only the bottleneck. A request blocked independently by its tenant limit cannot reserve global capacity.
+Bound bypass by count, elapsed time or both. Protect the request at the first bound reached. Default fair
+scheduling to a finite count.
+
+## Bulkheads (57)
+
+Within one bulkhead, admit atomically across the global limit and all applicable partition dimensions.
+For example, one request can count against provider, tenant, model and tenant–model limits together.
+Skip temporarily blocked partitions while preserving scheduling order among eligible requests. Defer general
+atomic acquisition across unrelated synchronization primitives.
+
+Require an explicit active-key limit for dynamic partitions. Reclaim idle partitions promptly. Reject a request requiring
+a new key when the limit is exhausted. Never evict a partition with waiters, pending grants or outstanding ownership.
+Enforce global and per-partition waiting limits on both count and aggregate weight. Every applicable limit must fit.
+
+Use native `Map` equality for arbitrary keys, including object identity. Selectors can normalize keys.
+Identical values in separate dimensions refer to distinct limits. Validate all dimensions and
+[reserve together](adr/0033-reserve-bulkhead-capacity-atomically.md). Roll back every pending reservation on interruption.
+
+Configure concurrency, waiting limits and active-key bounds per dimension. Allow explicit resizing of aggregate
+and dimension-wide concurrency within immutable maxima. Preserve ownership after a decrease and withhold new
+grants until they fit. Reject weights above an applicable maximum. Leave individual key overrides to Phase 10
+and adaptive resizing to Phase 13.
+
+## Load shedding (58)
+
+Allow priority thresholds to reject work before saturation. Hard limits apply at every priority. Expose execution
+utilization, waiting count and weight utilization and the oldest eligible wait duration. Support synchronous
+custom decisions over immutable local state and separate activation and recovery thresholds. Keep these distinct
+from producer watermarks. Defer rolling latency statistics and health signals.
+
+Optionally let higher-priority arrivals displace waiting requests. Return `evicted` to displaced callers.
+Existing owners keep their permits.
+
+## Drain controller (59)
+
+Stop accepting requests. By default finish the accepted backlog, with an option to reject it immediately.
+Report drained only after resolving the backlog, ending ownership and reaching quiescence. Allow resumption
+during or after a drain. Permanent closure prevents resumption.
+
+Track dynamic participation with owned registration handles. Release completes participation. Coordinate closing
+registration and observing zero participants atomically. This requires no recurring synchronized generations.
+Keep the fixed barrier unchanged and defer a separate phaser until a workload needs generation membership changes.
+
+Give each drain cycle a distinct identity. Resuming before completion settles that cycle with a resumed result.
+Unreleased participants count toward subsequent cycles. Earlier callers never wait for a later cycle.
+
+## Graceful shutdown (60)
+
+Stop intake, drain, request cancellation of remaining work, dispose resources when safe and report the result.
+Configure the grace period and cancellation wait independently. Run explicitly ordered stages with concurrency
+within a stage. Collect component failures and continue independent cleanup while preserving dependency safety.
+
+Share one shutdown lifecycle across callers. Each caller may interrupt its own wait independently. When the
+shutdown budget expires, return an incomplete report identifying failures and outstanding work. Keep tracking
+ownership and protect resources still in use. Applications own host signals, lifecycle hooks and process termination.
+
+Return immutable report snapshots. Expose eventual quiescence and late cleanup failures separately.
+Support explicit shutdown with a detailed report and asynchronous disposal through `Symbol.asyncDispose` where
+applicable. Offer synchronous disposal only where initiating closure without awaiting it is safe.
+
+## Diagnostics
+
+Expose cheap snapshots of buffered count and weight, waiting producers and consumers, active and waiting
+admission counts and weights, available capacity, active partitions, oldest wait, drain state and shutdown state.
+Avoid per-request diagnostic allocation unless requested.
+
+Offer opt-in events for queue transitions, admission decisions, expiration, shedding, draining and shutdown.
+Follow execution lifecycle conventions for policy events. Leave aggregation, exporters and history to Phase 11.
+Isolate observer failures from admission, ownership, ordering and cleanup.
+
+## Delivery order
+
+Before implementation, review representative TypeScript examples for inference, discoverability and configuration
+burden. Cover simple use and advanced compositions for each capability before fixing its public contract.
+Make each increment independently usable and testable, with applicable models, examples and documentation.
+
+| Increment | Tasks            | Scope                                                       |
+| --------- | ---------------- | ----------------------------------------------------------- |
+| A         | 49–50            | Queue ownership, cancellation, bounds and overflow          |
+| B         | 51–52            | Priority, aging and fairness                                |
+| C         | 53–54            | Expiration and backpressure                                 |
+| D         | 55–56            | Admission gates and concurrency policies                    |
+| E         | 57–58            | Partitioned bulkheads and shedding                          |
+| F         | 59–60            | Draining and graceful shutdown                              |
+| G         | Across all tasks | Compatibility, stress, performance and release verification |
+
+## Verification
+
+Check bounded [TLA+ models](adr/0028-model-synchronization-protocols-in-tla.md) before implementing new concurrent
+protocols. Cover the behavior with deterministic tests, stress workloads, compatibility checks and performance measurements.
+
+Run reproducible stress workloads. Check capacity conservation, eventual progress under each strategy's
+documented assumptions and memory retention after quiescence.
+
+| Workload                                   | What to check                                                               |
+| ------------------------------------------ | --------------------------------------------------------------------------- |
+| Sustained overload                         | Retained work stays within configured execution, buffer and waiter bounds.  |
+| Cancellation storms during handoff         | Each item has exactly one owner or a recorded discard.                      |
+| Heavy requests competing with lighter work | Bypass stops at the configured bound.                                       |
+| Noisy neighbors                            | A saturated tenant allows eligible peers to use available capacity.         |
+| High-cardinality partition churn           | Idle keys are reclaimed and live keys survive.                              |
+| Multi-dimensional admission                | Interruption leaves no partial reservation.                                 |
+| Expiration during selection                | Expired work never reaches a consumer.                                      |
+| Shutdown with uncooperative work           | The report identifies outstanding work and its resources remain protected.  |
+| Shared gates across retries and timeouts   | Ownership follows protected work through cleanup across policy invocations. |

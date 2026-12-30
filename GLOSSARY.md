@@ -246,6 +246,62 @@ Coordination that lets callers share one outstanding execution per key. Each **W
 **Flight**:
 One shared execution for a key under **Singleflight**. It remains outstanding until the work finishes, even if every **Waiter** has left.
 
+## Queues and admission control
+
+**Admission request**:
+A request for permission to execute work. It can receive **Admission** or an **Admission rejection** immediately, or remain eligible while waiting until a decision or an **Interruption** ends the wait.
+
+**Admission**:
+Permission to proceed with the requested **Weight** secured under every applicable limit.
+
+**Admission rejection**:
+A decision that ends an **Admission request** without permission to execute. An **Interruption** is a separate way for a wait to end.
+
+**Admission gate**:
+A **Primitive** that decides whether to admit an **Admission request**, keep it waiting or reject it.
+
+**Bulkhead**:
+A limit on concurrent work and waiting work that isolates one group of requests from others.
+
+**Partition**:
+A group of requests that share a **Bulkhead**'s limits for one application-defined key.
+
+**Fairness**:
+How competing eligible requests share opportunities to use capacity over time.
+
+**Priority aging**:
+An increase in a request's effective priority as it waits.
+
+**Overflow strategy**:
+The rule for handling an incoming item when the queue has no space for it.
+
+**Handoff**:
+The transfer of **Ownership** of an item to a consumer, directly from a producer or from a queue.
+
+**Item expiration**:
+The point when an accepted item ceases to be eligible for **Handoff** because its time in the queue has run out.
+
+**Backpressure**:
+Feedback that lets producers slow or pause submission as a queue fills. Readiness to resume carries no reservation of capacity.
+
+**Active key**:
+A partition key with waiting requests, pending **Grants** or capacity under **Ownership**.
+
+**Bounded bypass**:
+An ordering rule that limits how many younger requests may take capacity needed by an older waiting request.
+
+**Load shedding**:
+Deliberate **Admission rejection** to protect a service under load, even when some capacity remains.
+
+**Draining**:
+A period in which new requests are refused while existing work reaches **Quiescence** and waiting requests are served or rejected.
+
+**Drain cycle**:
+One instance of **Draining** with its own completion result. Resuming admission ends that cycle even if some participants remain active.
+
+**Graceful shutdown**:
+Permanent retirement of a set of components through coordinated **Draining**, **Cancellation** when needed and safe resource disposal.
+
 ## Scheduling
 
 **Schedule**:
