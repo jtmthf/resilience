@@ -3,8 +3,8 @@ import { expect, it } from '@fixture/test-runner'
 import { createCancellationScope, DeadlineExceededError } from '@resiliencejs/cancellation'
 import { Deadline, Duration, type TimeSource } from '@resiliencejs/time'
 import { createVirtualClock } from '@resiliencejs/time/testing'
-import { ClosedError, Condition } from '../src/index.js'
-import { lateScope } from './late-clock.js'
+import { AsyncSignal, ClosedError, Condition } from '../src/index.js'
+import { lateClock, lateScope } from './late-clock.js'
 import { microtasks } from './microtasks.js'
 import { expectOverdueCallersWithoutNesting, overdueCallers } from './overdue-callers.js'
 
@@ -351,5 +351,32 @@ it.each(['notifyAll', 'notifyOne', 'close'] as const)(
     callers.expire()
     changed[operation]()
     expect(callers.depth()).toBe(1)
+  },
+)
+
+it.each(['condition', 'signal'])(
+  'settles every %s waiter before releasing the first',
+  async (kind) => {
+    const group = kind === 'condition' ? new Condition() : new AsyncSignal()
+    const { time, advanceAfterNextRead } = lateClock()
+    const scope = createCancellationScope({
+      deadline: Deadline.after(Duration.seconds(1), time),
+      time,
+    })
+    const peer = new AbortController()
+    scope.signal.addEventListener('abort', () => peer.abort())
+    const first = group.wait({ scope })
+    const other = group.wait({ signal: peer.signal })
+
+    // Catch-up sees time remaining. Disposing the first wait observes expiry and aborts the peer.
+    advanceAfterNextRead()
+    if (group instanceof Condition) group.close()
+    else group.set()
+    expect(peer.signal.aborted).toBe(true)
+    for (const wait of [first, other]) {
+      if (kind === 'condition') await expect(wait).rejects.toBeInstanceOf(ClosedError)
+      else await wait
+    }
+    scope.dispose()
   },
 )

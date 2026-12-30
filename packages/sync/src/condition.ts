@@ -46,8 +46,8 @@ export class Condition {
   #generation = 0
   #closed = false
   /** Listeners that run while waits end can use the condition, so closing and notifying go through here. */
-  readonly #operations = new OperationStack<Scan | 'close'>((operation) =>
-    operation === 'close' ? this.#end() : this.#scan(operation),
+  readonly #operations = new OperationStack<Scan | 'close'>((operation): boolean =>
+    operation === 'close' ? this.#operations.endAll('closed', this.#group) : this.#scan(operation),
   )
   #first: Entry | undefined
   #last: Entry | undefined
@@ -115,21 +115,17 @@ export class Condition {
     this.#operations.run('close')
   }
 
-  /** Closes the condition, or returns false if operations that listeners requested must go first. */
-  #end(): boolean {
-    for (let entry = this.#first; entry; entry = entry.next) {
-      entry.waiter.catchUp()
-      if (this.#operations.interrupted) return false
-    }
-    if (this.#closed) return true
-    this.#closed = true
-    const head = this.#first
-    this.#first = this.#last = undefined
-    if (!head) return true
-    const error = new ClosedError()
-    for (let entry: Entry | undefined = head; entry; entry = entry.next) entry.waiter.reject(error)
-    for (let entry: Entry | undefined = head; entry; entry = entry.next) entry.waiter.release()
-    return true
+  readonly #group = {
+    *values(head: Entry | undefined): Iterable<Waiter> {
+      for (let entry = head; entry; entry = entry.next) yield entry.waiter
+    },
+    current: (): Entry | undefined => this.#first,
+    detach: (): Entry | undefined => {
+      this.#closed = true
+      const head = this.#first
+      this.#first = this.#last = undefined
+      return head
+    },
   }
 
   #remove(entry: Entry): void {
