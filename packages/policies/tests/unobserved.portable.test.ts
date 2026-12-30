@@ -21,7 +21,7 @@ import {
 } from '@resiliencejs/execution'
 import { defineReaction, type Repetition, withReactionOf } from '@resiliencejs/execution/internal'
 import { fixed, immediate } from '@resiliencejs/schedule'
-import { Deadline, Duration, type MonotonicInstant } from '@resiliencejs/time'
+import { Deadline, Duration, MonotonicInstant } from '@resiliencejs/time'
 import { systemTimeSource } from '@resiliencejs/time/system'
 import { fallback, fallbackValue, retry, timeout } from '../src/index.js'
 
@@ -87,17 +87,18 @@ describe('an operation whose work reads its context late', () => {
 
   it('reports when it and each attempt started, not when that was read', async () => {
     const before = systemTimeSource.monotonicNow()
-    let called: MonotonicInstant | undefined
+    let calledAt: MonotonicInstant | undefined
     let context: AttemptContext | undefined
     await execute(async (received: AttemptContext) => {
-      called = systemTimeSource.monotonicNow()
+      calledAt = systemTimeSource.monotonicNow()
       await systemTimeSource.sleep(Duration.milliseconds(20))
       context = received
     })
     const { operation, attempt } = context ?? expect.unreachable()
-    const latest = called ?? expect.unreachable()
-    expect(attempt.startedAt.since(before).nanoseconds).toBeGreaterThanOrEqual(0n)
-    expect(latest.since(attempt.startedAt).nanoseconds).toBeGreaterThanOrEqual(0n)
+    expect(MonotonicInstant.compare(before, attempt.startedAt)).toBeLessThanOrEqual(0)
+    expect(
+      MonotonicInstant.compare(attempt.startedAt, calledAt ?? expect.unreachable()),
+    ).toBeLessThanOrEqual(0)
     expect(operation.startedAt.equals(attempt.startedAt)).toBe(true)
   })
 
