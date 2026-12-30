@@ -8,16 +8,17 @@ Run `pnpm check:models models/pool/Pool.cfg` from the workspace root.
 
 ## Bounds
 
-| Configuration              | Callers | Slots | Distinct states | Result    |
-| -------------------------- | ------: | ----: | --------------: | --------- |
-| `Pool.cfg`                 |       3 |     2 |          13,836 | pass      |
-| `Pool.large.cfg`           |       4 |     3 |               — | not rerun |
-| `Pool.sizing.cfg`          |       3 |     2 |          89,941 | pass      |
-| `Pool.validate-sizing.cfg` |       3 |     2 |         149,886 | pass      |
-| `Pool.validate.cfg`        |       3 |     2 |          25,292 | pass      |
-| `Pool.validate.large.cfg`  |       4 |     3 |               — | not rerun |
+| Configuration              | Callers | Slots | Distinct states | Result |
+| -------------------------- | ------: | ----: | --------------: | ------ |
+| `Pool.cfg`                 |       3 |     2 |          13,836 | pass   |
+| `Pool.large.cfg`           |       4 |     3 |           9,486 | pass   |
+| `Pool.sizing.cfg`          |       3 |     2 |          89,941 | pass   |
+| `Pool.validate-sizing.cfg` |       3 |     2 |         149,886 | pass   |
+| `Pool.validate.cfg`        |       3 |     2 |          25,292 | pass   |
+| `Pool.validate.large.cfg`  |       4 |     3 |          22,745 | pass   |
 
-The large configurations run only when named; a dash means that this revision has no completed run to record.
+The large configurations run only when named. They check safety alone and treat callers and slots as interchangeable,
+so they count each group of equivalent states once. The others also check progress and count every state.
 `Served` and `Quiescent` assume that lifecycle work settles, owners return, quarantined slots are reconciled,
 overdue deadlines are noticed and the microtasks of reservations and pending supply run. The model does not check
 which idle resource is lent first, and models explicit `Reconcile` as an external action because independent
@@ -50,7 +51,7 @@ The table names further [acquisition](../../packages/sync/tests/resource-pool-ac
 | --------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | `Arrive`        | `#take`, then `#enqueue` if nothing is idle                                            | reuses the most recently returned resource first                                    |
 | `PassDeadline`  | `lateScope` expires while its timer is late                                            | keeps a spare creation for the next caller when the first deadline has passed       |
-| `Supply`        | `supplyFirst` in `demand.ts` and `#supply`, for a check, a spare creation or a new one | never starts more creations than callers need, quarantine and capacity allow        |
+| `Supply`        | `supplyFirst` in `demand.ts` and `#supply`, for a check, a spare creation or a new one | never starts more creations than callers need or the maximum allows                 |
 | `PumpSupply`    | A later microtask runs `#supply`                                                       | keeps a spare creation for the next caller when the first deadline has passed       |
 | `Created`       | `#settle`, then `#created`                                                             | keeps a settled creation counted while its overdue recipient leaves                 |
 | `Healthy`       | `#check`, `#settle`, then `#ready`                                                     | counts the slot and lends nothing until the check passes                            |
@@ -62,9 +63,9 @@ The table names further [acquisition](../../packages/sync/tests/resource-pool-ac
 | `Recycle`       | `#restore`, then `#check` or `#offer`                                                  | checks a returned resource before the next caller gets it, without delaying release |
 | `Return`        | `#restore`                                                                             | counts each slot once from creation through destruction                             |
 | `Destroyed`     | `Destruction.run` and `#settled` on success                                            | runs no listener or factory inside the release that frees a slot                    |
-| `DestroyFailed` | `#settled` on failure                                                                  | quarantines the slot while open and leaves it out of `size` once closed             |
-| `Reconcile`     | `reconcile` and `Quarantine.remove`                                                    | restores a quarantined slot once without retrying destruction                       |
-| `Close`         | `#beginClose` and `endDemand`                                                          | rejects waiting and future callers, stops creations and drains what nobody owns     |
+| `DestroyFailed` | `#settled` on failure                                                                  | quarantines failed slots, reduces usable capacity and identifies each failure       |
+| `Reconcile`     | `reconcile` and `Quarantine.remove`                                                    | restores each quarantined slot only once on explicit reconciliation                 |
+| `Close`         | `#beginClose` and `endDemand`                                                          | rejects waiting and future callers and destroys what nobody owns                    |
 
 A check runs a microtask after `Supply` or `Recycle` starts it, and is skipped if the pool closes first. The model
 leaves out both, because the slot stays occupied and the resource is destroyed either way.
