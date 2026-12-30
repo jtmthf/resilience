@@ -9,6 +9,7 @@
     "bench": "node src/main.ts"
   },
   "dependencies": {
+    "@resiliencejs/admission": "workspace:^",
     "@resiliencejs/cancellation": "workspace:^",
     "@resiliencejs/core": "workspace:^",
     "@resiliencejs/sync": "workspace:^",

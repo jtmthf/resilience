@@ -125,6 +125,9 @@ to coordinate work without execution policies. Each link below opens a runnable 
 | One outstanding result per key                                  | [Singleflight](../fixtures/compat/tests/singleflight-example.ts)                                                                                                                                                                                            |
 | A lifetime for child work                                       | [withTaskGroup](../fixtures/compat/tests/task-group-example.ts) or [TaskGroup](../fixtures/compat/tests/task-group-failures-example.ts) for explicit disposal                                                                                               |
 
+To pass each value to exactly one consumer instead, use a [Queue](../fixtures/compat/tests/queue-example.ts)
+from `@resiliencejs/admission`.
+
 Prefer callback helpers. If you acquire a permit yourself, release it in `finally` or use
 `using`. Interrupting a wait can prevent work from starting. Once work starts, return its
 promise so ownership lasts until the work finishes. Never reacquire a held mutex, upgrade

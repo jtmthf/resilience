@@ -24,7 +24,7 @@ A push to the repository alone never publishes.
 6. In npm account settings open **Staged Packages**. Verify names, versions, the
    `latest` tag, publishers and checksums against the workflow artifact. Approve with
    2FA in dependency order, starting with time, then cancellation, schedule, execution,
-   policies, sync, core and finally neverthrow. See [npm staged publishing](https://docs.npmjs.com/staged-publishing/).
+   policies, sync, admission, core and finally neverthrow. See [npm staged publishing](https://docs.npmjs.com/staged-publishing/).
 
 ## Record a change
 

@@ -8,7 +8,7 @@ repository=jtmthf/resilience
 workflow=release.yml
 environment=npm
 
-for package in time cancellation schedule execution policies sync core neverthrow; do
+for package in time cancellation schedule execution policies sync admission core neverthrow; do
   name=$(jq -r .name "packages/$package/package.json")
   npm trust github "$name" \
     --repository "$repository" \

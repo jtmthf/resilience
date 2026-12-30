@@ -1,0 +1,47 @@
+{
+  "name": "@resiliencejs/admission",
+  "version": "0.1.0",
+  "description": "Queues that hand values from producers to consumers with explicit ownership.",
+  "homepage": "https://github.com/jtmthf/resilience/tree/main/packages/admission#readme",
+  "bugs": "https://github.com/jtmthf/resilience/issues",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jtmthf/resilience.git",
+    "directory": "packages/admission"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --build tsconfig.json tsconfig.es-only.json",
+    "test": "vitest run",
+    "lint": "oxlint ."
+  },
+  "devDependencies": {
+    "@fixture/test-runner": "workspace:*",
+    "@resiliencejs/cancellation": "workspace:^",
+    "@resiliencejs/sync": "workspace:^",
+    "@resiliencejs/time": "workspace:^",
+    "@types/node": "catalog:",
+    "fast-check": "catalog:",
+    "tsdown": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "peerDependencies": {
+    "@resiliencejs/sync": "workspace:^"
+  }
+}

@@ -28,6 +28,7 @@ import {
   type DestructionFailure,
   type WaitOptions,
 } from '@resiliencejs/sync'
+import { Queue } from '@resiliencejs/admission'
 import { Mutex as AsyncMutex, Semaphore as AsyncMutexSemaphore } from 'async-mutex'
 import asyncRetry from 'async-retry'
 import { Sema } from 'async-sema'
@@ -325,6 +326,75 @@ const autoResetLibraries: Scenario['libraries'] = {
   'resilience (scope)': () =>
     handOff(resilienceAutoReset, resilienceAutoReset.wait({ scope: liveScope })),
 }
+
+/** The least code that passes values on: a list of values and a list of resolvers. */
+class HandWrittenValueQueue {
+  readonly #values: string[] = []
+  readonly #consumers: ((value: string) => void)[] = []
+
+  enqueue(value: string): void {
+    const resolve = this.#consumers.shift()
+    if (resolve === undefined) this.#values.push(value)
+    else resolve(value)
+  }
+
+  dequeue(): Promise<string> {
+    const value = this.#values.shift()
+    if (value !== undefined) return Promise.resolve(value)
+    return new Promise((resolve) => {
+      this.#consumers.push(resolve)
+    })
+  }
+}
+
+const handWrittenValueQueue = new HandWrittenValueQueue()
+const resilienceQueue = new Queue<string>()
+const observedQueue = new Queue<string>({ onEvent: (): void => {} })
+
+async function valueOf(delivery: Promise<{ readonly value: string }>): Promise<string> {
+  return (await delivery).value
+}
+
+/** Passes one value through a queue, starting with either side. */
+function passValue(options?: WaitOptions, queue = resilienceQueue): Record<Side, Run> {
+  return {
+    producer: (): Promise<string> => {
+      workCalls++
+      queue.tryEnqueue(VALUE)
+      return valueOf(queue.dequeue(options))
+    },
+    consumer: (): Promise<string> => {
+      workCalls++
+      const delivery = valueOf(queue.dequeue(options))
+      queue.tryEnqueue(VALUE)
+      return delivery
+    },
+  }
+}
+
+type Side = 'producer' | 'consumer'
+
+const handWrittenPass: Record<Side, Run> = {
+  producer: (): Promise<string> => {
+    workCalls++
+    handWrittenValueQueue.enqueue(VALUE)
+    return handWrittenValueQueue.dequeue()
+  },
+  consumer: (): Promise<string> => {
+    workCalls++
+    const delivery = handWrittenValueQueue.dequeue()
+    handWrittenValueQueue.enqueue(VALUE)
+    return delivery
+  },
+}
+
+const queueLibraries = (first: Side): Scenario['libraries'] => ({
+  'hand-written': handWrittenPass[first],
+  resilience: passValue()[first],
+  'resilience (observed)': passValue(undefined, observedQueue)[first],
+  'resilience (signal)': passValue({ signal: liveSignal })[first],
+  'resilience (scope)': passValue({ scope: liveScope })[first],
+})
 
 function conditionWake(blocked: number): Record<string, Run> {
   const condition = new Condition()
@@ -1985,6 +2055,20 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
           void group.track(() => start(fail))
         }).then(() => VALUE, messageOf),
     },
+  },
+  'queue-buffered': {
+    description: 'Enqueue a value, then dequeue it.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: queueLibraries('producer'),
+  },
+  'queue-handoff': {
+    description: 'Wait for a value, then enqueue it.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: queueLibraries('consumer'),
   },
   latch: {
     description: 'Create a latch, start waiting for it and make the two reports that open it.',

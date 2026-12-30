@@ -1,3 +1,4 @@
+import { Queue } from '@resiliencejs/admission'
 import { createCancellationScope } from '@resiliencejs/cancellation'
 import { execute } from '@resiliencejs/execution'
 import { AsyncSignal, Condition, ResourcePool, Singleflight } from '@resiliencejs/sync'
@@ -22,6 +23,12 @@ export async function waitWithUsing(signal: AbortSignal): Promise<void> {
   using scope = createCancellationScope({ signal })
   ready.set()
   await ready.wait({ signal, scope })
+}
+
+export async function dequeueWithSignal(signal: AbortSignal): Promise<string> {
+  const queue = new Queue<string>()
+  await queue.enqueue('a', { signal })
+  return (await queue.dequeue({ signal })).value
 }
 
 export async function closeFlightsWithUsing(): Promise<number> {
