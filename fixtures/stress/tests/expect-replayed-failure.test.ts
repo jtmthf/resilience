@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { RETAINED_LIMIT } from '../src/retention.ts'
 import { verifyRetained } from '../src/verify.ts'
 import { expectReplayedFailure, expectSameFailure } from './expect-replayed-failure.ts'
 
@@ -22,16 +23,21 @@ it('replays a retention failure even when collection leaves two fewer objects al
 })
 
 const output = `FAIL sample seed=7
-Error: Retained 458 tracked objects after quiescence (limit 32)
+Error: Retained 458 tracked objects after quiescence (limit ${RETAINED_LIMIT})
 Trace (last 3 of 3 recorded actions):
   #1 spawn id=1
   #2 join
-  #3 retained retained=458 limit=32
+  #3 retained retained=458 limit=${RETAINED_LIMIT}
 Replay: pnpm check:stress sample --seed 7`
+
+it('accepts the unchanged retention report', () => {
+  const failure = { ok: false, output }
+  expectSameFailure({ first: failure, replay: failure, message: /Retained \d+ tracked/ })
+})
 
 it.each([
   { field: 'error', before: 'Error:', after: 'TypeError:' },
-  { field: 'limit', before: '(limit 32)', after: '(limit 33)' },
+  { field: 'limit', before: `(limit ${RETAINED_LIMIT})`, after: `(limit ${RETAINED_LIMIT + 1})` },
   { field: 'seed', before: 'seed=7', after: 'seed=8' },
   { field: 'command', before: '--seed 7', after: '--seed 8' },
   { field: 'action', before: 'spawn', after: 'track' },
@@ -59,7 +65,7 @@ it('rejects a successful replay', () => {
 })
 
 it('rejects counts at the limit even when both reports agree', () => {
-  const failure = { ok: false, output: output.replaceAll('458', '32') }
+  const failure = { ok: false, output: output.replaceAll('458', String(RETAINED_LIMIT)) }
   expect(() =>
     expectSameFailure({ first: failure, replay: failure, message: /Retained \d+ tracked/ }),
   ).toThrow()
@@ -67,7 +73,7 @@ it('rejects counts at the limit even when both reports agree', () => {
 
 it('compares the whole trace for unrelated failures', () => {
   const other = output.replace(
-    'Retained 458 tracked objects after quiescence (limit 32)',
+    `Retained 458 tracked objects after quiescence (limit ${RETAINED_LIMIT})`,
     'Lost a child',
   )
   expect(() =>

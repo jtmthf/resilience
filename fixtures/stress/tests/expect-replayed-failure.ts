@@ -34,14 +34,13 @@ export function expectSameFailure({
 function comparableFailure(output: string): string {
   const lines = output.split('\n')
   const error = lines[1] ?? ''
-  const count = /^Error: Retained (\d+) tracked objects after quiescence \(limit \d+\)$/.exec(
+  const match = /^Error: Retained (\d+) tracked objects after quiescence \(limit (\d+)\)$/.exec(
     error,
-  )?.[1]
+  )
+  const count = match?.[1]
   if (count === undefined) return output
 
-  expect(error).toBe(
-    `Error: Retained ${count} tracked objects after quiescence (limit ${RETAINED_LIMIT})`,
-  )
+  expect(match?.[2]).toBe(String(RETAINED_LIMIT))
   expect(Number(count)).toBeGreaterThan(RETAINED_LIMIT)
   const last = lines.at(-2) ?? ''
   expect(last.replace(/^  #\d+ /, '')).toBe(`retained retained=${count} limit=${RETAINED_LIMIT}`)
