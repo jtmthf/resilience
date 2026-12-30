@@ -87,14 +87,17 @@ describe('an operation whose work reads its context late', () => {
 
   it('reports when it and each attempt started, not when that was read', async () => {
     const before = systemTimeSource.monotonicNow()
+    let called: MonotonicInstant | undefined
     let context: AttemptContext | undefined
     await execute(async (received: AttemptContext) => {
+      called = systemTimeSource.monotonicNow()
       await systemTimeSource.sleep(Duration.milliseconds(20))
       context = received
     })
     const { operation, attempt } = context ?? expect.unreachable()
-    const limit = before.add(Duration.milliseconds(20))
-    expect(attempt.startedAt.until(limit).nanoseconds).toBeGreaterThan(0n)
+    const latest = called ?? expect.unreachable()
+    expect(attempt.startedAt.since(before).nanoseconds).toBeGreaterThanOrEqual(0n)
+    expect(latest.since(attempt.startedAt).nanoseconds).toBeGreaterThanOrEqual(0n)
     expect(operation.startedAt.equals(attempt.startedAt)).toBe(true)
   })
 
