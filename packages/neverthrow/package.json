@@ -1,6 +1,6 @@
 {
   "name": "@resiliencejs/neverthrow",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Run resilience pipelines over work that returns a neverthrow Result.",
   "homepage": "https://github.com/jtmthf/resilience/tree/main/packages/neverthrow#readme",
   "bugs": "https://github.com/jtmthf/resilience/issues",

@@ -183,10 +183,42 @@ Each increment includes documentation, tests, applicable models and performance 
 
 ## Exit criteria
 
-- [ ] Tasks 38–48 work independently with documented ownership, interruption, disposal and unsupported usage.
-- [ ] ES2024 adoption is documented. Verify all five runtime families, inference, public declarations, core identity and packed installation.
-- [ ] Record the TLA+ and Quint comparison in an [ADR](adr/0028-model-synchronization-protocols-in-tla.md). Check selected protocols and corresponding implementation properties.
-- [ ] Stress workloads demonstrate conservation, progress under stated assumptions and bounded retention.
-- [ ] Preserve Phase 4 performance and benchmark new hot paths against comparable alternatives.
-- [ ] Compile and run the developer guide and both integration workloads.
-- [ ] Account for deferred capabilities on the roadmap and complete an internal release rehearsal.
+- [x] Tasks 38–48 work independently with documented ownership, interruption, disposal and unsupported usage.
+- [x] ES2024 adoption is documented. Verify all five runtime families, inference, public declarations, core identity and packed installation.
+- [x] Record the TLA+ and Quint comparison in an [ADR](adr/0028-model-synchronization-protocols-in-tla.md). Check selected protocols and corresponding implementation properties.
+- [x] Stress workloads demonstrate conservation, progress under stated assumptions and bounded retention.
+- [x] Preserve Phase 4 performance and benchmark new hot paths against comparable alternatives.
+- [x] Compile and run the developer guide and both integration workloads.
+- [x] Account for deferred capabilities on the roadmap and complete an internal release rehearsal.
+
+## Exit evidence
+
+Checked on 2026-12-29 for [#187](https://github.com/jtmthf/resilience/issues/187) at 2fc9e27, on Node.js 26.15.1 and
+Apple M2. Later commits on that branch change only documents unless its pull request says otherwise.
+
+| Command             | Result                                                                                                                                                   |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm check`        | Passed. Covers formatting, lint, types with both compilers, tests, the executable guide, both workloads and a packed installation of all eight packages. |
+| `pnpm check:compat` | Passed 4,909 tests across Node.js, Chromium and Workers, and 1,569 each on Bun 1.5.0 and Deno 2.9.9. CI repeats it on Node.js 24.24.0, the minimum.      |
+| `pnpm check:models` | Passed all 102 configurations. Every one that breaks a rule gives the expected counterexample.                                                           |
+| `pnpm check:stress` | Passed all 18 workloads at or above their minimum sizes with their default seeds. At most 4 objects remained after quiescence, against a limit of 32.    |
+| Release preview     | Versioned a disposable clone, repeated `pnpm check` there and dry-ran the upload of all eight archives. Nothing was published.                           |
+
+**Models.** The nine larger explorations pass too. Each protocol's [README](../models/README.md) gives its bounds,
+counterexamples, progress assumptions and the tests that hold the implementation to the same properties. The large pool
+configurations had grown too slow to finish, so they now check safety with interchangeable callers and slots. Progress is
+checked at the smaller bounds.
+
+**Stress.** The [stress guide](../fixtures/stress/README.md) lists sizes, seeds, conservation checks and progress
+assumptions, and explains how to replay a failure.
+
+**Performance.** The five Phase 4 scenarios take 0–3% more time than before Phase 5 and allocate at most 6% more, below
+every trigger. The [exit measurements](../fixtures/bench/sync-baseline.md#phase-5-exit-measurements) also compare each
+established synchronization path with the revision that introduced it. That found slowdowns of up to 40%. Three of the seven worst rows are cleared and four reduced. The pool's are unchanged.
+The [remaining ones](../fixtures/bench/sync-baseline.md#remaining-regressions), up to 13% or 0.1 µs, pay for behavior that
+the first versions lacked.
+
+**Release.** The rehearsal produces cancellation, core, execution, policies, schedule and time 0.2.0, whose notes state the
+ES2024 baseline, and the first releases of sync and neverthrow at 0.1.0. It found that neverthrow would have been released
+as 0.0.0. The [roadmap](roadmap.md) carries dynamic barrier membership, active-key limits, multi-key acquisition and
+per-key configuration. Installation from the registry and production workloads remain unverified.

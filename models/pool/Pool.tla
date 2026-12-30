@@ -3,7 +3,7 @@
 \* unfinished creation is assigned to at most one waiting caller, who receives its failure. If the pool
 \* validates, so is each candidate being checked, and a caller whose candidate is unhealthy waits on.
 \* Nobody relies on work whose caller was interrupted: a "signalled" creation or an "abandoned" check.
-EXTENDS Naturals, Sequences, FiniteSets
+EXTENDS Naturals, Sequences, FiniteSets, TLC
 CONSTANTS Callers, Slots, Validates, Bug
 None == 0
 \* The slots in trusted hold a resource that is new or passed its check, and has not been idle or lent since.
@@ -296,6 +296,9 @@ ArrivalOrder == [][\A c \in Callers :
     \A i \in 1..Len(queue) : queue[i] = c =>
       \A j \in 1..(i - 1) : caller'[queue[j]] # "waiting"]_vars
 OwnershipKept == [][\A c \in Callers : caller[c] = "owner" => caller'[c] \in {"owner", "returned"}]_vars
+\* Renaming callers or slots changes nothing. The large configurations check safety once per group of equivalent
+\* states. TLC cannot check progress this way.
+Symmetry == Permutations(Callers) \cup Permutations(Slots)
 Served == <>[](\A c \in Callers : caller[c] \in Ended)
 Quiescent == <>[](\A x \in Slots : phase[x] \in {"free", "idle"})
 ====

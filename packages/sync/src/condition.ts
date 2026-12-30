@@ -156,28 +156,37 @@ export class Condition {
 
   /** Wakes the waits that a scan reaches, or returns false if operations that listeners requested must go first. */
   #scan(scan: Scan): boolean {
+    const { generation } = scan
     let entry = scan.next === 'first' ? this.#first : scan.next
-    for (; entry && entry.generation <= scan.generation; entry = entry.next) {
+    for (; entry && entry.generation <= generation; entry = entry.next) {
       if (this.#operations.interrupted) {
         scan.next = entry
         return false
       }
       if (entry.checking || entry.waiter.catchUp()) continue
       const { predicate } = entry
-      try {
-        if (predicate) {
-          entry.checking = true
-          const ready = this.#operations.callBack(() => eligible(predicate))
-          if (entry.waiter.catchUp() || !ready) continue
+      if (predicate) {
+        // Every notification runs this for each predicate, so the outcome is not wrapped in an object.
+        let ready = false
+        let failure: { readonly reason: unknown } | undefined
+        entry.checking = true
+        const requests = this.#operations.pause()
+        try {
+          ready = eligible(predicate)
+        } catch (error) {
+          failure = { reason: error }
         }
-      } catch (error) {
-        if (entry.waiter.catchUp()) continue
-        this.#remove(entry)
-        entry.waiter.reject(error)
-        entry.waiter.release()
-        continue
-      } finally {
+        this.#operations.resume(requests)
+        const ended = entry.waiter.catchUp()
         entry.checking = false
+        if (ended) continue
+        if (failure) {
+          this.#remove(entry)
+          entry.waiter.reject(failure.reason)
+          entry.waiter.release()
+          continue
+        }
+        if (!ready) continue
       }
       this.#remove(entry)
       entry.waiter.resolve(nothing)

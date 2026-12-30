@@ -23,6 +23,10 @@ type Placement<K, T> =
       readonly work: Work<T>
     }
 
+// Shared, because every call and flight passes through these states.
+const nowhere = { kind: 'none' } as const
+const finished = { kind: 'finished' } as const
+
 interface Call<K, T> {
   readonly waiter: Waiter<T>
   placement: Placement<K, T>
@@ -143,7 +147,7 @@ export class Singleflight<K, T> {
       waiter.release()
       return waiter.promise
     }
-    call = { waiter, placement: { kind: 'none' } }
+    call = { waiter, placement: nowhere }
     const flight = this.#flights.get(key)
     if (flight === undefined) {
       this.#start({ key, call, work })
@@ -227,7 +231,7 @@ export class Singleflight<K, T> {
   #leave(call: Call<K, T>): void {
     const placement = call.placement
     if (placement.kind === 'none') return
-    call.placement = { kind: 'none' }
+    call.placement = nowhere
     this.#pending--
     const { flight } = placement
     const state = flight.state
@@ -244,7 +248,7 @@ export class Singleflight<K, T> {
 
   #endCall(call: Call<K, T>, end: (waiter: Waiter<T>) => void): void {
     if (call.placement.kind === 'none') return
-    call.placement = { kind: 'none' }
+    call.placement = nowhere
     this.#pending--
     end(call.waiter)
   }
@@ -293,7 +297,7 @@ export class Singleflight<K, T> {
     const state = flight.state
     if (state.kind !== 'active') return
     const calls = state.calls
-    flight.state = { kind: 'finished' }
+    flight.state = finished
     // Catching up can run listeners that use the key again. They must start a fresh flight.
     if (this.#flights.get(flight.key) === flight) this.#flights.delete(flight.key)
     for (const call of calls) call.waiter.catchUp()
@@ -350,7 +354,7 @@ export class Singleflight<K, T> {
       scope: createCancellationScope(),
       state: { kind: 'active', calls },
     }
-    flight.state = { kind: 'finished' }
+    flight.state = finished
     for (const call of survivors) {
       calls.add(call)
       call.placement = { kind: 'joined', flight: next }
@@ -362,7 +366,7 @@ export class Singleflight<K, T> {
 
   #retire(flight: Flight<K, T>): void {
     if (this.#flights.get(flight.key) === flight) this.#flights.delete(flight.key)
-    flight.state = { kind: 'finished' }
+    flight.state = finished
     flight.scope.dispose()
     this.#checkDrain()
   }
