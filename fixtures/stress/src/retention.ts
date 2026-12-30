@@ -44,7 +44,7 @@ export function createRetentionProbe(): RetentionProbe {
 /**
  * Catches records that hold none of the tracked objects. Call the check after each segment of a
  * run, once a probe has collected garbage. It compares the heap with its lowest size after an
- * earlier segment. The first segment also pays for compiling the code.
+ * earlier segment. Compiling the code happens mostly in the first segment, before any comparison.
  *
  * The heap includes whatever else the process allocates, so one reading can be far too high. Growth
  * counts only if it survives further collections.

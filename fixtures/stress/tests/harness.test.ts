@@ -197,8 +197,14 @@ describe('heap growth check', () => {
   /** Takes 8 bytes for each item, so this is twice the limit. */
   const allocate = (): number[] => Array.from({ length: 128 * 1_024 }, (_, index) => index)
 
+  /** Collects garbage as a workload does before each check. */
+  const settleHeap = async (): Promise<void> => {
+    await createRetentionProbe().countRetained()
+  }
+
   it('passes when the growth is gone after another collection', async () => {
     const checkHeapGrowth = createHeapGrowthCheck()
+    await settleHeap()
     await checkHeapGrowth()
     const memory = { spike: allocate() }
     const check = checkHeapGrowth()
@@ -208,7 +214,7 @@ describe('heap growth check', () => {
 
   it('reports growth that remains', async () => {
     const checkHeapGrowth = createHeapGrowthCheck()
-    await createRetentionProbe().countRetained()
+    await settleHeap()
     await checkHeapGrowth()
     const kept = allocate()
     await expect(checkHeapGrowth()).rejects.toThrow('The heap grew by more than 524288 bytes')
@@ -220,7 +226,7 @@ describe('heap growth check', () => {
     const memory = { spike: [...allocate(), ...allocate()], kept: [0] }
     await checkHeapGrowth()
     memory.spike = []
-    await createRetentionProbe().countRetained()
+    await settleHeap()
     await checkHeapGrowth()
     memory.kept = allocate()
     await expect(checkHeapGrowth()).rejects.toThrow('The heap grew by more than 524288 bytes')
