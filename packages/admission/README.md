@@ -139,7 +139,7 @@ const queue = new Queue<Mail>({
 | ---------------------- | -------------------------------------------------------------------- |
 | `item.enqueued`        | The queue accepted a value                                           |
 | `item.dequeued`        | A consumer received a value                                          |
-| `consumer.waiting`     | A `dequeue()` found no value and started to wait                     |
+| `consumer.waiting`     | A `dequeue()` or iterator found no value and started to wait         |
 | `item.discarded`       | Disposal gave up a value, before `onDiscard` receives it             |
 | `consumer.interrupted` | An interruption, a failing clock or leaving an iterator ended a wait |
 | `consumer.closed`      | Closure or disposal ended a wait                                     |

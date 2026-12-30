@@ -110,6 +110,7 @@ class ReceiverWait<T, Result> implements Consumer<T> {
   end(cause: EndCause): void {
     const { exhausted } = this.#receiver
     if (cause === 'disposed' || exhausted === undefined) this.waiter.reject(closedError())
+    // Requests of a caller that left end in the same way as those on an exhausted queue.
     else this.waiter.resolve(() => exhausted)
   }
 }
@@ -285,7 +286,7 @@ export class Queue<T> {
    * Dequeues a value for each turn of a `for await` loop, which ends once the
    * queue is closed and has no values left. The loop throws the original reason
    * if a wait is interrupted, and a {@link ClosedError} if the queue is disposed
-   * with values or waits outstanding.
+   * before it was closed and had delivered every value.
    *
    * Leaving the loop does not affect the queue or its other consumers. The loop
    * owns the value of the turn it leaves.
