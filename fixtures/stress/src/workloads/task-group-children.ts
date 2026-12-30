@@ -114,7 +114,7 @@ export function taskGroupChildren({
         retained = Math.max(retained, await verifyRetained({ probe, trace }))
         const kept = await failures.countRetained()
         if (kept !== segment) throw new Error(`Expected ${segment} kept failures, received ${kept}`)
-        checkHeapGrowth()
+        await checkHeapGrowth()
       }
 
       const progress = { joined: false }

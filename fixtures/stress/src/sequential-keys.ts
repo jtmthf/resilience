@@ -115,7 +115,7 @@ export function sequentialKeys({
           if (id % 4_096 === 0) await nextTurn()
         }
         retained = Math.max(retained, await verifyRetained({ probe, trace }))
-        checkHeapGrowth()
+        await checkHeapGrowth()
       }
 
       gate.resolve(hot)
