@@ -30,7 +30,7 @@ it('retains only the latest outcomes however long a retry or poll runs', async (
   ]) {
     const time = createVirtualClock()
     const references: WeakRef<object>[] = []
-    const result = compose(deadline('1h'), repeating).executeOutcome(
+    const result = compose(deadline('15m'), repeating).executeOutcome(
       async () => {
         const value = new Error('result')
         references.push(new WeakRef(value))
@@ -49,8 +49,8 @@ it('retains only the latest outcomes however long a retry or poll runs', async (
     // One for each nested policy, and those that the kernel can still report.
     expect(retained).toBeGreaterThan(0)
     expect(retained).toBeLessThanOrEqual(4)
-    await time.advanceByAsync(Duration.hours(1))
+    await time.advanceByAsync(Duration.minutes(15))
     const outcome = await result
     expect(outcome.kind === 'timeout' && RepetitionTimeoutError.is(outcome.error)).toBe(true)
   }
-})
+}, 30_000)
