@@ -18,7 +18,7 @@ Run `pnpm check:models models/pool/Pool.cfg` from the workspace root.
 | `Pool.validate.large.cfg`  |       4 |     3 |          22,745 | pass   |
 
 The large configurations run only when named. They check safety alone and treat callers and slots as interchangeable,
-so they count each group of equivalent states once. The others also check progress and count every state.
+so they count each group of equivalent states once.
 `Served` and `Quiescent` assume that lifecycle work settles, owners return, quarantined slots are reconciled,
 overdue deadlines are noticed and the microtasks of reservations and pending supply run. The model does not check
 which idle resource is lent first, and models explicit `Reconcile` as an external action because independent

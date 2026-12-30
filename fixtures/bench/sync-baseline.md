@@ -727,8 +727,8 @@ clear gain in time, which did not justify a separate case for work that first re
 The existing primitives and execution packages have not changed, so their scenarios were not measured again.
 
 `flight-abandoned` and `flight-closed` cover the abandonment and draining paths added in #182. `flight-crowd` gives
-one key 10,000 callers and `flight-unique` uses a new object key for each call. These and `keyed-unique` have no
-recorded results yet ([#187](https://github.com/jtmthf/resilience/issues/187)).
+one key 10,000 callers and `flight-unique` uses a new object key for each call. The
+[exit measurements](#phase-5-exit-measurements) record them.
 
 ## Concurrent resource acquisition (#176)
 
@@ -786,7 +786,9 @@ No row reached a trigger. A callback saves the permit and two suspensions, well 
 hand-written row. The time saved by a manual lease is within that drift, but its allocation is lower. The source of
 the other primitives has not changed, so their scenarios were not measured again.
 
-## Pool comparisons for #187
+## Pool comparisons
+
+The [exit measurements](#phase-5-exit-measurements) record these scenarios.
 
 Run `pnpm bench pool-use pool-validate pool-replace pool-create pool-contended`. Each process checks one successful work call before timing, warming the reusable slot. No row performs external I/O.
 
@@ -796,3 +798,337 @@ Run `pnpm bench pool-use pool-validate pool-replace pool-create pool-contended`.
 - `pool-contended` queues 1,000 calls on one slot. All three serialize work. The handwritten FIFO has no cancellation or lifecycle management. generic-pool uses its default priority queue and raw resources. Only Resilience exercises live scope and signal subscriptions. This measures throughput across a batch.
 
 Tarn checks resources on acquisition and schedules idle reaping. generic-pool allows a validation-free callback path and explicit destruction on the same pool API, so it supplies the comparison here.
+
+## Phase 5 exit measurements
+
+Measured for [#187](https://github.com/jtmthf/resilience/issues/187) on Node.js v26.15.1, Apple M2, darwin 27.3.0
+arm64, on mains power with no other builds or tests running. The one-minute load average was mostly between 2 and 4.
+It was still falling from earlier work during the first execution pair, from 9.7, and the first signal pair, from 8.6.
+
+Each comparison alternates which revision runs first. Times are the median of the runs in µs/op, and each ratio is the
+median of the paired ratios.
+
+### Execution scenarios
+
+Five pairs compare the Phase 4 baseline, 829fa5708b629dee7966894108f12661ebbd6e6e, with
+9b7bff6929c1fffb9ef9bf667625ca6e33605943. The harness of the older revision rounds to two decimals of a microsecond
+and one of a kilobyte, so ratios of small values are coarse. The hand-written rows show the same effect.
+
+| Scenario   | Library      | Before | After | Time ratio | Ratio range |         KB/op | KB ratio |
+| ---------- | ------------ | -----: | ----: | ---------: | ----------: | ------------: | -------: |
+| `retry`    | hand-written |  0.090 | 0.090 |       1.00 |   0.99–1.01 | 0.500 / 0.529 |     1.06 |
+| `retry`    | resilience   |  0.120 | 0.123 |       1.03 |   1.02–1.03 | 0.700 / 0.741 |     1.06 |
+| `timeout`  | hand-written |  0.480 | 0.474 |       0.99 |   0.97–1.02 | 2.100 / 2.116 |     1.01 |
+| `timeout`  | resilience   |  1.730 | 1.750 |       1.01 |   0.99–1.01 | 6.400 / 6.519 |     1.02 |
+| `fallback` | hand-written |  0.360 | 0.365 |       1.01 |   1.01–1.02 | 0.500 / 0.468 |     0.94 |
+| `fallback` | resilience   |  0.440 | 0.441 |       1.00 |   0.98–1.00 | 1.100 / 1.093 |     0.99 |
+| `pipeline` | hand-written |  0.540 | 0.531 |       0.98 |   0.98–0.99 | 2.700 / 2.758 |     1.02 |
+| `pipeline` | resilience   |  2.110 | 2.128 |       1.01 |   1.00–1.01 | 8.000 / 8.082 |     1.01 |
+| `recovery` | hand-written |  4.220 | 4.160 |       0.99 |   0.99–1.02 | 2.700 / 2.692 |     1.00 |
+| `recovery` | resilience   |  4.340 | 4.373 |       1.01 |   1.00–1.02 | 3.900 / 3.887 |     1.00 |
+
+No row reached a trigger. Throughput of `recovery` is unchanged.
+
+### Regressions found and fixed
+
+The first comparison, at 9b7bff6, confirmed regressions in established paths that no pull request had reported. The
+queue that keeps listeners from nesting ([#218](https://github.com/jtmthf/resilience/issues/218)) allocated two arrays
+for each `set()` or notification and a closure for each predicate. Singleflight allocated an object for each constant
+state. Revision c2fe23c2 allocates those only when a listener requests more work, and shares the constants.
+
+| Scenario                  | Library            | Time ratio before the fix | After it |
+| ------------------------- | ------------------ | ------------------------: | -------: |
+| `condition-mixed`         | resilience         |                      1.40 |     1.06 |
+| `condition-plain`         | resilience         |                      1.12 |     1.05 |
+| `signal-wake`             | resilience         |                      1.15 |     1.02 |
+| `signal-interruptible`    | resilience (scope) |                      1.11 |     1.04 |
+| `signal-auto-reset-queue` | resilience         |                      1.08 |     0.98 |
+| `latch`                   | resilience         |                      1.17 |     1.13 |
+| `flight-reuse`            | resilience         |                      1.10 |     1.07 |
+
+### Established synchronization paths
+
+Three pairs each compare c2fe23c, which holds the fixes, with the revision that first had the scenarios: e030814 for
+signals and conditions, f932442 for latches and task groups, and 202b596 for singleflight.
+
+| Scenario                  | Library                       | Before | After | Time ratio | Ratio range |         KB/op | KB ratio |
+| ------------------------- | ----------------------------- | -----: | ----: | ---------: | ----------: | ------------: | -------: |
+| `condition-plain`         | resilience                    |  0.133 | 0.140 |       1.05 |   1.01–1.06 | 1.035 / 1.082 |     1.05 |
+| `condition-plain`         | hand-written                  |  0.139 | 0.140 |       1.01 |   0.99–1.02 | 1.050 / 1.049 |     1.00 |
+| `condition-mixed`         | hand-written                  |  0.178 | 0.176 |       0.99 |   0.98–1.00 | 0.896 / 0.896 |     1.00 |
+| `condition-mixed`         | resilience                    |  0.296 | 0.317 |       1.06 |   1.06–1.09 | 1.037 / 1.084 |     1.05 |
+| `signal-set`              | resilience                    |  0.084 | 0.083 |       0.99 |   0.98–1.01 | 0.562 / 0.562 |     1.00 |
+| `signal-set`              | resilience (signal and scope) |  0.088 | 0.090 |       1.03 |   0.97–1.03 | 0.563 / 0.562 |     1.00 |
+| `signal-wake`             | hand-written                  |  0.109 | 0.109 |       1.00 |   0.98–1.01 | 0.818 / 0.818 |     1.00 |
+| `signal-wake`             | resilience                    |  0.153 | 0.157 |       1.02 |   1.01–1.05 | 1.279 / 1.222 |     0.96 |
+| `signal-interruptible`    | resilience (scope)            |  0.274 | 0.284 |       1.04 |   1.03–1.04 | 1.871 / 1.824 |     0.97 |
+| `signal-interruptible`    | resilience (signal)           |  0.472 | 0.478 |       1.01 |   1.01–1.03 | 2.682 / 2.625 |     0.98 |
+| `signal-interruptible`    | resilience (signal and scope) |  0.525 | 0.536 |       1.02 |   1.01–1.03 | 2.810 / 2.756 |     0.98 |
+| `signal-auto-reset`       | resilience                    |  0.219 | 0.218 |       1.00 |   1.00–1.00 | 1.261 / 1.261 |     1.00 |
+| `signal-auto-reset`       | resilience (scope)            |  0.329 | 0.334 |       1.02 |   1.00–1.02 | 1.843 / 1.856 |     1.01 |
+| `signal-auto-reset-queue` | resilience                    |  0.446 | 0.439 |       0.98 |   0.98–0.99 | 1.357 / 1.358 |     1.00 |
+| `signal-auto-reset-queue` | resilience (scope)            |  0.705 | 0.728 |       1.03 |   0.97–1.05 | 1.937 / 1.937 |     1.00 |
+| `task-group`              | resilience                    |  0.490 | 0.494 |       1.01 |   1.00–1.01 | 1.559 / 1.638 |     1.05 |
+| `latch`                   | hand-written                  |  0.105 | 0.104 |       0.99 |   0.99–0.99 | 0.802 / 0.801 |     1.00 |
+| `latch`                   | resilience                    |  0.166 | 0.189 |       1.13 |   1.12–1.15 | 1.528 / 1.633 |     1.07 |
+| `latch`                   | resilience (scope)            |  0.294 | 0.311 |       1.06 |   1.05–1.06 | 2.131 / 2.235 |     1.05 |
+| `latch`                   | resilience (signal)           |  0.488 | 0.518 |       1.05 |   1.05–1.07 | 2.935 / 3.040 |     1.04 |
+| `latch-shared`            | hand-written                  |  0.101 | 0.101 |       1.00 |   1.00–1.00 | 0.570 / 0.570 |     1.00 |
+| `latch-shared`            | resilience                    |  0.183 | 0.182 |       0.99 |   0.99–0.99 | 1.142 / 1.141 |     1.00 |
+| `latch-shared`            | resilience (scope)            |  0.370 | 0.371 |       1.00 |   1.00–1.00 | 1.651 / 1.650 |     1.00 |
+| `latch-shared`            | resilience (signal)           |  0.452 | 0.452 |       1.00 |   1.00–1.00 | 1.918 / 1.915 |     1.00 |
+| `flight-reuse`            | hand-written                  |  0.195 | 0.199 |       1.02 |   1.01–1.05 | 0.963 / 0.963 |     1.00 |
+| `flight-reuse`            | resilience                    |  0.617 | 0.662 |       1.07 |   1.06–1.08 | 1.965 / 2.089 |     1.06 |
+| `flight-reuse`            | resilience (scope)            |  0.811 | 0.860 |       1.06 |   1.05–1.07 | 2.591 / 2.717 |     1.05 |
+| `flight-reuse`            | resilience (signal)           |  0.942 | 1.045 |       1.11 |   1.11–1.12 | 3.364 / 3.483 |     1.04 |
+| `flight-reuse`            | resilience (reads signal)     |  0.978 | 1.009 |       1.03 |   1.03–1.04 | 2.353 / 2.481 |     1.05 |
+| `flight-independent`      | hand-written                  |  0.234 | 0.236 |       1.01 |   1.01–1.01 | 1.008 / 1.008 |     1.00 |
+| `flight-independent`      | resilience                    |  0.665 | 0.566 |       0.84 |   0.83–0.86 | 2.017 / 2.124 |     1.05 |
+| `flight-independent`      | resilience (scope)            |  0.865 | 0.757 |       0.88 |   0.87–0.88 | 2.542 / 2.658 |     1.05 |
+| `flight-independent`      | resilience (signal)           |  0.939 | 0.808 |       0.86 |   0.86–0.87 | 2.804 / 2.922 |     1.04 |
+| `flight-independent`      | resilience (reads signal)     |  1.022 | 0.935 |       0.92 |   0.91–0.92 | 2.374 / 2.482 |     1.05 |
+| `flight-shared`           | hand-written                  |  0.063 | 0.062 |       1.00 |   0.98–1.00 | 0.210 / 0.210 |     1.00 |
+| `flight-shared`           | resilience                    |  0.224 | 0.207 |       0.93 |   0.92–0.93 | 0.688 / 0.771 |     1.12 |
+| `flight-shared`           | resilience (reads signal)     |  0.226 | 0.212 |       0.94 |   0.93–0.94 | 0.745 / 0.829 |     1.11 |
+| `flight-shared`           | resilience (scope)            |  0.413 | 0.364 |       0.88 |   0.88–0.88 | 1.245 / 1.319 |     1.06 |
+| `flight-shared`           | resilience (signal)           |  0.492 | 0.434 |       0.88 |   0.88–0.89 | 1.512 / 1.591 |     1.05 |
+
+The code behind the remaining rows is the same at 9b7bff6, which three pairs each compare with e030814 for permits and
+semaphores, f932442 for locks, barriers and keyed mutexes, and 0ddf5e6 for the pool. `pool-use` compares with f932442,
+where the pool still ran on a semaphore.
+
+| Scenario                       | Library               | Before | After | Time ratio | Ratio range |         KB/op | KB ratio |
+| ------------------------------ | --------------------- | -----: | ----: | ---------: | ----------: | ------------: | -------: |
+| `permit`                       | hand-written          |  0.042 | 0.042 |       1.00 |   0.98–1.02 | 0.097 / 0.097 |     1.00 |
+| `permit`                       | resilience            |  0.048 | 0.047 |       1.00 |   0.92–1.02 | 0.137 / 0.137 |     1.00 |
+| `semaphore`                    | hand-written          |  0.088 | 0.086 |       0.98 |   0.98–1.01 | 0.529 / 0.529 |     1.00 |
+| `semaphore`                    | resilience            |  0.092 | 0.094 |       1.02 |   0.99–1.03 | 0.586 / 0.586 |     1.00 |
+| `semaphore-contended`          | hand-written          |  0.184 | 0.183 |       0.99 |   0.98–1.01 | 1.035 / 1.035 |     1.00 |
+| `semaphore-contended`          | resilience            |  0.226 | 0.228 |       1.01 |   1.00–1.02 | 1.835 / 1.835 |     1.00 |
+| `semaphore-contended`          | resilience (scope)    |  0.409 | 0.416 |       1.02 |   1.00–1.03 | 2.412 / 2.375 |     0.98 |
+| `semaphore-contended`          | resilience (signal)   |  0.490 | 0.500 |       1.02 |   1.01–1.02 | 2.647 / 2.647 |     1.00 |
+| `semaphore-cancellation`       | hand-written (signal) |  0.754 | 0.748 |       0.98 |   0.98–1.02 | 2.038 / 2.037 |     1.00 |
+| `semaphore-cancellation`       | resilience (scope)    |  1.200 | 1.181 |       0.98 |   0.97–0.98 | 3.507 / 3.508 |     1.00 |
+| `semaphore-cancellation`       | resilience (signal)   |  3.846 | 3.874 |       1.01 |   0.99–1.02 | 5.737 / 5.777 |     1.01 |
+| `semaphore-weighted`           | hand-written          |  0.091 | 0.092 |       1.01 |   0.99–1.06 | 0.562 / 0.545 |     0.97 |
+| `semaphore-weighted`           | resilience            |  0.092 | 0.094 |       1.02 |   1.01–1.04 | 0.587 / 0.603 |     1.03 |
+| `semaphore-weighted-contended` | hand-written          |  0.198 | 0.198 |       1.00 |   0.99–1.01 | 1.075 / 1.059 |     0.99 |
+| `semaphore-weighted-contended` | resilience            |  0.238 | 0.248 |       1.04 |   1.03–1.05 | 1.867 / 1.899 |     1.02 |
+| `semaphore-weighted-contended` | resilience (scope)    |  0.430 | 0.436 |       1.02 |   0.99–1.02 | 2.385 / 2.428 |     1.02 |
+| `semaphore-resize`             | hand-written          |  0.176 | 0.176 |       1.00 |   1.00–1.01 | 1.091 / 1.074 |     0.98 |
+| `semaphore-resize`             | resilience            |  0.230 | 0.231 |       1.00 |   0.99–1.01 | 1.805 / 1.806 |     1.00 |
+
+| Scenario          | Library                | Before | After | Time ratio | Ratio range |         KB/op | KB ratio |
+| ----------------- | ---------------------- | -----: | ----: | ---------: | ----------: | ------------: | -------: |
+| `mutex`           | resilience             |  0.094 | 0.093 |       1.00 |   0.99–1.01 | 0.586 / 0.586 |     1.00 |
+| `mutex`           | hand-written           |  0.093 | 0.093 |       1.00 |   0.97–1.02 | 0.561 / 0.561 |     1.00 |
+| `mutex`           | resilience (Semaphore) |  0.094 | 0.094 |       1.00 |   0.98–1.01 | 0.586 / 0.586 |     1.00 |
+| `mutex-acquire`   | hand-written           |  0.077 | 0.078 |       1.01 |   1.00–1.01 | 0.449 / 0.449 |     1.00 |
+| `mutex-acquire`   | resilience             |  0.098 | 0.097 |       0.98 |   0.98–1.00 | 0.546 / 0.546 |     1.00 |
+| `mutex-acquire`   | resilience (using)     |  0.205 | 0.205 |       1.00 |   0.99–1.02 | 0.827 / 0.827 |     1.00 |
+| `mutex-contended` | hand-written           |  0.183 | 0.185 |       1.01 |   0.98–1.02 | 1.035 / 1.035 |     1.00 |
+| `mutex-contended` | resilience             |  0.228 | 0.228 |       1.00 |   1.00–1.00 | 1.835 / 1.835 |     1.00 |
+| `mutex-contended` | resilience (Semaphore) |  0.227 | 0.227 |       1.00 |   1.00–1.00 | 1.835 / 1.835 |     1.00 |
+| `mutex-contended` | resilience (scope)     |  0.411 | 0.422 |       1.03 |   1.00–1.05 | 2.359 / 2.374 |     1.01 |
+| `mutex-contended` | resilience (signal)    |  0.496 | 0.497 |       1.00 |   1.00–1.01 | 2.647 / 2.647 |     1.00 |
+| `pool-use`        | hand-written           |  0.092 | 0.092 |       0.99 |   0.99–1.02 | 0.538 / 0.537 |     1.00 |
+| `pool-use`        | resilience (lease)     |  0.166 | 0.182 |       1.10 |   1.09–1.10 | 0.830 / 0.771 |     0.93 |
+| `pool-use`        | resilience             |  0.172 | 0.148 |       0.87 |   0.86–0.87 | 0.894 / 0.739 |     0.83 |
+| `lock-read`       | hand-written           |  0.092 | 0.089 |       0.98 |   0.97–1.00 | 0.562 / 0.545 |     0.97 |
+| `lock-read`       | resilience             |  0.094 | 0.096 |       1.00 |   0.99–1.02 | 0.603 / 0.603 |     1.00 |
+| `lock-read`       | resilience (Semaphore) |  0.095 | 0.093 |       0.98 |   0.98–0.99 | 0.604 / 0.603 |     1.00 |
+| `lock-write`      | hand-written           |  0.090 | 0.090 |       1.01 |   0.98–1.01 | 0.562 / 0.545 |     0.97 |
+| `lock-write`      | resilience (Semaphore) |  0.095 | 0.095 |       1.00 |   0.98–1.01 | 0.603 / 0.603 |     1.00 |
+| `lock-write`      | resilience             |  0.096 | 0.095 |       1.00 |   0.99–1.01 | 0.603 / 0.603 |     1.00 |
+| `lock-contended`  | hand-written           |  0.196 | 0.194 |       1.00 |   0.99–1.01 | 1.073 / 1.057 |     0.99 |
+| `lock-contended`  | resilience (Semaphore) |  0.247 | 0.247 |       1.00 |   1.00–1.00 | 1.891 / 1.891 |     1.00 |
+| `lock-contended`  | resilience             |  0.251 | 0.251 |       1.00 |   1.00–1.00 | 1.866 / 1.862 |     1.00 |
+| `lock-contended`  | resilience (scope)     |  0.441 | 0.448 |       1.02 |   1.01–1.04 | 2.450 / 2.469 |     1.01 |
+| `lock-contended`  | resilience (signal)    |  0.531 | 0.531 |       1.01 |   0.99–1.01 | 2.722 / 2.736 |     1.01 |
+| `barrier`         | hand-written           |  0.128 | 0.128 |       1.00 |   0.98–1.01 | 0.802 / 0.802 |     1.00 |
+| `barrier`         | resilience             |  0.200 | 0.202 |       1.01 |   1.00–1.02 | 1.689 / 1.688 |     1.00 |
+| `barrier`         | resilience (scope)     |  0.346 | 0.346 |       1.00 |   0.99–1.02 | 2.260 / 2.261 |     1.00 |
+| `barrier`         | resilience (signal)    |  0.543 | 0.544 |       1.00 |   0.99–1.01 | 3.063 / 3.062 |     1.00 |
+| `barrier-shared`  | hand-written           |  0.101 | 0.101 |       1.00 |   0.99–1.00 | 0.570 / 0.570 |     1.00 |
+| `barrier-shared`  | resilience             |  0.162 | 0.160 |       0.99 |   0.98–1.01 | 1.076 / 1.076 |     1.00 |
+| `barrier-shared`  | resilience (scope)     |  0.330 | 0.328 |       0.99 |   0.99–1.00 | 1.572 / 1.572 |     1.00 |
+| `barrier-shared`  | resilience (signal)    |  0.423 | 0.424 |       1.00 |   1.00–1.01 | 1.847 / 1.847 |     1.00 |
+
+| Scenario            | Library                   | Before | After | Time ratio | Ratio range |         KB/op | KB ratio |
+| ------------------- | ------------------------- | -----: | ----: | ---------: | ----------: | ------------: | -------: |
+| `keyed-reuse`       | resilience (kept Mutexes) |  0.108 | 0.111 |       1.03 |   0.99–1.06 | 0.587 / 0.586 |     1.00 |
+| `keyed-reuse`       | hand-written              |  0.153 | 0.161 |       1.05 |   1.05–1.06 | 0.771 / 0.770 |     1.00 |
+| `keyed-reuse`       | resilience                |  0.177 | 0.183 |       1.03 |   1.01–1.05 | 1.045 / 1.045 |     1.00 |
+| `keyed-reuse`       | resilience (signal)       |  0.178 | 0.184 |       1.04 |   1.03–1.05 | 1.077 / 1.077 |     1.00 |
+| `keyed-reuse`       | resilience (scope)        |  0.180 | 0.188 |       1.04 |   1.04–1.06 | 1.077 / 1.077 |     1.00 |
+| `keyed-independent` | resilience (kept Mutexes) |  0.142 | 0.144 |       1.01 |   1.00–1.02 | 0.699 / 0.699 |     1.00 |
+| `keyed-independent` | hand-written              |  0.200 | 0.202 |       1.01 |   1.00–1.03 | 0.816 / 0.816 |     1.00 |
+| `keyed-independent` | resilience                |  0.282 | 0.290 |       1.03 |   1.02–1.03 | 1.091 / 1.090 |     1.00 |
+| `keyed-independent` | resilience (signal)       |  0.286 | 0.292 |       1.02 |   1.01–1.02 | 1.122 / 1.122 |     1.00 |
+| `keyed-independent` | resilience (scope)        |  0.291 | 0.295 |       1.01 |   1.01–1.04 | 1.122 / 1.122 |     1.00 |
+| `keyed-contended`   | hand-written              |  0.203 | 0.209 |       1.02 |   1.00–1.03 | 1.055 / 1.055 |     1.00 |
+| `keyed-contended`   | resilience                |  0.252 | 0.248 |       0.98 |   0.97–1.00 | 1.916 / 1.877 |     0.98 |
+| `keyed-contended`   | resilience (kept Mutexes) |  0.264 | 0.263 |       1.00 |   0.98–1.03 | 1.824 / 1.824 |     1.00 |
+| `keyed-contended`   | resilience (scope)        |  0.461 | 0.462 |       1.01 |   0.99–1.01 | 2.415 / 2.414 |     1.00 |
+| `keyed-contended`   | resilience (signal)       |  0.544 | 0.539 |       0.99 |   0.98–0.99 | 2.723 / 2.707 |     0.99 |
+
+| Scenario            | Library               | Before | After | Time ratio | Ratio range |         KB/op | KB ratio |
+| ------------------- | --------------------- | -----: | ----: | ---------: | ----------: | ------------: | -------: |
+| `pool-contended`    | hand-written          |  0.202 | 0.207 |       1.00 |   0.99–1.03 | 1.101 / 1.101 |     1.00 |
+| `pool-contended`    | resilience            |  0.268 | 0.306 |       1.13 |   1.11–1.16 | 2.033 / 2.033 |     1.00 |
+| `pool-contended`    | resilience (scope)    |  0.460 | 0.511 |       1.07 |   1.04–1.11 | 2.537 / 2.560 |     1.01 |
+| `pool-contended`    | resilience (signal)   |  0.541 | 0.590 |       1.06 |   1.05–1.09 | 2.809 / 2.847 |     1.01 |
+| `pool-create`       | hand-written          |  0.116 | 0.120 |       1.01 |   0.98–1.06 | 0.682 / 0.682 |     1.00 |
+| `pool-create`       | resilience            |  0.561 | 0.652 |       1.13 |   1.11–1.17 | 3.252 / 3.321 |     1.02 |
+| `pool-create`       | resilience (scope)    |  0.708 | 0.774 |       1.09 |   1.07–1.10 | 3.889 / 3.906 |     1.00 |
+| `pool-create`       | resilience (signal)   |  0.955 | 1.022 |       1.07 |   1.05–1.10 | 4.697 / 4.714 |     1.00 |
+| `pool-cancellation` | hand-written (signal) |  0.775 | 0.777 |       1.00 |   0.96–1.01 | 2.038 / 2.038 |     1.00 |
+| `pool-cancellation` | resilience (scope)    |  1.224 | 1.173 |       0.96 |   0.94–0.97 | 3.508 / 3.509 |     1.00 |
+| `pool-cancellation` | resilience (signal)   |  3.972 | 4.162 |       1.04 |   1.03–1.06 | 5.778 / 5.778 |     1.00 |
+
+`keyed-independent`, which one earlier pair had put at the 5% trigger, takes 3% longer. The other Resilience rows for keyed
+mutexes and semaphores stay below every trigger too, as does `deferred`, with a ratio of 1.00. The hand-written map
+changed to support weights, so its 5% in `keyed-reuse` is not noise.
+
+### Remaining regressions
+
+These rows still reach a trigger. Each pays for behavior that its base lacked.
+
+| Scenario                             | Change                      | What it pays for                                                                                                                                                                             |
+| ------------------------------------ | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `condition-plain`, `condition-mixed` | 5–6% time, 0.02 µs at most  | A scan that listeners can pause. Without it, enough overdue callers overflowed the stack and some never settled (#218).                                                                      |
+| `latch`                              | 5–13% time, 0.03 µs         | The same queue, created with each latch. `latch-shared`, which spreads it over 1,000 callers, is unchanged.                                                                                  |
+| `flight-reuse`                       | 6–11% time, 0.04–0.10 µs    | Keeping the key of abandoned work and queueing later callers behind it, so that work never overlaps (#182, [ADR 0026](../../docs/adr/0026-retain-cancelled-flights-until-work-finishes.md)). |
+| `flight-shared`                      | 11–12% allocation, 83 bytes | Each caller's place, so that it can leave a flight or its queue in constant time (#182). It takes 6–12% less time.                                                                           |
+| `pool-contended`, `pool-create`      | 6–13% time, 0.04–0.09 µs    | Resizing, expiry (#178), quarantine and draining (#179). Each merge added about 5% or less, so none crossed a trigger alone.                                                                 |
+| `pool-use` with a manual lease       | 10% time, 0.02 µs           | The same. It allocates 7% less, and callback use takes 13% less time than on the semaphore.                                                                                                  |
+
+Contended throughput falls by 12% in `pool-contended`, which is also over its 10% trigger.
+
+Alternatives considered: summing the pool's slots without its destructions, which every return reads, gave no gain and
+was dropped. Creating the listener queue of a latch on demand would need a second path through each state change to save
+0.02 µs. Neither cost is visible beside the I/O that these primitives coordinate.
+
+### Deferred pool and keyed scenarios
+
+First results for the scenarios of #176–#180, #184 and #185, two runs at 9b7bff6. The
+[pool](#pool-comparisons) and [keyed](README.md#reading-the-results) guarantees are listed separately.
+
+| Scenario                     | Library                      |         µs/op |                     Range |           KB/op |
+| ---------------------------- | ---------------------------- | ------------: | ------------------------: | --------------: |
+| `pool-use`                   | hand-written                 | 0.089 / 0.094 | 0.088–0.094 / 0.091–0.095 |   0.537 / 0.537 |
+| `pool-use`                   | resilience                   | 0.148 / 0.147 | 0.145–0.156 / 0.147–0.147 |   0.739 / 0.740 |
+| `pool-use`                   | resilience (lease)           | 0.196 / 0.184 | 0.182–0.197 / 0.182–0.185 |   0.771 / 0.771 |
+| `pool-use`                   | resilience (await using)     | 0.364 / 0.332 | 0.334–0.376 / 0.331–0.334 |   1.046 / 1.046 |
+| `pool-use`                   | generic-pool                 | 0.481 / 0.462 | 0.469–0.496 / 0.449–0.470 |   1.879 / 1.877 |
+| `pool-use`                   | generic-pool (release)       | 0.490 / 0.473 | 0.473–0.505 / 0.469–0.478 |   1.815 / 1.813 |
+| `pool-validate`              | hand-written                 | 0.126 / 0.125 | 0.125–0.128 / 0.122–0.125 |   0.706 / 0.706 |
+| `pool-validate`              | resilience                   | 0.434 / 0.433 | 0.430–0.483 / 0.431–0.435 |   2.585 / 2.585 |
+| `pool-validate`              | generic-pool                 | 0.639 / 0.637 | 0.639–0.667 / 0.629–0.645 |   2.784 / 2.783 |
+| `pool-replace`               | hand-written                 | 0.167 / 0.156 | 0.155–0.168 / 0.155–0.157 |   0.834 / 0.834 |
+| `pool-replace`               | resilience                   | 0.857 / 0.807 | 0.810–0.898 / 0.803–0.809 |   3.889 / 3.886 |
+| `pool-replace`               | generic-pool                 | 1.278 / 1.249 | 1.242–1.331 / 1.241–1.277 |   5.852 / 5.848 |
+| `pool-contended`             | hand-written                 | 0.202 / 0.197 | 0.196–0.211 / 0.197–0.197 |   1.101 / 1.101 |
+| `pool-contended`             | resilience                   | 0.298 / 0.297 | 0.291–0.310 / 0.290–0.298 |   2.033 / 2.033 |
+| `pool-contended`             | generic-pool                 | 0.479 / 0.473 | 0.475–0.481 / 0.473–0.474 |   1.981 / 1.981 |
+| `pool-contended`             | resilience (scope)           | 0.499 / 0.491 | 0.474–0.527 / 0.490–0.493 |   2.574 / 2.560 |
+| `pool-contended`             | resilience (signal)          | 0.561 / 0.563 | 0.556–0.623 / 0.560–0.566 |   2.847 / 2.847 |
+| `pool-warm-resize`           | resilience                   | 1.723 / 1.726 | 1.702–1.894 / 1.714–1.740 |   9.194 / 9.200 |
+| `pool-expire`                | resilience                   | 4.413 / 4.245 | 4.224–4.460 / 4.165–4.259 | 12.494 / 12.443 |
+| `pool-shutdown`              | hand-written                 | 0.263 / 0.264 | 0.261–0.280 / 0.260–0.266 |   1.844 / 1.845 |
+| `pool-shutdown`              | resilience                   | 2.624 / 2.496 | 2.498–2.640 / 2.494–2.498 |   8.280 / 8.293 |
+| `pool-shutdown`              | resilience (dispose)         | 2.936 / 2.943 | 2.912–3.003 / 2.920–2.957 |   8.604 / 8.614 |
+| `pool-reconcile`             | resilience                   | 3.266 / 3.246 | 3.237–3.411 / 3.241–3.285 | 10.010 / 10.014 |
+| `pool-reconcile`             | resilience (onDiagnostic)    | 3.305 / 3.271 | 3.134–3.432 / 3.264–3.313 |   9.970 / 9.978 |
+| `pool-create`                | hand-written                 | 0.119 / 0.112 | 0.112–0.130 / 0.110–0.116 |   0.682 / 0.682 |
+| `pool-create`                | resilience                   | 0.658 / 0.617 | 0.613–0.672 / 0.615–0.617 |   3.321 / 3.322 |
+| `pool-create`                | resilience (scope)           | 0.748 / 0.748 | 0.739–0.794 / 0.742–0.777 |   3.905 / 3.905 |
+| `pool-create`                | generic-pool                 | 0.919 / 0.896 | 0.904–0.937 / 0.891–0.908 |   4.010 / 4.016 |
+| `pool-create`                | resilience (signal)          | 0.989 / 0.984 | 0.987–1.030 / 0.973–0.986 |   4.716 / 4.716 |
+| `pool-cancellation`          | hand-written (signal)        | 0.803 / 0.740 | 0.751–0.830 / 0.737–0.768 |   2.037 / 2.038 |
+| `pool-cancellation`          | resilience (scope)           | 1.196 / 1.171 | 1.172–1.209 / 1.164–1.184 |   3.509 / 3.550 |
+| `pool-cancellation`          | resilience (signal)          | 4.363 / 4.016 | 3.901–4.744 / 4.009–4.069 |   5.778 / 5.778 |
+| `keyed-unique`               | hand-written                 | 0.167 / 0.168 | 0.162–0.191 / 0.163–0.171 |   0.826 / 0.826 |
+| `keyed-unique`               | resilience (signal)          | 0.193 / 0.189 | 0.191–0.203 / 0.188–0.189 |   1.133 / 1.133 |
+| `keyed-unique`               | resilience (scope)           | 0.197 / 0.192 | 0.192–0.199 / 0.191–0.192 |   1.133 / 1.133 |
+| `keyed-unique`               | resilience                   | 0.198 / 0.190 | 0.193–0.204 / 0.188–0.197 |   1.100 / 1.101 |
+| `keyed-weighted-reuse`       | resilience (kept Semaphores) | 0.117 / 0.120 | 0.112–0.123 / 0.116–0.120 |   0.604 / 0.604 |
+| `keyed-weighted-reuse`       | hand-written                 | 0.158 / 0.159 | 0.157–0.164 / 0.156–0.160 |   0.842 / 0.842 |
+| `keyed-weighted-reuse`       | resilience (scope)           | 0.190 / 0.192 | 0.186–0.191 / 0.187–0.192 |   1.086 / 1.087 |
+| `keyed-weighted-reuse`       | resilience                   | 0.193 / 0.191 | 0.189–0.204 / 0.191–0.196 |   1.127 / 1.126 |
+| `keyed-weighted-reuse`       | resilience (signal)          | 0.196 / 0.188 | 0.191–0.206 / 0.187–0.188 |   1.087 / 1.087 |
+| `keyed-weighted-reuse`       | async-mutex (kept)           | 0.742 / 0.720 | 0.717–0.788 / 0.717–0.723 |   2.764 / 2.763 |
+| `keyed-weighted-independent` | resilience (kept Semaphores) | 0.161 / 0.153 | 0.152–0.161 / 0.151–0.154 |   0.826 / 0.826 |
+| `keyed-weighted-independent` | hand-written                 | 0.215 / 0.212 | 0.212–0.216 / 0.212–0.213 |   0.888 / 0.888 |
+| `keyed-weighted-independent` | resilience (signal)          | 0.321 / 0.295 | 0.293–0.329 / 0.293–0.298 |   1.139 / 1.139 |
+| `keyed-weighted-independent` | resilience (scope)           | 0.322 / 0.291 | 0.295–0.333 / 0.291–0.299 |   1.195 / 1.138 |
+| `keyed-weighted-independent` | resilience                   | 0.323 / 0.310 | 0.306–0.339 / 0.307–0.310 |   1.195 / 1.194 |
+| `keyed-weighted-independent` | async-mutex (kept)           | 0.795 / 0.790 | 0.793–0.859 / 0.788–0.790 |   2.883 / 2.882 |
+| `keyed-weighted-contended`   | hand-written                 | 0.224 / 0.223 | 0.214–0.233 / 0.216–0.225 |   1.125 / 1.125 |
+| `keyed-weighted-contended`   | resilience (kept Semaphores) | 0.272 / 0.279 | 0.270–0.292 / 0.275–0.284 |   1.938 / 1.954 |
+| `keyed-weighted-contended`   | resilience                   | 0.282 / 0.279 | 0.280–0.294 / 0.278–0.281 |   2.008 / 2.012 |
+| `keyed-weighted-contended`   | resilience (scope)           | 0.474 / 0.473 | 0.471–0.480 / 0.469–0.478 |   2.419 / 2.420 |
+| `keyed-weighted-contended`   | resilience (signal)          | 0.575 / 0.557 | 0.559–0.608 / 0.555–0.561 |   2.688 / 2.687 |
+| `keyed-weighted-contended`   | async-mutex (kept)           | 0.934 / 0.873 | 0.928–0.938 / 0.857–0.931 |   2.925 / 2.925 |
+
+The pool takes less time than generic-pool in every scenario they share, and allocates less except under contention,
+where it allocates 3% more. A validated loan costs about 0.3 µs more than the hand-written check. `keyed-unique` shows that new keys cost
+the same as [reused ones](#keyed-mutexes). Weights add at most 0.03 µs to a keyed permit, and keyed semaphores
+take 0.07 to 0.16 µs more than kept ones for a free key and about the same under contention. Kept ones use memory for
+every key.
+
+### Deferred task group and singleflight scenarios
+
+First results for the scenarios of #172–#174, #182 and #185, two runs at c2fe23c. The time is for the whole list or
+round of children. Native composition [guarantees less](README.md#reading-the-results).
+
+| Scenario                   | Library                   |               µs/op |                                 Range |             KB/op |
+| -------------------------- | ------------------------- | ------------------: | ------------------------------------: | ----------------: |
+| `flight-crowd`             | hand-written              |       0.066 / 0.066 |             0.066–0.067 / 0.066–0.066 |     0.210 / 0.210 |
+| `flight-crowd`             | p-memoize (no cache)      |       0.078 / 0.078 |             0.078–0.079 / 0.078–0.079 |     0.385 / 0.385 |
+| `flight-crowd`             | resilience                |       0.262 / 0.261 |             0.259–0.266 / 0.256–0.264 |     0.798 / 0.798 |
+| `flight-crowd`             | resilience (reads signal) |       0.269 / 0.271 |             0.269–0.277 / 0.266–0.277 |     0.852 / 0.855 |
+| `flight-crowd`             | resilience (scope)        |       0.613 / 0.600 |             0.595–0.618 / 0.597–0.608 |     1.382 / 1.382 |
+| `flight-crowd`             | resilience (signal)       |       0.788 / 0.783 |             0.776–0.788 / 0.783–0.792 |     1.671 / 1.671 |
+| `flight-unique`            | hand-written              |       0.203 / 0.203 |             0.201–0.205 / 0.200–0.204 |     1.019 / 1.018 |
+| `flight-unique`            | p-memoize (no cache)      |       0.222 / 0.224 |             0.217–0.222 / 0.220–0.226 |     1.164 / 1.164 |
+| `flight-unique`            | resilience                |       0.682 / 0.672 |             0.679–0.683 / 0.670–0.688 |     2.149 / 2.146 |
+| `flight-unique`            | resilience (scope)        |       0.878 / 0.881 |             0.873–0.881 / 0.875–0.882 |     2.772 / 2.774 |
+| `flight-unique`            | resilience (reads signal) |       1.047 / 1.055 |             1.044–1.060 / 1.038–1.056 |     2.538 / 2.538 |
+| `flight-unique`            | resilience (signal)       |       1.087 / 1.067 |             1.055–1.099 / 1.050–1.077 |     3.538 / 3.538 |
+| `flight-abandoned`         | hand-written              |       0.328 / 0.325 |             0.326–0.329 / 0.321–0.329 |     1.780 / 1.780 |
+| `flight-abandoned`         | resilience (scope)        |       1.626 / 1.643 |             1.620–1.661 / 1.634–1.661 |     6.968 / 6.965 |
+| `flight-abandoned`         | resilience (signal)       |       3.835 / 3.955 |             3.826–3.889 / 3.941–3.960 |     9.973 / 9.481 |
+| `flight-closed`            | hand-written              |       0.511 / 0.507 |             0.507–0.513 / 0.504–0.508 |     2.726 / 2.725 |
+| `flight-closed`            | resilience                |       2.718 / 2.693 |             2.696–2.721 / 2.691–2.729 |     5.796 / 5.811 |
+| `task-group-sync`          | Promise.all               |       0.204 / 0.205 |             0.203–0.205 / 0.202–0.208 |     1.210 / 1.211 |
+| `task-group-sync`          | Promise.allSettled        |       0.297 / 0.296 |             0.295–0.298 / 0.290–0.298 |     1.324 / 1.323 |
+| `task-group-sync`          | resilience                |       0.494 / 0.492 |             0.485–0.497 / 0.488–0.497 |     1.637 / 1.637 |
+| `task-group-fan-out-10`    | resilience                |       0.784 / 0.780 |             0.776–0.800 / 0.778–0.787 |     3.875 / 3.876 |
+| `task-group-fan-out-10`    | Promise.all               |       0.891 / 0.891 |             0.890–0.893 / 0.891–0.905 |     3.055 / 3.055 |
+| `task-group-fan-out-10`    | Promise.allSettled        |       1.764 / 1.736 |             1.731–1.774 / 1.721–1.761 |     4.176 / 4.176 |
+| `task-group-fan-out-100`   | resilience                |       3.597 / 3.612 |             3.581–3.599 / 3.593–3.622 |   26.293 / 26.294 |
+| `task-group-fan-out-100`   | Promise.all               |       6.279 / 6.245 |             6.269–6.328 / 6.239–6.327 |   21.782 / 21.782 |
+| `task-group-fan-out-100`   | Promise.allSettled        |     14.872 / 15.025 |         14.829–14.943 / 14.416–15.284 |   32.989 / 32.989 |
+| `task-group-fan-out-1000`  | resilience                |     31.806 / 31.743 |         31.683–32.413 / 31.675–33.421 | 250.005 / 249.974 |
+| `task-group-fan-out-1000`  | Promise.all               |     58.435 / 58.316 |         58.200–58.547 / 58.088–58.688 | 209.461 / 209.469 |
+| `task-group-fan-out-1000`  | Promise.allSettled        |   145.012 / 144.903 |     144.986–147.021 / 143.197–145.450 | 322.306 / 322.309 |
+| `task-group-churn`         | hand-written              |     27.172 / 27.327 |         26.619–27.198 / 26.407–27.411 |   96.426 / 96.426 |
+| `task-group-churn`         | resilience                |     53.618 / 53.151 |         51.995–53.663 / 52.379–53.202 | 298.336 / 298.430 |
+| `task-group-churn`         | Promise.all               |     57.077 / 57.347 |         56.796–57.184 / 57.055–57.406 | 278.281 / 278.325 |
+| `task-group-nested`        | Promise.all               |       9.062 / 9.043 |             9.045–9.195 / 9.030–9.127 |   28.582 / 28.582 |
+| `task-group-nested`        | resilience                |     15.349 / 15.606 |         15.247–15.486 / 15.393–15.622 |   56.595 / 56.385 |
+| `task-group-nested`        | Promise.allSettled        |     18.911 / 18.706 |         18.658–19.651 / 18.640–18.955 |   40.908 / 40.908 |
+| `task-group-cancel`        | resilience                | 2431.172 / 2455.733 | 2384.598–2486.040 / 2417.133–2461.749 | 926.312 / 929.889 |
+| `task-group-cancel`        | Promise.allSettled        | 3381.487 / 3380.241 | 3365.129–3387.041 / 3374.695–3384.789 | 988.518 / 989.085 |
+| `task-group-failure`       | hand-written              |       0.955 / 0.952 |             0.942–0.969 / 0.952–0.959 |     3.405 / 3.406 |
+| `task-group-failure`       | resilience                |       2.176 / 2.159 |             2.173–2.247 / 2.134–2.179 |     6.386 / 6.389 |
+| `task-group-track`         | hand-written              |       2.465 / 2.485 |             2.453–2.482 / 2.446–2.488 |     6.805 / 6.827 |
+| `task-group-track`         | resilience                |       3.723 / 3.713 |             3.706–3.924 / 3.701–3.715 |   11.081 / 11.033 |
+| `task-group-track-failure` | hand-written              |       7.348 / 7.198 |             7.225–7.388 / 7.080–7.207 |   18.953 / 18.872 |
+| `task-group-track-failure` | resilience                |     10.321 / 10.269 |         10.224–10.383 / 10.161–10.464 |   25.453 / 25.580 |
+
+A group costs more than `Promise.all` for one child, but takes less time from 10 children up. Nesting costs more than
+`Promise.all` and less than `Promise.allSettled`. Tracking an operation adds about 1.2 µs. An abandoned flight costs
+1.3 µs more than the hand-written one through a scope, and 3.6 µs more through a signal, which includes creating and
+aborting the source. A crowd of 10,000 callers costs about 0.2 µs each beyond the hand-written promise they share.
