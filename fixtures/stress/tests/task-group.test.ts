@@ -129,10 +129,17 @@ class ImpatientGroup extends TaskGroup {
   }
 }
 
-it('passes when nested groups fail, are cancelled and settle late as the rules say', async () => {
-  const result = await executeWorkload(taskGroupTrees({ size: 5_000 }), { seed: 174n })
-  expect(result.output).toMatch(/^PASS task-group-trees seed=174 operations=\d+ retained=\d+$/)
-})
+// Under CPU contention the retention replay can take over 8 s across both runs.
+const nestedGroupOptions = { timeout: 30_000 }
+
+it(
+  'passes when nested groups fail, are cancelled and settle late as the rules say',
+  nestedGroupOptions,
+  async () => {
+    const result = await executeWorkload(taskGroupTrees({ size: 5_000 }), { seed: 174n })
+    expect(result.output).toMatch(/^PASS task-group-trees seed=174 operations=\d+ retained=\d+$/)
+  },
+)
 
 it.each([
   {
@@ -156,7 +163,11 @@ it.each([
     message: /Expected group \d+ to be pending, but it ended with/,
   },
   { defect: 'retains its children', Defective: HoardingGroup, message: /Retained \d+ tracked/ },
-])('reports nested groups when one $defect, and replays it', async ({ Defective, message }) => {
-  const workload = taskGroupTrees({ size: 5_000, create: (options) => new Defective(options) })
-  await expectReplayedFailure(workload, message)
-})
+])(
+  'reports nested groups when one $defect, and replays it',
+  nestedGroupOptions,
+  async ({ Defective, message }) => {
+    const workload = taskGroupTrees({ size: 5_000, create: (options) => new Defective(options) })
+    await expectReplayedFailure(workload, message)
+  },
+)
