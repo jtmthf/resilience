@@ -22,9 +22,9 @@ Start with a workload and specify the smallest useful, testable increment. For e
 After the kernel, first policies, synchronization and health measurement can progress independently. Synchronization supports both admission and budgets. Health observations feed circuit breakers.
 
 5. **[Synchronization and resource ownership](phase-5.md) (38–48)** — Permits, locks, task groups, pools and singleflight with explicit cancellation and cleanup.
-6. **Queues and admission control (49–60)** — Bounded waiting, fairness, backpressure, concurrency limits, bulkheads, load shedding and draining.
-   - **Follow-up to task 44** — Revisit dynamic barrier membership when designing draining for changing worker populations. Cover registration, deregistration and participant replacement across generations, including cancellation during a membership change. Evaluate a separate phaser alongside the fixed-size barrier.
-   - **Follow-up to task 48** — Define active-key limits and admission rejection without evicting live keys. Evaluate atomic multi-key acquisition, including ordering, duplicate keys, rollback on interruption and starvation.
+6. **[Queues and admission control](phase-6.md) (49–60)** — Bounded waiting, fairness, backpressure, concurrency limits, bulkheads, load shedding and draining.
+   - **Follow-up to task 44** — Use dynamic registration for draining. Defer a separate phaser until a workload needs membership changes across generations.
+   - **Follow-up to task 48** — Bound active keys without evicting live keys. Coordinate atomic acquisition within a bulkhead and defer general multi-key acquisition across unrelated primitives.
 7. **Budgets and rate limiting (61–74)** — Reserve and settle shared allowances across attempts and child operations. Bound retry amplification.
 8. **Statistics and failure detection (75–87)** — Rolling observations, latency distributions, thresholds, health checks and watchdogs.
 9. **Circuit breaking and isolation (88–96)** — Isolate failure domains, probe recovery and gradually restore traffic.
