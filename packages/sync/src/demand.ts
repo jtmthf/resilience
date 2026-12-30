@@ -73,17 +73,12 @@ export class Demand<T> {
     return typeof recipient === 'object' ? recipient : undefined
   }
 
-  /** The first caller is about to be served, so any work meant for it is now for the recipient. */
-  supplyFromFirst(recipient: Request<T>): void {
-    this.#handOver({ from: this.#expecting.first, to: recipient })
-  }
-
   /**
    * Keeps a caller waiting after the resource meant for it is discarded. It takes over the work
    * meant for the last caller with any, who waits for a new supply instead, so the queues stay in
    * order.
    */
-  supplyFromLast(recipient: Request<T>): void {
+  discard(recipient: Request<T>): void {
     const { last } = this.#expecting
     this.#handOver({ from: last, to: recipient })
     if (last === undefined) return
@@ -91,8 +86,17 @@ export class Demand<T> {
     this.#unsupplied.prepend(last)
   }
 
-  /** Reserves a resource for the first caller. Returns whether it leaves spare work behind. */
-  reserve(resource: Resource<T>, request: Request<T>): boolean {
+  /**
+   * Reserves the resource for the first caller. If it was meant for a later caller, that
+   * caller inherits the first caller's work. Only report spare work when this offer frees it.
+   */
+  offer(
+    resource: Resource<T>,
+    recipient: Request<T> | undefined,
+  ): Request<T> | { readonly reservedWithSpare: Request<T> } | undefined {
+    const request = this.first
+    if (!request) return undefined
+    if (recipient) this.#handOver({ from: this.#expecting.first, to: recipient })
     // The first caller expecting work might have just handed it over, so its supply cannot say which.
     const queue = this.#expecting.first === request ? this.#expecting : this.#unsupplied
     queue.delete(request)
@@ -100,9 +104,9 @@ export class Demand<T> {
     request.supply = resource
     this.#reserved.push(request)
     // A listener can release a lease while the caller's work settles, and settled work is no use to anyone.
-    if (!(supply instanceof Supply) || supply.recipient === 'nobody') return false
+    if (!(supply instanceof Supply) || supply.recipient === 'nobody') return request
     this.addSpare(supply)
-    return true
+    return { reservedWithSpare: request }
   }
 
   /** Forgets a request that has ended. */

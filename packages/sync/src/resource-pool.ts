@@ -405,13 +405,12 @@ export class ResourcePool<T> {
       this.#discard(resource, recipient)
       return
     }
-    if (recipient) this.#demand.supplyFromFirst(recipient)
-    void this.#offer(resource)
+    void this.#offer(resource, recipient)
   }
 
   /** Destroys a resource that its recipient cannot have, and finds the recipient another. */
   #discard(resource: Resource<T>, recipient: Request<T> | undefined): void {
-    if (recipient) this.#demand.supplyFromLast(recipient)
+    if (recipient) this.#demand.discard(recipient)
     void this.#retire(resource)
     this.#supply()
   }
@@ -457,14 +456,15 @@ export class ResourcePool<T> {
   }
 
   /** Routes a resource that needs no check to the first caller, idle storage or destruction. */
-  #offer(resource: Resource<T>): Promise<void> {
+  #offer(resource: Resource<T>, recipient?: Request<T>): Promise<void> {
     if (this.#closed || this.#excessive) return this.#retire(resource)
-    const request = this.#demand.first
-    if (request === undefined) {
+    const reservation = this.#demand.offer(resource, recipient)
+    if (reservation === undefined) {
       this.#idle.push(resource)
       return settled
     }
-    const leavesSpare = this.#demand.reserve(resource, request)
+    const leavesSpare = 'reservedWithSpare' in reservation
+    const request = leavesSpare ? reservation.reservedWithSpare : reservation
     this.#leased++
     // The last interruption check can run listeners, so it must not happen inside a release.
     void settled.then(() => this.#fulfill(request, resource))
