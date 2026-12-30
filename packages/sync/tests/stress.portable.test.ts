@@ -1,9 +1,11 @@
 import { describe, expect, it } from '@fixture/test-runner'
 import { createCancellationScope } from '@resiliencejs/cancellation'
-import { AsyncSignal, TaskGroup, withTaskGroup } from '../src/index.js'
+import { AsyncSignal, KeyedMutex, Singleflight, TaskGroup, withTaskGroup } from '../src/index.js'
 
 const QUEUED_WAITERS = 1_000
 const STORM_WAITERS = 1_000
+const SEQUENTIAL_KEYS = 10_000
+const FLIGHT_CALLERS = 1_000
 const STORM_STRIDE = 7_919
 
 function stormOrder(count: number): number[] {
@@ -143,5 +145,83 @@ describe('TaskGroup regression stress', () => {
         reason: index === 40 ? cleanup : failure,
       })),
     )
+  })
+})
+
+describe('keyed regression stress', () => {
+  it('forgets each of many object keys while an independent one stays locked', async () => {
+    const mutex = new KeyedMutex<object>()
+    const held = mutex.tryAcquire({})
+    let calls = 0
+    const sizes = new Set<number>()
+    for (let index = 0; index < SEQUENTIAL_KEYS; index++) {
+      await mutex.runExclusive({}, () => {
+        calls++
+      })
+      sizes.add(mutex.size)
+    }
+    expect(calls).toBe(SEQUENTIAL_KEYS)
+    expect([...sizes]).toEqual([1])
+    expect(held?.release()).toBe(true)
+    expect(mutex.size).toBe(0)
+  })
+
+  it('forgets each of many object keys while independent work is outstanding', async () => {
+    const flights = new Singleflight<object, number>()
+    const gate = Promise.withResolvers<number>()
+    const outstanding = flights.run({}, () => gate.promise)
+    let calls = 0
+    const sizes = new Set<number>()
+    for (let index = 0; index < SEQUENTIAL_KEYS; index++) {
+      await flights.run({}, () => calls++)
+      sizes.add(flights.size)
+    }
+    expect(calls).toBe(SEQUENTIAL_KEYS)
+    expect([...sizes]).toEqual([1])
+    gate.resolve(-1)
+    expect(await outstanding).toBe(-1)
+    expect(flights.size).toBe(0)
+  })
+})
+
+describe('Singleflight regression stress', () => {
+  it('starts one replacement for a crowd that rejoins work which ignores cancellation', async () => {
+    const flights = new Singleflight<string, string>()
+    const calls: { readonly caller: string; readonly gate: PromiseWithResolvers<string> }[] = []
+    const join = (crowd: string) =>
+      Array.from({ length: FLIGHT_CALLERS }, (_, index) => {
+        const controller = new AbortController()
+        const work = () => {
+          const gate = Promise.withResolvers<string>()
+          calls.push({ caller: `${crowd} ${index}`, gate })
+          return gate.promise
+        }
+        const outcome = flights
+          .run('shared', work, { signal: controller.signal })
+          .catch((reason: unknown) => reason)
+        return { outcome, leave: () => controller.abort(index) }
+      })
+
+    const abandoned = join('abandoned')
+    for (const index of stormOrder(FLIGHT_CALLERS)) abandoned[index]?.leave()
+    expect(await Promise.all(abandoned.map(({ outcome }) => outcome))).toEqual([
+      ...Array(FLIGHT_CALLERS).keys(),
+    ])
+    expect([flights.size, flights.pending]).toEqual([1, 0])
+
+    const rejoined = join('rejoined')
+    // The even callers leave again, including the first in line.
+    for (const index of stormOrder(FLIGHT_CALLERS)) if (index % 2 === 0) rejoined[index]?.leave()
+    expect([flights.size, flights.pending]).toEqual([1, FLIGHT_CALLERS / 2])
+    expect(calls.map(({ caller }) => caller)).toEqual(['abandoned 0'])
+
+    calls[0]?.gate.resolve('late')
+    await calls[0]?.gate.promise
+    expect(calls.map(({ caller }) => caller)).toEqual(['abandoned 0', 'rejoined 1'])
+    calls[1]?.gate.resolve('fresh')
+    expect(await Promise.all(rejoined.map(({ outcome }) => outcome))).toEqual(
+      rejoined.map((_, index) => (index % 2 === 0 ? index : 'fresh')),
+    )
+    expect([flights.size, flights.pending]).toEqual([0, 0])
   })
 })

@@ -34,6 +34,19 @@ an estimate from a separate run with a larger young generation.
   results here. In `task-group-churn`, `Promise.all` also pays to keep every promise until the end, and
   the `hand-written` loop owns only the child it awaits. `task-group-cancel` shares an `AbortController`
   and leaves out `Promise.all`, which would not wait for the cancelled children.
+- The `keyed-*` and `flight-*` scenarios compare with hand-written maps, which guarantee less.
+  - The hand-written locks serve each key in arrival order and forget it once it is free. They cannot
+    close, let a waiting caller leave or issue a permit. The rows marked `kept` never forget a key, so
+    `keyed-unique` leaves them out: their memory would grow with every call.
+  - The hand-written flights and `p-memoize`, with `cache: false`, share outstanding work and forget it
+    once it ends. They return one promise to every caller, so nobody can leave and the work is never
+    asked to stop. Later callers still join work that every earlier one gave up on. `Singleflight`
+    gives each caller its own promise. Once everyone has left, it aborts the signal of the work and
+    starts none for that key until the work ends. `flight-abandoned` and `flight-closed` use other
+    hand-written code that waits for earlier work or closes, and leave out `p-memoize`, which can do
+    neither.
+  - All of them compare keys as a `Map` does. `p-memoize` does so for the first argument by default, so
+    `flight-unique` passes it the same new object as the others.
 - `recovery` runs 1,000 operations at once, because one alone would mostly measure its 1 ms timers.
   Its time per operation is throughput, not latency.
 - Results from different machines or Node.js versions are not comparable.
@@ -43,7 +56,8 @@ an estimate from a separate run with a larger young generation.
 The [Phase 4 baseline](baseline.md) records all five execution scenarios. The
 [synchronization baseline](sync-baseline.md) records the `deferred` comparison with native
 `Promise.withResolvers()`, the `signal-*`, `latch*` and `barrier*` comparisons with hand-written code, and the
-semaphore, mutex, read-write lock and keyed mutex comparisons with hand-written code, `async-mutex` and `async-sema`, the `task-group` comparison with native promise composition, the `task-group-failure` comparison with hand-written code, and the `flight-*` comparisons with hand-written code and `p-memoize`. The `keyed-weighted-*`,
+semaphore, mutex, read-write lock and keyed mutex comparisons with hand-written code, `async-mutex` and `async-sema`, the `task-group` comparison with native promise composition, the `task-group-failure` comparison with hand-written code, and the `flight-*` comparisons with hand-written code and `p-memoize`. The `keyed-unique`, `keyed-weighted-*`,
+`flight-crowd`, `flight-unique`, `flight-abandoned`, `flight-closed`,
 `pool-validate`, `pool-replace`, `pool-warm-resize`, `pool-expire`, `pool-shutdown`, `pool-reconcile`,
 `task-group-sync`, `task-group-fan-out-*`, `task-group-churn`, `task-group-nested`,
 `task-group-cancel` and `task-group-track*` scenarios have no recorded results yet ([#187](https://github.com/jtmthf/resilience/issues/187)). Use them to identify the work and guarantees to preserve. For a

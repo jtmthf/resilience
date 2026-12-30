@@ -16,7 +16,7 @@ import {
   type SemaphoreWorkloadOptions,
 } from '../semaphore.ts'
 import type { FailureTrace } from '../trace.ts'
-import { verifyRetained } from '../verify.ts'
+import { verifyCoverage, verifyRetained } from '../verify.ts'
 
 const MAX_CAPACITY = 16
 /** Stops demand from outgrowing what owners can release while it is high. */
@@ -96,10 +96,7 @@ class TransitionRun {
       timesFull: this.#timesFull,
       timesEmptied: this.#timesEmptied,
     }
-    this.#trace.record('coverage', reached)
-    for (const [state, count] of Object.entries(reached)) {
-      if (count === 0) throw new Error(`The random transitions never reached ${state}`)
-    }
+    verifyCoverage({ reached, trace: this.#trace })
   }
 
   /** Lets reservations become ownership. */
