@@ -8,6 +8,7 @@ import { flightSequence } from '../src/workloads/flight-sequence.ts'
 import { flightTransitions } from '../src/workloads/flight-transitions.ts'
 import { expectReplayedFailure } from './expect-replayed-failure.ts'
 import './expose-gc.ts'
+import { RecordingRunner } from './recording-runner.ts'
 
 /** Remembers the outcome of every key, as a cache does. */
 class CachedFlights implements KeyedRunner {
@@ -35,6 +36,13 @@ describe('flight sequence', () => {
     await expectReplayedFailure(
       flightSequence({ size: 2_000, create: () => new CachedFlights() }),
       /Expected 65 active keys, received 64/,
+    )
+  })
+
+  it('reports flights that keep a record of each call, and replays it', async () => {
+    await expectReplayedFailure(
+      flightSequence({ size: 20_000, create: () => new RecordingRunner(new Singleflight()) }),
+      /The heap grew by more than \d+ bytes/,
     )
   })
 })

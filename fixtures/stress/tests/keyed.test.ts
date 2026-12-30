@@ -3,10 +3,11 @@ import { describe, expect, it } from 'vitest'
 import { executeWorkload } from '../src/harness.ts'
 import type { KeyedRunner } from '../src/sequential-keys.ts'
 import { nextTurn } from '../src/semaphore.ts'
-import { keyedSequence } from '../src/workloads/keyed-sequence.ts'
+import { createKeyedMutex, keyedSequence } from '../src/workloads/keyed-sequence.ts'
 import { keyedTransitions } from '../src/workloads/keyed-transitions.ts'
 import { expectReplayedFailure } from './expect-replayed-failure.ts'
 import './expose-gc.ts'
+import { RecordingRunner } from './recording-runner.ts'
 
 /** Remembers every key without reporting it. */
 class HoardingMutex implements KeyedRunner {
@@ -51,6 +52,13 @@ describe('keyed sequence', () => {
     await expectReplayedFailure(
       keyedSequence({ size: 20_000, create: () => new Defective() }),
       message,
+    )
+  })
+
+  it('reports a mutex that keeps a record of each call, and replays it', async () => {
+    await expectReplayedFailure(
+      keyedSequence({ size: 20_000, create: () => new RecordingRunner(createKeyedMutex()) }),
+      /The heap grew by more than \d+ bytes/,
     )
   })
 })
