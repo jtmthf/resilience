@@ -55,7 +55,7 @@ The table names further [acquisition](../../packages/sync/tests/resource-pool-ac
 | `Created`       | `#settle`, then `#created`                                                             | keeps a settled creation counted while its overdue recipient leaves                 |
 | `Healthy`       | `#check`, `#settle`, then `#ready`                                                     | counts the slot and lends nothing until the check passes                            |
 | `Unhealthy`     | `#check`, `#settle`, then `#discard`                                                   | keeps a settled check counted while its overdue recipient leaves                    |
-| `Failed`        | `#failed`                                                                              | hands the creation of a caller served early to the next one, with its failure       |
+| `Failed`        | `#settle`, then `#failed`                                                              | hands the creation of a caller served early to the next one, with its failure       |
 | `Offer`         | `#offer`                                                                               | stores a resource that nobody needs any more                                        |
 | `Interrupt`     | `#withdraw`                                                                            | passes a reserved resource on when its caller is interrupted before the handoff     |
 | `Fulfill`       | `#fulfill`, a microtask after the reservation                                          | leaves the lease with its owner when the interruption follows the handoff           |

@@ -586,6 +586,45 @@ describe('ResourcePool interruption', () => {
     await later.lease?.release()
   })
 
+  it.each(['release', 'acquire', 'resize'])(
+    'keeps a failed creation from other callers when a listener uses the pool: %s',
+    async (action) => {
+      const { pool, calls, call } = controlledPool(3)
+      const owner = track(pool.acquire())
+      call(0).succeed('a')
+      await settle()
+      const { scope, expire } = lateScope()
+      const overdue = track(pool.acquire({ scope }))
+      const other = track(pool.acquire())
+      const queued = track(pool.acquire())
+      const seen: number[][] = []
+      const added: TrackedLease<string>[] = []
+      // Scopes notify their newest child first, so this runs while the overdue caller still waits.
+      createCancellationScope({ parent: scope }).signal.addEventListener('abort', () => {
+        void owner.lease?.release()
+        if (action === 'acquire') added.push(track(pool.acquire()))
+        if (action === 'resize') pool.resize(3)
+        seen.push([pool.size, pool.creating, calls.length])
+      })
+      expire()
+      call(1).fail(new Error('refused'))
+      await settle()
+      call(2).succeed('c')
+      if (calls[3]) call(3).succeed('d')
+      await settle()
+      expect(overdue.outcome).toBeInstanceOf(DeadlineExceededError)
+      expect(call(1).signal.aborted).toBe(false)
+      expect({ seen, other: other.outcome, queued: queued.outcome }).toEqual({
+        seen: [[3, 2, 3]],
+        other: 'a',
+        queued: 'c',
+      })
+      expect(added.map(({ outcome }) => outcome)).toEqual(action === 'acquire' ? ['d'] : [])
+      for (const { lease } of [other, queued, ...added]) await lease?.release()
+      expect(pool.size).toBe(pool.idle)
+    },
+  )
+
   it('keeps an outstanding creation from an overdue caller when a check fails', async () => {
     const checking = Promise.withResolvers<boolean>()
     const { pool, calls, call } = controlledPool(2, () => checking.promise)

@@ -121,7 +121,6 @@ class Model {
 
   failed(slot: Slot): void {
     const { holder } = slot
-    if (holder !== undefined && holder.overdue && slot.phase === 'creating') this.#stop(slot)
     this.#remove(slot)
     if (holder) this.#end(holder, holder.overdue ? 'interrupted' : `failed ${slot.id}`)
     else if (this.closed) this.closeFailures.push(`failed ${slot.id}`)
