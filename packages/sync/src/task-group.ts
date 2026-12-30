@@ -7,6 +7,7 @@ import { cancelAfterClockFailure, whenCancelled } from '@resiliencejs/cancellati
 import { AsyncSignal } from './async-signal.js'
 import { ClosedError } from './errors.js'
 import type { AsyncDisposalHook } from './host-types.js'
+import { createScopeContext } from './live-context.js'
 import type { WaitOptions } from './waiter.js'
 
 /** Shared by the children of a group. Read the signal only if work can use it. */
@@ -101,29 +102,6 @@ function wrapsAbortReason(error: unknown, reason: unknown): boolean {
 /** Ends a group whose callback failed. Kept off the public class. */
 let abandon: (group: TaskGroup, error: unknown) => Promise<never>
 
-/**
- * Reads the scope of a group on demand, because most children never do.
- *
- * A class rather than an object literal, because the getters of a literal, with all that they
- * captured, stay in memory until V8 runs a full collection. That would keep every finished
- * group until then.
- */
-class GroupContext implements TaskContext {
-  readonly #scope: () => CancellationScope
-
-  constructor(scope: () => CancellationScope) {
-    this.#scope = scope
-  }
-
-  get signal(): TaskContext['signal'] {
-    return this.#scope().signal
-  }
-
-  get deadline(): TaskContext['deadline'] {
-    return this.#scope().deadline
-  }
-}
-
 type State = 'open' | 'closing' | 'finishing' | 'done'
 
 /**
@@ -177,7 +155,7 @@ export class TaskGroup {
     if (scope !== undefined || signal !== undefined) {
       this.#scope = createCancellationScope({ parent: scope, signal })
     }
-    this.#context = new GroupContext(() => this.#cancellationScope)
+    this.#context = createScopeContext(() => this.#cancellationScope)
   }
 
   get #cancellationScope(): CancellationScope {

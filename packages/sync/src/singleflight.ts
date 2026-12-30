@@ -6,6 +6,7 @@ import {
 import { cancelLazily } from '@resiliencejs/cancellation/internal'
 import { ClosedError } from './errors.js'
 import type { AsyncDisposalHook } from './host-types.js'
+import { createSignalContext } from './live-context.js'
 import { interruptionOf, Waiter, type WaitOptions } from './waiter.js'
 
 /** What the shared work of a flight receives. It belongs to no single caller. */
@@ -49,25 +50,6 @@ class FlightScope {
   dispose(): void {
     this.#isDisposed = true
     this.#scope?.dispose()
-  }
-}
-
-/**
- * What the work sees of its scope, which itself would let the work cancel it while callers wait.
- *
- * A class rather than an object literal, because the getters of a literal, with all that they
- * captured, stay in memory until V8 runs a full collection. That would keep every finished
- * flight until then.
- */
-class ScopeView implements FlightContext {
-  readonly #scope: FlightScope
-
-  constructor(scope: FlightScope) {
-    this.#scope = scope
-  }
-
-  get signal(): FlightContext['signal'] {
-    return this.#scope.signal
   }
 }
 
@@ -257,7 +239,8 @@ export class Singleflight<K, T> {
   #invoke(flight: Flight<K, T>, work: Work<T>): void {
     let outcome: Promise<T>
     try {
-      outcome = Promise.resolve(work(new ScopeView(flight.scope)))
+      // The scope itself would let the work cancel it while callers wait.
+      outcome = Promise.resolve(work(createSignalContext(() => flight.scope)))
     } catch (error) {
       outcome = Promise.reject(error)
     }

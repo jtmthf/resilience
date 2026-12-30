@@ -83,12 +83,24 @@ export interface RuntimePolicy extends Pick<
  */
 export type Complete<Result> = (outcome: Outcome<unknown>) => Settling<Result>
 
-/** An attempt whose work was invoked before the layers around it were entered. */
-export interface JoinedAttempt<Result> {
+interface Joined {
   readonly attempt: AttemptScope
-  /** Records how the work finished and continues with the layers around it. */
-  readonly settle: (outcome: WorkOutcome) => Settling<Result | undefined>
 }
+
+/**
+ * An attempt whose work was invoked before the layers around it were entered. Settling it records
+ * how the work finished and continues with those layers, whose result goes to `receiver`.
+ */
+export type JoinedAttempt<Result> =
+  | (Joined & {
+      readonly receiver: 'caller'
+      readonly settle: (outcome: WorkOutcome) => Settling<Result>
+    })
+  | (Joined & {
+      /** The {@link PriorLimit} that the work began under, which settles the caller itself. */
+      readonly receiver: 'limit'
+      readonly settle: (outcome: WorkOutcome) => void
+    })
 
 /**
  * A limit that already applies to running work. It settles the caller itself, because an
@@ -106,7 +118,7 @@ export interface Layer {
   /**
    * Enters the layers for a first attempt whose work is already running, and returns that
    * attempt. Only the policy next to the work may limit its call, by the limit that the work
-   * began with. That limit then receives the result, and settling the attempt returns nothing.
+   * began with.
    */
   readonly join: <Result>(call: LayerCall, complete: Complete<Result>) => JoinedAttempt<Result>
   /** Whether this is the innermost layer, which makes one attempt for each call. */

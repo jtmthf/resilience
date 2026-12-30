@@ -96,10 +96,7 @@ interface PublisherOptions extends ObservationOptions {
 
 /**
  * Publishes the transitions of one operation. Call each method after committing its transition.
- *
- * A class rather than an object literal, because the getters of a literal, with all that they
- * captured, stay in memory until V8 runs a full collection. That would keep every finished
- * operation until then.
+ * A class for the sake of its getter (ADR 0034).
  */
 export class LifecyclePublisher {
   readonly #operation: OperationInfo
@@ -138,7 +135,9 @@ export class LifecyclePublisher {
     this.#delivery.publish('operation.started', () =>
       this.#name({
         type: 'operation.started',
-        ...this.#identify(this.#operation.startedAt),
+        operationId: this.#operation.id,
+        sequence: ++this.#sequence,
+        at: this.#operation.startedAt,
         wallTime: this.#options.clock.wallNow(),
       }),
     )
@@ -298,7 +297,12 @@ export class LifecyclePublisher {
 
   operationQuiescent(): void {
     this.#delivery.publish('operation.quiescent', () =>
-      this.#describe({ type: 'operation.quiescent', ...this.#identify(this.#now()) }),
+      this.#describe({
+        type: 'operation.quiescent',
+        operationId: this.#operation.id,
+        at: this.#now(),
+        sequence: ++this.#sequence,
+      }),
     )
   }
 
@@ -323,8 +327,8 @@ export class LifecyclePublisher {
     return this.#options.clock.monotonicNow()
   }
 
-  // The events that every operation publishes write these out, because a spread costs as much as
-  // the rest of the event.
+  // Events that an operation publishes without anything going wrong write these out, because a
+  // spread costs as much as the rest of the event.
   #identify(at: MonotonicInstant): Pick<EventMetadata, 'operationId' | 'sequence' | 'at'> {
     return { operationId: this.#operation.id, sequence: ++this.#sequence, at }
   }

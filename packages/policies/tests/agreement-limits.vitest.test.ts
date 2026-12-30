@@ -4,7 +4,14 @@
 // settles sooner when the operation is deferred (ADR 0020), so every pipeline here has one.
 import { array, assert, boolean, constantFrom, integer, property, record } from 'fast-check'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { compose, readOnly, type AttemptContext, type Policy } from '@resiliencejs/execution'
+import { DeadlineExceededError } from '@resiliencejs/cancellation'
+import {
+  AttributeKey,
+  compose,
+  readOnly,
+  type AttemptContext,
+  type Policy,
+} from '@resiliencejs/execution'
 import { fixed, immediate } from '@resiliencejs/schedule'
 import { fallback, fallbackValue, retry, timeout } from '../src/index.js'
 
@@ -12,7 +19,8 @@ const LIMIT_MS = 4
 const TURNS_PER_STEP = 40
 const STEPS = 40
 
-const reads = ['nothing', 'signal', 'deadline', 'attempt', 'everything'] as const
+const reads = ['nothing', 'signal', 'deadline', 'attempt', 'derived', 'everything'] as const
+const key = new AttributeKey<string>('test.key')
 
 const call = record({
   ending: constantFrom('resolve', 'reject', 'return', 'throw', 'hang', 'stop when aborted'),
@@ -80,7 +88,7 @@ async function trace({ outer, calls }: Scenario, isDeferred: boolean) {
   const note = (...entry: unknown[]): void => {
     log.push([now - start, turn, ...entry])
   }
-  /** Reads members of a context, which creates the operation if nothing has yet. */
+  /** Reads members of a context, some of which create the operation if nothing has yet. */
   const readFrom =
     (context: AttemptContext) =>
     (what: Call['readsFirst'], when: string): void => {
@@ -91,6 +99,11 @@ async function trace({ outer, calls }: Scenario, isDeferred: boolean) {
       }
       if (what === 'deadline' || isEverything) {
         note(when, 'deadline', context.deadline.remaining()?.nanoseconds)
+      }
+      if (what === 'derived' || isEverything) {
+        const derived = context.withAttribute(key, when)
+        note(when, 'derived', derived.signal === context.signal, derived.attributes.get(key))
+        note(when, 'derived', derived.deadline.remaining()?.nanoseconds)
       }
       if (what === 'attempt' || isEverything) {
         const { attempt, operation } = context
@@ -173,3 +186,16 @@ it('acts at the same moments whether or not the operation exists from the start'
     { numRuns: 1_500 },
   )
 }, 30_000)
+
+it.each([
+  ['deferred', undefined],
+  ['created first', {}],
+])('starts no work whose budget has already run out when %s', async (_name, runtime) => {
+  // Every reading finds that more time has passed than the budget allows.
+  vi.stubGlobal('performance', { now: () => ++now })
+  const work = vi.fn<(context: AttemptContext) => string>(() => 'value')
+  const running = compose(timeout('1us')).execute(work, { runtime })
+  await expect(running).rejects.toThrow(DeadlineExceededError)
+  expect(work).not.toHaveBeenCalled()
+  expect(vi.getTimerCount()).toBe(0)
+})

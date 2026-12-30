@@ -41,7 +41,8 @@ import { callWork } from './work.js'
 export function runToValue(execution: Execution): Promise<unknown> {
   if (!canDefer(execution)) return run(execution, unwrap)
   try {
-    return new DeferredRun(execution).run(execution)
+    // Without a limit that it needs, a policy has to report what went wrong.
+    return new DeferredRun(execution).run() ?? run(execution, unwrap)
   } catch (error) {
     return Promise.reject(error)
   }
@@ -70,7 +71,8 @@ function canDefer({ plan, options }: Execution): boolean {
 /**
  * Calls the work before creating the operation around it. Most work succeeds at once without
  * reading its context, and then no policy has anything to do. The operation is created when
- * the work reads its context or a policy has to act.
+ * a policy has to act or the work reads its context. Under a limit, the context has a signal and
+ * deadline without one.
  */
 class DeferredRun {
   readonly plan: Plan
@@ -119,31 +121,26 @@ class DeferredRun {
     return operation.join(unwrap)
   }
 
+  /** Returns undefined, without calling the work, if the limit that it needs cannot be started. */
   // Most operations end with their first attempt, for which a callback costs less than the
-  // frame of an async function. The execution is for creating the operation first after all.
-  run(execution: Execution): Promise<unknown> {
+  // frame of an async function.
+  run(): Promise<unknown> | undefined {
     const { budget } = this.plan
     if (budget !== undefined) {
-      const scope = this.#createLimit(budget)
-      // Without one, a policy has to report what went wrong.
-      return scope ? this.#runWithin(scope, execution) : run(execution, unwrap)
+      const scope = this.#startLimit(budget)
+      return scope && this.#runWithin(scope)
     }
     const attempt = new DeferredAttempt(this, FIRST)
     return followWork(attempt.invoke(), (outcome) => this.#settle(attempt, classifyWork(outcome)))
   }
 
   /** Runs the work within the limit of the policy next to it. */
-  #runWithin(scope: CancellationScope, execution: Execution): Promise<unknown> {
+  #runWithin(scope: CancellationScope): Promise<unknown> {
     return new Promise((resolve, reject) => {
       const attempt = new DeferredAttempt(this, { ...FIRST, limit: { scope, resolve, reject } })
-      const isActive = whenCancelled(scope, (source) => {
+      whenCancelled(scope, (source) => {
         if (source === 'deadline') attempt.interrupted()
       })
-      // A budget too short to start anything has already run out.
-      if (!isActive) {
-        resolve(run(execution, unwrap))
-        return
-      }
       void followWork(attempt.invoke(), (outcome) => {
         try {
           this.#settleWithin(attempt, classifyWork(outcome))
@@ -154,17 +151,22 @@ class DeferredRun {
     })
   }
 
-  #createLimit(budget: Duration): CancellationScope | undefined {
+  /** Returns an active limit, or undefined if the clock failed or the budget has run out. */
+  #startLimit(budget: Duration): CancellationScope | undefined {
+    let scope: CancellationScope | undefined
     try {
       const limits = { start: this.startedAt ?? systemMonotonicNanoseconds(), budget }
-      return createStartedScope({
+      scope = createStartedScope({
         deadline: systemDeadline(limits),
         time: systemTimeSource,
         arm: (expire) => startSystemTimer(limits, expire),
       })
+      // A budget can be shorter than the time that it took to get here.
+      if (scope.cancellation === undefined) return scope
     } catch {
-      return undefined
+      scope?.dispose()
     }
+    return undefined
   }
 
   #settleWithin(attempt: DeferredAttempt, outcome: ClassifiedWork): void {
@@ -371,7 +373,10 @@ class DeferredAttempt {
     return called
   }
 
-  /** Continues with the policies of the operation, creating it if nothing has yet. */
+  /**
+   * Continues with the policies of the operation, creating it if nothing has yet. The caller of a
+   * limited attempt receives the result from its limit, so ignore what this returns for one.
+   */
   settle(outcome: WorkOutcome): Settling<unknown> {
     this.#joined ??= this.#operation.join(this)
     return this.#joined.settle(outcome)

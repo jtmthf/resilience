@@ -35,29 +35,37 @@ export interface Repetition {
   advance(delay: Duration, signal?: PolicyContext['signal']): Promise<void> | undefined
 }
 
-interface FirstCall {
+interface Visibility {
   /**
    * Whether no application code can see this policy's context or the outcomes it receives.
    * The kernel can then skip recording details that nothing could read.
    */
   readonly isPrivate?: boolean | undefined
-  /**
-   * Limits the first call to this long after the policy is entered. Unlike a deadline from
-   * `begin`, the kernel can apply it without creating the operation.
-   */
-  readonly budget?: Duration | undefined
-  /** Changes what the first call receives. */
-  readonly begin?: ((call: ReactionCall) => ContinuationOverrides) | undefined
 }
 
+/** A first call that the kernel can make without creating the operation. */
+interface LimitedCall {
+  /** Limits the first call to this long after the policy is entered. */
+  readonly budget?: Duration | undefined
+  readonly begin?: undefined
+}
+
+interface CustomCall {
+  readonly budget?: undefined
+  /** Changes what the first call receives, which can include a deadline. */
+  readonly begin: (call: ReactionCall) => ContinuationOverrides
+}
+
+type FirstCall = Visibility & (LimitedCall | CustomCall)
+
 /** A reaction that passes the result of its first call on. */
-interface PassiveReaction extends FirstCall {
+interface PassiveResponse {
   readonly answer?: undefined
   readonly repeat?: undefined
   readonly respond?: undefined
 }
 
-interface ActiveReaction<Added> extends FirstCall {
+interface ActiveResponse<Added> {
   /**
    * Decides from the outcome alone, without side effects, and returns undefined to leave the
    * decision to `respond`. It must agree with `respond` and can be called more than once.
@@ -85,7 +93,7 @@ interface ActiveReaction<Added> extends FirstCall {
  * A policy that enters its continuation exactly once before it decides anything. The kernel
  * can then run that call without waiting for a promise from the policy.
  */
-export type Reaction<Added = never> = PassiveReaction | ActiveReaction<Added>
+export type Reaction<Added = never> = FirstCall & (PassiveResponse | ActiveResponse<Added>)
 
 /**
  * What a policy makes of an outcome without acting, or undefined if it has to respond. A
@@ -104,10 +112,11 @@ export function beginCall<T>(
   { budget, begin }: Reaction<unknown>,
   call: ReactionCall<T>,
 ): ContinuationOverrides | undefined {
-  const deadline =
-    budget && Deadline.from({ start: call.enteredAt(), budget, clock: call.runtime.time })
-  if (begin === undefined) return deadline && { deadline }
-  return deadline ? { ...begin(call), deadline } : begin(call)
+  if (begin !== undefined) return begin(call)
+  if (budget === undefined) return undefined
+  return {
+    deadline: Deadline.from({ start: call.enteredAt(), budget, clock: call.runtime.time }),
+  }
 }
 
 type ReactionDefinition<Added> = Omit<Policy<Added>, 'transform' | 'wrap'> & Reaction<Added>
@@ -176,7 +185,9 @@ export function defineReaction(definition: ReactionDefinition<unknown>): Policy<
 
 function copyReaction(definition: Reaction<unknown>): Reaction<unknown> {
   const { isPrivate, budget, begin } = definition
-  if (definition.respond === undefined) return { isPrivate, budget, begin }
+  const first: FirstCall =
+    begin === undefined ? { isPrivate, budget, begin } : { isPrivate, budget: undefined, begin }
+  if (definition.respond === undefined) return first
   const { answer, repeat, respond } = definition
-  return { isPrivate, budget, begin, answer, repeat, respond }
+  return { ...first, answer, repeat, respond }
 }

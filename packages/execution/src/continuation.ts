@@ -253,11 +253,12 @@ export function joinWithin<Result>(
     (result) => wait.finish({ result }),
   )
   // The work may already have the signal, which makes the scope one that the attempt has to end.
-  attempt.shareCancellation()
+  attempt.borrowCancellation()
   wait.follow()
   return {
     attempt,
-    settle(outcome): undefined {
+    receiver: 'limit',
+    settle(outcome): void {
       try {
         void settle(outcome)
       } catch (error) {

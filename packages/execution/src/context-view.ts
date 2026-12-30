@@ -47,6 +47,11 @@ class ScopedContext<Scope extends OperationScope> {
     return this.#source.scope
   }
 
+  /** Give this to a derived context, which then also sees any limit and creates nothing early. */
+  protected get source(): ScopeSource<Scope> {
+    return this.#source
+  }
+
   get attributes(): Attributes {
     return this.#attributes
   }
@@ -107,7 +112,7 @@ export class OperationContextView
   implements ExecutionContext
 {
   get withAttribute(): ExecutionContext['withAttribute'] {
-    return (key, value) => new OperationContextView(this.scope, this.attributes.with(key, value))
+    return (key, value) => new OperationContextView(this.source, this.attributes.with(key, value))
   }
 }
 
@@ -117,7 +122,7 @@ export class AttemptContextView extends ScopedContext<AttemptScope> implements A
   }
 
   get withAttribute(): AttemptContext['withAttribute'] {
-    return (key, value) => new AttemptContextView(this.scope, this.attributes.with(key, value))
+    return (key, value) => new AttemptContextView(this.source, this.attributes.with(key, value))
   }
 }
 
@@ -140,6 +145,6 @@ export class PolicyContextView extends ScopedContext<PolicyScope> implements Pol
   }
 
   get withAttribute(): PolicyContext['withAttribute'] {
-    return (key, value) => new PolicyContextView(this.scope, this.attributes.with(key, value))
+    return (key, value) => new PolicyContextView(this.source, this.attributes.with(key, value))
   }
 }

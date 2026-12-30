@@ -4,10 +4,13 @@
   "private": true,
   "type": "module",
   "exports": {
-    "types": "./vitest.ts",
-    "bun": "./bun.mjs",
-    "deno": "./deno.mjs",
-    "default": "./vitest.ts"
+    ".": {
+      "types": "./vitest.ts",
+      "bun": "./bun.mjs",
+      "deno": "./deno.mjs",
+      "default": "./vitest.ts"
+    },
+    "./fast-properties": "./fast-properties.ts"
   },
   "scripts": {
     "lint": "oxlint ."

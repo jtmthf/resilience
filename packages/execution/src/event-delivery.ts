@@ -11,11 +11,6 @@ type CreateEvent<Type extends keyof EventByType> = () =>
   | (EventByType[Type] & { readonly type: NoInfer<Type> })
   | undefined
 
-export type PublishEvent = <Type extends keyof EventByType>(
-  type: Type,
-  createEvent: CreateEvent<Type>,
-) => void
-
 interface Delivery {
   readonly event: LifecycleEvent
   readonly observers: readonly LifecycleObserver[]
@@ -75,7 +70,7 @@ export class EventDelivery {
   #isInterested(observer: LifecycleObserver, type: LifecycleEvent['type']): boolean {
     try {
       const { types } = observer
-      return types === undefined || observer.types?.includes(type) === true
+      return types === undefined || types.includes(type)
     } catch (error) {
       this.#onObserverFailure(type, error)
       return false

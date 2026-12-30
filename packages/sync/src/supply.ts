@@ -1,3 +1,4 @@
+import { createSignalContext } from './live-context.js'
 import type { NativeSignal } from './host-types.js'
 import type { Resource } from './idle-resources.js'
 import type { Borrower, Lease } from './lease.js'
@@ -111,7 +112,7 @@ export class Creation<T> extends Supply<T> {
   }): Promise<T> {
     let promise: Promise<T>
     try {
-      promise = Promise.resolve(create(new CreationContext(this)))
+      promise = Promise.resolve(create(createSignalContext(() => this)))
     } catch (error) {
       promise = Promise.reject(error)
     }
@@ -124,23 +125,6 @@ export class Creation<T> extends Supply<T> {
     const signal = this.#controller?.signal
     if (signal?.aborted !== true) return false
     return error === signal.reason || (error instanceof Error && error.name === 'AbortError')
-  }
-}
-
-/**
- * A class rather than an object literal, because the getters of a literal, with all that they
- * captured, stay in memory until V8 runs a full collection. That would keep every finished
- * creation until then.
- */
-class CreationContext implements CreateContext {
-  readonly #creation: Pick<CreateContext, 'signal'>
-
-  constructor(creation: Pick<CreateContext, 'signal'>) {
-    this.#creation = creation
-  }
-
-  get signal(): NativeSignal {
-    return this.#creation.signal
   }
 }
 

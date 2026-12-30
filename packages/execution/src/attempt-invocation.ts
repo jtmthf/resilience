@@ -112,7 +112,11 @@ class AttemptInvocation extends ExecutionScope<OperationServices> implements Att
     this.open()
     this.services.history.invoke(this)
     const context = new AttemptContextView(this, this.#call.attributes)
-    return { attempt: this, settle: (outcome) => complete(this.#settle(outcome, context)) }
+    return {
+      attempt: this,
+      receiver: 'caller',
+      settle: (outcome) => complete(this.#settle(outcome, context)),
+    }
   }
 
   #invoke<Result>(complete: Complete<Result>): Settling<Result> {

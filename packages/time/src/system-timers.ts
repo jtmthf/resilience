@@ -34,7 +34,7 @@ interface TimerHandlers {
 
 // Time never runs backwards, so an earlier reading that reached a target is proof enough. Many
 // timers often fire together, and reading the clock costs more than the rest of a delivery.
-// Every timer reads the clock when it starts, so a replaced clock also replaces this.
+// Every timer starts from a fresh reading, which replaces this, so a replaced clock does too.
 let latestReading = 0
 
 function readLatest(): number {
@@ -48,9 +48,10 @@ class SystemTimer implements TimerHandle {
   #handlers: TimerHandlers | undefined
   #timeout: ReturnType<typeof setTimeout>
 
-  /** Waits from the latest reading, so take one first. */
-  constructor(delay: Count, handlers: TimerHandlers) {
-    this.#target = sum(latestReading, delay)
+  /** Waits from a reading of the clock that has just been taken. */
+  constructor({ start, delay }: { start: number; delay: Count }, handlers: TimerHandlers) {
+    latestReading = start
+    this.#target = sum(start, delay)
     this.#handlers = handlers
     this.#timeout = this.#arm(delay)
   }
@@ -86,9 +87,7 @@ class SystemTimer implements TimerHandle {
 
 function schedule(delay: Duration, handlers: TimerHandlers): TimerHandle {
   if (typeof handlers.callback !== 'function') throw new TypeError('Expected a timer callback')
-  const count = countOf(delay)
-  readLatest()
-  return new SystemTimer(count, handlers)
+  return new SystemTimer({ delay: countOf(delay), start: systemMonotonicNanoseconds() }, handlers)
 }
 
 /** Limits from a reading of the system clock that the caller has just taken. */
@@ -104,8 +103,7 @@ export function systemDeadline({ start, budget }: Budget): Deadline {
 
 /** Starts the timer of a budget, without reading the clock again. */
 export function startSystemTimer({ start, budget }: Budget, callback: () => void): TimerHandle {
-  latestReading = start
-  return new SystemTimer(countOf(budget), { callback })
+  return new SystemTimer({ start, delay: countOf(budget) }, { callback })
 }
 
 interface Sleep {

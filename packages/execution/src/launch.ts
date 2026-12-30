@@ -19,7 +19,7 @@ import {
 } from './diagnostics.js'
 import type { LifecycleObserver } from './events.js'
 import { Extent } from './extent.js'
-import { OperationHandle, type ExecutionHandle } from './handle.js'
+import { createHandle, type ExecutionHandle } from './handle.js'
 import { createId, type OperationInfo, type PolicyInfo, type ScopeSubject } from './identity.js'
 import { LastOutcomes } from './last-outcomes.js'
 import type {
@@ -352,7 +352,7 @@ export class OperationRun extends Extent implements OperationServices {
 
   start(): ExecutionHandle<unknown> {
     const quiescence = (this.#quiescence = new Quiescence(this.runtime.time))
-    const handle = new OperationHandle(this, { outcome: this.#race(), quiescence })
+    const handle = createHandle(this, { outcome: this.#race(), quiescence })
     this.#attachToParent(handle)
     return handle
   }
@@ -362,7 +362,7 @@ export class OperationRun extends Extent implements OperationServices {
     if (this.#parent === undefined) return this.#race()
     const quiescence = (this.#quiescence = new Quiescence(this.runtime.time))
     const outcome = this.#race()
-    this.#attachToParent(new OperationHandle(this, { outcome, quiescence }))
+    this.#attachToParent(createHandle(this, { outcome, quiescence }))
     return outcome
   }
 

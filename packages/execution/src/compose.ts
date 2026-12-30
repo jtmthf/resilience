@@ -231,9 +231,8 @@ export function compose(...layers: readonly Composable[]): unknown {
 type AnyWork = Work<unknown> | Operation<unknown>
 
 /**
- * A class rather than an object literal, because the getters of a literal, with all that they
- * captured, stay in memory until V8 runs a full collection. That is costly for a caller that
- * composes a pipeline for each call. The methods are fields, so that one can be destructured.
+ * A class for the sake of its getter (ADR 0034), because a caller can compose a pipeline for each
+ * call. The methods are fields, so that one can be destructured.
  */
 class ComposedPolicies {
   readonly policies: readonly AnyPolicy[]

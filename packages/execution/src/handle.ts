@@ -22,30 +22,28 @@ interface Handled {
   cancel(reason: unknown): void
 }
 
+/** How a caller can follow a running operation to its end. */
+interface Ending extends Pick<ExecutionHandle<unknown>, 'outcome'> {
+  readonly quiescence: Quiescence
+}
+
+const OPERATION: unique symbol = Symbol('operation')
+const QUIESCENCE: unique symbol = Symbol('quiescence')
+
 /**
- * A class rather than an object literal, because the getters of a literal, with all that they
- * captured, stay in memory until V8 runs a full collection. That would keep every finished
- * operation until then. The methods are fields, so that a handle can be destructured.
+ * A class for the sake of its getters (ADR 0034). They read symbols instead of private fields, so
+ * that a handle works through a `Proxy`. The methods are fields, so that one can be destructured.
  */
-export class OperationHandle implements ExecutionHandle<unknown> {
-  readonly #operation: Handled
-  readonly #quiescence: Quiescence
+class OperationHandle implements ExecutionHandle<unknown> {
+  readonly [OPERATION]: Handled
+  readonly [QUIESCENCE]: Quiescence
   readonly outcome: ExecutionHandle<unknown>['outcome']
   readonly cancel: ExecutionHandle<unknown>['cancel']
   readonly waitForQuiescence: ExecutionHandle<unknown>['waitForQuiescence']
 
-  constructor(
-    operation: Handled,
-    {
-      outcome,
-      quiescence,
-    }: {
-      readonly outcome: ExecutionHandle<unknown>['outcome']
-      readonly quiescence: Quiescence
-    },
-  ) {
-    this.#operation = operation
-    this.#quiescence = quiescence
+  constructor(operation: Handled, { outcome, quiescence }: Ending) {
+    this[OPERATION] = operation
+    this[QUIESCENCE] = quiescence
     this.outcome = outcome
     this.cancel = (reason?: unknown): void => operation.cancel(reason)
     this.waitForQuiescence = (timeout): Promise<boolean> => quiescence.wait(timeout)
@@ -53,14 +51,18 @@ export class OperationHandle implements ExecutionHandle<unknown> {
   }
 
   get operationId(): symbol {
-    return this.#operation.operation.id
+    return this[OPERATION].operation.id
   }
 
   get outstandingWork(): number {
-    return this.#operation.outstandingWork
+    return this[OPERATION].outstandingWork
   }
 
   get quiescence(): Promise<void> {
-    return this.#quiescence.promise
+    return this[QUIESCENCE].promise
   }
+}
+
+export function createHandle(operation: Handled, ending: Ending): ExecutionHandle<unknown> {
+  return new OperationHandle(operation, ending)
 }

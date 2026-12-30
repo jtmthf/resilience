@@ -36,7 +36,7 @@ import {
   type Pipeline,
 } from '../src/index.js'
 import { defineReaction } from '../src/internal.js'
-import type { PublishEvent } from '../src/event-delivery.js'
+import type { EventDelivery } from '../src/event-delivery.js'
 
 const passThrough = definePolicy({ name: 'pass through', wrap: (_context, next) => next() })
 
@@ -74,7 +74,7 @@ it('narrows lifecycle events by type', () => {
 
 it('publishes each lifecycle event only under its own name', () => {
   const check = (
-    publish: PublishEvent,
+    publish: EventDelivery['publish'],
     events: {
       readonly started: AttemptStartedEvent
       readonly quiescent: OperationQuiescentEvent
