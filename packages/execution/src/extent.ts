@@ -113,6 +113,11 @@ export class Extent {
     return Deadline.never
   }
 
+  /** Uses the cancellation scope from now on, for work that already has its signal. */
+  shareCancellation(): CancellationScope {
+    return this.cancellation
+  }
+
   /** The cancellation scope, created on first use and already ended if this extent is. */
   get cancellation(): CancellationScope {
     if (this.#cancellation !== undefined) return this.#cancellation

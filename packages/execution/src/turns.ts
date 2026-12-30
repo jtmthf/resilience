@@ -49,22 +49,43 @@ export async function settleWithFirst<Result>(
 ): Promise<Result> {
   try {
     begin()
-    const outcome =
-      operation.interrupted ?? (await Promise.race([untilInterrupted(), promised(answer)]))
+    const outcome = operation.interrupted ?? (await firstOf(operation, answer))
     // The scope can be interrupted after the layers answer but before this resumes.
     return settle(operation.interrupted ?? outcome)
   } finally {
     end()
   }
+}
 
-  function untilInterrupted(): Promise<Outcome<unknown>> {
-    return new Promise((resolve) => {
-      whenCancelled(operation.cancellation, () => {
-        const { interrupted } = operation
-        if (interrupted) resolve(interrupted)
-      })
+/**
+ * Resolves a turn after the layers answer or something interrupts the operation, as
+ * `Promise.race` would. Racing them would cost about twice as much.
+ */
+function firstOf(
+  operation: Pick<Extent, 'cancellation' | 'interrupted'>,
+  answer: () => Settling<Outcome<unknown>>,
+): Promise<Outcome<unknown>> {
+  return new Promise((resolve, reject) => {
+    let hasAnswered = false
+    let early: Outcome<unknown> | undefined
+    let isOver = false
+    whenCancelled(operation.cancellation, () => {
+      // Closing the operation cancels it too, and reading why would create an error for nobody.
+      if (isOver) return
+      const { interrupted } = operation
+      if (interrupted === undefined) return
+      // An interruption while the layers are being called still follows what they queued.
+      if (hasAnswered) void Promise.resolve(interrupted).then(resolve)
+      else early = interrupted
     })
-  }
+    const answered = promised(answer)
+    hasAnswered = true
+    if (early) void Promise.resolve(early).then(resolve)
+    answered.then((outcome) => {
+      isOver = true
+      resolve(outcome)
+    }, reject)
+  })
 }
 
 /** Ends an interrupted wait after everything above. Work that takes longer is left running. */

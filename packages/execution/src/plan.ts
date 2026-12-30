@@ -1,3 +1,4 @@
+import { Duration } from '@resiliencejs/time'
 import { attemptLayer } from './attempt-invocation.js'
 import type { LifecycleObserver } from './events.js'
 import type { Layer, RuntimePolicy } from './layer.js'
@@ -46,13 +47,24 @@ export class Plan {
     return this.#isPrivate
   }
 
+  /** The budget of the policy next to the work, if it has one. */
+  get budget(): Duration | undefined {
+    return this.innermostReaction?.budget
+  }
+
   /** Whether every policy can wait until the work has finished before it does anything. */
   get isDeferrable(): boolean {
     this.#isDeferrable ??=
       this.isPrivate &&
       this.observers.length === 0 &&
       this.innermostFirst.every(
-        ({ reaction }) => reaction !== undefined && reaction.begin === undefined,
+        ({ reaction }, index) =>
+          reaction !== undefined &&
+          reaction.begin === undefined &&
+          // A limit around other policies has to outlive each attempt, which then needs a scope
+          // of its own. One without any time starts nothing.
+          (reaction.budget === undefined ||
+            (index === 0 && !reaction.budget.equals(Duration.zero))),
       )
     return this.#isDeferrable
   }

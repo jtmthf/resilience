@@ -1,5 +1,7 @@
 import { difference, sum, type Count } from './count.js'
+import { deadlineAt, type Deadline } from './deadline.js'
 import { countOf, type Duration } from './duration.js'
+import { systemInstant } from './instants.js'
 import { createSleep } from './sleep.js'
 import {
   NANOSECONDS_PER_MILLISECOND,
@@ -46,8 +48,9 @@ class SystemTimer implements TimerHandle {
   #handlers: TimerHandlers | undefined
   #timeout: ReturnType<typeof setTimeout>
 
+  /** Waits from the latest reading, so take one first. */
   constructor(delay: Count, handlers: TimerHandlers) {
-    this.#target = sum(readLatest(), delay)
+    this.#target = sum(latestReading, delay)
     this.#handlers = handlers
     this.#timeout = this.#arm(delay)
   }
@@ -83,7 +86,26 @@ class SystemTimer implements TimerHandle {
 
 function schedule(delay: Duration, handlers: TimerHandlers): TimerHandle {
   if (typeof handlers.callback !== 'function') throw new TypeError('Expected a timer callback')
-  return new SystemTimer(countOf(delay), handlers)
+  const count = countOf(delay)
+  readLatest()
+  return new SystemTimer(count, handlers)
+}
+
+/** Limits from a reading of the system clock that the caller has just taken. */
+export interface Budget {
+  readonly start: number
+  readonly budget: Duration
+}
+
+/** The deadline of a budget, without reading the clock again. */
+export function systemDeadline({ start, budget }: Budget): Deadline {
+  return deadlineAt({ clock: systemTimeSource, target: systemInstant(sum(start, countOf(budget))) })
+}
+
+/** Starts the timer of a budget, without reading the clock again. */
+export function startSystemTimer({ start, budget }: Budget, callback: () => void): TimerHandle {
+  latestReading = start
+  return new SystemTimer(countOf(budget), { callback })
 }
 
 interface Sleep {

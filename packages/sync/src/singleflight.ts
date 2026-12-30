@@ -27,6 +27,50 @@ type Placement<K, T> =
 const nowhere = { kind: 'none' } as const
 const finished = { kind: 'finished' } as const
 
+/** The scope of one flight, created on first use because most work never reads its signal. */
+class FlightScope {
+  #scope: CancellationScope | undefined
+  #isDisposed = false
+
+  get signal(): FlightContext['signal'] {
+    if (this.#scope === undefined) {
+      this.#scope = createCancellationScope()
+      if (this.#isDisposed) this.#scope.dispose()
+    }
+    return this.#scope.signal
+  }
+
+  cancel(): void {
+    if (this.#isDisposed) return
+    this.#scope ??= createCancellationScope()
+    cancelLazily(this.#scope, () => new CancellationError())
+  }
+
+  dispose(): void {
+    this.#isDisposed = true
+    this.#scope?.dispose()
+  }
+}
+
+/**
+ * What the work sees of its scope, which itself would let the work cancel it while callers wait.
+ *
+ * A class rather than an object literal, because the getters of a literal, with all that they
+ * captured, stay in memory until V8 runs a full collection. That would keep every finished
+ * flight until then.
+ */
+class ScopeView implements FlightContext {
+  readonly #scope: FlightScope
+
+  constructor(scope: FlightScope) {
+    this.#scope = scope
+  }
+
+  get signal(): FlightContext['signal'] {
+    return this.#scope.signal
+  }
+}
+
 interface Call<K, T> {
   readonly waiter: Waiter<T>
   placement: Placement<K, T>
@@ -41,7 +85,7 @@ type FlightState<K, T> =
 
 interface Flight<K, T> {
   readonly key: K
-  readonly scope: CancellationScope
+  readonly scope: FlightScope
   state: FlightState<K, T>
 }
 
@@ -179,10 +223,12 @@ export class Singleflight<K, T> {
     const flights = [...this.#flights.values()]
     const calls = this.#closeFlights(flights)
     for (const call of calls) call.waiter.catchUp()
-    const error = new ClosedError()
-    for (const call of calls) this.#endCall(call, (waiter) => waiter.reject(error))
-    for (const call of calls) call.waiter.release()
-    for (const flight of flights) this.#cancel(flight.scope)
+    if (calls.length > 0) {
+      const error = new ClosedError()
+      for (const call of calls) this.#endCall(call, (waiter) => waiter.reject(error))
+      for (const call of calls) call.waiter.release()
+    }
+    for (const flight of flights) flight.scope.cancel()
     this.#checkDrain()
     return promise
   }
@@ -199,7 +245,7 @@ export class Singleflight<K, T> {
     const calls = new Set<Call<K, T>>([call])
     const flight: Flight<K, T> = {
       key,
-      scope: createCancellationScope(),
+      scope: new FlightScope(),
       state: { kind: 'active', calls },
     }
     this.#flights.set(key, flight)
@@ -209,16 +255,9 @@ export class Singleflight<K, T> {
   }
 
   #invoke(flight: Flight<K, T>, work: Work<T>): void {
-    const { scope } = flight
     let outcome: Promise<T>
     try {
-      // The scope itself would let the work cancel it while callers wait.
-      const context: FlightContext = {
-        get signal() {
-          return scope.signal
-        },
-      }
-      outcome = Promise.resolve(work(context))
+      outcome = Promise.resolve(work(new ScopeView(flight.scope)))
     } catch (error) {
       outcome = Promise.reject(error)
     }
@@ -240,7 +279,7 @@ export class Singleflight<K, T> {
       state.calls.delete(call)
       if (state.calls.size > 0 || this.#flights.get(flight.key) !== flight) return
       flight.state = { kind: 'abandoned', queued: new Set() }
-      this.#cancel(flight.scope)
+      flight.scope.cancel()
     } else if (state.kind === 'abandoned') {
       state.queued.delete(call)
     }
@@ -251,10 +290,6 @@ export class Singleflight<K, T> {
     call.placement = nowhere
     this.#pending--
     end(call.waiter)
-  }
-
-  #cancel(scope: CancellationScope): void {
-    cancelLazily(scope, () => new CancellationError())
   }
 
   #isClosed(): boolean {
@@ -351,7 +386,7 @@ export class Singleflight<K, T> {
     const calls = new Set<Call<K, T>>()
     const next: Flight<K, T> = {
       key: flight.key,
-      scope: createCancellationScope(),
+      scope: new FlightScope(),
       state: { kind: 'active', calls },
     }
     flight.state = finished

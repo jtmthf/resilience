@@ -1,4 +1,4 @@
-import type { Duration, MonotonicInstant } from '@resiliencejs/time'
+import { Deadline, type Duration, type MonotonicInstant } from '@resiliencejs/time'
 import type { ClassifiedOutcome } from './classification.js'
 import type { ExecutionRuntime, PolicyContext } from './context.js'
 import type { Outcome } from './outcome.js'
@@ -41,6 +41,11 @@ interface FirstCall {
    * The kernel can then skip recording details that nothing could read.
    */
   readonly isPrivate?: boolean | undefined
+  /**
+   * Limits the first call to this long after the policy is entered. Unlike a deadline from
+   * `begin`, the kernel can apply it without creating the operation.
+   */
+  readonly budget?: Duration | undefined
   /** Changes what the first call receives. */
   readonly begin?: ((call: ReactionCall) => ContinuationOverrides) | undefined
 }
@@ -56,8 +61,9 @@ interface ActiveReaction<Added> extends FirstCall {
   /**
    * Decides from the outcome alone, without side effects, and returns undefined to leave the
    * decision to `respond`. It must agree with `respond` and can be called more than once.
-   * The kernel skips it while anything observes the operation, and passes the outcome on
-   * instead if this policy was interrupted.
+   * Passing on the outcome itself means that `respond` would do so without reporting any event.
+   * The kernel ignores any other answer while something observes the operation, and passes the
+   * outcome on instead if this policy was interrupted.
    */
   readonly answer?:
     | (<T>(outcome: ClassifiedOutcome<T>) => Outcome<T | Added> | undefined)
@@ -91,6 +97,17 @@ export function answerOf(
   received: ClassifiedOutcome<unknown>,
 ): Outcome<unknown> | undefined {
   return reaction.respond === undefined ? received : reaction.answer?.(received)
+}
+
+/** What a reaction changes about its first call, which starts any budget that it has. */
+export function beginCall<T>(
+  { budget, begin }: Reaction<unknown>,
+  call: ReactionCall<T>,
+): ContinuationOverrides | undefined {
+  const deadline =
+    budget && Deadline.from({ start: call.enteredAt(), budget, clock: call.runtime.time })
+  if (begin === undefined) return deadline && { deadline }
+  return deadline ? { ...begin(call), deadline } : begin(call)
 }
 
 type ReactionDefinition<Added> = Omit<Policy<Added>, 'transform' | 'wrap'> & Reaction<Added>
@@ -149,7 +166,7 @@ export function defineReaction(definition: ReactionDefinition<unknown>): Policy<
         enteredAt: () => runtime.time.monotonicNow(),
         repetition: undefined,
       }
-      const outcome = await next(reaction.begin?.({ ...call, next }))
+      const outcome = await next(beginCall(reaction, call))
       return reaction.respond ? reaction.respond(outcome, call) : outcome
     },
   })
@@ -158,8 +175,8 @@ export function defineReaction(definition: ReactionDefinition<unknown>): Policy<
 }
 
 function copyReaction(definition: Reaction<unknown>): Reaction<unknown> {
-  const { isPrivate, begin } = definition
-  if (definition.respond === undefined) return { isPrivate, begin }
+  const { isPrivate, budget, begin } = definition
+  if (definition.respond === undefined) return { isPrivate, budget, begin }
   const { answer, repeat, respond } = definition
-  return { isPrivate, begin, answer, repeat, respond }
+  return { isPrivate, budget, begin, answer, repeat, respond }
 }

@@ -101,6 +101,29 @@ function wrapsAbortReason(error: unknown, reason: unknown): boolean {
 /** Ends a group whose callback failed. Kept off the public class. */
 let abandon: (group: TaskGroup, error: unknown) => Promise<never>
 
+/**
+ * Reads the scope of a group on demand, because most children never do.
+ *
+ * A class rather than an object literal, because the getters of a literal, with all that they
+ * captured, stay in memory until V8 runs a full collection. That would keep every finished
+ * group until then.
+ */
+class GroupContext implements TaskContext {
+  readonly #scope: () => CancellationScope
+
+  constructor(scope: () => CancellationScope) {
+    this.#scope = scope
+  }
+
+  get signal(): TaskContext['signal'] {
+    return this.#scope().signal
+  }
+
+  get deadline(): TaskContext['deadline'] {
+    return this.#scope().deadline
+  }
+}
+
 type State = 'open' | 'closing' | 'finishing' | 'done'
 
 /**
@@ -154,18 +177,7 @@ export class TaskGroup {
     if (scope !== undefined || signal !== undefined) {
       this.#scope = createCancellationScope({ parent: scope, signal })
     }
-    this.#context = TaskGroup.#createContext(this)
-  }
-
-  static #createContext(group: TaskGroup): TaskContext {
-    return {
-      get signal(): TaskContext['signal'] {
-        return group.#cancellationScope.signal
-      },
-      get deadline(): TaskContext['deadline'] {
-        return group.#cancellationScope.deadline
-      },
-    }
+    this.#context = new GroupContext(() => this.#cancellationScope)
   }
 
   get #cancellationScope(): CancellationScope {

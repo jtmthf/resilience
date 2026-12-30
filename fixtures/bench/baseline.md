@@ -135,3 +135,37 @@ two repeats. The median of the three runs was 2.232 µs/op (+1.3% against 2.203)
 8.399 KB/op (+3.1% against 8.146). This illustrates comparing reports across revisions.
 The base runs preceded the candidate runs, so use the alternating procedure in the README
 for a merge decision.
+
+## Cheaper operations
+
+Compares revision 4bb7fa0 with the change that added this section, on Node.js v26.15.1 and an Apple
+M2 (darwin 27.3.0 arm64). Both used the scenarios and harness of the change. Each value is the median
+of alternating processes, five for each execution scenario and three for each synchronization one,
+with their minimum and maximum in ns/op.
+
+| Scenario                        | Before (range)         | After (range)          | Speedup |
+| ------------------------------- | ---------------------- | ---------------------- | ------: |
+| retry                           | 124 (122–125)          | 117 (116–118)          |   1.06× |
+| fallback                        | 445 (442–460)          | 435 (431–439)          |   1.02× |
+| recovery                        | 4,632 (4,410–4,728)    | 4,702 (4,583–4,725)    |   0.99× |
+| timeout                         | 1,773 (1,741–1,826)    | 929 (921–939)          |   1.91× |
+| pipeline                        | 2,166 (2,161–2,215)    | 939 (937–954)          |   2.31× |
+| composed-per-call               | 11,972 (11,833–12,873) | 6,907 (6,792–7,473)    |   1.73× |
+| start                           | 2,401 (2,358–2,440)    | 1,017 (977–1,040)      |   2.36× |
+| external-signal                 | 3,568 (3,551–3,885)    | 1,444 (1,401–1,505)    |   2.47× |
+| external-signal, with a timeout | 6,551 (6,520–6,730)    | 3,380 (3,274–3,488)    |   1.94× |
+| nested                          | 4,810 (4,789–4,873)    | 2,708 (2,644–3,114)    |   1.78× |
+| observed                        | 6,385 (6,335–7,023)    | 1,847 (1,832–1,948)    |   3.46× |
+| observed, with the pipeline     | 15,630 (15,503–16,834) | 6,956 (6,775–7,121)    |   2.25× |
+| task-group                      | 528 (509–570)          | 166 (161–169)          |   3.18× |
+| task-group-nested               | 16,563 (15,759–16,565) | 10,675 (10,608–10,774) |   1.55× |
+| task-group-failure              | 2,378 (2,266–2,393)    | 1,361 (1,348–1,373)    |   1.75× |
+| flight-reuse                    | 732 (728–735)          | 248 (239–253)          |   2.95× |
+| flight-unique                   | 739 (736–739)          | 252 (246–263)          |   2.93× |
+| pool-create                     | 645 (636–648)          | 442 (432–446)          |   1.46× |
+| pool-replace                    | 864 (826–874)          | 644 (638–644)          |   1.34× |
+| pool-shutdown                   | 2,862 (2,858–2,931)    | 944 (924–947)          |   3.03× |
+
+`task-group-churn`, `flight-crowd` and `permit` did not change beyond their ranges. In the same session
+the hand-written code took 95 ns for `retry`, 472 ns for `timeout` and 545 ns for `pipeline`, and
+Cockatiel 144 ns, 1,194 ns and 1,743 ns.

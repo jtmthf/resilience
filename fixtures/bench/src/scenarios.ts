@@ -1,5 +1,6 @@
 import {
   compose,
+  execute,
   fallback,
   fixed,
   operation,
@@ -182,6 +183,7 @@ function succeedInContext({ signal }: AttemptContext): Promise<string> {
   return succeedWithSignal(signal)
 }
 const pipelineOperation = operation(succeedInContext, semantics)
+const observed = { observers: [{ onEvent: (): void => {} }] }
 
 const cockatielRetry = cockatiel.retry(cockatiel.handleAll, {
   // Cockatiel counts retries, not calls.
@@ -1053,6 +1055,62 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
       'exponential-backoff': () => backOff(recovering(), backOffOptions),
       effect: () =>
         Effect.runPromise(attemptWithoutSignal(recovering()).pipe(Effect.retry(effectRetry))),
+    },
+  },
+  start: {
+    description: 'Start an operation and wait for its outcome through the handle.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      resilience: async () => {
+        const outcome = await start(succeedOperation).outcome
+        return outcome.kind === 'success' ? outcome.value : outcome.kind
+      },
+    },
+  },
+  'external-signal': {
+    description: 'Pass on the signal of a caller that lives on. The work reads its own signal.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      resilience: () => execute(pipelineOperation, { signal: liveSignal }),
+      'resilience (timeout)': () =>
+        resilienceTimeout.execute(pipelineOperation, { signal: liveSignal }),
+    },
+  },
+  nested: {
+    description: 'Run an operation as the child of another.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      resilience: () => execute((parent) => execute(succeedOperation, { parent })),
+    },
+  },
+  observed: {
+    description: 'Report every lifecycle event of an operation to one observer.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      resilience: () => execute(succeedOperation, observed),
+      'resilience (pipeline)': () => resiliencePipeline.execute(pipelineOperation, observed),
+    },
+  },
+  'composed-per-call': {
+    description: 'Compose the pipeline of fallback, retry and timeout again for each call.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      resilience: () =>
+        compose(
+          fallback(FALLBACK),
+          retry({ maxAttempts: MAX_ATTEMPTS, schedule: fixed(`${BACKOFF_MS}ms`) }),
+          timeout(`${TIMEOUT_MS}ms`),
+        ).execute(pipelineOperation),
     },
   },
   permit: {

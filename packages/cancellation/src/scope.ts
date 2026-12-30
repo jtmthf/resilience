@@ -152,6 +152,18 @@ interface RecordContext {
   readonly ignoreClockErrors?: boolean | undefined
 }
 
+interface StartedScopeOptions {
+  readonly deadline: Deadline
+  readonly time: DeadlineTimeSource
+  /** Starts the timer of a deadline that is known to have time left. */
+  readonly arm: (expire: () => void) => TimerHandle
+}
+
+interface ScopeOptions
+  extends Omit<CancellationScopeOptions, 'parent'>, Partial<Pick<StartedScopeOptions, 'arm'>> {
+  readonly parent?: Scope | undefined
+}
+
 const STRICT_RECORD: RecordContext = {}
 const TOLERANT_RECORD: RecordContext = { ignoreClockErrors: true }
 
@@ -187,12 +199,7 @@ class Scope implements CancellationScope {
   #aborted = false
   #disposed = false
 
-  constructor({
-    parent,
-    signal: external,
-    deadline = Deadline.never,
-    time,
-  }: Omit<CancellationScopeOptions, 'parent'> & { parent: Scope | undefined }) {
+  constructor({ parent, signal: external, deadline = Deadline.never, time, arm }: ScopeOptions) {
     this.#parent = parent
     this.#external = external
     this.#time = time ?? (parent === undefined ? undefined : parent.#time)
@@ -205,7 +212,8 @@ class Scope implements CancellationScope {
 
     // Reading the signal of a scope that starts cancelled aborts it.
     if (this.#request !== undefined) return
-    if (!this.#startDeadline(ownsDeadline)) return
+    if (arm !== undefined) this.#deadlineTimer = arm(() => this.#deadlineFired())
+    else if (!this.#startDeadline(ownsDeadline)) return
     if (external !== undefined) this.#subscribeToExternal(external)
     if (parent !== undefined) parent.#adopt(this)
   }
@@ -313,6 +321,18 @@ class Scope implements CancellationScope {
     if (scope.#request !== undefined) return false
     if (scope.#listeners === undefined) scope.#listeners = [listener]
     else scope.#listeners.push(listener)
+    return true
+  }
+
+  /** Disposes a scope that nothing else could have disposed, and reports whether it was active. */
+  static finish(scope: Scope): boolean {
+    if (scope.#catchUp() !== undefined) {
+      scope.#disposed = true
+      return false
+    }
+    scope.#disposed = true
+    scope.#record(new Request('disposal', createDisposalReason))
+    scope.#abort()
     return true
   }
 
@@ -512,6 +532,24 @@ export function whenCancelled(scope: CancellationScope, listener: CancellationLi
  */
 export function cancelLazily(scope: CancellationScope, createReason: () => unknown): void {
   Scope.cancelLazily(requireScope(scope), createReason)
+}
+
+/**
+ * Creates a scope whose deadline the caller has just started, along with its timer, so that
+ * nothing has to read the clock again.
+ */
+export function createStartedScope(options: StartedScopeOptions): CancellationScope {
+  return new Scope(options)
+}
+
+/**
+ * Disposes a scope and returns whether it was still active, checking its deadline once.
+ *
+ * @throws whatever its clock throws, which leaves the scope as it was.
+ * @throws {TypeError} if the scope was not created by this package.
+ */
+export function finishScope(scope: CancellationScope): boolean {
+  return Scope.finish(requireScope(scope))
 }
 
 /** Ends an owned leaf scope when cancellation or disposal failed to read its deadline. */

@@ -289,7 +289,7 @@ export class ResourcePool<T> {
     // Set before anything can run listeners that use or close the pool again.
     this.#drain = drain
     this.#quarantine.clear()
-    const reserved = endDemand(this.#demand, new ClosedError('The resource pool was closed'))
+    const reserved = endDemand(this.#demand, () => new ClosedError('The resource pool was closed'))
     for (const resource of reserved) {
       this.#leased--
       void this.#retire(resource)

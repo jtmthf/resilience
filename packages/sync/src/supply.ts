@@ -111,7 +111,7 @@ export class Creation<T> extends Supply<T> {
   }): Promise<T> {
     let promise: Promise<T>
     try {
-      promise = Promise.resolve(create(contextOf(this)))
+      promise = Promise.resolve(create(new CreationContext(this)))
     } catch (error) {
       promise = Promise.reject(error)
     }
@@ -127,11 +127,20 @@ export class Creation<T> extends Supply<T> {
   }
 }
 
-function contextOf<T>(creation: Creation<T>): CreateContext {
-  return {
-    get signal(): NativeSignal {
-      return creation.signal
-    },
+/**
+ * A class rather than an object literal, because the getters of a literal, with all that they
+ * captured, stay in memory until V8 runs a full collection. That would keep every finished
+ * creation until then.
+ */
+class CreationContext implements CreateContext {
+  readonly #creation: Pick<CreateContext, 'signal'>
+
+  constructor(creation: Pick<CreateContext, 'signal'>) {
+    this.#creation = creation
+  }
+
+  get signal(): NativeSignal {
+    return this.#creation.signal
   }
 }
 

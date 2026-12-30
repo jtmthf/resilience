@@ -1,5 +1,5 @@
 import { defineReaction } from '@resiliencejs/execution/internal'
-import { Deadline, Duration, type DurationInput } from '@resiliencejs/time'
+import { Duration, type DurationInput } from '@resiliencejs/time'
 import { executable, type ExecutablePolicy } from './executable.js'
 
 export interface TimeoutOptions {
@@ -27,9 +27,7 @@ export function timeout(
       name: 'timeout',
       instance,
       isPrivate: true,
-      begin: (call) => ({
-        deadline: Deadline.from({ start: call.enteredAt(), budget, clock: call.runtime.time }),
-      }),
+      budget,
     }),
   )
 }

@@ -1,3 +1,4 @@
+import type { CancellationScope } from '@resiliencejs/cancellation'
 import type { AttemptDelivery, AttemptHistory } from './attempts.js'
 import type { Attributes } from './attributes.js'
 import type { OperationClassification } from './classifier.js'
@@ -27,6 +28,8 @@ export interface OperationServices extends ScopeServices {
   readonly lastOutcomes: LastOutcomes
   /** The calls that the policy next to the work made before the operation existed. */
   readonly priorRepetition: Repetition | undefined
+  /** The limit that the work began under, if the attempt that joins can still be interrupted. */
+  readonly priorLimit: PriorLimit | undefined
   /** Call before a policy continues again, after which time may have passed since the start. */
   continuedAgain(): void
   /** When an attempt that starts now did so, or undefined if nothing should ask. */
@@ -84,7 +87,17 @@ export type Complete<Result> = (outcome: Outcome<unknown>) => Settling<Result>
 export interface JoinedAttempt<Result> {
   readonly attempt: AttemptScope
   /** Records how the work finished and continues with the layers around it. */
-  readonly settle: (outcome: WorkOutcome) => Settling<Result>
+  readonly settle: (outcome: WorkOutcome) => Settling<Result | undefined>
+}
+
+/**
+ * A limit that already applies to running work. It settles the caller itself, because an
+ * interruption can come before the work finishes.
+ */
+export interface PriorLimit {
+  readonly scope: CancellationScope
+  readonly resolve: (result: unknown) => void
+  readonly reject: (error: unknown) => void
 }
 
 /** The policies and work downstream of one position in a pipeline. */
@@ -92,7 +105,8 @@ export interface Layer {
   readonly run: <Result>(call: LayerCall, complete: Complete<Result>) => Settling<Result>
   /**
    * Enters the layers for a first attempt whose work is already running, and returns that
-   * attempt. Nothing may limit the calls on the way, because the work began without limits.
+   * attempt. Only the policy next to the work may limit its call, by the limit that the work
+   * began with. That limit then receives the result, and settling the attempt returns nothing.
    */
   readonly join: <Result>(call: LayerCall, complete: Complete<Result>) => JoinedAttempt<Result>
   /** Whether this is the innermost layer, which makes one attempt for each call. */

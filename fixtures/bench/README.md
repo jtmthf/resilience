@@ -49,6 +49,10 @@ an estimate from a separate run with a larger young generation.
     `flight-unique` passes it the same new object as the others.
 - `recovery` runs 1,000 operations at once, because one alone would mostly measure its 1 ms timers.
   Its time per operation is throughput, not latency.
+- `start`, `external-signal`, `nested`, `observed` and `composed-per-call` measure Resilience alone, to
+  compare revisions. The first four need an operation
+  [from the start](../../docs/adr/0020-create-an-operation-when-something-needs-it.md), which the
+  other execution scenarios avoid.
 - Results from different machines or Node.js versions are not comparable.
 
 ## Comparing revisions

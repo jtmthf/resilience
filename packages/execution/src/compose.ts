@@ -219,45 +219,49 @@ export function compose<const Layers extends readonly Composable[]>(
 ): ComposedPipeline<Layers>
 export function compose(...layers: readonly Composable[]): unknown {
   // Composed checks that the flattened policies connect and describes their results.
-  // The getter and launch both inspect those same policies, preserved by observe.
+  // The pipeline and launch both inspect those same policies, preserved by observe.
   // All three methods accept either declaration form and launch validates it before
   // work starts, including when the static types hide a policy's requirement.
-  return createPipeline(
+  return new ComposedPolicies(
     Object.freeze(layers.flatMap((layer) => ('wrap' in layer ? [layer] : layer.policies))),
     Object.freeze(layers.flatMap((layer) => ('wrap' in layer ? [] : layer.observers))),
   )
 }
 
-function createPipeline(
-  policies: readonly AnyPolicy[],
-  observers: readonly LifecycleObserver[],
-): unknown {
-  const plan = new Plan(policies, observers)
-  return Object.freeze({
-    policies,
-    observers,
-    get requiresSemantics() {
-      return policies.some((policy) => policy.requiresSemantics === true)
-    },
-    observe(...additional: readonly LifecycleObserver[]) {
-      return createPipeline(policies, Object.freeze([...observers, ...additional]))
-    },
-    start(work: Work<unknown> | Operation<unknown>, options?: ExecutionOptions) {
-      return launch({ plan, work, options })
-    },
-    executeOutcome(
-      work: Work<unknown> | Operation<unknown>,
-      options?: ExecutionOptions,
-    ): Promise<ClassifiedOutcome<unknown>> {
-      return run({ plan, work, options }, frozen)
-    },
-    execute(
-      work: Work<unknown> | Operation<unknown>,
-      options?: ExecutionOptions,
-    ): Promise<unknown> {
-      return runToValue({ plan, work, options })
-    },
-  })
+type AnyWork = Work<unknown> | Operation<unknown>
+
+/**
+ * A class rather than an object literal, because the getters of a literal, with all that they
+ * captured, stay in memory until V8 runs a full collection. That is costly for a caller that
+ * composes a pipeline for each call. The methods are fields, so that one can be destructured.
+ */
+class ComposedPolicies {
+  readonly policies: readonly AnyPolicy[]
+  readonly observers: readonly LifecycleObserver[]
+  readonly observe: (...additional: readonly LifecycleObserver[]) => ComposedPolicies
+  readonly start: (work: AnyWork, options?: ExecutionOptions) => ExecutionHandle<unknown>
+  readonly execute: (work: AnyWork, options?: ExecutionOptions) => Promise<unknown>
+  readonly executeOutcome: (
+    work: AnyWork,
+    options?: ExecutionOptions,
+  ) => Promise<ClassifiedOutcome<unknown>>
+
+  constructor(policies: readonly AnyPolicy[], observers: readonly LifecycleObserver[]) {
+    const plan = new Plan(policies, observers)
+    this.policies = policies
+    this.observers = observers
+    this.observe = (...additional): ComposedPolicies =>
+      new ComposedPolicies(policies, Object.freeze([...observers, ...additional]))
+    this.start = (work, options): ExecutionHandle<unknown> => launch({ plan, work, options })
+    this.execute = (work, options): Promise<unknown> => runToValue({ plan, work, options })
+    this.executeOutcome = (work, options): Promise<ClassifiedOutcome<unknown>> =>
+      run({ plan, work, options }, frozen)
+    Object.freeze(this)
+  }
+
+  get requiresSemantics(): boolean {
+    return this.policies.some((policy) => policy.requiresSemantics === true)
+  }
 }
 
 const EMPTY = compose()

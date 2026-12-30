@@ -2,7 +2,7 @@ import { CancellationError } from '@resiliencejs/cancellation'
 import { Deadline, type MonotonicInstant } from '@resiliencejs/time'
 import type { Attributes } from './attributes.js'
 import { PolicyContextView, type PolicyScope } from './context-view.js'
-import { createContinuation, runDownstream } from './continuation.js'
+import { createContinuation, joinWithin, runDownstream } from './continuation.js'
 import type { Extent } from './extent.js'
 import { createId, type AttemptType, type PolicyInfo, type ScopeSubject } from './identity.js'
 import type {
@@ -21,6 +21,7 @@ import { success, type Interrupted, type Outcome } from './outcome.js'
 import type { Continuation } from './policy.js'
 import {
   answerOf,
+  beginCall,
   reactionOf,
   type Reaction,
   type ReactionCall,
@@ -92,9 +93,12 @@ class PolicyLayer implements Layer {
     // into that policy made those calls.
     if (this.downstream.isAttempt === true) invocation.repetition = call.services.priorRepetition
     invocation.begin()
-    return this.downstream.join(invocation, (outcome) =>
-      invocation.respond(outcome, { reaction, complete }),
-    )
+    const answer = (outcome: Outcome<unknown>): Settling<Result> =>
+      invocation.respond(outcome, { reaction, complete })
+    const limit = reaction.budget && call.services.priorLimit
+    return limit
+      ? joinWithin({ invocation, call, layer: this.downstream, limit }, answer)
+      : this.downstream.join(invocation, answer)
   }
 }
 
@@ -110,6 +114,7 @@ class PolicyInvocation
   #context: PolicyContextView | undefined
   #next: Continuation<unknown> | undefined
   repetition: Repetition | undefined
+  enteredAsObserved: MonotonicInstant | undefined
   /** Present if a deadline could end this policy and has to report what it last received. */
   #lastOutcomes: LastOutcomes | undefined
   /** The latest result that the continuation supplied. Earlier ones spill into a set. */
@@ -259,7 +264,7 @@ class PolicyInvocation
     this.#startReporting()
     let overrides
     try {
-      overrides = reaction.begin?.(this)
+      overrides = beginCall(reaction, this)
     } catch (error) {
       return complete(this.#fail(error))
     }
@@ -304,10 +309,10 @@ class PolicyInvocation
     received: ClassifiedOutcome<unknown>,
     reaction: Reaction<unknown>,
   ): Settling<Outcome<unknown>> {
+    const answered = answerOf(reaction, received)
     // An observer would miss the events that only a full response reports.
-    const answered =
-      this.services.publisher === undefined ? answerOf(reaction, received) : undefined
-    if (answered === undefined)
+    const isMissed = answered !== received && this.services.publisher !== undefined
+    if (answered === undefined || isMissed)
       return reaction.respond ? reaction.respond(received, this) : received
     // An interruption would replace anything supplied, so there is nothing to answer.
     return answered !== received && this.interrupted ? received : answered

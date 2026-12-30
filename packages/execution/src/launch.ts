@@ -19,10 +19,16 @@ import {
 } from './diagnostics.js'
 import type { LifecycleObserver } from './events.js'
 import { Extent } from './extent.js'
-import type { ExecutionHandle } from './handle.js'
+import { OperationHandle, type ExecutionHandle } from './handle.js'
 import { createId, type OperationInfo, type PolicyInfo, type ScopeSubject } from './identity.js'
 import { LastOutcomes } from './last-outcomes.js'
-import type { JoinedAttempt, LayerCall, OperationScope, OperationServices } from './layer.js'
+import type {
+  JoinedAttempt,
+  LayerCall,
+  OperationScope,
+  OperationServices,
+  PriorLimit,
+} from './layer.js'
 import {
   createLifecyclePublisher,
   type LifecyclePublisher,
@@ -30,7 +36,7 @@ import {
 } from './observation.js'
 import type { Outcome } from './outcome.js'
 import type { Plan } from './plan.js'
-import { createQuiescence } from './quiescence.js'
+import { Quiescence } from './quiescence.js'
 import { resolveOperation, type Operation } from './operation.js'
 import type { Repetition } from './reaction.js'
 import { instantOf, readClock, type Reading } from './reading.js'
@@ -91,6 +97,7 @@ export interface PriorRun {
   /** Attempts that failed before the one that is running. */
   readonly failures: number
   readonly repetition: Repetition | undefined
+  readonly limit: PriorLimit | undefined
   /** The identity that contexts of earlier attempts already share. */
   readonly operation: OperationInfo | undefined
 }
@@ -106,9 +113,7 @@ export function start(execution: Execution): ExecutionHandle<unknown> {
 export function run<Result>(execution: Execution, project: Project<Result>): Promise<Result> {
   return promised(() => {
     const operation = new OperationRun(execution)
-    return operation.isIndependent
-      ? operation.settle(project)
-      : operation.start().outcome.then(project)
+    return operation.isIndependent ? operation.settle(project) : operation.follow().then(project)
   })
 }
 
@@ -186,7 +191,8 @@ export class OperationRun extends Extent implements OperationServices {
   #storage: OperationStorage | undefined
   #lastOutcomes: LastOutcomes | undefined
   #children: OperationServices['children'] | undefined
-  #quiescence: ReturnType<typeof createQuiescence> | undefined
+  /** Absent if nothing outside the operation can follow it to its end. */
+  #quiescence: Quiescence | undefined
   /** The outermost scope. Absent until the operation begins. */
   #root: OperationScope | undefined
   #rootContext: ExecutionContext | undefined
@@ -295,6 +301,10 @@ export class OperationRun extends Extent implements OperationServices {
     return this.#prior?.repetition
   }
 
+  get priorLimit(): PriorLimit | undefined {
+    return this.#prior?.limit
+  }
+
   continuedAgain(): void {
     this.#isFirstEntry = false
   }
@@ -341,13 +351,23 @@ export class OperationRun extends Extent implements OperationServices {
   }
 
   start(): ExecutionHandle<unknown> {
-    this.#quiescence = createQuiescence(this.runtime.time)
-    const handle = createHandle(this, {
-      outcome: this.#race(),
-      quiescence: this.#quiescence,
-    })
-    if (this.#parent) scopeOf(this.#parent)?.attach(handle)
+    const quiescence = (this.#quiescence = new Quiescence(this.runtime.time))
+    const handle = new OperationHandle(this, { outcome: this.#race(), quiescence })
+    this.#attachToParent(handle)
     return handle
+  }
+
+  /** Like `start`, for a caller that needs only the outcome. */
+  follow(): Promise<ClassifiedOutcome<unknown>> {
+    if (this.#parent === undefined) return this.#race()
+    const quiescence = (this.#quiescence = new Quiescence(this.runtime.time))
+    const outcome = this.#race()
+    this.#attachToParent(new OperationHandle(this, { outcome, quiescence }))
+    return outcome
+  }
+
+  #attachToParent(handle: ExecutionHandle<unknown>): void {
+    if (this.#parent) scopeOf(this.#parent)?.attach(handle)
   }
 
   cancel(reason: unknown): void {
@@ -443,26 +463,4 @@ export class OperationRun extends Extent implements OperationServices {
     this.#quiescence?.finish()
     this.publisher?.operationQuiescent()
   }
-}
-
-function createHandle(
-  operation: OperationRun,
-  {
-    outcome,
-    quiescence: { quiescence, waitForQuiescence },
-  }: {
-    readonly outcome: ExecutionHandle<unknown>['outcome']
-    readonly quiescence: ReturnType<typeof createQuiescence>
-  },
-): ExecutionHandle<unknown> {
-  return Object.freeze({
-    operationId: operation.operation.id,
-    cancel: (reason?: unknown): void => operation.cancel(reason),
-    outcome,
-    get outstandingWork(): number {
-      return operation.outstandingWork
-    },
-    quiescence,
-    waitForQuiescence,
-  })
 }

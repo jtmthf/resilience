@@ -1,3 +1,4 @@
+import type { CancellationScope } from '@resiliencejs/cancellation'
 import type { Attributes } from './attributes.js'
 import type {
   AttemptContext,
@@ -20,6 +21,8 @@ export function scopeOf(context: ExecutionContext): OperationScope | undefined {
 /** Supplies the scope of a context, which may be created only when something asks for it. */
 interface ScopeSource<Scope> {
   readonly scope: Scope
+  /** Bounds the scope and shares its signal, so that reading that does not have to create it. */
+  readonly limit?: CancellationScope | undefined
 }
 
 /**
@@ -57,11 +60,11 @@ class ScopedContext<Scope extends OperationScope> {
   }
 
   get signal(): ExecutionContext['signal'] {
-    return this.scope.cancellation.signal
+    return (this.#source.limit ?? this.scope.cancellation).signal
   }
 
   get deadline(): ExecutionContext['deadline'] {
-    return this.scope.deadline
+    return (this.#source.limit ?? this.scope).deadline
   }
 
   get use(): ExecutionResources['use'] {

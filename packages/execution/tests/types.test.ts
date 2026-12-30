@@ -36,7 +36,7 @@ import {
   type Pipeline,
 } from '../src/index.js'
 import { defineReaction } from '../src/internal.js'
-import type { PublishEvent } from '../src/observation.js'
+import type { PublishEvent } from '../src/event-delivery.js'
 
 const passThrough = definePolicy({ name: 'pass through', wrap: (_context, next) => next() })
 
