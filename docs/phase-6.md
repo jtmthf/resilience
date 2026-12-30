@@ -6,6 +6,8 @@ concurrency and queue growth and keep noisy neighbors from monopolizing capacity
 
 ## Reference workloads
 
+See the [public API review](phase-6-api-review.md) for proposed call sites and open questions.
+
 Use a multi-tenant model gateway to exercise provider limits, interactive requests competing with background
 evaluations, weighted generations, retries and work that continues after caller cancellation. Use a shared HTTP
 client to check that applying a single concurrency limit stays simple.
