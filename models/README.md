@@ -11,7 +11,7 @@ Each directory holds a bounded [TLA+](https://lamport.azurewebsites.net/tla/tla.
 | [Barrier](barrier/README.md)               | `Barrier`                                                                                                      |
 | [Keyed semaphore](keyed/README.md)         | `KeyedSemaphore` and `KeyedMutex`. Adds reclaimed and replaced keys to the semaphore's handoff                 |
 | [Singleflight](flight/README.md)           | `Singleflight`. Adds shared waits and abandoned work to a map of keys                                          |
-| [FIFO queue](queue/README.md)              | `Queue` in `@resiliencejs/admission`. Adds buffered items to the signal's handoff                              |
+| [FIFO queue](queue/README.md)              | `Queue` in `@resiliencejs/admission`. Adds buffered items, closure and disposal to the signal's handoff        |
 | [Task group](group/README.md)              | Child registration, cancellation and joining                                                                   |
 
 ## Checking the models

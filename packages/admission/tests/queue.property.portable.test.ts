@@ -1,5 +1,6 @@
 import { array, assert, constantFrom, nat, oneof, property, record } from 'fast-check'
 import { DeadlineExceededError } from '@resiliencejs/cancellation'
+import { ClosedError } from '@resiliencejs/sync'
 import { describe, expect, it } from '@fixture/test-runner'
 import { Queue, type DequeueResult } from '../src/index.js'
 import { lateScope } from './late-clock.js'
@@ -7,6 +8,8 @@ import { lateScope } from './late-clock.js'
 const keys = [0, 1, 2, 3]
 /** Expiry of these scopes enqueues a value and tries to take one from an abort listener. */
 const reentrant = new Set([2, 3])
+/** Expiry of this scope then disposes the queue. */
+const disposing = 3
 
 const action = oneof(
   { weight: 5, arbitrary: record({ type: constantFrom('dequeue'), key: nat(3) }) },
@@ -15,10 +18,11 @@ const action = oneof(
     arbitrary: record({ type: constantFrom('abort', 'cancel', 'elapse'), key: nat(3) }),
   },
   { weight: 5, arbitrary: record({ type: constantFrom('enqueue', 'tryDequeue', 'resume') }) },
+  { weight: 1, arbitrary: record({ type: constantFrom('close', 'dispose') }) },
 )
 
 const describeResult = (result: DequeueResult<number>) =>
-  result.kind === 'item' ? `item ${result.value}` : 'empty'
+  result.kind === 'item' ? `item ${result.value}` : result.kind
 
 /** The rules of models/queue/Fifo.tla, with lists for both queues. Values are numbered as they are enqueued. */
 class QueueRules {
@@ -26,6 +30,8 @@ class QueueRules {
   /** What each immediate dequeue returned. */
   readonly immediate: string[] = []
   readonly buffer: number[] = []
+  readonly discarded: number[] = []
+  phase: 'open' | 'closed' | 'disposed' = 'open'
   readonly #aborted = new Set<number>()
   readonly #ended = new Map<number, string>()
   readonly #overdue = new Set<number>()
@@ -48,17 +54,50 @@ class QueueRules {
     if (!reentrant.has(key)) return
     this.enqueue()
     this.tryDequeue()
+    if (key === disposing) this.dispose()
   }
 
   enqueue(): void {
-    this.buffer.push(this.#sent++)
+    const value = this.#sent++
+    if (this.phase !== 'open') return
+    this.buffer.push(value)
+    this.#deliver()
+  }
+
+  #deliver(): void {
     if (this.#delivering) return
     this.#delivering = true
     for (let [next] = this.pending; next && this.buffer.length > 0; [next] = this.pending) {
       if (this.#overdue.has(next.key)) this.#enforce(next.key)
       else next.outcome = `item ${this.buffer.shift()}`
     }
+    if (this.phase !== 'open') this.#endWaits()
     this.#delivering = false
+  }
+
+  #endWaits(): void {
+    if (this.buffer.length > 0) return
+    for (const wait of this.pending) {
+      this.#enforce(wait.key)
+    }
+    for (const wait of this.pending) wait.outcome = 'closed'
+  }
+
+  close(): void {
+    if (this.phase !== 'open') return
+    this.phase = 'closed'
+    this.#deliver()
+  }
+
+  dispose(): void {
+    if (this.phase === 'disposed' || (this.phase === 'closed' && this.buffer.length === 0)) return
+    this.phase = 'disposed'
+    this.discarded.push(...this.buffer.splice(0))
+    this.#endWaits()
+  }
+
+  get #refusal(): string | undefined {
+    return this.phase !== 'open' && this.buffer.length === 0 ? 'closed' : undefined
   }
 
   #take(): string | undefined {
@@ -67,13 +106,13 @@ class QueueRules {
   }
 
   tryDequeue(): void {
-    this.immediate.push(this.#take() ?? 'empty')
+    this.immediate.push(this.#take() ?? this.#refusal ?? 'empty')
   }
 
   dequeue(key: number): void {
     this.#enforce(key)
     const interrupted = this.#ended.get(key) ?? (this.#aborted.has(key) ? 'abort' : undefined)
-    this.waits.push({ key, outcome: interrupted ?? this.#take() ?? 'pending' })
+    this.waits.push({ key, outcome: interrupted ?? this.#take() ?? this.#refusal ?? 'pending' })
   }
 
   elapse(key: number): void {
@@ -94,16 +133,28 @@ class QueueRules {
 }
 
 describe('Queue properties', () => {
-  it('gives each value to the oldest uninterrupted consumer or keeps it', async () => {
+  it('gives each value to the oldest uninterrupted consumer, keeps it or discards it', async () => {
     await assert(
       property(array(action, { maxLength: 40 }), async (actions) => {
-        const queue = new Queue<number>()
+        const discarded: number[] = []
+        const queue = new Queue<number>({ onDiscard: (value) => discarded.push(value) })
         const rules = new QueueRules()
         const immediate: string[] = []
         const deliveries: Promise<string>[] = []
+        const refused: number[] = []
         let sent = 0
         const operations = {
-          enqueue: () => void queue.tryEnqueue(sent++),
+          enqueue: () => {
+            const value = sent++
+            try {
+              queue.tryEnqueue(value)
+            } catch (error) {
+              if (!ClosedError.is(error)) throw error
+              refused.push(value)
+            }
+          },
+          close: () => queue.close(),
+          dispose: () => queue.dispose(),
           tryDequeue: () => void immediate.push(describeResult(queue.tryDequeue())),
         }
         const sources = keys.map((key) => {
@@ -112,6 +163,7 @@ describe('Queue properties', () => {
             if (!reentrant.has(key) || scope.cancellation?.source !== 'deadline') return
             operations.enqueue()
             operations.tryDequeue()
+            if (key === disposing) operations.dispose()
           })
           return { expire, controller: new AbortController(), scope }
         })
@@ -136,15 +188,17 @@ describe('Queue properties', () => {
               deliveries.push(
                 queue
                   .dequeue({ signal: controller.signal, scope })
-                  .then(describeResult, (reason: unknown) =>
-                    reason instanceof DeadlineExceededError ? 'expired' : String(reason),
-                  ),
+                  .then(describeResult, (reason: unknown) => {
+                    if (ClosedError.is(reason)) return 'closed'
+                    return reason instanceof DeadlineExceededError ? 'expired' : String(reason)
+                  }),
               )
             }
           }
           expect(queue.snapshot()).toEqual({
             buffered: rules.buffer.length,
             waitingConsumers: rules.pending.length,
+            closed: rules.phase !== 'open',
           })
         }
 
@@ -161,10 +215,12 @@ describe('Queue properties', () => {
         rules.tryDequeue()
         expect(await Promise.all(deliveries)).toEqual(rules.waits.map(({ outcome }) => outcome))
         expect(immediate).toEqual(rules.immediate)
+        expect(discarded).toEqual(rules.discarded)
         // Every value has exactly one owner.
         const owned = [...immediate, ...rules.waits.map(({ outcome }) => outcome)].filter(
           (result) => result.startsWith('item'),
         )
+        for (const value of [...discarded, ...refused]) owned.push(`item ${value}`)
         expect(owned.toSorted()).toEqual(
           Array.from({ length: sent }, (_, value) => `item ${value}`).toSorted(),
         )

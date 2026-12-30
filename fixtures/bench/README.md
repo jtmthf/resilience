@@ -48,6 +48,7 @@ an estimate from a separate run with a larger young generation.
   - All of them compare keys as a `Map` does. `p-memoize` does so for the first argument by default, so
     `flight-unique` passes it the same new object as the others.
 - `queue-buffered` and `queue-handoff` compare with a hand-written pair of lists, whose consumers cannot leave.
+  `queue-iterate` compares with a minimal async iterator over an array.
 - `recovery` runs 1,000 operations at once, because one alone would mostly measure its 1 ms timers.
   Its time per operation is throughput, not latency.
 - `start`, `external-signal`, `nested`, `observed` and `composed-per-call` measure Resilience alone, to

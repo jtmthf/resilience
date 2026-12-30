@@ -19,35 +19,46 @@ export interface Mail {
   readonly text: string
 }
 
-/** Accepts mail at any time and lets workers send it one at a time, oldest first. */
+/** Accepts mail and lets workers send it one at a time, oldest first. */
 export class Outbox {
-  readonly #mail = new Queue<Mail>()
+  readonly #mail: Queue<Mail>
+
+  /** `save` receives the mail that nobody will send after {@link abandon}. */
+  constructor(save: (mail: Mail) => void | Promise<void>) {
+    this.#mail = new Queue<Mail>({
+      onDiscard: save,
+      onEvent: (event) => {
+        if (event.type === 'discard.failed') console.error('Lost mail', event.error)
+      },
+    })
+  }
 
   /** Mail that no worker has taken yet. */
   get unsent(): number {
     return this.#mail.snapshot().buffered
   }
 
-  /** Accepts the mail unless the caller was already interrupted. */
+  /** Accepts the mail unless the caller was already interrupted or the outbox was closed. */
   async submit(mail: Mail, options?: WaitOptions): Promise<void> {
     await this.#mail.enqueue(mail, options)
   }
 
-  /** Sends mail until interrupted. Mail that a worker has taken is still sent. */
-  async work(send: (mail: Mail) => Promise<void>, options: WaitOptions): Promise<never> {
-    for (;;) {
-      const { value } = await this.#mail.dequeue(options)
-      await send(value)
-    }
+  /**
+   * Sends mail until the outbox is closed and empty. Interrupting one worker
+   * leaves the rest of the mail to the others.
+   */
+  async work(send: (mail: Mail) => Promise<void>, options?: WaitOptions): Promise<void> {
+    for await (const mail of this.#mail.items(options)) await send(mail)
   }
 
-  /** Takes what is left without waiting, for example to save it at shutdown. */
-  takeUnsent(): readonly Mail[] {
-    const mail: Mail[] = []
-    for (let next = this.#mail.tryDequeue(); next.kind === 'item'; next = this.#mail.tryDequeue()) {
-      mail.push(next.value)
-    }
-    return mail
+  /** Refuses new mail. Workers finish once they have sent the rest. */
+  close(): void {
+    this.#mail.close()
+  }
+
+  /** Stops workers after the mail they are sending and saves the rest. */
+  abandon(): void {
+    this.#mail.dispose()
   }
 }
 ```
@@ -56,8 +67,8 @@ The [tested example](https://github.com/jtmthf/resilience/blob/main/fixtures/com
 runs on every supported host.
 
 - `tryEnqueue(value)` and `tryDequeue()` act at once. `tryDequeue()` returns
-  `{ kind: 'item', value }` or `{ kind: 'empty' }`, so a queued `undefined` or `null` is never
-  mistaken for an empty queue.
+  `{ kind: 'item', value }`, `{ kind: 'empty' }` or, once no value can follow, `{ kind: 'closed' }`.
+  A queued `undefined` or `null` is never mistaken for an empty queue.
 - `dequeue()` waits for a value and resolves to the same `{ kind: 'item', value }`. Values pass
   through unchanged, even promises.
 - The queue is unbounded, so `enqueue()` never waits. Unlike `tryEnqueue()`, it refuses a value from a
@@ -65,8 +76,40 @@ runs on every supported host.
 - Nobody overtakes a waiting consumer. An abort listener that calls `tryDequeue()` while the queue is
   passing a value on sees `empty` if earlier consumers still wait.
 
-Give the constructor a type argument, as in `new Queue<Mail>()`. Nothing else says what an empty queue
-will hold.
+Give the constructor a type argument, as in `new Queue<Mail>()`, or annotate the parameter of
+`onDiscard`. Nothing else says what an empty queue will hold.
+
+### Iterating
+
+`for await (const value of queue)` dequeues a value for each turn. Use `queue.items(options)` for a
+loop that a signal or scope can interrupt.
+
+- The loop ends once the queue is closed and has no values left.
+- It throws the original reason if a wait is interrupted, and a `ClosedError` if the queue is disposed,
+  so discarded values are not mistaken for finished work.
+- Each loop is one consumer. Leaving or interrupting it affects neither the queue nor other consumers.
+  The loop owns the value of the turn it leaves.
+- Calling `return()` on an iterator yourself ends its pending `next()` calls as `done`. They take no
+  value.
+
+### Closing and disposing
+
+|                 | `close()`                                       | `dispose()` or the end of a `using` block |
+| --------------- | ----------------------------------------------- | ----------------------------------------- |
+| New values      | Refused with a `ClosedError`                    | Refused with a `ClosedError`              |
+| Buffered values | Still delivered                                 | Passed to `onDiscard`                     |
+| `dequeue()`     | Rejects with a `ClosedError` once none are left | Rejects with a `ClosedError`              |
+| `for await`     | Ends once none are left                         | Throws a `ClosedError`                    |
+
+`tryEnqueue()` throws the error and `enqueue()` rejects with it. The producer then keeps the value.
+Repeated calls have no effect. You can dispose a closed queue to stop waiting for its consumers, which
+does nothing if no values are left.
+
+`onDiscard(value, reason)` receives each discarded value once, oldest first, and owns it from then on.
+The reason is `'disposed'`. The handler runs after the queue has let go of every value and ended every
+wait. `dispose()` does not wait for a promise that it returns. If the handler throws or its promise
+rejects, `onEvent` receives a `discard.failed` event with the `error`, and the other values are still
+passed on. Without `onEvent`, the failure is ignored. Without `onDiscard`, the values are dropped.
 
 ### Interrupting a caller
 
@@ -81,7 +124,8 @@ will hold.
 
 ### Observing a queue
 
-`snapshot()` returns the counts at that moment: `buffered` values and `waitingConsumers`.
+`snapshot()` returns the state at that moment: how many values are `buffered`, how many
+`waitingConsumers` there are and whether the queue is `closed`. Read `queue.closed` for the last alone.
 
 Pass `onEvent` to follow each transition. Without it, the queue creates no events.
 
@@ -91,13 +135,18 @@ const queue = new Queue<Mail>({
 })
 ```
 
-| Event                  | When                                             |
-| ---------------------- | ------------------------------------------------ |
-| `item.enqueued`        | The queue accepted a value                       |
-| `item.dequeued`        | A consumer received a value                      |
-| `consumer.waiting`     | A `dequeue()` found no value and started to wait |
-| `consumer.interrupted` | An interruption or a failing clock ended a wait  |
+| Event                  | When                                                                 |
+| ---------------------- | -------------------------------------------------------------------- |
+| `item.enqueued`        | The queue accepted a value                                           |
+| `item.dequeued`        | A consumer received a value                                          |
+| `consumer.waiting`     | A `dequeue()` found no value and started to wait                     |
+| `item.discarded`       | Disposal gave up a value, before `onDiscard` receives it             |
+| `consumer.interrupted` | An interruption, a failing clock or leaving an iterator ended a wait |
+| `consumer.closed`      | Closure or disposal ended a wait                                     |
+| `queue.closed`         | `close()` took effect                                                |
+| `queue.disposed`       | `dispose()` took effect, whether or not the queue was closed         |
+| `discard.failed`       | `onDiscard` threw or rejected with `error`                           |
 
-Each event carries the counts that the transition left, but not the value. A value for a waiting
+Each event carries the state that the transition left, but not the value. A value for a waiting
 consumer is reported as enqueued and then dequeued. The observer runs synchronously and can use the
 queue. Events that it causes arrive after it returns. Whatever it throws or rejects with is ignored.

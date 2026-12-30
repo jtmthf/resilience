@@ -4,6 +4,7 @@ import {
   type DequeuedItem,
   type DequeueResult,
   type QueueEvent,
+  type QueueIterator,
 } from '@resiliencejs/admission'
 import {
   classifyOutcome,
@@ -440,13 +441,24 @@ export const collectedGroup: Promise<string> = withTaskGroup(
 )
 
 const events: QueueEvent[] = []
-const queue = new Queue<string | undefined>({ onEvent: (event) => events.push(event) })
+const discarded: (string | undefined)[] = []
+const queue = new Queue<string | undefined>({
+  onEvent: (event) => events.push(event),
+  onDiscard: (value) => discarded.push(value),
+})
 export const enqueued: Promise<{ readonly kind: 'accepted' }> = queue.enqueue('a', waitOptions)
 export const dequeued: Promise<DequeuedItem<string | undefined>> = queue.dequeue(waitOptions)
 export const takenNow: DequeueResult<string | undefined> = queue.tryDequeue()
 // @ts-expect-error check for an item before reading its value
 export const uncheckedValue: string | undefined = takenNow.value
 export const bufferedCount: number = queue.snapshot().buffered
+export const iterator: QueueIterator<string | undefined> = queue.items(waitOptions)
+export async function firstOf(values: Queue<string>): Promise<string | undefined> {
+  for await (const value of values) return value
+  return undefined
+}
+queue.close()
+queue.dispose()
 
 type Shared = 'Mutex' | 'Permit' | 'Semaphore' | 'Singleflight' | 'TaskGroup' | 'withTaskGroup'
 export const sharedSynchronization: Equal<

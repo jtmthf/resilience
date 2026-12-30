@@ -396,6 +396,37 @@ const queueLibraries = (first: Side): Scenario['libraries'] => ({
   'resilience (scope)': passValue({ scope: liveScope })[first],
 })
 
+const ITERATED = 1_000
+
+async function iterate(values: AsyncIterable<string>): Promise<string> {
+  let last = ''
+  for await (const value of values) {
+    workCalls++
+    last = value
+  }
+  return last
+}
+
+/** The cheapest iterator that `for await` accepts, over a filled array. */
+function handWrittenIterable(): AsyncIterable<string> {
+  const values = Array.from({ length: ITERATED }, () => VALUE)
+  let index = 0
+  const next = (): Promise<IteratorResult<string, undefined>> => {
+    const value = values[index++]
+    return Promise.resolve(
+      value === undefined ? { done: true, value: undefined } : { done: false, value },
+    )
+  }
+  return { [Symbol.asyncIterator]: () => ({ next }) }
+}
+
+function filledQueue(): Queue<string> {
+  const queue = new Queue<string>()
+  for (let i = 0; i < ITERATED; i++) queue.tryEnqueue(VALUE)
+  queue.close()
+  return queue
+}
+
 function conditionWake(blocked: number): Record<string, Run> {
   const condition = new Condition()
   const pending: { predicate?: () => boolean; resolve: () => void }[] = []
@@ -2132,6 +2163,18 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
     calls: 1,
     concurrency: 1,
     libraries: autoResetLibraries,
+  },
+  'queue-iterate': {
+    description: 'Fill and close a queue, then iterate its 1,000 values.',
+    expected: VALUE,
+    calls: ITERATED,
+    concurrency: ITERATED,
+    libraries: {
+      'hand-written': (): Promise<string> => iterate(handWrittenIterable()),
+      resilience: (): Promise<string> => iterate(filledQueue()),
+      'resilience (signal)': (): Promise<string> =>
+        iterate(filledQueue().items({ signal: liveSignal })),
+    },
   },
   'signal-auto-reset-queue': {
     description: 'Queue 10,000 waiters on an automatic-reset signal, then set it once for each.',

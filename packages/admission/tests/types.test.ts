@@ -4,8 +4,10 @@ import {
   Queue,
   type DequeuedItem,
   type DequeueResult,
+  type DiscardReason,
   type EnqueueResult,
   type QueueEvent,
+  type QueueIterator,
   type QueueSnapshot,
 } from '../src/index.js'
 
@@ -24,6 +26,10 @@ export function rejectedUsage(queue: Queue<string>, controller: AbortController)
   expectTypeOf(queue.tryDequeue().value)
   // @ts-expect-error without a type argument, nothing says what the queue holds
   expectTypeOf<DequeueResult<string>>(new Queue().tryDequeue())
+  // @ts-expect-error pass a signal under a named option
+  queue.items(controller.signal)
+  // @ts-expect-error the handler must accept every value that the queue holds
+  new Queue<string | number>({ onDiscard: (value: string) => value })
 }
 
 it('carries the value type from the type argument to every result', () => {
@@ -53,4 +59,43 @@ it('infers the event passed to an inline observer', () => {
     onEvent: (event) => expectTypeOf(event).toEqualTypeOf<QueueEvent>(),
   })
   expect(queue.tryEnqueue('a').kind).toBe('accepted')
+})
+
+it('infers the value from an annotated discard handler', () => {
+  const discarded: number[] = []
+  const queue = new Queue({ onDiscard: (value: number) => discarded.push(value) })
+  expectTypeOf(queue).toEqualTypeOf<Queue<number>>()
+  queue.tryEnqueue(1)
+  queue.dispose()
+  expect(discarded).toEqual([1])
+})
+
+it('passes the value and reason to an inline discard handler', () => {
+  new Queue<string>({
+    onDiscard: (value, reason) => {
+      expectTypeOf(value).toEqualTypeOf<string>()
+      expectTypeOf(reason).toEqualTypeOf<DiscardReason>()
+    },
+  })
+})
+
+it('gives a loop the value type, without awaiting queued promises', async () => {
+  const queue = new Queue<Promise<number> | undefined>()
+  expectTypeOf(queue.items({})).toEqualTypeOf<QueueIterator<Promise<number> | undefined>>()
+  queue.tryEnqueue(Promise.resolve(1))
+  queue.close()
+  for await (const value of queue) {
+    expectTypeOf(value).toEqualTypeOf<Promise<number> | undefined>()
+    expect(value).toBeInstanceOf(Promise)
+  }
+})
+
+it('has an error only on the event of a failed discard', () => {
+  new Queue<string>({
+    onEvent: (event) => {
+      if (event.type === 'discard.failed') expectTypeOf(event.error).toEqualTypeOf<unknown>()
+      // @ts-expect-error other events carry no error
+      else expectTypeOf(event.error)
+    },
+  })
 })

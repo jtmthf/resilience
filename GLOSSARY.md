@@ -278,6 +278,9 @@ The rule for handling an incoming item when the queue has no space for it.
 **Handoff**:
 The transfer of **Ownership** of an item to a consumer, directly from a producer or from a queue.
 
+**Discard**:
+The end of a queue's **Ownership** of an accepted item without a **Handoff**. The application receives the item once and can recover it.
+
 **Item expiration**:
 The point when an accepted item ceases to be eligible for **Handoff** because its time in the queue has run out.
 
