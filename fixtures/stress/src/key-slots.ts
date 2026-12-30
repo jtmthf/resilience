@@ -13,8 +13,9 @@ interface KeySlot {
 }
 
 /**
- * Picks object keys for a random run. The hot ones live throughout, so they come back soon after
- * they are forgotten. A cold one is replaced whenever it is free, so that nothing should keep it.
+ * Picks object keys for a random run. The hot ones live throughout. Half the time a free cold one
+ * comes back, soon after it was forgotten. Otherwise a new object replaces it, and nothing should
+ * keep the old one.
  */
 export class KeySlots {
   readonly #slots: readonly KeySlot[] = Array.from({ length: HOT + COLD }, () => ({ key: {} }))
@@ -38,7 +39,7 @@ export class KeySlots {
     const [min, max] = hot ? [0, HOT - 1] : [HOT, HOT + COLD - 1]
     const slot = this.#slots[randomInteger(this.#random, { min, max })]
     if (slot === undefined) throw new Error('Key index out of range')
-    if (!hot && !isActive(slot.key)) {
+    if (!hot && !isActive(slot.key) && this.#random.next() < 0.5) {
       slot.key = {}
       if (this.#created % TRACKING_INTERVAL === 0) this.#probe.track(slot.key)
       this.#created += 1

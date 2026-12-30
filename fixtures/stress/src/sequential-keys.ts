@@ -10,8 +10,8 @@ const SEGMENTS = 10
 const HOT_INTERVAL = 8
 /** Shows a leak without spending the run on weak references. Odd, to reach every kind of key. */
 const TRACKING_INTERVAL = 11
-/** One callback in this many fails, which must free its key too. */
-const FAILURE_INTERVAL = 100
+/** One callback in this many fails, which must free its key too. Odd for the same reason. */
+const FAILURE_INTERVAL = 101
 
 /** What keyed locks and shared flights have in common. */
 export interface KeyedRunner {

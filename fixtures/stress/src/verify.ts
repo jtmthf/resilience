@@ -19,6 +19,20 @@ export async function verifyRetained({
   return retained
 }
 
+/** Fails a run whose random choices missed the states that defects hide in. */
+export function verifyCoverage({
+  reached,
+  trace,
+}: {
+  readonly reached: Readonly<Record<string, number>>
+  readonly trace: FailureTrace
+}): void {
+  trace.record('coverage', reached)
+  for (const [state, count] of Object.entries(reached)) {
+    if (count === 0) throw new Error(`The random transitions never reached ${state}`)
+  }
+}
+
 export async function verifySignalUsable({
   ready,
   trace,

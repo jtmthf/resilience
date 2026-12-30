@@ -20,7 +20,7 @@ import { KeySlots } from '../key-slots.ts'
 import { createRetentionProbe, type RetentionProbe } from '../retention.ts'
 import { nextTurn, randomInteger } from '../semaphore.ts'
 import type { FailureTrace } from '../trace.ts'
-import { verifyRetained } from '../verify.ts'
+import { verifyCoverage, verifyRetained } from '../verify.ts'
 
 /** Stops calls from outgrowing what the work can serve. */
 const MAX_PENDING = 512
@@ -108,10 +108,7 @@ class TransitionRun {
 
   /** Fails a run whose random choices missed the states that defects hide in. */
   verifyCoverage(): void {
-    this.#trace.record('coverage', this.#reached)
-    for (const [state, count] of Object.entries(this.#reached)) {
-      if (count === 0) throw new Error(`The random transitions never reached ${state}`)
-    }
+    verifyCoverage({ reached: this.#reached, trace: this.#trace })
   }
 
   /** Ends all work, including the work of replacements, until nothing is outstanding. */
@@ -144,7 +141,7 @@ class TransitionRun {
       cooperative,
     })
     if (state.kind === 'queued') this.#reached.queued += 1
-    if (state.kind === 'joined' && state.flight.starter !== caller) this.#reached.shared += 1
+    if (state.kind === 'joined' && this.#joined(state.flight).size > 1) this.#reached.shared += 1
     const wait = this.#flights.run(
       key,
       (context) => this.#invoke({ caller, context, cooperative }),
@@ -230,7 +227,9 @@ class TransitionRun {
   #abandonAny(): void {
     if (this.#running.length === 0) return
     const index = randomInteger(this.#random, { min: 0, max: this.#running.length - 1 })
-    const joined = this.#running[index]?.flight.joined ?? new Set()
+    const flight = this.#running[index]?.flight
+    // Everyone may have left it already.
+    const joined = new Set(flight && this.#joined(flight))
     if (joined.size > 1) this.#reached.abandonedByCrowd += 1
     const leaving = this.#waiting.filter(({ caller }) => joined.has(caller))
     for (const waiting of leaving) {
@@ -244,32 +243,28 @@ class TransitionRun {
     if (!this.#model.interrupt(caller)) return false
     this.#trace.record('interrupt', { caller: caller.id, state: state.kind, source: source.kind })
     if (state.kind === 'queued') this.#reached.queuedInterrupted += 1
-    const abandons = state.kind === 'joined' && state.flight.abandoned
-    if (abandons) this.#reached.abandoned += 1
-    // Aborting the signal of cooperative work settles it before this returns.
-    const running =
-      state.kind === 'joined'
-        ? this.#running.find(({ flight }) => flight === state.flight)
-        : undefined
-    source.interrupt(caller.id)
-    if (running !== undefined && running.context.signal.aborted !== abandons) {
-      throw new Error(
-        `Expected the signal to be ${abandons ? 'aborted' : 'live'} after caller ${caller.id} left`,
-      )
+    if (state.kind === 'joined' && state.flight.state.kind === 'abandoned') {
+      this.#reached.abandoned += 1
     }
+    // Aborting the signal of cooperative work settles it before this returns.
+    source.interrupt(caller.id)
     return true
+  }
+
+  #joined({ state }: ModelFlight): ReadonlySet<ModelCaller> {
+    return state.kind === 'active' ? state.joined : new Set()
   }
 
   #settleAny(): void {
     if (this.#running.length === 0) return
     const index = randomInteger(this.#random, { min: 0, max: this.#running.length - 1 })
-    if (this.#running[index]?.flight.abandoned === true) this.#reached.endedLate += 1
+    if (this.#running[index]?.flight.state.kind === 'abandoned') this.#reached.endedLate += 1
     this.#settle(index, this.#random.next() < 0.5 ? 'success' : 'failure')
   }
 
   #settle(index: number, kind: ModelOutcome['kind']): void {
     for (const { caller, flight, gate } of this.#running.splice(index, 1)) {
-      this.#trace.record('settle', { starter: caller.id, kind, abandoned: flight.abandoned })
+      this.#trace.record('settle', { starter: caller.id, kind, flight: flight.state.kind })
       const value = { starter: caller.id }
       if (caller.id % TRACKING_INTERVAL === 0) this.#probe.track(value)
       this.#model.settle(flight, { kind, value })
@@ -285,7 +280,20 @@ class TransitionRun {
   #check(): void {
     if (this.#failure !== undefined) throw this.#failure
     this.#checkInvocations()
+    this.#checkSignals()
     verifyFlights(this.#flights, this.#model)
+  }
+
+  /** Outstanding work must be asked to stop once everyone has left it, and not before. */
+  #checkSignals(): void {
+    for (const { caller, context, flight } of this.#running) {
+      const abandoned = flight.state.kind === 'abandoned'
+      if (context.signal.aborted !== abandoned) {
+        throw new Error(
+          `Expected the signal of the work of caller ${caller.id} to be ${abandoned ? 'aborted' : 'live'}`,
+        )
+      }
+    }
   }
 
   /** The work of each flight must have run once, when its flight started. */
@@ -297,15 +305,15 @@ class TransitionRun {
         `Expected ${started.length} calls of the work, received ${invocations.length}`,
       )
     }
-    for (const [index, flight] of started.entries()) {
+    for (const [index, { flight, starter }] of started.entries()) {
       const invocation = invocations[index]
-      if (invocation === undefined || invocation.caller !== flight.starter) {
+      if (invocation === undefined || invocation.caller !== starter) {
         throw new Error(
-          `Expected the work of caller ${flight.starter.id}, received ${invocation?.caller.id}`,
+          `Expected the work of caller ${starter.id}, received ${invocation?.caller.id}`,
         )
       }
       // Only a replacement starts with callers that waited for it.
-      if (flight.joined.size > 1) this.#reached.replaced += 1
+      if (this.#joined(flight).size > 1) this.#reached.replaced += 1
       this.#running.push({ ...invocation, flight })
     }
   }

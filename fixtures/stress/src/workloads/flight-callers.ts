@@ -88,6 +88,8 @@ class CallersRun {
     await this.#leave(abandoned, () => this.#verifySignal(old, false))
     this.#verifySignal(old, true)
     await this.#verifyDeparted(abandoned)
+    // Work that ignores its signal can run for long, so its flight must not keep them either.
+    await verifyRetained({ probe: abandoned.departed, trace: this.#trace })
 
     const rejoined = this.#join('some')
     this.#verifyNoInvocation()

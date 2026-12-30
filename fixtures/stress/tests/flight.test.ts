@@ -64,6 +64,19 @@ class HoardingFlights extends Singleflight<object, object> {
   }
 }
 
+/** Keeps the waits for a key until its next flight starts. */
+class LingeringFlights extends Singleflight<object, object> {
+  #waits: Promise<object>[] = []
+
+  // oxlint-disable-next-line max-params -- overrides the public signature
+  override run(key: object, work: Work, options?: WaitOptions): Promise<object> {
+    if (this.pending === 0) this.#waits = []
+    const wait = super.run(key, work, options)
+    this.#waits.push(wait)
+    return wait
+  }
+}
+
 /** Frees a key when its last caller leaves, so that new work overlaps the abandoned work. */
 class OverlappingFlights implements Flights {
   readonly #flights = new Singleflight<object, object>()
@@ -111,6 +124,7 @@ describe('flight callers', () => {
   it.each([
     { defect: 'keep an interrupted caller', Defective: DeafFlights, message: /Expected size=1 pe/ },
     { defect: 'retain their waits', Defective: HoardingFlights, message: /Retained \d+ tracked/ },
+    { defect: 'retain an abandoned crowd', Defective: LingeringFlights, message: /Retained \d+ t/ },
     { defect: 'free an abandoned key', Defective: OverlappingFlights, message: /Expected no call/ },
     { defect: 'run all the work', Defective: UnsharedFlights, message: /1 call of the work, r/ },
   ])('reports flights that $defect, and replays it', async ({ Defective, message }) => {
@@ -121,22 +135,34 @@ describe('flight callers', () => {
   })
 })
 
-/** Joins callers to abandoned work, as if its key had never been left. */
+/** Joins callers to abandoned work, because a caller of its own never leaves. */
 class InheritingFlights implements Flights {
   readonly #flights = new Singleflight<object, object>()
+  readonly #kept = new Set<object>()
 
   get size(): number {
     return this.#flights.size
   }
 
   get pending(): number {
-    return this.#flights.pending - this.#flights.size
+    return this.#flights.pending - this.#kept.size
   }
 
   // oxlint-disable-next-line max-params -- matches the public signature
   run(key: object, work: Work, options?: WaitOptions): Promise<object> {
-    // A caller that never leaves keeps the flight from being abandoned.
-    this.#flights.run(key, work).catch(() => {})
+    if (!this.#kept.has(key)) {
+      this.#kept.add(key)
+      const forget = (): void => {
+        this.#kept.delete(key)
+      }
+      const keep = (context: FlightContext): Promise<object> => {
+        const outcome = Promise.resolve(work(context))
+        // Runs just before the flight finishes, so that the count stays right.
+        outcome.then(forget, forget)
+        return outcome
+      }
+      this.#flights.run(key, keep).catch(() => {})
+    }
     return this.#flights.run(key, work, options)
   }
 }
@@ -156,7 +182,7 @@ describe('flight transitions', () => {
       message: /Expected (size|\d+ calls)/,
     },
     { defect: 'run all the work', Defective: UnsharedFlights, message: /Expected 0 calls/ },
-    { defect: 'inherit abandoned work', Defective: InheritingFlights, message: /Expected/ },
+    { defect: 'inherit abandoned work', Defective: InheritingFlights, message: /to be aborted/ },
   ])('reports flights that $defect, and replays it', async ({ Defective, message }) => {
     await expectReplayedFailure(
       flightTransitions({ size: 5_000, create: () => new Defective() }),

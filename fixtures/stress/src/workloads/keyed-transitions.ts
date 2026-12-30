@@ -9,15 +9,13 @@ import { createRetentionProbe, type RetentionProbe } from '../retention.ts'
 import { SemaphoreModel, type ModelRequest } from '../semaphore-model.ts'
 import { nextTurn, randomInteger, releaseOnce } from '../semaphore.ts'
 import type { FailureTrace } from '../trace.ts'
-import { verifyRetained } from '../verify.ts'
+import { verifyCoverage, verifyRetained } from '../verify.ts'
 
 const CAPACITY = 4
 /** Stops demand from outgrowing what owners can release. */
 const MAX_WAITING = 256
 /** More than the microtasks from the end of a callback until the next owner knows of its turn. */
 const SETTLING_TURNS = 8
-/** Released permits that are released again later, when their key can have new owners. */
-const STALE_PERMITS = 64
 const TRACKING_INTERVAL = 10
 
 type KeyedLocks = Pick<KeyedSemaphore<object>, 'run' | 'acquire' | 'tryAcquire' | 'size'>
@@ -34,6 +32,8 @@ interface ActiveKey {
   readonly key: object
   readonly model: SemaphoreModel
   readonly callers: Set<Caller>
+  /** A permit from before the key was last forgotten. Its owner releases it again. */
+  readonly stale: Permit | undefined
   /**
    * The last caller of each kind to be served after waiting. When one release admits both kinds, a
    * callback starts at once but the owner of a permit learns of it a microtask later.
@@ -52,7 +52,11 @@ interface Caller {
   readonly source: InterruptionSource
   /** Whether it had to queue, rather than being admitted at once. */
   readonly queued: boolean
+  /** What its callback ends with, if it runs one. */
+  readonly outcome: { readonly fails: boolean }
   owned?: Ownership
+  /** Whether it received the outcome of its callback. */
+  returned: boolean
 }
 
 async function settle(): Promise<void> {
@@ -69,7 +73,8 @@ class TransitionRun {
   readonly #active = new Map<object, ActiveKey>()
   readonly #owners: Caller[] = []
   readonly #waiting: Caller[] = []
-  readonly #stale: Permit[] = []
+  /** The last permit released for each key. */
+  readonly #released = new WeakMap<object, Permit>()
   #arrivals = 0
   #served = 0
   #interrupted = 0
@@ -80,7 +85,8 @@ class TransitionRun {
     waitingInterrupted: 0,
     reservedInterrupted: 0,
     callbacksInterrupted: 0,
-    staleReleases: 0,
+    keysReplaced: 0,
+    replacementsProtected: 0,
   }
   /** Found in a callback, where throwing would not reach the workload. */
   #failure: Error | undefined
@@ -114,15 +120,11 @@ class TransitionRun {
     else if (choice < 0.6) await this.#interruptWaiting()
     else if (choice < 0.65) await this.#interruptCallback()
     else await this.#releaseAny()
-    this.#releaseStale()
   }
 
   /** Fails a run whose random choices missed the states that defects hide in. */
   verifyCoverage(): void {
-    this.#trace.record('coverage', this.#reached)
-    for (const [state, count] of Object.entries(this.#reached)) {
-      if (count === 0) throw new Error(`The random transitions never reached ${state}`)
-    }
+    verifyCoverage({ reached: this.#reached, trace: this.#trace })
   }
 
   /** Releases every owner until nobody is left. */
@@ -130,7 +132,6 @@ class TransitionRun {
     while (this.#owners.length > 0) await this.#releaseAny()
     if (this.#active.size > 0) throw new Error('Callers wait although nobody holds a permit')
     this.#waiting.length = 0
-    this.#stale.length = 0
     this.#keys.clear()
   }
 
@@ -144,8 +145,16 @@ class TransitionRun {
     let active = this.#active.get(key)
     if (active === undefined) {
       const model = new SemaphoreModel(CAPACITY)
-      active = { key, model, callers: new Set(), lastServed: { permit: -1, callback: -1 } }
+      const stale = this.#released.get(key)
+      active = {
+        key,
+        model,
+        callers: new Set(),
+        stale,
+        lastServed: { permit: -1, callback: -1 },
+      }
       this.#active.set(key, active)
+      if (stale !== undefined) this.#reached.keysReplaced += 1
     }
     return active
   }
@@ -158,6 +167,8 @@ class TransitionRun {
       request: active.model.acquire(weight),
       source: createRandomSource(this.#random),
       queued,
+      outcome: { fails: this.#random.next() < 0.2 },
+      returned: false,
     }
     active.callers.add(caller)
     return caller
@@ -191,12 +202,22 @@ class TransitionRun {
             this.#locks.run(
               active.key,
               () => {
-                const { promise, resolve } = Promise.withResolvers<void>()
-                this.#own(caller, { kind, finish: resolve })
+                const { promise, resolve, reject } = Promise.withResolvers<object>()
+                const { outcome } = caller
+                this.#own(caller, {
+                  kind,
+                  finish: () => (outcome.fails ? reject(outcome) : resolve(outcome)),
+                })
                 return promise
               },
               options,
             ),
+          ).then(
+            (value) => this.#receive(caller, { value, failed: false }),
+            (reason: unknown) => {
+              if (caller.owned === undefined) throw reason
+              this.#receive(caller, { value: reason, failed: true })
+            },
           )
     wait.catch((reason: unknown) => {
       this.#rejected += 1
@@ -233,6 +254,18 @@ class TransitionRun {
     active.lastServed[owned.kind] = id
   }
 
+  /** The outcome of a callback must reach its caller even if it was interrupted meanwhile. */
+  #receive(
+    caller: Caller,
+    { value, failed }: { readonly value: unknown; readonly failed: boolean },
+  ): void {
+    const { id, outcome } = caller
+    if (value !== outcome || failed !== outcome.fails) {
+      this.#fail(`Caller ${id} did not receive the outcome of its callback`)
+    }
+    caller.returned = true
+  }
+
   /** Releases any owner, sometimes interrupting the caller that this admits before it knows. */
   async #releaseAny(): Promise<void> {
     if (this.#owners.length === 0) return
@@ -244,28 +277,20 @@ class TransitionRun {
       active.callers.delete(caller)
       if (owned.kind === 'permit') {
         releaseOnce(owned.permit)
-        this.#stale.push(owned.permit)
-        if (this.#stale.length > STALE_PERMITS) this.#stale.shift()
+        this.#released.set(active.key, owned.permit)
         active.model.release(request)
         if (this.#random.next() < 0.3) this.#interruptReserved(active)
       } else {
         // The callback frees its key some microtasks after it finishes.
         owned.finish()
         await settle()
+        if (this.#failure !== undefined) throw this.#failure
+        if (!caller.returned) throw new Error(`Caller ${id} is still waiting for its callback`)
         active.model.release(request)
       }
       await this.#settleKey(active)
       source.dispose()
     }
-  }
-
-  /** Releases permits again whose key may have been forgotten and used anew. */
-  #releaseStale(): void {
-    if (this.#stale.length === 0) return
-    const index = randomInteger(this.#random, { min: 0, max: this.#stale.length - 1 })
-    if (this.#stale[index]?.release() === true) throw new Error('A permit was released twice')
-    this.#reached.staleReleases += 1
-    this.#checkSize()
   }
 
   #interruptReserved(active: ActiveKey): void {
@@ -320,7 +345,7 @@ class TransitionRun {
   /** Lets the callers of one key learn of their turn, then compares it with its model. */
   async #settleKey(active: ActiveKey): Promise<void> {
     await settle()
-    const { key, model, callers } = active
+    const { key, model, callers, stale } = active
     model.fulfill()
     if (this.#failure !== undefined) throw this.#failure
     if (this.#rejected !== this.#interrupted) {
@@ -336,6 +361,10 @@ class TransitionRun {
       }
     }
     if (model.inUse === 0 && model.pending === 0) this.#active.delete(key)
+    this.#checkSize()
+    if (stale === undefined || !this.#active.has(key)) return
+    if (stale.release()) throw new Error('A permit was released twice')
+    this.#reached.replacementsProtected += 1
     this.#checkSize()
   }
 

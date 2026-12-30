@@ -97,7 +97,8 @@ class AbandoningSemaphore extends KeyedSemaphore<object> {
     const { promise, reject } = Promise.withResolvers<never>()
     promise.catch(() => {})
     options?.signal?.addEventListener('abort', () => reject(options.signal?.reason))
-    return super.run(key, () => Promise.race([work(), promise]), options) as Promise<Awaited<T>>
+    const raced = async (): Promise<Awaited<T>> => Promise.race([work(), promise])
+    return super.run(key, raced, options)
   }
 }
 
@@ -109,6 +110,40 @@ class HoardingSemaphore extends KeyedSemaphore<object> {
     const wait = super.acquire(key, options)
     this.#waits.push(wait)
     return wait
+  }
+}
+
+/** Leaves the caller of every callback waiting. */
+class SilentSemaphore extends KeyedSemaphore<object> {
+  // oxlint-disable-next-line max-params -- overrides the public signature
+  override run<T>(key: object, work: () => T, options?: AcquireOptions): Promise<Awaited<T>> {
+    const { promise, reject } = Promise.withResolvers<Awaited<T>>()
+    super.run(key, work, options).catch(reject)
+    return promise
+  }
+}
+
+/** Lets a second release of a permit free a unit that a later owner of the key holds. */
+class ForgetfulSemaphore extends KeyedSemaphore<object> {
+  readonly #owners = new Map<object, Permit[]>()
+
+  override async acquire(key: object, options?: AcquireOptions): Promise<Permit> {
+    const permit = await super.acquire(key, options)
+    const owners = this.#owners.get(key) ?? []
+    this.#owners.set(key, [...owners, permit])
+    let releases = 0
+    const release = (): boolean => {
+      releases += 1
+      if (permit.release()) return true
+      // The first repeat comes straight after the release. A later one finds other owners.
+      if (releases > 2) for (const owner of this.#owners.get(key) ?? []) owner.release()
+      return false
+    }
+    return new Proxy(permit, {
+      get(target, name): unknown {
+        return name === 'release' ? release : Reflect.get(target, name, target)
+      },
+    })
   }
 }
 
@@ -135,11 +170,21 @@ describe('keyed transitions', () => {
     },
     { defect: 'retains its waits', Defective: HoardingSemaphore, message: /Retained \d+ tracked/ },
     { defect: 'delivers a permit late', Defective: LateSemaphore, message: /was not served while/ },
+    {
+      defect: 'leaves callers waiting',
+      Defective: SilentSemaphore,
+      message: /is still waiting for its callback/,
+    },
+    {
+      defect: 'lets a stale release free a replacement',
+      Defective: ForgetfulSemaphore,
+      message: /Expected \d+ active keys|before its owner released it/,
+    },
     { defect: 'repeats a callback', Defective: RepeatingSemaphore, message: /was served twice/ },
     {
       defect: 'abandons an interrupted callback',
       Defective: AbandoningSemaphore,
-      message: /rejected with/,
+      message: /did not receive the outcome/,
     },
     {
       defect: 'shares an entry between keys',

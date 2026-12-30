@@ -16,14 +16,18 @@ export interface ModelOutcome {
 /** One execution of the work for a key. */
 export interface ModelFlight {
   readonly key: object
-  /** The caller whose work runs. */
-  readonly starter: ModelCaller
-  readonly joined: Set<ModelCaller>
-  /** Callers that arrived after everyone had left, and wait for the next flight. */
-  readonly queued: Set<ModelCaller>
-  abandoned: boolean
+  state:
+    | { readonly kind: 'active'; readonly joined: Set<ModelCaller> }
+    /** Everyone left. Callers that arrive now wait for the next flight. */
+    | { readonly kind: 'abandoned'; readonly queued: Set<ModelCaller> }
   /** Set once the work ends, one microtask before the flight does. */
   outcome: ModelOutcome | undefined
+}
+
+export interface ModelStart {
+  readonly flight: ModelFlight
+  /** The caller whose work runs. */
+  readonly starter: ModelCaller
 }
 
 /**
@@ -34,7 +38,7 @@ export interface ModelFlight {
 export class FlightModel {
   readonly #flights = new Map<object, ModelFlight>()
   readonly #settling: ModelFlight[] = []
-  readonly #started: ModelFlight[] = []
+  readonly #started: ModelStart[] = []
   #calls = 0
   #pending = 0
 
@@ -51,34 +55,39 @@ export class FlightModel {
   }
 
   /** Flights that started since the last call, in order. */
-  takeStarted(): ModelFlight[] {
+  takeStarted(): ModelStart[] {
     return this.#started.splice(0)
   }
 
   call(key: object): ModelCaller {
     this.#pending += 1
     const id = this.#calls++
-    const flight = this.#flights.get(key)
-    if (flight === undefined) {
-      const caller: ModelCaller = { id, state: { kind: 'interrupted' } }
-      this.#start(key, [caller])
+    const current = this.#flights.get(key)
+    const flight = current ?? this.#create(key)
+    const { state } = flight
+    if (state.kind === 'abandoned') {
+      const caller: ModelCaller = { id, state: { kind: 'queued', flight } }
+      state.queued.add(caller)
       return caller
     }
-    const kind = flight.abandoned ? 'queued' : 'joined'
-    const caller: ModelCaller = { id, state: { kind, flight } }
-    flight[kind].add(caller)
+    const caller: ModelCaller = { id, state: { kind: 'joined', flight } }
+    state.joined.add(caller)
+    if (current === undefined) this.#started.push({ flight, starter: caller })
     return caller
   }
 
   /** Ends a wait. Returns false for a caller that no longer waits. */
   interrupt(caller: ModelCaller): boolean {
-    const { state } = caller
-    if (state.kind !== 'joined' && state.kind !== 'queued') return false
-    const { flight } = state
-    flight[state.kind].delete(caller)
+    if (caller.state.kind !== 'joined' && caller.state.kind !== 'queued') return false
+    const { flight } = caller.state
     caller.state = { kind: 'interrupted' }
     this.#pending -= 1
-    if (flight.joined.size === 0) flight.abandoned = true
+    if (flight.state.kind === 'abandoned') {
+      flight.state.queued.delete(caller)
+    } else {
+      flight.state.joined.delete(caller)
+      if (flight.state.joined.size === 0) flight.state = { kind: 'abandoned', queued: new Set() }
+    }
     return true
   }
 
@@ -91,26 +100,32 @@ export class FlightModel {
   /** Ends the flights whose work has ended, which happens in the next microtask. */
   finish(): void {
     for (const flight of this.#settling.splice(0)) {
-      this.#flights.delete(flight.key)
-      for (const caller of flight.joined) caller.state = { kind: 'served', flight }
-      this.#pending -= flight.joined.size
-      if (flight.queued.size > 0) this.#start(flight.key, [...flight.queued])
+      const { key, state } = flight
+      this.#flights.delete(key)
+      if (state.kind === 'active') {
+        for (const caller of state.joined) caller.state = { kind: 'served', flight }
+        this.#pending -= state.joined.size
+      } else {
+        this.#replace(key, state.queued)
+      }
     }
   }
 
-  #start(key: object, callers: readonly ModelCaller[]): void {
-    const [starter] = callers
-    if (starter === undefined) throw new Error('A flight needs a caller')
+  #replace(key: object, queued: ReadonlySet<ModelCaller>): void {
+    const [starter] = queued
+    if (starter === undefined) return
+    const flight = this.#create(key, queued)
+    for (const caller of queued) caller.state = { kind: 'joined', flight }
+    this.#started.push({ flight, starter })
+  }
+
+  #create(key: object, callers?: ReadonlySet<ModelCaller>): ModelFlight {
     const flight: ModelFlight = {
       key,
-      starter,
-      joined: new Set(callers),
-      queued: new Set(),
-      abandoned: false,
+      state: { kind: 'active', joined: new Set(callers) },
       outcome: undefined,
     }
-    for (const caller of callers) caller.state = { kind: 'joined', flight }
     this.#flights.set(key, flight)
-    this.#started.push(flight)
+    return flight
   }
 }
