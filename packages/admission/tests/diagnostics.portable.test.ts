@@ -135,6 +135,23 @@ describe('queue events', () => {
     expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 0 })
   })
 
+  it('keep the value for the next consumer when the observer interrupts the first', async () => {
+    const controller = new AbortController()
+    const queue: Queue<string> = new Queue<string>({
+      onEvent({ type }) {
+        if (type === 'item.enqueued') controller.abort('stopped')
+        if (type === 'consumer.interrupted') queue.tryEnqueue('b')
+      },
+    })
+    const interrupted = queue.dequeue({ signal: controller.signal })
+    const next = queue.dequeue()
+    queue.tryEnqueue('a')
+    await expect(interrupted).rejects.toBe('stopped')
+    expect(await next).toEqual({ kind: 'item', value: 'a' })
+    expect(queue.tryDequeue()).toEqual({ kind: 'item', value: 'b' })
+    expect(queue.tryDequeue()).toEqual({ kind: 'empty' })
+  })
+
   it('require a function', () => {
     expect(() => new Queue({ onEvent: 'log' as unknown as () => void })).toThrow(TypeError)
     expect(new Queue({ onEvent: undefined }).snapshot()).toEqual({

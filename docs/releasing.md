@@ -69,7 +69,7 @@ Revoke the staging token and delete `NPM_STAGE_TOKEN` from GitHub. Before the ne
 configure [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) on each
 package being released. Use GitHub Actions, owner `jtmthf`, repository `resilience`,
 workflow `release.yml`, environment `npm` and permission to publish. Run
-`bash scripts/trust-publishers.sh` from a logged-in npm CLI session to configure all eight
+`bash scripts/trust-publishers.sh` from a logged-in npm CLI session to configure all nine
 packages; npm asks for one browser 2FA approval. Set up the publishers shortly before
 their first OIDC upload so the configurations stay valid. If they expire, delete them and
 run the script again before publishing.

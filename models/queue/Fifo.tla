@@ -22,9 +22,11 @@ VARIABLES
 
 vars == <<sent, buffer, consumers, st, got, overdue, delivering, taken>>
 
-\* idle -> waiting -> fulfilled -> idle
+\* idle -> joining -> waiting -> fulfilled -> idle
+\* "joining" means that the task found no item and is subscribing to its interruption sources.
+\* Subscribing reads the caller's clock, which can use the queue before the task has joined.
 \* "fulfilled" means that the promise has resolved but the caller has yet to resume.
-States == {"idle", "waiting", "fulfilled"}
+States == {"idle", "joining", "waiting", "fulfilled"}
 
 Range(q) == {q[i] : i \in DOMAIN q}
 Without(q, t) == SelectSeq(q, LAMBDA u : u # t)
@@ -52,16 +54,22 @@ Transfer(t) == /\ buffer' = IF Bug = "keepItem" THEN buffer ELSE Tail(buffer)
                /\ got' = [got EXCEPT ![t] = Head(buffer)]
                /\ st' = [st EXCEPT ![t] = "fulfilled"]
 
-\* Take a buffered item at once unless others wait. Otherwise join them.
+\* Take a buffered item at once unless others wait. Otherwise prepare to join them.
 \* An immediate dequeue either takes this first branch or changes nothing.
 Dequeue(t) == /\ st[t] = "idle"
               /\ IF buffer # <<>> /\ (consumers = <<>> \/ Bug = "barge")
                  THEN /\ Transfer(t)
                       /\ UNCHANGED consumers
-                 ELSE /\ consumers' = Append(consumers, t)
-                      /\ st' = [st EXCEPT ![t] = "waiting"]
-                      /\ UNCHANGED <<buffer, taken, got>>
+                 ELSE /\ st' = [st EXCEPT ![t] = "joining"]
+                      /\ UNCHANGED <<consumers, buffer, taken, got>>
               /\ UNCHANGED <<sent, overdue, delivering>>
+
+\* Join the consumers and start the loop, because an item can have arrived meanwhile.
+Join(t) == /\ st[t] = "joining"
+           /\ consumers' = Append(consumers, t)
+           /\ st' = [st EXCEPT ![t] = "waiting"]
+           /\ delivering' = (delivering \/ Bug # "joinQuietly")
+           /\ UNCHANGED <<sent, buffer, got, overdue, taken>>
 
 Resume(t) == /\ st[t] = "fulfilled"
              /\ st' = [st EXCEPT ![t] = "idle"]
@@ -79,7 +87,7 @@ Leave(t) == /\ consumers' = Without(consumers, t)
 
 \* Interrupting a fulfilled dequeue changes nothing, so it needs no action.
 Interrupt(t) ==
-  \/ st[t] = "waiting" /\ Leave(t) /\ UNCHANGED <<sent, buffer, got, delivering, taken>>
+  \/ st[t] \in {"joining", "waiting"} /\ Leave(t) /\ UNCHANGED <<sent, buffer, got, delivering, taken>>
   \/ /\ st[t] = "fulfilled" /\ Bug = "restoreItem"
      /\ st' = [st EXCEPT ![t] = "idle"]
      /\ got' = [got EXCEPT ![t] = 0]
@@ -106,12 +114,12 @@ Deliver ==
                /\ overdue' = overdue \ {t}
                /\ UNCHANGED delivering
 
-Next == \/ \E t \in Tasks : Dequeue(t) \/ Resume(t) \/ Expire(t) \/ Interrupt(t)
+Next == \/ \E t \in Tasks : Dequeue(t) \/ Join(t) \/ Resume(t) \/ Expire(t) \/ Interrupt(t)
         \/ Enqueue \/ Deliver
 
 \* The host keeps running microtasks and abort listeners return, so the delivery loop advances.
 \* Nothing obliges a caller to enqueue or dequeue, or a wait to be interrupted.
-Fairness == WF_vars(Deliver) /\ \A t \in Tasks : WF_vars(Resume(t))
+Fairness == WF_vars(Deliver) /\ \A t \in Tasks : WF_vars(Resume(t)) /\ WF_vars(Join(t))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 

@@ -1,11 +1,9 @@
 import { array, assert, constantFrom, nat, oneof, property, record } from 'fast-check'
-import { createCancellationScope, DeadlineExceededError } from '@resiliencejs/cancellation'
-import { Deadline, Duration } from '@resiliencejs/time'
-import { createVirtualClock } from '@resiliencejs/time/testing'
+import { DeadlineExceededError } from '@resiliencejs/cancellation'
 import { describe, expect, it } from '@fixture/test-runner'
 import { Queue, type DequeueResult } from '../src/index.js'
+import { lateScope } from './late-clock.js'
 
-const second = Duration.seconds(1)
 const keys = [0, 1, 2, 3]
 /** Expiry of these scopes enqueues a value and tries to take one from an abort listener. */
 const reentrant = new Set([2, 3])
@@ -109,19 +107,13 @@ describe('Queue properties', () => {
           tryDequeue: () => void immediate.push(describeResult(queue.tryDequeue())),
         }
         const sources = keys.map((key) => {
-          const clock = createVirtualClock()
-          // Timers never fire, so only reading the scope reveals an expiry.
-          const time = {
-            monotonicNow: () => clock.monotonicNow(),
-            schedule: () => ({ cancel() {} }),
-          }
-          const scope = createCancellationScope({ deadline: Deadline.after(second, time), time })
+          const { scope, expire } = lateScope()
           scope.signal.addEventListener('abort', () => {
             if (!reentrant.has(key) || scope.cancellation?.source !== 'deadline') return
             operations.enqueue()
             operations.tryDequeue()
           })
-          return { clock, controller: new AbortController(), scope }
+          return { expire, controller: new AbortController(), scope }
         })
 
         for (const step of actions) {
@@ -135,11 +127,11 @@ describe('Queue properties', () => {
             const { type, key } = step
             const source = sources[key]
             if (source === undefined) throw new Error('Expected a source for every key')
-            const { clock, controller, scope } = source
+            const { expire, controller, scope } = source
             rules[type](key)
             if (type === 'abort') controller.abort('abort')
             else if (type === 'cancel') scope.cancel('cancel')
-            else if (type === 'elapse') clock.advanceBy(second)
+            else if (type === 'elapse') expire()
             else {
               deliveries.push(
                 queue

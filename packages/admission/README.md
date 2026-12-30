@@ -91,12 +91,12 @@ const queue = new Queue<Mail>({
 })
 ```
 
-| Event                  | When                                                     |
-| ---------------------- | -------------------------------------------------------- |
-| `item.enqueued`        | The queue accepted a value                               |
-| `item.dequeued`        | A consumer received a value                              |
-| `consumer.waiting`     | A `dequeue()` found no value and started to wait         |
-| `consumer.interrupted` | An interruption ended a wait. Refused calls never waited |
+| Event                  | When                                             |
+| ---------------------- | ------------------------------------------------ |
+| `item.enqueued`        | The queue accepted a value                       |
+| `item.dequeued`        | A consumer received a value                      |
+| `consumer.waiting`     | A `dequeue()` found no value and started to wait |
+| `consumer.interrupted` | An interruption or a failing clock ended a wait  |
 
 Each event carries the counts that the transition left, but not the value. A value for a waiting
 consumer is reported as enqueued and then dequeued. The observer runs synchronously and can use the
