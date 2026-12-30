@@ -138,34 +138,25 @@ for a merge decision.
 
 ## Cheaper operations
 
-Compares revision 4bb7fa0 with the change that added this section, on Node.js v26.15.1 and an Apple
-M2 (darwin 27.3.0 arm64). Both used the scenarios and harness of the change. Each value is the median
-of alternating processes, five for each execution scenario and three for each synchronization one,
-with their minimum and maximum in ns/op.
+Compares revision 4bb7fa0 with [#274](https://github.com/jtmthf/resilience/pull/274), on Node.js v26.15.1 and an Apple M2
+(darwin 27.3.0 arm64). Both used the scenarios and harness of the change. Each time is the median of five alternating
+processes, with their minimum and maximum in ns/op. KB/op comes from one separate process each. The
+[synchronization results](sync-baseline.md#cheaper-groups-flights-and-pools) are recorded with the others of their kind.
 
-| Scenario                        | Before (range)         | After (range)          | Speedup |
-| ------------------------------- | ---------------------- | ---------------------- | ------: |
-| retry                           | 124 (122–125)          | 117 (116–118)          |   1.06× |
-| fallback                        | 445 (442–460)          | 435 (431–439)          |   1.02× |
-| recovery                        | 4,632 (4,410–4,728)    | 4,702 (4,583–4,725)    |   0.99× |
-| timeout                         | 1,773 (1,741–1,826)    | 929 (921–939)          |   1.91× |
-| pipeline                        | 2,166 (2,161–2,215)    | 939 (937–954)          |   2.31× |
-| composed-per-call               | 11,972 (11,833–12,873) | 6,907 (6,792–7,473)    |   1.73× |
-| start                           | 2,401 (2,358–2,440)    | 1,017 (977–1,040)      |   2.36× |
-| external-signal                 | 3,568 (3,551–3,885)    | 1,444 (1,401–1,505)    |   2.47× |
-| external-signal, with a timeout | 6,551 (6,520–6,730)    | 3,380 (3,274–3,488)    |   1.94× |
-| nested                          | 4,810 (4,789–4,873)    | 2,708 (2,644–3,114)    |   1.78× |
-| observed                        | 6,385 (6,335–7,023)    | 1,847 (1,832–1,948)    |   3.46× |
-| observed, with the pipeline     | 15,630 (15,503–16,834) | 6,956 (6,775–7,121)    |   2.25× |
-| task-group                      | 528 (509–570)          | 166 (161–169)          |   3.18× |
-| task-group-nested               | 16,563 (15,759–16,565) | 10,675 (10,608–10,774) |   1.55× |
-| task-group-failure              | 2,378 (2,266–2,393)    | 1,361 (1,348–1,373)    |   1.75× |
-| flight-reuse                    | 732 (728–735)          | 248 (239–253)          |   2.95× |
-| flight-unique                   | 739 (736–739)          | 252 (246–263)          |   2.93× |
-| pool-create                     | 645 (636–648)          | 442 (432–446)          |   1.46× |
-| pool-replace                    | 864 (826–874)          | 644 (638–644)          |   1.34× |
-| pool-shutdown                   | 2,862 (2,858–2,931)    | 944 (924–947)          |   3.03× |
+| Scenario                        | Before (range)         | After (range)       | Speedup |           KB/op |
+| ------------------------------- | ---------------------- | ------------------- | ------: | --------------: |
+| retry                           | 124 (120–127)          | 117 (116–125)       |   1.06× |   0.740 → 0.749 |
+| fallback                        | 443 (442–471)          | 445 (437–506)       |   1.00× |   1.095 → 1.103 |
+| recovery                        | 4,389 (4,299–4,511)    | 4,399 (4,356–4,434) |   1.00× |   3.885 → 3.961 |
+| timeout                         | 1,867 (1,828–2,013)    | 1,008 (987–1,869)   |   1.85× |   6.546 → 2.867 |
+| pipeline                        | 2,203 (2,134–2,460)    | 1,021 (990–1,051)   |   2.16× |   8.039 → 2.832 |
+| composed-per-call               | 12,511 (12,036–22,307) | 7,380 (6,791–7,866) |   1.70× | 21.174 → 12.669 |
+| start                           | 2,439 (2,409–2,597)    | 1,026 (998–1,131)   |   2.38× |   6.730 → 4.534 |
+| external-signal                 | 3,698 (3,539–3,745)    | 1,418 (1,414–1,485) |   2.61× |   9.074 → 6.085 |
+| external-signal, with a timeout | 6,596 (6,391–6,683)    | 3,366 (3,299–3,491) |   1.96× | 14.647 → 11.662 |
+| nested                          | 4,849 (4,783–5,793)    | 2,769 (2,718–3,418) |   1.75× |  11.847 → 9.473 |
+| observed                        | 6,373 (6,367–7,226)    | 1,785 (1,762–1,870) |   3.57× |  16.421 → 8.101 |
+| observed, with the pipeline     | 15,668 (15,220–16,385) | 6,759 (6,654–6,793) |   2.32× | 38.441 → 21.248 |
 
-`task-group-churn`, `flight-crowd` and `permit` did not change beyond their ranges. In the same session
-the hand-written code took 95 ns for `retry`, 472 ns for `timeout` and 545 ns for `pipeline`, and
-Cockatiel 144 ns, 1,194 ns and 1,743 ns.
+In the same session the hand-written code took 96 ns for `retry`, 466 ns for `timeout` and 540 ns for
+`pipeline`, and Cockatiel 144 ns, 1,184 ns and 1,675 ns.

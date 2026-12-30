@@ -1155,3 +1155,24 @@ A group costs more than `Promise.all` for one child, but takes less time from 10
 `Promise.all` and less than `Promise.allSettled`. Tracking an operation adds about 1.2 µs. An abandoned flight costs
 1.3 µs more than the hand-written one through a scope, and 3.6 µs more through a signal, which includes creating and
 aborting the source. A crowd of 10,000 callers costs about 0.2 µs each beyond the hand-written promise they share.
+
+## Cheaper groups, flights and pools
+
+Measured along with the [cheaper operations](baseline.md#cheaper-operations), in the same way but with three processes for
+each time.
+
+| Scenario           | Before (range)         | After (range)          | Speedup |             KB/op |
+| ------------------ | ---------------------- | ---------------------- | ------: | ----------------: |
+| task-group         | 506 (495–518)          | 320 (316–381)          |   1.58× |     1.640 → 1.321 |
+| task-group-nested  | 15,507 (15,492–15,917) | 12,163 (12,063–12,310) |   1.27× |   56.519 → 52.654 |
+| task-group-failure | 2,230 (2,187–2,392)    | 1,501 (1,496–1,517)    |   1.49× |     6.432 → 6.038 |
+| task-group-churn   | 54,437 (52,444–57,570) | 52,891 (52,702–54,817) |   1.03× | 298.397 → 298.044 |
+| flight-reuse       | 661 (656–664)          | 319 (318–321)          |   2.07× |     2.091 → 1.671 |
+| flight-unique      | 688 (682–765)          | 342 (327–346)          |   2.01× |     2.146 → 1.727 |
+| flight-crowd       | 289 (288–297)          | 278 (277–279)          |   1.04× |     0.797 → 0.800 |
+| pool-create        | 625 (617–654)          | 507 (500–508)          |   1.23× |     3.320 → 3.181 |
+| pool-replace       | 834 (810–1,028)        | 699 (696–729)          |   1.19× |     3.885 → 3.748 |
+| pool-shutdown      | 2,665 (2,590–2,731)    | 1,106 (1,078–1,181)    |   2.41× |     8.293 → 7.303 |
+
+A flight or pool creation spends about 65 ns, and a task group about 130 ns, on
+[contexts that can be copied](../../docs/adr/0034-give-per-call-objects-shared-getters.md) without losing their signal.

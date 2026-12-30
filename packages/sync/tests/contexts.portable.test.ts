@@ -51,19 +51,21 @@ function createReceiver() {
   }
 }
 
-describe.each(primitives)('the context of %s', (_name, begin) => {
-  it('keeps its members when it is copied into other options', () => {
-    const { context, stop } = begin()
-    const options = { ...context, method: 'POST' }
-    expect(options.signal).toBe(context.signal)
-    expect(options.deadline).toBe(context.deadline)
-    expect(options.signal?.aborted).toBe(false)
-    stop()
-    expect(options.signal?.aborted).toBe(true)
-  })
+for (const [name, begin] of primitives) {
+  describe(`the context of ${name}`, () => {
+    it('keeps its members when it is copied into other options', () => {
+      const { context, stop } = begin()
+      const options = { ...context, method: 'POST' }
+      expect(options.signal).toBe(context.signal)
+      expect(options.deadline).toBe(context.deadline)
+      expect(options.signal?.aborted).toBe(false)
+      stop()
+      expect(options.signal?.aborted).toBe(true)
+    })
 
-  it('can be read through a proxy', () => {
-    const { context } = begin()
-    expect(new Proxy(context, {}).signal).toBe(context.signal)
+    it('can be read through a proxy', () => {
+      const { context } = begin()
+      expect(new Proxy(context, {}).signal).toBe(context.signal)
+    })
   })
-})
+}
