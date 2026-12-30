@@ -61,7 +61,7 @@ if (probe.kind === 'rejected') {
 }
 ```
 
-`acquire({ signal, maxWait: '50ms' })` on a gate configured for waiting returns the same
+`acquire({ signal, maxWait: Duration.parse('50ms') })` on a gate configured for waiting returns the same
 union asynchronously. Neither path jumps waiting callers. A standalone owner releases even
 after cancellation. Disposing either adapter leaves the gate usable by the other. The application
 closes it after both clients stop.
@@ -163,9 +163,10 @@ only when generation and resource use end, even on failure. Wire consumer discon
 function startGeneration(input: Generation, signal: AbortSignal) {
   return generate.start(
     async (context) => {
-      const job = await openGeneration(input, context.signal)
+      const lifetime = new AbortController()
+      context.onCancel((reason) => lifetime.abort(reason))
+      const job = await openGeneration(input, lifetime.signal)
       context.defer(() => job.finished)
-      context.onCancel((reason) => job.stop(reason))
       return job.stream
     },
     {
@@ -181,6 +182,10 @@ const result = await handle.outcome
 if (result.kind === 'success') deliver(result.value)
 await handle.quiescence
 ```
+
+The attempt signal can abort on normal scope closure. Give the provider its own signal and
+forward interruption through `onCancel`, which skips normal completion. Keep a way to stop
+undelivered jobs if settlement loses a race with cancellation.
 
 Deliver on settlement. The supervisor can join quiescence separately. Returning just the
 stream would lose the lifetime signal. Even with zero outstanding physical attempts, deferred
@@ -244,7 +249,7 @@ interrupt waits and recover remaining items through discard handling.
 ### Ordering and overflow
 
 ```ts
-import { MonotonicInstant } from '@resiliencejs/time'
+import { Duration, MonotonicInstant } from '@resiliencejs/time'
 
 type Job = { due: MonotonicInstant; ready: MonotonicInstant; cost: number; urgent: boolean }
 const jobs = new Queue<Job>({
@@ -303,10 +308,10 @@ priorities and continuing service, old jobs can outrank new arrivals. Reject agi
 await jobs.whenReady({ weight: job.cost, signal })
 const offered = await jobs.enqueue(job, {
   signal,
-  maxWait: '50ms',
-  item: { lifetime: '2s', deadline: job.due },
+  maxWait: Duration.parse('50ms'),
+  item: { lifetime: Duration.parse('2s'), deadline: job.due },
 })
-const delivery = await jobs.dequeue({ signal, maxWait: '100ms' })
+const delivery = await jobs.dequeue({ signal, maxWait: Duration.parse('100ms') })
 ```
 
 Pause the source at high water and resume at low water. Readiness reserves nothing. Another
@@ -373,5 +378,6 @@ to race handoff, expiry, late timers and resume. Assert deliveries, discard owne
 permit availability and progress. Through public pipelines assert classification, attempts,
 fallback, both retry orders, settlement and quiescence. Avoid internal hooks.
 Compile against built exports in the compatibility fixtures across Node.js, Chromium, Workers,
-Bun and Deno. Repeat the inference checks there and verify packed identities. Run the
+Bun and Deno. Check pipeline inference across supported compiler versions there. Keep ordinary rejected
+usage in package type tests and verify packed identities separately. Run the
 [overload workloads](phase-6.md#verification) separately from performance measurements.
