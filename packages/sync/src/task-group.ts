@@ -7,6 +7,7 @@ import { cancelAfterClockFailure, whenCancelled } from '@resiliencejs/cancellati
 import { AsyncSignal } from './async-signal.js'
 import { ClosedError } from './errors.js'
 import type { AsyncDisposalHook } from './host-types.js'
+import { createScopeContext } from './live-context.js'
 import type { WaitOptions } from './waiter.js'
 
 /** Shared by the children of a group. Read the signal only if work can use it. */
@@ -154,18 +155,7 @@ export class TaskGroup {
     if (scope !== undefined || signal !== undefined) {
       this.#scope = createCancellationScope({ parent: scope, signal })
     }
-    this.#context = TaskGroup.#createContext(this)
-  }
-
-  static #createContext(group: TaskGroup): TaskContext {
-    return {
-      get signal(): TaskContext['signal'] {
-        return group.#cancellationScope.signal
-      },
-      get deadline(): TaskContext['deadline'] {
-        return group.#cancellationScope.deadline
-      },
-    }
+    this.#context = createScopeContext(() => this.#cancellationScope)
   }
 
   get #cancellationScope(): CancellationScope {

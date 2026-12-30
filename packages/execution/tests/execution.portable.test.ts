@@ -2,7 +2,7 @@ import { createVirtualClock } from '@resiliencejs/time/testing'
 import { MonotonicInstant } from '@resiliencejs/time'
 import { systemClock } from '@resiliencejs/time/system'
 import { describe, expect, it } from '@fixture/test-runner'
-import { AttributeKey, Attributes, compose, execute, executeOutcome } from '../src/index.js'
+import { AttributeKey, Attributes, compose, execute, executeOutcome, start } from '../src/index.js'
 
 for (const [name, runner] of [
   ['standalone', { execute, executeOutcome }],
@@ -148,4 +148,14 @@ it('isolates sibling attributes while preserving identities and shared reference
   expect(root.attributes.get(counter)?.count).toBe(1)
   expect(root.attributes.get(label)).toBe(undefined)
   expect(branches).toEqual(['left', 'right'])
+})
+
+it('exposes every member of a handle through a proxy', async () => {
+  const handle = start(() => Promise.resolve('value'))
+  const wrapped = new Proxy(handle, {})
+  expect(wrapped.operationId).toBe(handle.operationId)
+  expect(wrapped.outstandingWork).toBe(1)
+  expect(wrapped.quiescence).toBe(handle.quiescence)
+  expect(wrapped.outcome).toBe(handle.outcome)
+  await handle.quiescence
 })

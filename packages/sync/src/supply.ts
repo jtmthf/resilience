@@ -1,3 +1,4 @@
+import { createSignalContext } from './live-context.js'
 import type { NativeSignal } from './host-types.js'
 import type { Resource } from './idle-resources.js'
 import type { Borrower, Lease } from './lease.js'
@@ -111,7 +112,7 @@ export class Creation<T> extends Supply<T> {
   }): Promise<T> {
     let promise: Promise<T>
     try {
-      promise = Promise.resolve(create(contextOf(this)))
+      promise = Promise.resolve(create(createSignalContext(() => this)))
     } catch (error) {
       promise = Promise.reject(error)
     }
@@ -124,14 +125,6 @@ export class Creation<T> extends Supply<T> {
     const signal = this.#controller?.signal
     if (signal?.aborted !== true) return false
     return error === signal.reason || (error instanceof Error && error.name === 'AbortError')
-  }
-}
-
-function contextOf<T>(creation: Creation<T>): CreateContext {
-  return {
-    get signal(): NativeSignal {
-      return creation.signal
-    },
   }
 }
 

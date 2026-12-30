@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@fixture/test-runner'
 import { DeadlineExceededError, ScopeDisposedError } from '@resiliencejs/cancellation'
 import {
+  AttributeKey,
   compose,
   definePolicy,
   execute,
@@ -498,4 +499,20 @@ describe('construction', () => {
     expect(() => timeout(invalid as string)).toThrow(TypeError)
     expect(() => timeout('1s', { instance: invalid as string })).toThrow(TypeError)
   })
+})
+
+it('gives a context derived after the call ended the same signal and deadline', async () => {
+  const key = new AttributeKey<string>('test.key')
+  let context: AttemptContext | undefined
+  await timeout('1h').execute((received) => {
+    context = received
+    return Promise.resolve('value')
+  })
+  if (context === undefined) return expect.unreachable()
+  const derived = context.withAttribute(key, 'value')
+  expect(derived.attributes.get(key)).toBe('value')
+  expect(derived.deadline).toBe(context.deadline)
+  expect(derived.deadline).not.toBe(Deadline.never)
+  expect(derived.signal).toBe(context.signal)
+  expect(derived.signal.aborted).toBe(true)
 })

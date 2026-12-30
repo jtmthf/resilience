@@ -1,3 +1,11 @@
+import type { CancellationScope } from '@resiliencejs/cancellation'
+import { createStartedScope, finishScope, whenCancelled } from '@resiliencejs/cancellation/internal'
+import type { Duration } from '@resiliencejs/time'
+import {
+  startSystemTimer,
+  systemDeadline,
+  systemMonotonicNanoseconds,
+} from '@resiliencejs/time/internal'
 import { systemTimeSource } from '@resiliencejs/time/system'
 import {
   classifyWork,
@@ -19,13 +27,11 @@ import {
 import type { ClassifiedOutcome } from './classification.js'
 import { answerOf, type Repetition } from './reaction.js'
 import { denialReason, evidenceOfFailures } from './repetition.js'
-import type { Duration } from '@resiliencejs/time'
-import type { AttemptScope, JoinedAttempt, RuntimePolicy } from './layer.js'
+import type { AttemptScope, JoinedAttempt, PriorLimit, RuntimePolicy } from './layer.js'
 import { resolveOperation, type Operation } from './operation.js'
 import { applicationFailure, success, type Outcome, type WorkOutcome } from './outcome.js'
 import type { Plan } from './plan.js'
 import { attribute } from './policy-invocation.js'
-import { readClock, type Reading } from './reading.js'
 import { DEFAULT_RUNTIME } from './runtime.js'
 import type { Settling } from './settling.js'
 import { followWork } from './turns.js'
@@ -35,7 +41,8 @@ import { callWork } from './work.js'
 export function runToValue(execution: Execution): Promise<unknown> {
   if (!canDefer(execution)) return run(execution, unwrap)
   try {
-    return new DeferredRun(execution).run()
+    // Without a limit that it needs, a policy has to report what went wrong.
+    return new DeferredRun(execution).run() ?? run(execution, unwrap)
   } catch (error) {
     return Promise.reject(error)
   }
@@ -64,13 +71,14 @@ function canDefer({ plan, options }: Execution): boolean {
 /**
  * Calls the work before creating the operation around it. Most work succeeds at once without
  * reading its context, and then no policy has anything to do. The operation is created when
- * the work reads its context or a policy has to act.
+ * a policy has to act or the work reads its context. Under a limit, the context has a signal and
+ * deadline without one.
  */
 class DeferredRun {
   readonly plan: Plan
   readonly operation: Operation<unknown>
   readonly options: ExecutionOptions
-  readonly startedAt: Reading | undefined
+  readonly startedAt: number | undefined
   readonly #isTimed: boolean
   /** The latest operation created, whose identity any other must share. */
   #created: OperationRun | undefined
@@ -89,12 +97,12 @@ class DeferredRun {
     this.startedAt = this.readClock()
   }
 
-  readClock(): Reading | undefined {
-    return this.#isTimed ? readClock(systemTimeSource) : undefined
+  readClock(): number | undefined {
+    return this.#isTimed ? systemMonotonicNanoseconds() : undefined
   }
 
   /** Creates the operation around an attempt that is already running. */
-  join({ number, startedAt, repetition }: DeferredAttempt): JoinedAttempt<unknown> {
+  join({ number, startedAt, repetition, priorLimit }: DeferredAttempt): JoinedAttempt<unknown> {
     const operation = new OperationRun({
       plan: this.plan,
       work: this.operation,
@@ -104,6 +112,7 @@ class DeferredRun {
         attemptStartedAt: startedAt,
         failures: number - 1,
         repetition,
+        limit: priorLimit,
         operation: this.#created?.operation,
       },
     })
@@ -112,11 +121,58 @@ class DeferredRun {
     return operation.join(unwrap)
   }
 
+  /** Returns undefined, without calling the work, if the limit that it needs cannot be started. */
   // Most operations end with their first attempt, for which a callback costs less than the
   // frame of an async function.
-  run(): Promise<unknown> {
+  run(): Promise<unknown> | undefined {
+    const { budget } = this.plan
+    if (budget !== undefined) {
+      const scope = this.#startLimit(budget)
+      return scope && this.#runWithin(scope)
+    }
     const attempt = new DeferredAttempt(this, FIRST)
     return followWork(attempt.invoke(), (outcome) => this.#settle(attempt, classifyWork(outcome)))
+  }
+
+  /** Runs the work within the limit of the policy next to it. */
+  #runWithin(scope: CancellationScope): Promise<unknown> {
+    return new Promise((resolve, reject) => {
+      const attempt = new DeferredAttempt(this, { ...FIRST, limit: { scope, resolve, reject } })
+      whenCancelled(scope, (source) => {
+        if (source === 'deadline') attempt.interrupted()
+      })
+      void followWork(attempt.invoke(), (outcome) => {
+        try {
+          this.#settleWithin(attempt, classifyWork(outcome))
+        } catch (error) {
+          reject(error)
+        }
+      })
+    })
+  }
+
+  /** Returns an active limit, or undefined if the clock failed or the budget has run out. */
+  #startLimit(budget: Duration): CancellationScope | undefined {
+    let scope: CancellationScope | undefined
+    try {
+      const limits = { start: this.startedAt ?? systemMonotonicNanoseconds(), budget }
+      scope = createStartedScope({
+        deadline: systemDeadline(limits),
+        time: systemTimeSource,
+        arm: (expire) => startSystemTimer(limits, expire),
+      })
+      // A budget can be shorter than the time that it took to get here.
+      if (scope.cancellation === undefined) return scope
+    } catch {
+      scope?.dispose()
+    }
+    return undefined
+  }
+
+  #settleWithin(attempt: DeferredAttempt, outcome: ClassifiedWork): void {
+    const answer = attempt.joinedWhileRunning ? undefined : this.#answer(outcome)
+    if (answer && attempt.finishInTime()) attempt.resolve(unwrap(answer))
+    else void attempt.settle(outcome)
   }
 
   #settle(attempt: DeferredAttempt, outcome: ClassifiedWork): Settling<unknown> {
@@ -217,14 +273,21 @@ function nextDelay(repetition: Repetition, outcome: ClassifiedWork): Duration | 
   }
 }
 
-const FIRST = { number: 1, repetition: undefined }
+const FIRST = { number: 1, repetition: undefined, limit: undefined }
+
+interface AttemptOptions {
+  readonly number: number
+  readonly repetition: Repetition | undefined
+  readonly limit?: PriorLimit | undefined
+}
 
 /** One call to the work, which joins an operation only if something needs one. */
 class DeferredAttempt {
   readonly #operation: DeferredRun
-  readonly startedAt: Reading | undefined
+  readonly startedAt: number | undefined
   readonly number: number
   repetition: Repetition | undefined
+  readonly #limit: PriorLimit | undefined
   #joined: JoinedAttempt<unknown> | undefined
   /**
    * How far the attempt has got. Its scope is closed once it has `returned`, by returning a
@@ -232,15 +295,23 @@ class DeferredAttempt {
    */
   #progress: 'running' | 'returned' | 'concluded' = 'running'
 
-  constructor(
-    operation: DeferredRun,
-    { number, repetition }: { number: number; repetition: Repetition | undefined },
-  ) {
+  constructor(operation: DeferredRun, { number, repetition, limit }: AttemptOptions) {
     this.#operation = operation
     // Nothing runs between the start of the operation and its first attempt.
     this.startedAt = number === 1 ? operation.startedAt : operation.readClock()
     this.number = number
     this.repetition = repetition
+    this.#limit = limit
+  }
+
+  /** Bounds the attempt, so that work can read its signal and deadline without an operation. */
+  get limit(): CancellationScope | undefined {
+    return this.#limit?.scope
+  }
+
+  /** The limit for an operation that joins, unless the caller already has its answer. */
+  get priorLimit(): PriorLimit | undefined {
+    return this.#progress === 'concluded' ? undefined : this.#limit
   }
 
   /** Whether an operation was created around the attempt in time to decide what follows it. */
@@ -251,6 +322,34 @@ class DeferredAttempt {
   /** Call once the policies have received the outcome without an operation. */
   conclude(): void {
     this.#progress = 'concluded'
+  }
+
+  /**
+   * Ends a limited attempt that has its answer, and returns whether it was in time. If not, the
+   * operation has joined to decide what follows.
+   */
+  finishInTime(): boolean {
+    if (this.#limit === undefined) return true
+    // Ending the scope runs the application's abort listeners, for which this is over.
+    this.#progress = 'concluded'
+    try {
+      if (finishScope(this.#limit.scope)) return true
+    } catch {
+      // Settling reads the clock again, and reports the error if it is still failing.
+    }
+    this.#progress = 'running'
+    return false
+  }
+
+  /** Gives the caller of a limited attempt its answer. */
+  resolve(answer: Settling<unknown>): void {
+    this.#limit?.resolve(answer)
+  }
+
+  /** Creates the operation once the limit has expired, because its policies have to act. */
+  interrupted(): void {
+    this.#progress = 'running'
+    this.#joined ??= this.#operation.join(this)
   }
 
   get scope(): AttemptScope {
@@ -266,13 +365,18 @@ class DeferredAttempt {
     const context = new AttemptContextView(this, options.attributes ?? EMPTY_ATTRIBUTES)
     const called = callWork(operation.work, context)
     if (!(called instanceof Promise)) {
+      // The operation has to check the limit again once the attempt settles, a turn from now.
+      if (this.#limit) this.#joined ??= this.#operation.join(this)
       this.#progress = 'returned'
       this.#joined?.attempt.close()
     }
     return called
   }
 
-  /** Continues with the policies of the operation, creating it if nothing has yet. */
+  /**
+   * Continues with the policies of the operation, creating it if nothing has yet. The caller of a
+   * limited attempt receives the result from its limit, so ignore what this returns for one.
+   */
   settle(outcome: WorkOutcome): Settling<unknown> {
     this.#joined ??= this.#operation.join(this)
     return this.#joined.settle(outcome)

@@ -1,4 +1,4 @@
-import type { Duration, MonotonicInstant } from '@resiliencejs/time'
+import { Deadline, type Duration, type MonotonicInstant } from '@resiliencejs/time'
 import type { ClassifiedOutcome } from './classification.js'
 import type { ExecutionRuntime, PolicyContext } from './context.js'
 import type { Outcome } from './outcome.js'
@@ -35,29 +35,43 @@ export interface Repetition {
   advance(delay: Duration, signal?: PolicyContext['signal']): Promise<void> | undefined
 }
 
-interface FirstCall {
+interface Visibility {
   /**
    * Whether no application code can see this policy's context or the outcomes it receives.
    * The kernel can then skip recording details that nothing could read.
    */
   readonly isPrivate?: boolean | undefined
-  /** Changes what the first call receives. */
-  readonly begin?: ((call: ReactionCall) => ContinuationOverrides) | undefined
 }
 
+/** A first call that the kernel can make without creating the operation. */
+interface LimitedCall {
+  /** Limits the first call to this long after the policy is entered. */
+  readonly budget?: Duration | undefined
+  readonly begin?: undefined
+}
+
+interface CustomCall {
+  readonly budget?: undefined
+  /** Changes what the first call receives, which can include a deadline. */
+  readonly begin: (call: ReactionCall) => ContinuationOverrides
+}
+
+type FirstCall = Visibility & (LimitedCall | CustomCall)
+
 /** A reaction that passes the result of its first call on. */
-interface PassiveReaction extends FirstCall {
+interface PassiveResponse {
   readonly answer?: undefined
   readonly repeat?: undefined
   readonly respond?: undefined
 }
 
-interface ActiveReaction<Added> extends FirstCall {
+interface ActiveResponse<Added> {
   /**
    * Decides from the outcome alone, without side effects, and returns undefined to leave the
    * decision to `respond`. It must agree with `respond` and can be called more than once.
-   * The kernel skips it while anything observes the operation, and passes the outcome on
-   * instead if this policy was interrupted.
+   * Passing on the outcome itself means that `respond` would do so without reporting any event.
+   * The kernel ignores any other answer while something observes the operation, and passes the
+   * outcome on instead if this policy was interrupted.
    */
   readonly answer?:
     | (<T>(outcome: ClassifiedOutcome<T>) => Outcome<T | Added> | undefined)
@@ -79,7 +93,7 @@ interface ActiveReaction<Added> extends FirstCall {
  * A policy that enters its continuation exactly once before it decides anything. The kernel
  * can then run that call without waiting for a promise from the policy.
  */
-export type Reaction<Added = never> = PassiveReaction | ActiveReaction<Added>
+export type Reaction<Added = never> = FirstCall & (PassiveResponse | ActiveResponse<Added>)
 
 /**
  * What a policy makes of an outcome without acting, or undefined if it has to respond. A
@@ -91,6 +105,18 @@ export function answerOf(
   received: ClassifiedOutcome<unknown>,
 ): Outcome<unknown> | undefined {
   return reaction.respond === undefined ? received : reaction.answer?.(received)
+}
+
+/** What a reaction changes about its first call, which starts any budget that it has. */
+export function beginCall<T>(
+  { budget, begin }: Reaction<unknown>,
+  call: ReactionCall<T>,
+): ContinuationOverrides | undefined {
+  if (begin !== undefined) return begin(call)
+  if (budget === undefined) return undefined
+  return {
+    deadline: Deadline.from({ start: call.enteredAt(), budget, clock: call.runtime.time }),
+  }
 }
 
 type ReactionDefinition<Added> = Omit<Policy<Added>, 'transform' | 'wrap'> & Reaction<Added>
@@ -149,7 +175,7 @@ export function defineReaction(definition: ReactionDefinition<unknown>): Policy<
         enteredAt: () => runtime.time.monotonicNow(),
         repetition: undefined,
       }
-      const outcome = await next(reaction.begin?.({ ...call, next }))
+      const outcome = await next(beginCall(reaction, call))
       return reaction.respond ? reaction.respond(outcome, call) : outcome
     },
   })
@@ -158,8 +184,10 @@ export function defineReaction(definition: ReactionDefinition<unknown>): Policy<
 }
 
 function copyReaction(definition: Reaction<unknown>): Reaction<unknown> {
-  const { isPrivate, begin } = definition
-  if (definition.respond === undefined) return { isPrivate, begin }
+  const { isPrivate, budget, begin } = definition
+  const first: FirstCall =
+    begin === undefined ? { isPrivate, budget, begin } : { isPrivate, budget: undefined, begin }
+  if (definition.respond === undefined) return first
   const { answer, repeat, respond } = definition
-  return { isPrivate, begin, answer, repeat, respond }
+  return { ...first, answer, repeat, respond }
 }

@@ -113,8 +113,20 @@ export class Extent {
     return Deadline.never
   }
 
+  /**
+   * Takes over the scope of the enclosing extent, for work that already has its signal. Closing
+   * this extent then ends that scope.
+   */
+  borrowCancellation(): void {
+    this.#resolveCancellation()
+  }
+
   /** The cancellation scope, created on first use and already ended if this extent is. */
   get cancellation(): CancellationScope {
+    return this.#resolveCancellation()
+  }
+
+  #resolveCancellation(): CancellationScope {
     if (this.#cancellation !== undefined) return this.#cancellation
     const enclosing = this.#enclosing
     if (enclosing && enclosing.#loan !== undefined && !enclosing.isClosed && !this.isClosed) {

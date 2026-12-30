@@ -2,20 +2,19 @@ import type { CancellationSource } from '@resiliencejs/cancellation'
 import type { Clock, MonotonicInstant } from '@resiliencejs/time'
 import type { Attributes } from './attributes.js'
 import type { Classification } from './classification.js'
-import {
-  absorbRejection,
-  reportObserverFailure,
-  reportPolicyEventFailure,
-  type DiagnosticOptions,
-} from './diagnostics.js'
+import { reportPolicyEventFailure, type DiagnosticOptions } from './diagnostics.js'
+import { EventDelivery } from './event-delivery.js'
 import type {
+  AttemptSettledEvent,
+  AttemptStartedEvent,
   Caller,
   EventMetadata,
-  LifecycleEvent,
   LifecycleObserver,
   ObservedAttributeKey,
+  OperationSettledEvent,
   PolicyCorrelation,
   PolicyEventType,
+  PolicyExitedEvent,
   RepetitionDeniedEvent,
   ScopeIdentity,
   SettlementError,
@@ -57,6 +56,9 @@ interface SettlementSource<Result extends Outcome<unknown> = Outcome<unknown>> {
   readonly attributes: Attributes
 }
 
+type AttemptSettlement = SettlementSource<AttemptOutcome<unknown>> &
+  Caller & { readonly late: boolean }
+
 interface PolicyEventEmission {
   readonly invocation: ObservedInvocation
   /** Whether the invocation has returned, after which it can no longer emit. */
@@ -71,260 +73,299 @@ export interface ObservedInvocation {
   /** The policy invocation that called this one. */
   readonly parentPolicyId: symbol | undefined
   readonly attemptType: AttemptType | undefined
+  /** When an observer learned that the policy was entered, until it learns of the exit. */
+  enteredAsObserved: MonotonicInstant | undefined
 }
 
-type EventByType = { readonly [Event in LifecycleEvent as Event['type']]: Event }
+/** An event whose optional fields are still being added, so that absent ones stay absent. */
+type Draft<Event> = { -readonly [Key in keyof Event]: Event[Key] }
 
-/**
- * Accepts only the event that belongs to the given type. Every custom policy type
- * maps to the same event, so the exact type is also required of the event itself.
- */
-export type PublishEvent = <Type extends keyof EventByType>(
-  type: Type,
-  createEvent: () => (EventByType[Type] & { readonly type: NoInfer<Type> }) | undefined,
-) => void
-
-/** Publishes the transitions of one operation. Call each method after committing its transition. */
-export interface LifecyclePublisher {
-  cleanupFailed(subject: ScopeSubject): void
-  operationStarted(): void
-  /** Whether an observer is running, so a new event waits until the current stack unwinds. */
-  readonly isDelivering: boolean
-  policyEntered(invocation: ObservedInvocation): void
-  policyExited(invocation: ObservedInvocation, summary: () => SettlementSource): void
-  policyEvent(emission: PolicyEventEmission): void
-  attemptStarted(attempt: AttemptInfo, caller: Caller): void
-  attemptSettled(
-    attempt: AttemptInfo,
-    result: SettlementSource<AttemptOutcome<unknown>> & Caller & { readonly late: boolean },
-  ): void
-  repetitionDenied(
-    denial: Pick<RepetitionDeniedEvent, 'reason' | 'attemptType' | 'parentPolicyId'>,
-  ): void
-  /** Omit the subject for the scope of the operation itself. */
-  scopeCancelled(source: CancellationSource, subject?: ScopeSubject): void
-  operationQuiescent(): void
-  operationSettled(summary: SettlementSource): void
-}
-
-/** Returns undefined without observers or diagnostics so callers skip all event-only work. */
+/** Creates the publisher of one operation, or undefined without observers or diagnostics. */
 export function createLifecyclePublisher(
   operation: OperationInfo,
-  options: ObservationOptions & { readonly clock: Clock },
+  options: PublisherOptions,
 ): LifecyclePublisher | undefined {
-  const { clock, wallTimeOnEveryEvent = false } = options
   const observers = [...(options.observers ?? [])]
   if (observers.length === 0 && options.onDiagnostic === undefined) return undefined
-  const identity = {
-    operationId: operation.id,
-    ...(operation.parentId === undefined ? {} : { parentOperationId: operation.parentId }),
-    ...(operation.name === undefined ? {} : { operationName: operation.name }),
-    ...(operation.dependency === undefined ? {} : { dependency: operation.dependency }),
-  }
-  let sequence = 0
-  let delivering = false
-  let deliveryIndex = 0
-  const deliveries: { event: LifecycleEvent; observers: LifecycleObserver[] }[] = []
-  const policyStarts = new WeakMap<ObservedInvocation, MonotonicInstant>()
+  return new LifecyclePublisher(operation, { options, observers })
+}
 
-  function nextMetadata(at: MonotonicInstant): EventMetadata {
-    sequence += 1
-    return { ...identity, sequence, at }
+interface PublisherOptions extends ObservationOptions {
+  readonly clock: Clock
+}
+
+/**
+ * Publishes the transitions of one operation. Call each method after committing its transition.
+ * A class for the sake of its getter (ADR 0034).
+ */
+export class LifecyclePublisher {
+  readonly #operation: OperationInfo
+  readonly #options: PublisherOptions
+  readonly #delivery: EventDelivery
+  #sequence = 0
+
+  constructor(
+    operation: OperationInfo,
+    {
+      options,
+      observers,
+    }: { readonly options: PublisherOptions; readonly observers: readonly LifecycleObserver[] },
+  ) {
+    this.#operation = operation
+    this.#options = options
+    this.#delivery = new EventDelivery({ operationId: operation.id, options, observers })
   }
 
-  function nextMetadataWithOptionalWallTime(at: MonotonicInstant): EventMetadata {
-    return { ...nextMetadata(at), ...(wallTimeOnEveryEvent ? { wallTime: clock.wallNow() } : {}) }
+  /** Whether an observer is running, so a new event waits until the current stack unwinds. */
+  get isDelivering(): boolean {
+    return this.#delivery.isRunning
   }
 
-  function settlement<Result extends Outcome<unknown>>({
-    startedAt,
-    outcome,
-    attributes,
-  }: {
-    startedAt: MonotonicInstant
-    outcome: Result
-    attributes: Attributes
-  }): EventMetadata &
-    Omit<SettlementSummary, 'classification' | 'outcome'> & { readonly outcome: Result['kind'] } {
-    const at = clock.monotonicNow()
-    return {
-      ...nextMetadataWithOptionalWallTime(at),
-      duration: at.since(startedAt),
-      outcome: outcome.kind,
-      ...projectSettlement({ outcome, attributes, projection: options.settlement }),
+  cleanupFailed(subject: ScopeSubject): void {
+    this.#delivery.publish('cleanup.failed', () =>
+      this.#describe({
+        type: 'cleanup.failed',
+        ...this.#identify(this.#now()),
+        ...identifyCleanup(subject),
+      }),
+    )
+  }
+
+  operationStarted(): void {
+    this.#delivery.publish('operation.started', () =>
+      this.#name({
+        type: 'operation.started',
+        operationId: this.#operation.id,
+        sequence: ++this.#sequence,
+        at: this.#operation.startedAt,
+        wallTime: this.#options.clock.wallNow(),
+      }),
+    )
+  }
+
+  policyEntered(invocation: ObservedInvocation): void {
+    const exits = this.#delivery.interestedIn('policy.exited')
+    const entries = this.#delivery.interestedIn('policy.entered')
+    if (exits.length === 0 && entries.length === 0) return
+    let at: MonotonicInstant
+    try {
+      at = this.#now()
+    } catch {
+      return
     }
-  }
-
-  function onObserverFailure(eventType: LifecycleEvent['type'], error: unknown): void {
-    reportObserverFailure(eventType, { options, error, operationId: operation.id })
-  }
-
-  function interestedObservers(type: LifecycleEvent['type']): LifecycleObserver[] {
-    return observers.filter((observer) => {
-      try {
-        return observer.types === undefined || observer.types.includes(type)
-      } catch (error) {
-        onObserverFailure(type, error)
-        return false
-      }
+    if (exits.length !== 0) invocation.enteredAsObserved = at
+    this.#delivery.publish('policy.entered', () => {
+      const { id, name } = invocation.policy
+      return this.#correlate(
+        {
+          type: 'policy.entered',
+          operationId: this.#operation.id,
+          sequence: ++this.#sequence,
+          at,
+          policyId: id,
+          policyName: name,
+        },
+        invocation,
+      )
     })
   }
 
-  const publish: PublishEvent = (type, createEvent) => {
-    const interested = interestedObservers(type)
-    if (interested.length === 0) return
-    let event: LifecycleEvent
-    try {
-      const created: LifecycleEvent | undefined = createEvent()
-      if (created === undefined) return
-      event = Object.freeze(created)
-    } catch {
-      // A failed event-only projection loses this event, never the outcome.
-      return
-    }
-    deliveries.push({ event, observers: interested })
-    if (delivering) return
-    delivering = true
-    try {
-      while (deliveryIndex < deliveries.length) {
-        const delivery = deliveries[deliveryIndex++]
-        if (delivery === undefined) break
-        for (const observer of delivery.observers) {
-          deliver({
-            observer,
-            event: delivery.event,
-            onFailure: (error) => onObserverFailure(delivery.event.type, error),
-          })
-        }
+  policyExited(invocation: ObservedInvocation, summary: () => SettlementSource): void {
+    const startedAt = invocation.enteredAsObserved
+    if (startedAt === undefined) return
+    invocation.enteredAsObserved = undefined
+    this.#delivery.publish('policy.exited', () => {
+      const source = summary()
+      const { id, name } = invocation.policy
+      const at = this.#now()
+      const event: Draft<PolicyExitedEvent> = {
+        type: 'policy.exited',
+        operationId: this.#operation.id,
+        sequence: ++this.#sequence,
+        at,
+        duration: at.since(startedAt),
+        outcome: source.outcome.kind,
+        classification: source.classification,
+        policyId: id,
+        policyName: name,
       }
-    } finally {
-      deliveries.length = 0
-      deliveryIndex = 0
-      delivering = false
-    }
+      return this.#correlate(this.#disclose(event, source), invocation)
+    })
   }
 
-  return {
-    get isDelivering(): boolean {
-      return delivering
-    },
-    cleanupFailed: (subject) =>
-      publish('cleanup.failed', () => ({
-        type: 'cleanup.failed',
-        ...nextMetadataWithOptionalWallTime(clock.monotonicNow()),
-        ...identifyCleanup(subject),
-      })),
-    operationStarted: () =>
-      publish('operation.started', () => ({
-        type: 'operation.started',
-        ...nextMetadata(operation.startedAt),
-        wallTime: clock.wallNow(),
-      })),
-    policyEntered: (invocation): void => {
-      const exits = interestedObservers('policy.exited')
-      const entries = interestedObservers('policy.entered')
-      if (exits.length === 0 && entries.length === 0) return
-      let at: MonotonicInstant
+  policyEvent({ invocation, isClosed, type, payload }: PolicyEventEmission): void {
+    const onFailure = (error: unknown): void => {
+      reportPolicyEventFailure(
+        { policy: invocation.policy, eventType: type },
+        { options: this.#options, error, operationId: this.#operation.id },
+      )
+    }
+    if (isClosed) {
+      onFailure(new Error('A policy cannot emit events after it returns'))
+      return
+    }
+    if (!isPolicyEventType(type)) {
+      onFailure(new TypeError('Policy events must use a nonempty policy.custom.* type'))
+      return
+    }
+    this.#delivery.publish(type, () => {
+      let disclosed: unknown
       try {
-        at = clock.monotonicNow()
-      } catch {
-        return
+        disclosed = payload()
+      } catch (error) {
+        onFailure(error)
+        return undefined
       }
-      if (exits.length !== 0) policyStarts.set(invocation, at)
-      publish('policy.entered', () => ({
-        type: 'policy.entered',
-        ...nextMetadataWithOptionalWallTime(at),
-        ...correlatePolicy(invocation),
-      }))
-    },
-    policyExited: (invocation, summary): void => {
-      const startedAt = policyStarts.get(invocation)
-      if (startedAt === undefined) return
-      policyStarts.delete(invocation)
-      publish('policy.exited', () => {
-        const { outcome, classification, attributes } = summary()
-        return {
-          type: 'policy.exited',
-          ...settlement({ startedAt, outcome, attributes }),
-          ...correlatePolicy(invocation),
-          classification,
-        }
-      })
-    },
-    policyEvent: ({ invocation, isClosed, type, payload }): void => {
-      const onFailure = (error: unknown): void => {
-        reportPolicyEventFailure(
-          { policy: invocation.policy, eventType: type },
-          { options, error, operationId: operation.id },
-        )
-      }
-      if (isClosed) {
-        onFailure(new Error('A policy cannot emit events after it returns'))
-        return
-      }
-      if (!isPolicyEventType(type)) {
-        onFailure(new TypeError('Policy events must use a nonempty policy.custom.* type'))
-        return
-      }
-      publish(type, () => {
-        let disclosed: unknown
-        try {
-          disclosed = payload()
-        } catch (error) {
-          onFailure(error)
-          return undefined
-        }
-        return {
+      const { id, name } = invocation.policy
+      return this.#correlate(
+        {
           type,
-          ...nextMetadataWithOptionalWallTime(clock.monotonicNow()),
-          ...correlatePolicy(invocation),
+          ...this.#identify(this.#now()),
+          policyId: id,
+          policyName: name,
           payload: disclosed,
-        }
-      })
-    },
-    attemptStarted: (attempt, { parentPolicyId }) =>
-      publish('attempt.started', () => ({
+        },
+        invocation,
+      )
+    })
+  }
+
+  attemptStarted(attempt: AttemptInfo, { parentPolicyId }: Caller): void {
+    this.#delivery.publish('attempt.started', () => {
+      const event: Draft<AttemptStartedEvent> = {
         type: 'attempt.started',
-        ...nextMetadataWithOptionalWallTime(attempt.startedAt),
-        ...identifyAttempt(attempt),
-        ...identifyCaller(parentPolicyId),
-      })),
-    attemptSettled: (attempt, { outcome, late, classification, attributes, parentPolicyId }) =>
-      publish('attempt.settled', () => ({
+        operationId: this.#operation.id,
+        sequence: ++this.#sequence,
+        at: attempt.startedAt,
+        attemptId: attempt.id,
+        attemptNumber: attempt.number,
+        attemptType: attempt.type,
+      }
+      if (parentPolicyId !== undefined) event.parentPolicyId = parentPolicyId
+      return this.#describe(event)
+    })
+  }
+
+  attemptSettled(attempt: AttemptInfo, source: AttemptSettlement): void {
+    this.#delivery.publish('attempt.settled', () => {
+      const at = this.#now()
+      const event: Draft<AttemptSettledEvent> = {
         type: 'attempt.settled',
-        late,
-        ...settlement({ startedAt: attempt.startedAt, outcome, attributes }),
-        ...identifyAttempt(attempt),
-        ...identifyCaller(parentPolicyId),
-        classification,
-      })),
-    repetitionDenied: ({ reason, attemptType, parentPolicyId }) =>
-      publish('repetition.denied', () => ({
+        operationId: this.#operation.id,
+        sequence: ++this.#sequence,
+        at,
+        late: source.late,
+        duration: at.since(attempt.startedAt),
+        outcome: source.outcome.kind,
+        classification: source.classification,
+        attemptId: attempt.id,
+        attemptNumber: attempt.number,
+        attemptType: attempt.type,
+      }
+      if (source.parentPolicyId !== undefined) event.parentPolicyId = source.parentPolicyId
+      return this.#disclose(this.#describe(event), source)
+    })
+  }
+
+  repetitionDenied({
+    reason,
+    attemptType,
+    parentPolicyId,
+  }: Pick<RepetitionDeniedEvent, 'reason' | 'attemptType' | 'parentPolicyId'>): void {
+    this.#delivery.publish('repetition.denied', () =>
+      this.#describe({
         type: 'repetition.denied',
-        ...nextMetadataWithOptionalWallTime(clock.monotonicNow()),
+        ...this.#identify(this.#now()),
         reason,
         attemptType,
-        ...identifyCaller(parentPolicyId),
-      })),
-    scopeCancelled: (source, subject) =>
-      publish('scope.cancelled', () => ({
+        ...(parentPolicyId === undefined ? {} : { parentPolicyId }),
+      }),
+    )
+  }
+
+  /** Omit the subject for the scope of the operation itself. */
+  scopeCancelled(source: CancellationSource, subject?: ScopeSubject): void {
+    this.#delivery.publish('scope.cancelled', () =>
+      this.#describe({
         type: 'scope.cancelled',
-        ...nextMetadataWithOptionalWallTime(clock.monotonicNow()),
+        ...this.#identify(this.#now()),
         source,
         ...identifyScope(subject),
-      })),
-    operationQuiescent: () =>
-      publish('operation.quiescent', () => ({
+      }),
+    )
+  }
+
+  operationQuiescent(): void {
+    this.#delivery.publish('operation.quiescent', () =>
+      this.#describe({
         type: 'operation.quiescent',
-        ...nextMetadataWithOptionalWallTime(clock.monotonicNow()),
-      })),
-    operationSettled: ({ outcome, classification, attributes }) =>
-      publish('operation.settled', () => ({
+        operationId: this.#operation.id,
+        at: this.#now(),
+        sequence: ++this.#sequence,
+      }),
+    )
+  }
+
+  operationSettled(source: SettlementSource): void {
+    this.#delivery.publish('operation.settled', () => {
+      const at = this.#now()
+      const event: Draft<OperationSettledEvent> = {
         type: 'operation.settled',
-        ...settlement({ startedAt: operation.startedAt, outcome, attributes }),
-        classification,
-        ...(outcome.policy ? { policy: outcome.policy } : {}),
-      })),
+        operationId: this.#operation.id,
+        sequence: ++this.#sequence,
+        at,
+        duration: at.since(this.#operation.startedAt),
+        outcome: source.outcome.kind,
+        classification: source.classification,
+      }
+      if (source.outcome.policy) event.policy = source.outcome.policy
+      return this.#disclose(this.#describe(event), source)
+    })
+  }
+
+  #now(): MonotonicInstant {
+    return this.#options.clock.monotonicNow()
+  }
+
+  // Events that an operation publishes without anything going wrong write these out, because a
+  // spread costs as much as the rest of the event.
+  #identify(at: MonotonicInstant): Pick<EventMetadata, 'operationId' | 'sequence' | 'at'> {
+    return { operationId: this.#operation.id, sequence: ++this.#sequence, at }
+  }
+
+  /** Adds what the caller declared about the operation. */
+  #name<Event extends EventMetadata>(event: Event): Event {
+    const { parentId, name, dependency } = this.#operation
+    const named: Draft<EventMetadata> = event
+    if (parentId !== undefined) named.parentOperationId = parentId
+    if (name !== undefined) named.operationName = name
+    if (dependency !== undefined) named.dependency = dependency
+    return event
+  }
+
+  #describe<Event extends EventMetadata>(event: Event): Event {
+    const { clock, wallTimeOnEveryEvent = false } = this.#options
+    const described: Draft<EventMetadata> = this.#name(event)
+    if (wallTimeOnEveryEvent) described.wallTime = clock.wallNow()
+    return event
+  }
+
+  #correlate<Event extends EventMetadata & PolicyCorrelation>(
+    event: Event,
+    { policy: { instance }, parentPolicyId, attemptType }: ObservedInvocation,
+  ): Event {
+    const correlated: Draft<PolicyCorrelation> = event
+    if (instance !== undefined) correlated.policyInstance = instance
+    if (parentPolicyId !== undefined) correlated.parentPolicyId = parentPolicyId
+    if (attemptType !== undefined) correlated.attemptType = attemptType
+    return this.#describe(event)
+  }
+
+  /** Adds the application data that the caller selected. */
+  #disclose<Event extends SettlementSummary>(event: Event, source: SettlementSource): Event {
+    const projection = this.#options.settlement
+    if (projection === undefined) return event
+    return Object.assign(event, projectSettlement({ ...source, projection }))
   }
 }
 
@@ -335,9 +376,8 @@ function projectSettlement({
 }: {
   outcome: Outcome<unknown>
   attributes: Attributes
-  projection: SettlementProjectionOptions | undefined
+  projection: SettlementProjectionOptions
 }): Partial<SettlementSummary> {
-  if (projection === undefined) return {}
   return {
     ...(projection.value === true && outcome.kind === 'success' ? { value: outcome.value } : {}),
     ...(projection.error === true && outcome.kind !== 'success'
@@ -373,45 +413,12 @@ function readErrorString(error: unknown, field: 'message' | 'stack'): string | u
   }
 }
 
-function deliver({
-  observer,
-  event,
-  onFailure,
-}: {
-  observer: LifecycleObserver
-  event: LifecycleEvent
-  onFailure: (error: unknown) => void
-}): void {
-  try {
-    const returned: unknown = observer.onEvent(event)
-    if (returned !== undefined) void absorbRejection(returned, onFailure)
-  } catch (error) {
-    onFailure(error)
-  }
-}
-
 function isPolicyEventType(type: string): type is PolicyEventType {
   return (
     typeof type === 'string' &&
     type.startsWith('policy.custom.') &&
     type.length > 'policy.custom.'.length
   )
-}
-
-function identifyCaller(parentPolicyId: symbol | undefined): Caller {
-  return parentPolicyId === undefined ? {} : { parentPolicyId }
-}
-
-function correlatePolicy({
-  policy,
-  parentPolicyId,
-  attemptType,
-}: ObservedInvocation): PolicyCorrelation {
-  return {
-    ...identifyPolicy(policy),
-    ...identifyCaller(parentPolicyId),
-    ...(attemptType === undefined ? {} : { attemptType }),
-  }
 }
 
 function identifyScope(subject: ScopeSubject | undefined): ScopeIdentity {

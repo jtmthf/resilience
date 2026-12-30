@@ -49,11 +49,16 @@ an estimate from a separate run with a larger young generation.
     `flight-unique` passes it the same new object as the others.
 - `recovery` runs 1,000 operations at once, because one alone would mostly measure its 1 ms timers.
   Its time per operation is throughput, not latency.
+- `start`, `external-signal`, `nested`, `observed` and `composed-per-call` measure Resilience alone, to
+  compare revisions. The first four need an operation
+  [from the start](../../docs/adr/0020-create-an-operation-when-something-needs-it.md), which the
+  other execution scenarios avoid.
 - Results from different machines or Node.js versions are not comparable.
 
 ## Comparing revisions
 
-The [Phase 4 baseline](baseline.md) records all five execution scenarios. The
+The [Phase 4 baseline](baseline.md) records `retry`, `timeout`, `fallback`, `pipeline` and `recovery`, and
+[later results](baseline.md#cheaper-operations) for every execution scenario. The
 [synchronization baseline](sync-baseline.md) records the `deferred` comparison with native
 `Promise.withResolvers()`, the `signal-*`, `latch*` and `barrier*` comparisons with hand-written code, and the
 semaphore, mutex, read-write lock and keyed mutex comparisons with hand-written code, `async-mutex` and `async-sema`, the `task-group` comparison with native promise composition, the `task-group-failure` comparison with hand-written code, and the `flight-*` comparisons with hand-written code and `p-memoize`. Its
@@ -75,7 +80,7 @@ decision about a change, measure both revisions locally.
 | Contended throughput              | base median µs/op ÷ candidate median µs/op | ≤ 0.90  |
 | Allocation                        | candidate KB/op ÷ base KB/op               | ≥ 1.10  |
 
-Apply the time check to all five scenarios and also check throughput for recovery. At fixed
+Apply the time check to every execution scenario and also check throughput for recovery. At fixed
 concurrency, throughput in operations per second is 1,000,000 divided by µs/op.
 
 Repeat a flagged pair twice on the same idle machine and Node version, reversing which revision

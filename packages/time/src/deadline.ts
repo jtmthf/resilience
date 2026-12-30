@@ -9,6 +9,15 @@ import {
 
 const CONSTRUCT = Symbol('Deadline.construct')
 
+let construct: (finite: FiniteDeadline) => Deadline = () => {
+  throw new Error('Deadline is not initialized')
+}
+
+/** Creates a deadline from a target that is known to be on the timeline of the clock. */
+export function deadlineAt(finite: FiniteDeadline): Deadline {
+  return construct(finite)
+}
+
 type MonotonicClock = Pick<Clock, 'monotonicNow'>
 
 interface FiniteDeadline {
@@ -35,6 +44,10 @@ export class Deadline {
     }
     this.#finite = finite
     Object.freeze(this)
+  }
+
+  static {
+    construct = (finite: FiniteDeadline): Deadline => new Deadline(CONSTRUCT, finite)
   }
 
   /** Creates a deadline `duration` from the clock's current monotonic reading. */

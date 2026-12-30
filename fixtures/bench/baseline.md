@@ -135,3 +135,28 @@ two repeats. The median of the three runs was 2.232 µs/op (+1.3% against 2.203)
 8.399 KB/op (+3.1% against 8.146). This illustrates comparing reports across revisions.
 The base runs preceded the candidate runs, so use the alternating procedure in the README
 for a merge decision.
+
+## Cheaper operations
+
+Compares revision 4bb7fa0 with [#274](https://github.com/jtmthf/resilience/pull/274), on Node.js v26.15.1 and an Apple M2
+(darwin 27.3.0 arm64). Both used the scenarios and harness of the change. Each time is the median of five alternating
+processes, with their minimum and maximum in ns/op. KB/op comes from one separate process each. The
+[synchronization results](sync-baseline.md#cheaper-groups-flights-and-pools) are recorded with the others of their kind.
+
+| Scenario                        | Before (range)         | After (range)       | Speedup |           KB/op |
+| ------------------------------- | ---------------------- | ------------------- | ------: | --------------: |
+| retry                           | 124 (120–127)          | 117 (116–125)       |   1.06× |   0.740 → 0.749 |
+| fallback                        | 443 (442–471)          | 445 (437–506)       |   1.00× |   1.095 → 1.103 |
+| recovery                        | 4,389 (4,299–4,511)    | 4,399 (4,356–4,434) |   1.00× |   3.885 → 3.961 |
+| timeout                         | 1,867 (1,828–2,013)    | 1,008 (987–1,869)   |   1.85× |   6.546 → 2.867 |
+| pipeline                        | 2,203 (2,134–2,460)    | 1,021 (990–1,051)   |   2.16× |   8.039 → 2.832 |
+| composed-per-call               | 12,511 (12,036–22,307) | 7,380 (6,791–7,866) |   1.70× | 21.174 → 12.669 |
+| start                           | 2,439 (2,409–2,597)    | 1,026 (998–1,131)   |   2.38× |   6.730 → 4.534 |
+| external-signal                 | 3,698 (3,539–3,745)    | 1,418 (1,414–1,485) |   2.61× |   9.074 → 6.085 |
+| external-signal, with a timeout | 6,596 (6,391–6,683)    | 3,366 (3,299–3,491) |   1.96× | 14.647 → 11.662 |
+| nested                          | 4,849 (4,783–5,793)    | 2,769 (2,718–3,418) |   1.75× |  11.847 → 9.473 |
+| observed                        | 6,373 (6,367–7,226)    | 1,785 (1,762–1,870) |   3.57× |  16.421 → 8.101 |
+| observed, with the pipeline     | 15,668 (15,220–16,385) | 6,759 (6,654–6,793) |   2.32× | 38.441 → 21.248 |
+
+In the same session the hand-written code took 96 ns for `retry`, 466 ns for `timeout` and 540 ns for
+`pipeline`, and Cockatiel 144 ns, 1,184 ns and 1,675 ns.

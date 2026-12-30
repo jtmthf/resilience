@@ -4,3 +4,4 @@
  */
 export { systemInstant } from './instants.js'
 export { systemMonotonicNanoseconds } from './system-clock.js'
+export { startSystemTimer, systemDeadline } from './system-timers.js'

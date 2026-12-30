@@ -145,7 +145,10 @@ export class Demand<T> {
  * Ends every request of a closed pool: catches late interruptions up first, rejects and releases the
  * waiters, and stops unfinished supplies. Returns reserved resources for the pool to retire.
  */
-export function endDemand<T>(demand: Demand<T>, error: ClosedError): readonly Resource<T>[] {
+export function endDemand<T>(
+  demand: Demand<T>,
+  createError: () => ClosedError,
+): readonly Resource<T>[] {
   for (const { waiter } of demand.requests) waiter.catchUp()
   const { requests } = demand
   const unfinished = [...demand.clear()]
@@ -154,6 +157,9 @@ export function endDemand<T>(demand: Demand<T>, error: ClosedError): readonly Re
     if (supply instanceof Supply) unfinished.push(supply)
     else if (supply !== undefined) reserved.push(supply)
   }
+  // Capturing the stack of an error costs more than the rest of an idle pool's closure.
+  if (requests.length === 0 && unfinished.length === 0) return reserved
+  const error = createError()
   for (const { waiter } of requests) waiter.reject(error)
   for (const { waiter } of requests) waiter.release()
   for (const supply of unfinished) supply.stop(error)

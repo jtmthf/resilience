@@ -1,5 +1,7 @@
 import { difference, sum, type Count } from './count.js'
+import { deadlineAt, type Deadline } from './deadline.js'
 import { countOf, type Duration } from './duration.js'
+import { systemInstant } from './instants.js'
 import { createSleep } from './sleep.js'
 import {
   NANOSECONDS_PER_MILLISECOND,
@@ -32,7 +34,7 @@ interface TimerHandlers {
 
 // Time never runs backwards, so an earlier reading that reached a target is proof enough. Many
 // timers often fire together, and reading the clock costs more than the rest of a delivery.
-// Every timer reads the clock when it starts, so a replaced clock also replaces this.
+// Every timer starts from a fresh reading, which replaces this, so a replaced clock does too.
 let latestReading = 0
 
 function readLatest(): number {
@@ -46,8 +48,10 @@ class SystemTimer implements TimerHandle {
   #handlers: TimerHandlers | undefined
   #timeout: ReturnType<typeof setTimeout>
 
-  constructor(delay: Count, handlers: TimerHandlers) {
-    this.#target = sum(readLatest(), delay)
+  /** Waits from a reading of the clock that has just been taken. */
+  constructor({ start, delay }: { start: number; delay: Count }, handlers: TimerHandlers) {
+    latestReading = start
+    this.#target = sum(start, delay)
     this.#handlers = handlers
     this.#timeout = this.#arm(delay)
   }
@@ -83,7 +87,23 @@ class SystemTimer implements TimerHandle {
 
 function schedule(delay: Duration, handlers: TimerHandlers): TimerHandle {
   if (typeof handlers.callback !== 'function') throw new TypeError('Expected a timer callback')
-  return new SystemTimer(countOf(delay), handlers)
+  return new SystemTimer({ delay: countOf(delay), start: systemMonotonicNanoseconds() }, handlers)
+}
+
+/** Limits from a reading of the system clock that the caller has just taken. */
+export interface Budget {
+  readonly start: number
+  readonly budget: Duration
+}
+
+/** The deadline of a budget, without reading the clock again. */
+export function systemDeadline({ start, budget }: Budget): Deadline {
+  return deadlineAt({ clock: systemTimeSource, target: systemInstant(sum(start, countOf(budget))) })
+}
+
+/** Starts the timer of a budget, without reading the clock again. */
+export function startSystemTimer({ start, budget }: Budget, callback: () => void): TimerHandle {
+  return new SystemTimer({ start, delay: countOf(budget) }, { callback })
 }
 
 interface Sleep {

@@ -1,3 +1,4 @@
+import type { CancellationScope } from '@resiliencejs/cancellation'
 import type { Attributes } from './attributes.js'
 import type {
   AttemptContext,
@@ -20,6 +21,8 @@ export function scopeOf(context: ExecutionContext): OperationScope | undefined {
 /** Supplies the scope of a context, which may be created only when something asks for it. */
 interface ScopeSource<Scope> {
   readonly scope: Scope
+  /** Bounds the scope and shares its signal, so that reading that does not have to create it. */
+  readonly limit?: CancellationScope | undefined
 }
 
 /**
@@ -44,6 +47,11 @@ class ScopedContext<Scope extends OperationScope> {
     return this.#source.scope
   }
 
+  /** Give this to a derived context, which then also sees any limit and creates nothing early. */
+  protected get source(): ScopeSource<Scope> {
+    return this.#source
+  }
+
   get attributes(): Attributes {
     return this.#attributes
   }
@@ -57,11 +65,11 @@ class ScopedContext<Scope extends OperationScope> {
   }
 
   get signal(): ExecutionContext['signal'] {
-    return this.scope.cancellation.signal
+    return (this.#source.limit ?? this.scope.cancellation).signal
   }
 
   get deadline(): ExecutionContext['deadline'] {
-    return this.scope.deadline
+    return (this.#source.limit ?? this.scope).deadline
   }
 
   get use(): ExecutionResources['use'] {
@@ -104,7 +112,7 @@ export class OperationContextView
   implements ExecutionContext
 {
   get withAttribute(): ExecutionContext['withAttribute'] {
-    return (key, value) => new OperationContextView(this.scope, this.attributes.with(key, value))
+    return (key, value) => new OperationContextView(this.source, this.attributes.with(key, value))
   }
 }
 
@@ -114,7 +122,7 @@ export class AttemptContextView extends ScopedContext<AttemptScope> implements A
   }
 
   get withAttribute(): AttemptContext['withAttribute'] {
-    return (key, value) => new AttemptContextView(this.scope, this.attributes.with(key, value))
+    return (key, value) => new AttemptContextView(this.source, this.attributes.with(key, value))
   }
 }
 
@@ -137,6 +145,6 @@ export class PolicyContextView extends ScopedContext<PolicyScope> implements Pol
   }
 
   get withAttribute(): PolicyContext['withAttribute'] {
-    return (key, value) => new PolicyContextView(this.scope, this.attributes.with(key, value))
+    return (key, value) => new PolicyContextView(this.source, this.attributes.with(key, value))
   }
 }

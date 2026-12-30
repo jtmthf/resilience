@@ -329,8 +329,11 @@ export function countUntil(
 const systemTimeline = Object.freeze({})
 
 /** Creates an instant on the one timeline of the host's clock from a whole, non-negative reading. */
-export function systemInstant(nanoseconds: number): MonotonicInstant {
-  const count = Number.isSafeInteger(nanoseconds) ? nanoseconds : BigInt(nanoseconds)
+export function systemInstant(nanoseconds: Count): MonotonicInstant {
+  const count =
+    typeof nanoseconds === 'bigint' || Number.isSafeInteger(nanoseconds)
+      ? nanoseconds
+      : BigInt(nanoseconds)
   return constructMonotonicInstant(systemTimeline, count)
 }
 

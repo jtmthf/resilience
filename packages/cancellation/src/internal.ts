@@ -5,6 +5,8 @@
 export {
   cancelAfterClockFailure,
   cancelLazily,
+  createStartedScope,
+  finishScope,
   whenCancelled,
   type CancellationListener,
 } from './scope.js'
