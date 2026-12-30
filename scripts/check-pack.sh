@@ -16,6 +16,8 @@ npm pack "$(realpath packages/neverthrow/node_modules/neverthrow)" --ignore-scri
 mkdir -p "$consumer/fixtures/compat"
 cp tsconfig.base.json "$consumer/"
 cp -R fixtures/compat/declarations "$consumer/fixtures/compat/"
+mkdir -p "$consumer/fixtures/compat/tests"
+cp fixtures/compat/tests/*-example.ts "$consumer/fixtures/compat/tests/"
 awk '/^```js/ { example = 1; next } /^```/ && example { exit } example' README.md > "$consumer/example.js"
 
 (

@@ -114,3 +114,9 @@ Import these from their own packages:
 | Virtual time, reproducible randomness and recording observers      | The `testing` entry point of time, schedule and execution |
 
 [ADR 0015](https://github.com/jtmthf/resilience/blob/main/docs/adr/0015-bound-core-to-portable-execution.md) explains what belongs in core.
+
+## Coordinate concurrent work
+
+Core re-exports `Mutex`, `Permit`, `Semaphore`, `Singleflight`, `TaskGroup` and `withTaskGroup`
+from `@resiliencejs/sync`. See the [developer guide](https://github.com/jtmthf/resilience/blob/main/docs/developer-guide.md#choose-a-synchronization-primitive)
+for the concurrent HTTP client and when to use each primitive.

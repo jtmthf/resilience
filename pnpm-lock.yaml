@@ -458,6 +458,9 @@ importers:
       '@resiliencejs/schedule':
         specifier: workspace:^
         version: link:../schedule
+      '@resiliencejs/sync':
+        specifier: workspace:^
+        version: link:../sync
       '@resiliencejs/time':
         specifier: workspace:^
         version: link:../time

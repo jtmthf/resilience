@@ -3,6 +3,7 @@ import * as core from '@resiliencejs/core'
 import * as execution from '@resiliencejs/execution'
 import * as policies from '@resiliencejs/policies'
 import * as schedule from '@resiliencejs/schedule'
+import * as sync from '@resiliencejs/sync'
 import * as time from '@resiliencejs/time'
 import { createVirtualClock, type VirtualClock } from '@resiliencejs/time/testing'
 import { expect, it } from '@fixture/test-runner'
@@ -171,7 +172,9 @@ it('accepts a payment that succeeds after its timeout without submitting it agai
 
 it('shares every runtime value with the package that defines it', () => {
   const direct = new Map<string, unknown>(
-    [cancellation, execution, policies, schedule, time].flatMap((module) => Object.entries(module)),
+    [cancellation, execution, policies, schedule, sync, time].flatMap((module) =>
+      Object.entries(module),
+    ),
   )
   const exported = Object.entries(core)
   expect(exported.length > 0).toBe(true)
@@ -300,4 +303,12 @@ it('shows how two layers of retry multiply calls to an unavailable dependency', 
     'attempt.started',
     'policy.custom.catalog.finished',
   ])
+})
+
+it('exposes only the selected synchronization primitives through core', () => {
+  expect(
+    Object.keys(sync)
+      .filter((name) => Object.hasOwn(core, name))
+      .sort(),
+  ).toEqual(['Mutex', 'Permit', 'Semaphore', 'Singleflight', 'TaskGroup', 'withTaskGroup'])
 })

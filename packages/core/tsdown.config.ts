@@ -8,6 +8,7 @@ export default packageConfig({
     '@resiliencejs/execution',
     '@resiliencejs/policies',
     '@resiliencejs/schedule',
+    '@resiliencejs/sync',
     '@resiliencejs/time',
   ],
 }) satisfies UserConfig

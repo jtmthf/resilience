@@ -34,6 +34,7 @@
     "@resiliencejs/execution": "workspace:^",
     "@resiliencejs/policies": "workspace:^",
     "@resiliencejs/schedule": "workspace:^",
+    "@resiliencejs/sync": "workspace:^",
     "@resiliencejs/time": "workspace:^"
   },
   "devDependencies": {
