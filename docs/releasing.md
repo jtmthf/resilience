@@ -42,7 +42,7 @@ Leave records pending until the release that publishes them.
 
 ## Add a package
 
-Add it to the [compat dependencies](../CONTRIBUTING.md#everyday-checks). Then add it after its dependencies to the package lists in `scripts/check-pack.sh`, `scripts/publish.sh`,
+Set its version to `0.1.0`. The first release uses that version as it is, whatever its change records say. Add it to the [compat dependencies](../CONTRIBUTING.md#everyday-checks). Then add it after its dependencies to the package lists in `scripts/check-pack.sh`, `scripts/publish.sh`,
 `scripts/trust-publishers.sh` and `.github/workflows/release.yml`. A trusted publisher can only be
 configured for a package that exists on npm, so **stage** its first version with a token as in
 [Before the first release](#before-the-first-release).

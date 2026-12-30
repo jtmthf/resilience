@@ -166,6 +166,7 @@ export class Condition {
       if (entry.checking || entry.waiter.catchUp()) continue
       const { predicate } = entry
       if (predicate) {
+        // Every notification runs this for each predicate, so the outcome is not wrapped in an object.
         let ready = false
         let failure: { readonly reason: unknown } | undefined
         entry.checking = true

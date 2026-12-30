@@ -8,12 +8,15 @@
 export class OperationStack<T extends string | object> {
   readonly #advance: (operation: T) => boolean
   #running = false
-  /** What listeners have requested since the operation in progress last advanced, if anything. */
+  /**
+   * What listeners have requested since the operation in progress last advanced. Only set while
+   * running, and only once there is a request, because most operations meet none.
+   */
   #requests: T[] | undefined
 
   /**
    * `advance` runs an operation and reports whether it finished. It returns
-   * false to let the requests go first when {@link interrupted}, and is then
+   * false to let the requests go first, only when {@link interrupted}, and is then
    * called again with the same operation.
    */
   constructor(advance: (operation: T) => boolean) {
@@ -28,7 +31,6 @@ export class OperationStack<T extends string | object> {
   /** Runs an operation to its end, or leaves it to the run in progress if a listener requests it. */
   run(operation: T): void {
     if (this.#running) {
-      // Most operations meet no listener that requests another, so they allocate nothing here.
       this.#requests ??= []
       this.#requests.push(operation)
       return
@@ -62,7 +64,8 @@ export class OperationStack<T extends string | object> {
 
   /**
    * Pauses the operation in progress for a callback, so that operations the
-   * callback runs end before it returns. Pass the result to {@link resume}.
+   * callback runs end before it returns. The caller must pass the result to
+   * {@link resume}, even if the callback throws.
    */
   pause(): T[] | undefined {
     const requests = this.#requests

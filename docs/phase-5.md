@@ -214,7 +214,7 @@ assumptions, and explains how to replay a failure.
 
 **Performance.** The five Phase 4 scenarios take 0–3% more time than before Phase 5 and allocate at most 6% more, below
 every trigger. The [exit measurements](../fixtures/bench/sync-baseline.md#phase-5-exit-measurements) also compare each
-established synchronization path with the revision that introduced it. That found slowdowns of up to 40%. Most are fixed.
+established synchronization path with the revision that introduced it. That found slowdowns of up to 40%. Three of the seven worst rows are cleared and four reduced. The pool's are unchanged.
 The [remaining ones](../fixtures/bench/sync-baseline.md#remaining-regressions), up to 13% or 0.1 µs, pay for behavior that
 the first versions lacked.
 

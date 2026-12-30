@@ -804,6 +804,7 @@ Tarn checks resources on acquisition and schedules idle reaping. generic-pool al
 Measured for [#187](https://github.com/jtmthf/resilience/issues/187) on Node.js v26.15.1, Apple M2, darwin 27.3.0
 arm64, on mains power with no other builds or tests running. The one-minute load average was mostly between 2 and 4.
 It was still falling from earlier work during the first execution pair, from 9.7, and the first signal pair, from 8.6.
+The second and third latch pairs ran at 4.2 to 5.8.
 
 Each comparison alternates which revision runs first. Times are the median of the runs in µs/op, and each ratio is the
 median of the paired ratios.
@@ -829,12 +830,14 @@ and one of a kilobyte, so ratios of small values are coarse. The hand-written ro
 
 No row reached a trigger. Throughput of `recovery` is unchanged.
 
-### Regressions found and fixed
+### Regressions found and reduced
 
 The first comparison, at 9b7bff6, confirmed regressions in established paths that no pull request had reported. The
 queue that keeps listeners from nesting ([#218](https://github.com/jtmthf/resilience/issues/218)) allocated two arrays
 for each `set()` or notification and a closure for each predicate. Singleflight allocated an object for each constant
-state. Revision c2fe23c2 allocates those only when a listener requests more work, and shares the constants.
+state. Revision c2fe23c allocates
+those only when a listener requests more work, and shares the constants. That clears the three signal rows below. The
+other four still reach a trigger.
 
 | Scenario                  | Library            | Time ratio before the fix | After it |
 | ------------------------- | ------------------ | ------------------------: | -------: |
@@ -1000,14 +1003,34 @@ These rows still reach a trigger. Each pays for behavior that its base lacked.
 | `latch`                              | 5–13% time, 0.03 µs         | The same queue, created with each latch. `latch-shared`, which spreads it over 1,000 callers, is unchanged.                                                                                  |
 | `flight-reuse`                       | 6–11% time, 0.04–0.10 µs    | Keeping the key of abandoned work and queueing later callers behind it, so that work never overlaps (#182, [ADR 0026](../../docs/adr/0026-retain-cancelled-flights-until-work-finishes.md)). |
 | `flight-shared`                      | 11–12% allocation, 83 bytes | Each caller's place, so that it can leave a flight or its queue in constant time (#182). It takes 6–12% less time.                                                                           |
-| `pool-contended`, `pool-create`      | 6–13% time, 0.04–0.09 µs    | Resizing, expiry (#178), quarantine and draining (#179). Each merge added about 5% or less, so none crossed a trigger alone.                                                                 |
+| `pool-contended`, `pool-create`      | 6–13% time, 0.04–0.09 µs    | Resizing, expiry (#178), quarantine and draining (#179). See [the cost of each merge](#pool-cost-by-merge).                                                                                  |
 | `pool-use` with a manual lease       | 10% time, 0.02 µs           | The same. It allocates 7% less, and callback use takes 13% less time than on the semaphore.                                                                                                  |
 
 Contended throughput falls by 12% in `pool-contended`, which is also over its 10% trigger.
 
-Alternatives considered: summing the pool's slots without its destructions, which every return reads, gave no gain and
-was dropped. Creating the listener queue of a latch on demand would need a second path through each state change to save
-0.02 µs. Neither cost is visible beside the I/O that these primitives coordinate.
+Alternatives considered:
+
+- **Conditions.** Letting operations nest restores the old time and the stack overflow. Calling predicates through a
+  closure or a second `try` block was slower.
+- **Flights.** Sharing one place object between the callers of a flight would save about 28 bytes for each. It was not
+  tried, because shared flights already take less time than before and it would not help a flight with one caller.
+- **Pool and latch.** Summing the pool's slots without its destructions, which every return reads, gave no gain and
+  was dropped. Creating the listener queue of a latch on demand would need a second path through each state change to save
+  0.02 µs. Neither cost is visible beside the I/O that these primitives coordinate.
+
+#### Pool cost by merge
+
+One pass over the merges that changed the pool, each time the median of three processes in µs/op. Small steps are within
+the noise. Warming, resizing and expiry (#178) added 5–7% and draining and quarantine (#179) 3–5%. By itself #178 crossed
+the 5% trigger, but its measurements were deferred to this ticket.
+
+| Merge   | Adds       | `pool-contended` | `pool-create` | `pool-use` (lease) |
+| ------- | ---------- | ---------------: | ------------: | -----------------: |
+| ce0dd24 | #176       |            0.267 |         0.552 |              0.164 |
+| e17435c | #178       |            0.280 |         0.578 |              0.175 |
+| d3c2ee8 | #177       |            0.279 |         0.595 |              0.177 |
+| 66ea832 | #179       |            0.294 |         0.615 |              0.185 |
+| cea2738 | #228, #230 |            0.301 |         0.613 |              0.183 |
 
 ### Deferred pool and keyed scenarios
 
