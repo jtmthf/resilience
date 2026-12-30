@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths: &paths
       - models/**
+      - packages/admission/**
       - packages/sync/**
       - mise.toml
       - package.json

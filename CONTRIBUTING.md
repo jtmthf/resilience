@@ -58,7 +58,7 @@ Run `pnpm check:stress` after changing synchronization primitives or wait interr
 ## Protocol models
 
 Synchronization protocols are modeled in TLA+ before they are implemented. Run
-`pnpm check:models` after changing `models/`, `packages/sync/` or `mise.toml`. It needs mise, which
+`pnpm check:models` after changing `models/`, `packages/admission/`, `packages/sync/` or `mise.toml`. It needs mise, which
 installs the pinned Java and TLC. See the [model guide](models/README.md).
 
 ## Packaging and compatibility

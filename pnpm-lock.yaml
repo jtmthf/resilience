@@ -269,6 +269,9 @@ importers:
 
   fixtures/bench:
     dependencies:
+      '@resiliencejs/admission':
+        specifier: workspace:^
+        version: link:../../packages/admission
       '@resiliencejs/cancellation':
         specifier: workspace:^
         version: link:../../packages/cancellation
@@ -330,6 +333,9 @@ importers:
 
   fixtures/compat:
     dependencies:
+      '@resiliencejs/admission':
+        specifier: workspace:^
+        version: link:../../packages/admission
       '@resiliencejs/cancellation':
         specifier: workspace:^
         version: link:../../packages/cancellation
@@ -413,6 +419,36 @@ importers:
       expect:
         specifier: 'catalog:'
         version: 30.2.0
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+
+  packages/admission:
+    devDependencies:
+      '@fixture/test-runner':
+        specifier: workspace:*
+        version: link:../../fixtures/test-runner
+      '@resiliencejs/cancellation':
+        specifier: workspace:^
+        version: link:../cancellation
+      '@resiliencejs/sync':
+        specifier: workspace:^
+        version: link:../sync
+      '@resiliencejs/time':
+        specifier: workspace:^
+        version: link:../time
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.12
+      fast-check:
+        specifier: 'catalog:'
+        version: 5.0.1
+      tsdown:
+        specifier: 'catalog:'
+        version: 0.23.11(publint@0.3.25)(typescript@7.1.2)
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.2
       vitest:
         specifier: 'catalog:'
         version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))

@@ -1,5 +1,11 @@
 // ES-only consumers can compose the public packages without host ambient types.
 import {
+  Queue,
+  type DequeuedItem,
+  type DequeueResult,
+  type QueueEvent,
+} from '@resiliencejs/admission'
+import {
   classifyOutcome,
   compose,
   definePolicy,
@@ -432,6 +438,15 @@ export const collectedGroup: Promise<string> = withTaskGroup(
     failureMode: 'collect',
   },
 )
+
+const events: QueueEvent[] = []
+const queue = new Queue<string | undefined>({ onEvent: (event) => events.push(event) })
+export const enqueued: Promise<{ readonly kind: 'accepted' }> = queue.enqueue('a', waitOptions)
+export const dequeued: Promise<DequeuedItem<string | undefined>> = queue.dequeue(waitOptions)
+export const takenNow: DequeueResult<string | undefined> = queue.tryDequeue()
+// @ts-expect-error check for an item before reading its value
+export const uncheckedValue: string | undefined = takenNow.value
+export const bufferedCount: number = queue.snapshot().buffered
 
 type Shared = 'Mutex' | 'Permit' | 'Semaphore' | 'Singleflight' | 'TaskGroup' | 'withTaskGroup'
 export const sharedSynchronization: Equal<

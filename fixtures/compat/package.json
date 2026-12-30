@@ -10,6 +10,7 @@
     "portable:native": "node hosts/native.ts"
   },
   "dependencies": {
+    "@resiliencejs/admission": "workspace:^",
     "@resiliencejs/cancellation": "workspace:^",
     "@resiliencejs/core": "workspace:^",
     "@resiliencejs/execution": "workspace:^",

@@ -43,6 +43,9 @@ Use one queue abstraction with convenient constructors. Configure ordering indep
 and waiting limits. Provide cancellable `enqueue` and `dequeue` and immediate `tryEnqueue` and `tryDequeue`.
 Explicit immediate results distinguish an empty queue from a queued `undefined` or `null`.
 
+`dequeue` resolves to the same item result as `tryDequeue` rather than a bare value, because `await` would
+unwrap a queued promise. An immediate dequeue reports an empty queue while earlier consumers wait.
+
 Zero capacity requires direct handoff. Bound buffered items, waiting producers and waiting consumers independently.
 Reject excess waiters. An interrupted handoff preserves the item in the queue or returns responsibility to the
 producer. Ownership transfers on successful dequeue and survives subsequent cancellation.

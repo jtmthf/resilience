@@ -1,0 +1,162 @@
+import { describe, expect, it } from '@fixture/test-runner'
+import { Queue, type QueueEvent } from '../src/index.js'
+import { lateScope } from './late-clock.js'
+
+describe('a snapshot of a queue', () => {
+  it('counts buffered values and waiting consumers without following later changes', async () => {
+    const queue = new Queue<string>()
+    const empty = queue.snapshot()
+    queue.tryEnqueue('a')
+    queue.tryEnqueue('b')
+    expect(queue.snapshot()).toEqual({ buffered: 2, waitingConsumers: 0 })
+    queue.tryDequeue()
+    await queue.dequeue()
+
+    const controller = new AbortController()
+    const interrupted = queue.dequeue({ signal: controller.signal })
+    const served = queue.dequeue()
+    expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 2 })
+    controller.abort('stopped')
+    expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 1 })
+    queue.tryEnqueue('c')
+    expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 0 })
+    expect(empty).toEqual({ buffered: 0, waitingConsumers: 0 })
+    await expect(interrupted).rejects.toBe('stopped')
+    expect(await served).toEqual({ kind: 'item', value: 'c' })
+  })
+})
+
+describe('queue events', () => {
+  it('report each transition with the counts it left', async () => {
+    const events: QueueEvent[] = []
+    const queue = new Queue<string>({ onEvent: (event) => events.push(event) })
+    queue.tryEnqueue('a')
+    queue.tryDequeue()
+    queue.tryDequeue()
+    const controller = new AbortController()
+    const interrupted = queue.dequeue({ signal: controller.signal })
+    const served = queue.dequeue()
+    controller.abort('stopped')
+    queue.tryEnqueue('b')
+    await expect(interrupted).rejects.toBe('stopped')
+    await served
+    // A caller interrupted before it starts never waits.
+    await expect(queue.dequeue({ signal: controller.signal })).rejects.toBe('stopped')
+    expect(events).toEqual([
+      { type: 'item.enqueued', buffered: 1, waitingConsumers: 0 },
+      { type: 'item.dequeued', buffered: 0, waitingConsumers: 0 },
+      { type: 'consumer.waiting', buffered: 0, waitingConsumers: 1 },
+      { type: 'consumer.waiting', buffered: 0, waitingConsumers: 2 },
+      { type: 'consumer.interrupted', buffered: 0, waitingConsumers: 1 },
+      { type: 'item.enqueued', buffered: 1, waitingConsumers: 1 },
+      { type: 'item.dequeued', buffered: 0, waitingConsumers: 0 },
+    ])
+    expect(events.every((event) => Object.isFrozen(event))).toBe(true)
+  })
+
+  it('report a late deadline between the enqueue that found it and the delivery', async () => {
+    const types: string[] = []
+    const queue = new Queue<string>({ onEvent: ({ type }) => types.push(type) })
+    const { scope, expire } = lateScope()
+    const overdue = queue.dequeue({ scope }).catch(() => {})
+    const next = queue.dequeue()
+    expire()
+    types.length = 0
+    queue.tryEnqueue('a')
+    expect(types).toEqual(['item.enqueued', 'consumer.interrupted', 'item.dequeued'])
+    await Promise.all([overdue, next])
+  })
+
+  it.each([
+    [
+      'throws',
+      (): void => {
+        throw new Error('observer failed')
+      },
+    ],
+    ['rejects', () => Promise.reject(new Error('observer failed'))],
+  ])('leave the queue unaffected when the observer %s', async (_name, fail) => {
+    let calls = 0
+    const queue = new Queue<string>({
+      onEvent() {
+        calls++
+        return fail()
+      },
+    })
+    const controller = new AbortController()
+    const interrupted = queue.dequeue({ signal: controller.signal })
+    const served = queue.dequeue()
+    controller.abort('stopped')
+    expect(queue.tryEnqueue('a')).toEqual({ kind: 'accepted' })
+    await expect(interrupted).rejects.toBe('stopped')
+    expect(await served).toEqual({ kind: 'item', value: 'a' })
+    expect(await queue.enqueue('b')).toEqual({ kind: 'accepted' })
+    expect(queue.tryDequeue()).toEqual({ kind: 'item', value: 'b' })
+    expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 0 })
+    expect(calls).toBe(7)
+  })
+
+  it('arrive one at a time and in order when the observer uses the queue', async () => {
+    const log: string[] = []
+    let depth = 0
+    let replies = 0
+    const queue: Queue<string> = new Queue<string>({
+      onEvent({ type }) {
+        expect(++depth).toBe(1)
+        log.push(type)
+        if (type === 'item.enqueued' && replies++ === 0) {
+          // The consumer that already waits comes first.
+          expect(queue.tryDequeue()).toEqual({ kind: 'empty' })
+          queue.tryEnqueue('b')
+        }
+        depth--
+      },
+    })
+    const served = queue.dequeue()
+    queue.tryEnqueue('a')
+    expect(await served).toEqual({ kind: 'item', value: 'a' })
+    expect(queue.tryDequeue()).toEqual({ kind: 'item', value: 'b' })
+    expect(log).toEqual([
+      'consumer.waiting',
+      'item.enqueued',
+      'item.enqueued',
+      'item.dequeued',
+      'item.dequeued',
+    ])
+  })
+
+  it('serve a consumer from the observer that reports its wait', async () => {
+    const queue: Queue<string> = new Queue<string>({
+      onEvent({ type }) {
+        if (type === 'consumer.waiting') queue.tryEnqueue('a')
+      },
+    })
+    expect(await queue.dequeue()).toEqual({ kind: 'item', value: 'a' })
+    expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 0 })
+  })
+
+  it('keep the value for the next consumer when the observer interrupts the first', async () => {
+    const controller = new AbortController()
+    const queue: Queue<string> = new Queue<string>({
+      onEvent({ type }) {
+        if (type === 'item.enqueued') controller.abort('stopped')
+        if (type === 'consumer.interrupted') queue.tryEnqueue('b')
+      },
+    })
+    const interrupted = queue.dequeue({ signal: controller.signal })
+    const next = queue.dequeue()
+    queue.tryEnqueue('a')
+    await expect(interrupted).rejects.toBe('stopped')
+    expect(await next).toEqual({ kind: 'item', value: 'a' })
+    expect(queue.tryDequeue()).toEqual({ kind: 'item', value: 'b' })
+    expect(queue.tryDequeue()).toEqual({ kind: 'empty' })
+  })
+
+  it('require a function', () => {
+    expect(() => new Queue({ onEvent: 'log' as unknown as () => void })).toThrow(TypeError)
+    expect(new Queue({ onEvent: undefined }).snapshot()).toEqual({
+      buffered: 0,
+      waitingConsumers: 0,
+    })
+  })
+})
