@@ -15,6 +15,9 @@ setFlagsFromString('--no-maglev')
 const collectGarbage = runInNewContext('gc') as () => void
 
 const CALLS = 500
+// Every pipeline must reach CALLS before this, or the test never ends. The nested
+// retries are the slowest, at about 11 minutes.
+const DEADLINE = Duration.minutes(15)
 const schedule = fixed('1s')
 const endless = { maxAttempts: Infinity, schedule }
 
@@ -30,7 +33,7 @@ it('retains only the latest outcomes however long a retry or poll runs', async (
   ]) {
     const time = createVirtualClock()
     const references: WeakRef<object>[] = []
-    const result = compose(deadline('15m'), repeating).executeOutcome(
+    const result = compose(deadline(DEADLINE), repeating).executeOutcome(
       async () => {
         const value = new Error('result')
         references.push(new WeakRef(value))
@@ -49,7 +52,7 @@ it('retains only the latest outcomes however long a retry or poll runs', async (
     // One for each nested policy, and those that the kernel can still report.
     expect(retained).toBeGreaterThan(0)
     expect(retained).toBeLessThanOrEqual(4)
-    await time.advanceByAsync(Duration.minutes(15))
+    await time.advanceByAsync(DEADLINE)
     const outcome = await result
     expect(outcome.kind === 'timeout' && RepetitionTimeoutError.is(outcome.error)).toBe(true)
   }
