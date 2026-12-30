@@ -147,7 +147,7 @@ the local rehearsal for [#111](https://github.com/jtmthf/resilience/issues/111) 
 | `pnpm format` followed by `pnpm check` | Passed builds, publint, formatting, lint, type and declaration checks, tests and knip.                                                                                               |
 | `pnpm check:compat`                    | Passed 2,529 tests across Node.js 26.15.1, Playwright Chromium (build 1260) and local Cloudflare Workers, plus 823 each on Bun 1.5.0 and Deno 2.9.9. All five ran the 19 core tests. |
 
-Use the [compatibility setup](../README.md#packaging-and-compatibility) to reproduce the run.
+Use the [compatibility setup](../CONTRIBUTING.md#packaging-and-compatibility) to reproduce the run.
 Chromium needed permission to launch outside the local sandbox. The examples use controlled
 dependencies and virtual time for timing assertions. This verifies built workspace exports
 and declarations. It leaves registry installation, production workloads and downstream

@@ -7,7 +7,8 @@
  */
 export class OperationStack<T extends string | object> {
   readonly #advance: (operation: T) => boolean
-  /** What listeners have requested since the operation in progress last advanced. */
+  #running = false
+  /** What listeners have requested since the operation in progress last advanced, if anything. */
   #requests: T[] | undefined
 
   /**
@@ -21,39 +22,57 @@ export class OperationStack<T extends string | object> {
 
   /** Whether a listener has requested operations that the one in progress must let go first. */
   get interrupted(): boolean {
-    return this.#requests !== undefined && this.#requests.length > 0
+    return this.#requests !== undefined
   }
 
   /** Runs an operation to its end, or leaves it to the run in progress if a listener requests it. */
   run(operation: T): void {
-    if (this.#requests !== undefined) {
+    if (this.#running) {
+      // Most operations meet no listener that requests another, so they allocate nothing here.
+      this.#requests ??= []
       this.#requests.push(operation)
       return
     }
-    const requests: T[] = []
-    this.#requests = requests
+    this.#running = true
     try {
-      const unfinished = [operation]
-      for (let next = unfinished.at(-1); next !== undefined; next = unfinished.at(-1)) {
-        if (this.#advance(next)) unfinished.pop()
-        // The first request goes on top, so that it runs first.
-        for (let last = requests.pop(); last !== undefined; last = requests.pop()) {
-          unfinished.push(last)
-        }
-      }
+      const finished = this.#advance(operation)
+      if (this.interrupted) this.#serve(finished ? [] : [operation])
     } finally {
+      this.#running = false
       this.#requests = undefined
     }
   }
 
-  /** Calls back in the middle of an operation, so that operations the callback runs end before it returns. */
-  callBack<R>(callback: () => R): R {
-    const requests = this.#requests
-    this.#requests = undefined
-    try {
-      return callback()
-    } finally {
-      this.#requests = requests
+  /** Runs what listeners requested, then the operations that they interrupted, latest first. */
+  #serve(unfinished: T[]): void {
+    for (;;) {
+      // The first request goes on top, so that it runs first.
+      for (const request of this.#takeRequests().toReversed()) unfinished.push(request)
+      const next = unfinished.at(-1)
+      if (next === undefined) return
+      if (this.#advance(next)) unfinished.pop()
     }
+  }
+
+  #takeRequests(): readonly T[] {
+    const requests = this.#requests ?? []
+    this.#requests = undefined
+    return requests
+  }
+
+  /**
+   * Pauses the operation in progress for a callback, so that operations the
+   * callback runs end before it returns. Pass the result to {@link resume}.
+   */
+  pause(): T[] | undefined {
+    const requests = this.#requests
+    this.#running = false
+    this.#requests = undefined
+    return requests
+  }
+
+  resume(requests: T[] | undefined): void {
+    this.#running = true
+    this.#requests = requests
   }
 }
