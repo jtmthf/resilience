@@ -8,7 +8,7 @@ import {
   type Linked,
 } from '@resiliencejs/sync/internal'
 import { boundsOf, type QueueBoundOptions, type QueueBounds } from './bounds.js'
-import { WaiterLimitError } from './errors.js'
+import type { WaiterLimitError } from './errors.js'
 import {
   QueueEvents,
   type QueueEventHandler,
@@ -23,10 +23,10 @@ import {
   Iteration,
   Producer,
   ReceiverWait,
+  WaitingLine,
   type Consumer,
   type EndCause,
   type Receiver,
-  type Side,
   type Wait,
   type Weighed,
 } from './waits.js'
@@ -94,8 +94,8 @@ export class Queue<T> {
   }
 
   #items = new LinkedQueue<Item<T>>()
-  readonly #producers = new LinkedQueue<Producer<T>>()
-  readonly #consumers = new LinkedQueue<Consumer<T>>()
+  readonly #producers: WaitingLine<Producer<T>>
+  readonly #consumers: WaitingLine<Consumer<T>>
   readonly #bounds: QueueBounds
   readonly #weight: QueueOptions<T>['weight']
   readonly #events: QueueEvents | undefined
@@ -103,13 +103,13 @@ export class Queue<T> {
   #state: 'open' | 'closed' | 'disposed' = 'open'
   #buffered = 0
   #bufferedWeight = 0
-  #waitingProducers = 0
-  #waitingConsumers = 0
   #delivering = false
 
   constructor(options: QueueOptions<T> = {}) {
     const { onDiscard, onEvent, weight } = options
     this.#bounds = boundsOf(options)
+    this.#producers = new WaitingLine('producer', this.#bounds.producers)
+    this.#consumers = new WaitingLine('consumer', this.#bounds.consumers)
     if (weight !== undefined && typeof weight !== 'function') {
       throw new TypeError('Expected weight to be a function')
     }
@@ -132,16 +132,16 @@ export class Queue<T> {
     return {
       buffered: this.#buffered,
       bufferedWeight: this.#bufferedWeight,
-      waitingProducers: this.#waitingProducers,
-      waitingConsumers: this.#waitingConsumers,
+      waitingProducers: this.#producers.length,
+      waitingConsumers: this.#consumers.length,
       closed: this.closed,
     }
   }
 
   /**
    * Permanently refuses new values, including those of waiting producers, who
-   * keep them. Consumers still receive the buffered ones, and then pending and future waits reject with a {@link ClosedError}.
-   * Repeated calls have no effect.
+   * keep them. Consumers still receive the buffered ones, and then pending and
+   * future waits reject with a {@link ClosedError}. Repeated calls have no effect.
    */
   close(): void {
     if (this.closed) return
@@ -201,7 +201,7 @@ export class Queue<T> {
       const interruption = interruptionOf(options)
       if (interruption !== undefined) return Promise.reject(interruption.reason)
       if (this.#offer(value, weight)) return Promise.resolve(ACCEPTED)
-      if (this.#crowded('producer')) return Promise.reject(this.#refuse('producer'))
+      if (this.#producers.full) return Promise.reject(this.#refuse(this.#producers))
       return this.#waitForSpace({ value, weight }, options)
     } catch (error) {
       // The queue is closed, the weight or sources are invalid or the clock behind the scope's deadline failed.
@@ -279,8 +279,8 @@ export class Queue<T> {
       const item = this.#take()
       if (item !== undefined) return Promise.resolve(receiver.item(item.value))
       if (!this.#exhausted) {
-        if (this.#crowded('consumer')) return Promise.reject(this.#refuse('consumer'))
-        return this.#wait(options, receiver)
+        if (this.#consumers.full) return Promise.reject(this.#refuse(this.#consumers))
+        return this.#waitForValue(options, receiver)
       }
       const { exhausted } = receiver
       return exhausted === undefined || this.#state === 'disposed'
@@ -316,18 +316,10 @@ export class Queue<T> {
     return true
   }
 
-  /** Whether nobody else can start to wait on this side. */
-  #crowded(side: Side): boolean {
-    return side === 'producer'
-      ? this.#waitingProducers >= this.#bounds.producers
-      : this.#waitingConsumers >= this.#bounds.consumers
-  }
-
   /** Reports a caller that would exceed the limit and returns the reason to reject it with. */
-  #refuse(side: Side): WaiterLimitError {
-    this.#publish(`${side}.refused`)
-    const limit = side === 'producer' ? this.#bounds.producers : this.#bounds.consumers
-    return new WaiterLimitError(`Too many ${side}s are already waiting (limit: ${limit})`)
+  #refuse(line: WaitingLine<Producer<T>> | WaitingLine<Consumer<T>>): WaiterLimitError {
+    this.#publish(`${line.side}.refused`)
+    return line.limitError()
   }
 
   #waitForSpace(offer: Weighed<T>, options: WaitOptions | undefined): Promise<AcceptedItem> {
@@ -342,14 +334,13 @@ export class Queue<T> {
     })
     if (waiter.ended) return waiter.promise
     // Following the sources reads the caller's clock, which can have used the queue meanwhile.
-    if (this.closed || this.#crowded('producer')) {
-      waiter.reject(this.closed ? closedError() : this.#refuse('producer'))
+    if (this.closed || this.#producers.full) {
+      waiter.reject(this.closed ? closedError() : this.#refuse(this.#producers))
       waiter.release()
       return waiter.promise
     }
     producer = new Producer(waiter, offer)
     this.#producers.push(producer)
-    this.#waitingProducers++
     this.#publish('producer.waiting')
     this.#deliver()
     return waiter.promise
@@ -365,7 +356,10 @@ export class Queue<T> {
     return item
   }
 
-  #wait<Result>(options: WaitOptions | undefined, receiver: Receiver<T, Result>): Promise<Result> {
+  #waitForValue<Result>(
+    options: WaitOptions | undefined,
+    receiver: Receiver<T, Result>,
+  ): Promise<Result> {
     // An interruption during construction has no consumer to withdraw yet.
     let consumer: Consumer<T> | undefined = undefined
     const waiter = new Waiter<Result>(options, () => {
@@ -381,15 +375,14 @@ export class Queue<T> {
       waiter.release()
       return waiter.promise
     }
-    if (this.#crowded('consumer')) {
-      waiter.reject(this.#refuse('consumer'))
+    if (this.#consumers.full) {
+      waiter.reject(this.#refuse(this.#consumers))
       waiter.release()
       return waiter.promise
     }
     consumer = new ReceiverWait(waiter, receiver)
     this.#consumers.push(consumer)
     consumer.siblings?.add(consumer)
-    this.#waitingConsumers++
     this.#publish('consumer.waiting')
     this.#deliver()
     return waiter.promise
@@ -460,7 +453,7 @@ export class Queue<T> {
   #endWaits(waits: readonly Wait<T>[]): void {
     for (const { waiter } of waits) waiter.catchUp()
     const pending = waits.filter(({ waiter }) => !waiter.ended)
-    this.#endTogether(pending, this.#state === 'disposed' ? 'disposed' : 'exhausted')
+    this.#endTogether(pending, this.#state === 'disposed' ? 'disposed' : 'closed')
   }
 
   /** Removes all the waits before observers run, because the queue cannot serve an ended one. */
@@ -497,18 +490,17 @@ export class Queue<T> {
   #removeItem(item: Item<T>): void {
     this.#items.delete(item)
     this.#buffered--
-    this.#bufferedWeight -= item.weight
+    // Without a weight limit, the total can exceed what a number holds exactly.
+    this.#bufferedWeight = this.#buffered === 0 ? 0 : this.#bufferedWeight - item.weight
   }
 
   #removeWait(wait: Wait<T>): void {
     if (wait.side === 'producer') {
       this.#producers.delete(wait)
-      this.#waitingProducers--
       return
     }
     this.#consumers.delete(wait)
     wait.siblings?.delete(wait)
-    this.#waitingConsumers--
   }
 
   #publish(type: QueueTransitionType): void {
@@ -517,8 +509,8 @@ export class Queue<T> {
       type,
       buffered: this.#buffered,
       bufferedWeight: this.#bufferedWeight,
-      waitingProducers: this.#waitingProducers,
-      waitingConsumers: this.#waitingConsumers,
+      waitingProducers: this.#producers.length,
+      waitingConsumers: this.#consumers.length,
       closed: this.closed,
     })
   }

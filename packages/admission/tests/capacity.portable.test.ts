@@ -101,6 +101,15 @@ describe('the capacity of a queue', () => {
     expect(queue.snapshot()).toMatchObject({ buffered: 0, bufferedWeight: 0 })
   })
 
+  it('forgets the weight of values that left, even if it was too large to add up exactly', () => {
+    const queue = new Queue<number>({ weight: (value) => value })
+    queue.tryEnqueue(Number.MAX_SAFE_INTEGER)
+    queue.tryEnqueue(2)
+    queue.tryDequeue()
+    queue.tryDequeue()
+    expect(queue.snapshot()).toMatchObject({ buffered: 0, bufferedWeight: 0 })
+  })
+
   it('applies a closure that the weight function makes', () => {
     const queue: Queue<string> = new Queue<string>({
       weight: () => {
@@ -137,6 +146,10 @@ describe('the options that bound a queue', () => {
     for (const options of invalid) {
       expect(() => new Queue(options as unknown as { weight: () => number })).toThrow(TypeError)
     }
+  })
+
+  it('must not limit producers of a queue that never fills', () => {
+    expect(() => new Queue({ waiters: { producers: 3 } })).toThrow(/capacity/)
   })
 
   it('must say how many producers may wait if only weight is limited', () => {

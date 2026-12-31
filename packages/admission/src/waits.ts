@@ -1,5 +1,6 @@
 import { ClosedError } from '@resiliencejs/sync'
-import type { Linked, Waiter } from '@resiliencejs/sync/internal'
+import { LinkedQueue, type Linked, type Waiter } from '@resiliencejs/sync/internal'
+import { WaiterLimitError } from './errors.js'
 import type { AcceptedItem, DequeuedItem } from './results.js'
 
 /** A value and what it counts towards the capacity. */
@@ -22,7 +23,7 @@ export interface Receiver<T, Result> {
 export type Side = 'producer' | 'consumer'
 
 /** Why the queue ended a wait without a value. */
-export type EndCause = 'exhausted' | 'disposed' | 'left'
+export type EndCause = 'closed' | 'disposed' | 'left'
 
 /** One wait for space. The producer owns the value until the queue accepts it. */
 export class Producer<T> implements Weighed<T>, Linked<Producer<T>> {
@@ -55,6 +56,52 @@ export interface Consumer<T> extends Linked<Consumer<T>> {
 }
 
 export type Wait<T> = Producer<T> | Consumer<T>
+
+/** The waits of one side in arrival order, and how many there can be. */
+export class WaitingLine<W extends Linked<W>> {
+  readonly side: Side
+  readonly #waits = new LinkedQueue<W>()
+  readonly #limit: number
+  #length = 0
+
+  constructor(side: Side, limit: number) {
+    this.side = side
+    this.#limit = limit
+  }
+
+  get first(): W | undefined {
+    return this.#waits.first
+  }
+
+  get length(): number {
+    return this.#length
+  }
+
+  /** Whether nobody else can start to wait. */
+  get full(): boolean {
+    return this.#length >= this.#limit
+  }
+
+  push(wait: W): void {
+    this.#waits.push(wait)
+    this.#length++
+  }
+
+  delete(wait: W): void {
+    this.#waits.delete(wait)
+    this.#length--
+  }
+
+  toArray(): W[] {
+    return this.#waits.toArray()
+  }
+
+  limitError(): WaiterLimitError {
+    return new WaiterLimitError(
+      `Too many ${this.side}s are already waiting (limit: ${this.#limit})`,
+    )
+  }
+}
 
 export class ReceiverWait<T, Result> implements Consumer<T> {
   readonly side = 'consumer'

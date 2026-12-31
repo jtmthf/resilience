@@ -196,7 +196,7 @@ A source of notifications that shared state may have changed. Only current **Wai
 A gate that opens permanently once a fixed number of completions have been reported. An **Interruption** of a **Waiter** does not count as a report.
 
 **Weight**:
-The number of units of capacity requested together in one **Acquisition** and returned together on release.
+The number of units of capacity requested together in one **Acquisition** and returned together on release. For a queued item, the number of units it counts towards the **Queue capacity**.
 
 **Grant**:
 Capacity reserved for a **Waiter** until it takes **Ownership**. An **Interruption** during this interval returns the capacity.
@@ -284,7 +284,7 @@ The end of a queue's **Ownership** of an accepted item without a **Handoff**. Th
 **Item expiration**:
 The point when an accepted item ceases to be eligible for **Handoff** because its time in the queue has run out.
 
-**Capacity**:
+**Queue capacity**:
 The most items a queue owns at once, by count, total **Weight** or both. Items that producers still wait to enqueue are not part of it.
 
 **Backpressure**:

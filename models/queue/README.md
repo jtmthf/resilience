@@ -35,24 +35,24 @@ The model leaves out interruption reasons, weights that could never fit, calls r
 
 ## Properties
 
-The [property test](../../packages/admission/tests/queue.property.portable.test.ts) runs random operations against the queue and a plain restatement of these rules, including nested calls. The [queue tests](../../packages/admission/tests/queue.portable.test.ts) replay the counterexamples below.
+The [property test](../../packages/admission/tests/queue.property.portable.test.ts) runs random operations against the queue and a plain restatement of these rules, including nested calls. The [queue](../../packages/admission/tests/queue.portable.test.ts) and [waiting](../../packages/admission/tests/waiting.portable.test.ts) tests replay the counterexamples below.
 
-| Property             | Meaning                                                                                              | Test                                                                                |
-| -------------------- | ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `Conservation`       | Every accepted item is buffered, was handed over or was discarded, exactly once                      | `keeps a value it was given before the interruption…`                               |
-| `ItemOrder`          | Items leave in the order they were accepted, also when discarded                                     | `returns values in the order they were enqueued…`                                   |
-| `NoStrandedConsumer` | Outside the loop, nobody waits while an item is buffered or the queue is closed                      | `does not strand a consumer whose clock enqueues a value…`                          |
-| `InterruptionWins`   | A consumer whose deadline passed before the transfer or closure sees that, even if its timer is late | `never receives a value after its deadline…`                                        |
-| `ArrivalOrder`       | A consumer is served only once everyone ahead has left                                               | `serves waiting consumers…`, `cannot take a value from consumers…`                  |
-| `Progress`           | While items are buffered, every wait ends                                                            | Follows from `ArrivalOrder` in the property test                                    |
-| `Bounded`            | Neither the buffer nor the number of waiting callers exceeds its limits                              | `queue gives each value one owner…` in the property test                            |
-| `NoStrandedProducer` | Outside the loop, the first producer waits only while its item does not fit an open queue            | `is not stranded when space returns meanwhile`, `lets a lighter value behind it in` |
-| `ProducerOrder`      | An item is accepted only once every producer ahead has left                                          | `is served in arrival order…`, `waits behind a heavier value…`                      |
-| `ProducerOwnership`  | A waiting producer gives up its item exactly when the queue accepts it                               | `cannot take back a value…`, `never has its value accepted…`                        |
-| `IntakeEnds`         | A closed queue accepts nothing                                                                       | `refuses new values and lets consumers finish…`                                     |
-| `Exhaustion`         | Closure ends a wait only once no item is left                                                        | `serves a buffered value before it ends the other waits…`                           |
-| `HandledAfterCommit` | Discard handling sees a disposed queue without items or waits                                        | `runs after the queue was disposed and its waits ended…`                            |
-| `Completion`         | Closure ends every wait, and every discarded item is handled                                         | `does not strand a consumer whose clock calls…`                                     |
+| Property             | Meaning                                                                                            | Test                                                                                |
+| -------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `Conservation`       | Every accepted item is buffered, was handed over or was discarded, exactly once                    | `keeps a value it was given before the interruption…`                               |
+| `ItemOrder`          | Items leave in the order they were accepted, also when discarded                                   | `returns values in the order they were enqueued…`                                   |
+| `NoStrandedConsumer` | Outside the loop, nobody waits while an item is buffered or the queue is closed                    | `does not strand a consumer whose clock enqueues a value…`                          |
+| `InterruptionWins`   | A caller whose deadline passed before the transfer or closure sees that, even if its timer is late | `never receives a value after its deadline…`                                        |
+| `ArrivalOrder`       | A consumer is served only once everyone ahead has left                                             | `serves waiting consumers…`, `cannot take a value from consumers…`                  |
+| `Progress`           | While items are buffered, every wait ends                                                          | Follows from `ArrivalOrder` in the property test                                    |
+| `Bounded`            | Neither the buffer nor the number of waiting callers exceeds its limits                            | `queue gives each value one owner…` in the property test                            |
+| `NoStrandedProducer` | Outside the loop, the first producer waits only while its item does not fit an open queue          | `is not stranded when space returns meanwhile`, `lets a lighter value behind it in` |
+| `ProducerOrder`      | An item is accepted only once every producer ahead has left                                        | `is served in arrival order…`, `waits behind a heavier value…`                      |
+| `ProducerOwnership`  | A waiting producer gives up its item exactly when the queue accepts it                             | `cannot take back a value…`, `never has its value accepted…`                        |
+| `IntakeEnds`         | A closed queue accepts nothing                                                                     | `refuses new values and lets consumers finish…`                                     |
+| `Exhaustion`         | Closure ends a wait only once no item is left                                                      | `serves a buffered value before it ends the other waits…`                           |
+| `HandledAfterCommit` | Discard handling sees a disposed queue without items or waits                                      | `runs after the queue was disposed and its waits ended…`                            |
+| `Completion`         | Closure ends every wait, and every discarded item is handled                                       | `does not strand a consumer whose clock calls…`                                     |
 
 The [closing](../../packages/admission/tests/closing.portable.test.ts), [disposal](../../packages/admission/tests/disposal.portable.test.ts) and [iteration](../../packages/admission/tests/iteration.portable.test.ts) tests cover the last four. The [waiting](../../packages/admission/tests/waiting.portable.test.ts) and [capacity](../../packages/admission/tests/capacity.portable.test.ts) tests cover producers and limits.
 
@@ -62,14 +62,15 @@ The [closing](../../packages/admission/tests/closing.portable.test.ts), [disposa
 
 Callers start again after they finish, so waits face endless competition. Every reachable state is checked within these bounds.
 
-| Configuration                                      | Consumers | Waiting producers | Items | Distinct states | Depth |
-| -------------------------------------------------- | --------: | ----------------: | ----: | --------------: | ----: |
-| [`Fifo.cfg`](Fifo.cfg)                             |         3 |                 0 |     3 |          12,598 |    20 |
-| [`Fifo.bounded.cfg`](Fifo.bounded.cfg)             |         1 |                 2 |     3 |          18,872 |    20 |
-| [`Fifo.large.cfg`](Fifo.large.cfg)                 |         4 |                 0 |     5 |         335,212 |    29 |
-| [`Fifo.bounded.large.cfg`](Fifo.bounded.large.cfg) |         2 |                 2 |     3 |          86,278 |    23 |
+| Configuration                                      | Consumers | Producers | Items | Distinct states | Depth |
+| -------------------------------------------------- | --------: | --------: | ----: | --------------: | ----: |
+| [`Fifo.cfg`](Fifo.cfg)                             |         3 |         0 |     3 |          12,598 |    20 |
+| [`Fifo.bounded.cfg`](Fifo.bounded.cfg)             |         1 |         2 |     3 |          18,872 |    20 |
+| [`Fifo.crowded.cfg`](Fifo.crowded.cfg)             |         1 |         2 |     3 |          10,384 |    20 |
+| [`Fifo.large.cfg`](Fifo.large.cfg)                 |         4 |         0 |     5 |         335,212 |    29 |
+| [`Fifo.bounded.large.cfg`](Fifo.bounded.large.cfg) |         2 |         2 |     3 |          86,278 |    23 |
 
-The bounded configurations hold at most two items, each weighing one or two, and three units of weight. In the large one, two consumers compete for one place to wait. The other configurations never fill the queue.
+The bounded configurations hold at most two items, each weighing one or two, and three units of weight. Two producers can wait, except in `Fifo.crowded.cfg`, where they compete for one place. In `Fifo.bounded.large.cfg`, two consumers compete for one place instead. The other configurations never fill the queue.
 
 The large configurations use several workers, so TLC can report a slightly different depth.
 

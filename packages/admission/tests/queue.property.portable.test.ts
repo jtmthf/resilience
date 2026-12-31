@@ -34,13 +34,20 @@ interface Limits {
   readonly consumers: number
 }
 
-interface Wait {
-  readonly side: 'producer' | 'consumer'
+interface ConsumerWait {
+  readonly side: 'consumer'
   readonly key: number
-  /** What a producer waits to enqueue. */
-  readonly value?: number
   outcome: string
 }
+
+interface ProducerWait {
+  readonly side: 'producer'
+  readonly key: number
+  readonly value: number
+  outcome: string
+}
+
+type Wait = ProducerWait | ConsumerWait
 
 /** The rules of models/queue/Fifo.tla, with lists for all queues. Values are numbered as they are offered. */
 class QueueRules {
@@ -61,8 +68,11 @@ class QueueRules {
     this.#limits = limits
   }
 
-  pending(side: Wait['side']) {
-    return this.waits.filter((wait) => wait.side === side && wait.outcome === 'pending')
+  pending<Side extends Wait['side']>(side: Side) {
+    return this.waits.filter(
+      (wait): wait is Extract<Wait, { side: Side }> =>
+        wait.side === side && wait.outcome === 'pending',
+    )
   }
 
   get bufferedWeight() {
@@ -133,7 +143,7 @@ class QueueRules {
         if (this.#overdue.has(consumer.key)) this.#enforce(consumer.key)
         else consumer.outcome = `item ${this.buffer.shift()}`
       } else if (consumer && closed) this.#endWaits(['consumer'])
-      else if (producer?.value !== undefined && this.#fits(producer.value)) {
+      else if (producer && this.#fits(producer.value)) {
         if (this.#overdue.has(producer.key)) this.#enforce(producer.key)
         else {
           producer.outcome = 'accepted'
@@ -145,7 +155,7 @@ class QueueRules {
   }
 
   #endWaits(sides: readonly Wait['side'][]): void {
-    const waits = sides.flatMap((side) => this.pending(side))
+    const waits = sides.flatMap((side): Wait[] => this.pending(side))
     for (const { key, outcome } of waits) if (outcome === 'pending') this.#enforce(key)
     for (const wait of waits) if (wait.outcome === 'pending') wait.outcome = 'closed'
   }

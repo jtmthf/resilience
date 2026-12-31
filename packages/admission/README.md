@@ -137,12 +137,12 @@ export class UploadBuffer {
 The [tested example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/bounded-queue-example.ts)
 runs on every supported host.
 
-| Option              | Limit                                                                                         |
-| ------------------- | --------------------------------------------------------------------------------------------- |
-| `capacity.count`    | Values in the queue                                                                           |
-| `capacity.weight`   | What those values weigh together                                                              |
-| `waiters.producers` | Producers waiting for space. Defaults to `capacity.count`. Required if only weight is limited |
-| `waiters.consumers` | Consumers and iterators waiting for a value. Unlimited by default                             |
+| Option              | Limit                                                                                                                     |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `capacity.count`    | Values in the queue                                                                                                       |
+| `capacity.weight`   | What those values weigh together                                                                                          |
+| `waiters.producers` | Producers waiting for space. Defaults to `capacity.count`. Required if only weight is limited, invalid without a capacity |
+| `waiters.consumers` | Consumers and iterators waiting for a value. Unlimited by default                                                         |
 
 - `weight(value)` returns a positive safe integer. It is called once per enqueue. Values weigh 1 without it.
 - When a value does not fit, `enqueue()` waits and `tryEnqueue()` returns `{ kind: 'full' }`. The producer
@@ -219,12 +219,12 @@ const queue = new Queue<Mail>({
 | ---------------------- | -------------------------------------------------------------------- |
 | `item.enqueued`        | The queue accepted a value                                           |
 | `item.dequeued`        | A consumer received a value                                          |
+| `item.discarded`       | Disposal gave up a value, before `onDiscard` receives it             |
 | `producer.waiting`     | An `enqueue()` found no space and started to wait                    |
 | `producer.interrupted` | An interruption or a failing clock ended a wait for space            |
 | `producer.closed`      | Closure or disposal ended a wait for space                           |
 | `producer.refused`     | An `enqueue()` would have waited, but too many producers already did |
 | `consumer.waiting`     | A `dequeue()` or iterator found no value and started to wait         |
-| `item.discarded`       | Disposal gave up a value, before `onDiscard` receives it             |
 | `consumer.interrupted` | An interruption, a failing clock or leaving an iterator ended a wait |
 | `consumer.closed`      | Closure or disposal ended a wait                                     |
 | `consumer.refused`     | A consumer would have waited, but too many already did               |
