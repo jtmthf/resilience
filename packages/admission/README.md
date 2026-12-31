@@ -415,7 +415,7 @@ Set `order: { schedule }` to decide about every delivery yourself. The function 
 the queue changes or until a later time, without polling.
 
 ```ts
-import { Queue, type QueueSchedule, type ScheduleDecision } from '@resiliencejs/admission'
+import { Queue, type SchedulerView, type ScheduleDecision } from '@resiliencejs/admission'
 import type { WaitOptions } from '@resiliencejs/sync'
 import { MonotonicInstant, type Clock, type Duration, type Timer } from '@resiliencejs/time'
 
@@ -426,7 +426,7 @@ export interface Reminder {
 }
 
 /** Picks the reminder that is due first, or sleeps until then. */
-function earliest({ eligible, now }: QueueSchedule<Reminder>): ScheduleDecision<Reminder> {
+function earliest({ eligible, now }: SchedulerView<Reminder>): ScheduleDecision<Reminder> {
   const due = eligible.map((entry) => ({ entry, at: entry.enqueuedAt.add(entry.value.delay) }))
   const [first] = due.toSorted((left, right) => MonotonicInstant.compare(left.at, right.at))
   if (first === undefined) return { kind: 'wait' }
@@ -485,7 +485,8 @@ You are responsible for progress. The queue does not notice values that are neve
   is faster.
 
 The queue takes care of the rest. Consumers are served in the order they started to wait. An interrupted one receives
-nothing, even if the function interrupts it. The timer is cancelled once nobody waits.
+nothing, even if the function interrupts it. An `enqueue()` that needs no wait
+is different: if the function interrupts it, that comes too late. The timer is cancelled once nobody waits.
 
 The function has to answer synchronously and depend only on its argument. If it, or a listener or observer it
 triggers, tries to enqueue, dequeue, close or dispose meanwhile, that call fails with an error. If it throws or its
@@ -498,8 +499,8 @@ decision is invalid, what happens depends on why the queue asked:
 | A wake-up, a value that left or `close()`         | The scheduler, for good                                                                                         |
 
 In the last case no caller can be told, so every waiting `enqueue()` and `dequeue()` rejects with the error. `onEvent`
-receives `scheduler.failed` with it, and `snapshot().failed` is `true`. Later calls to enqueue or dequeue fail with
-the same error. The queue keeps its values, and `dispose()` passes them to `onDiscard`. `close()` itself never fails.
+receives `scheduler.failed` with it, and `snapshot().failed` is `true`. Later calls to dequeue fail with
+the same error, and so do those to enqueue until the queue is closed. The queue keeps its values, and `dispose()` passes them to `onDiscard`. `close()` itself never fails.
 
 - An invalid decision is a `TypeError`, or a `RangeError` for a wake-up that is not later than `now`.
 - `time` supplies `now` and starts the timers, so it needs `schedule` as well as `monotonicNow`. A virtual clock has

@@ -116,7 +116,7 @@ export class Exchange<T> {
   /** Ends the waits of a consumer that left. */
   leave(waits: readonly Consumer<T>[]): void {
     this.waits.end(waits, 'left')
-    if (this.waits.consumers.first === undefined) this.buffer.forgetChoice()
+    this.buffer.forgetIdleChoice()
     this.#report(waits, 'interrupted')
   }
 
@@ -142,14 +142,18 @@ export class Exchange<T> {
    */
   #advance(): boolean {
     const consumer = this.waits.consumers.first
+    if (consumer !== undefined && this.#prepare()) {
+      this.#handOver(consumer)
+      return true
+    }
+    // Only now, because the scheduler can have interrupted a producer.
     const producer = this.waits.producers.first
-    if (consumer !== undefined && this.#prepare()) this.#handOver(consumer)
-    else if (producer !== undefined && this.buffer.fits(producer.weight)) this.#accept(producer)
+    if (producer !== undefined && this.buffer.fits(producer.weight)) this.#accept(producer)
     else if (this.direct && producer !== undefined && consumer !== undefined) {
       this.#introduce(producer, consumer)
     } else {
       // The scheduler can have interrupted the last consumer.
-      if (this.waits.consumers.first === undefined) this.buffer.forgetChoice()
+      this.buffer.forgetIdleChoice()
       return false
     }
     return true

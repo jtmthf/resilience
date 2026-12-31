@@ -36,7 +36,7 @@ interface ChangingQueue extends DelayedQueue {
   readonly types: () => QueueEvent['type'][]
 }
 
-/** A queue on a clock that the test moves, which counts the decisions of its schedule. */
+/** A queue on a clock that the test moves, which counts the decisions of its scheduler. */
 export function delayedQueue(
   options: QueueOptions<Job> = {},
   schedule: QueueScheduler<Job> = whenReady,
@@ -56,7 +56,7 @@ export function delayedQueue(
   return { clock, queue, decisions }
 }
 
-/** A queue whose schedule a test replaces as it goes. */
+/** A queue whose scheduler a test replaces as it goes. */
 export function changingQueue(options: QueueOptions<Job> = {}): ChangingQueue {
   const current: { schedule: QueueScheduler<Job> } = { schedule: whenReady }
   const events: QueueEvent[] = []

@@ -72,7 +72,8 @@ export interface ScheduledOrder<T> {
    * dequeue, close or dispose. If it throws or its decision is invalid, the call that
    * needed the decision fails and the queue stays as it was. If no call did, as after
    * a wake-up, every waiting call fails with that error and so do later ones. The queue
-   * keeps its values until it is disposed.
+   * keeps its values until it is disposed. Interrupting an `enqueue()` that needs no
+   * wait comes too late.
    */
   readonly schedule: QueueScheduler<T>
   /** The scheduler decides alone. */

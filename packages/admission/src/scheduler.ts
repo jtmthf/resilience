@@ -1,7 +1,7 @@
-import { MonotonicInstant, type Clock, type Timer, type TimerHandle } from '@resiliencejs/time'
+import { MonotonicInstant, type Clock, type Timer } from '@resiliencejs/time'
 import { systemTimeSource } from '@resiliencejs/time/system'
-import { ScheduledItem, type Choice } from './scheduled-item.js'
-import type { QueueSchedule, QueueScheduler, ScheduleDecision } from './schedule.js'
+import { ScheduledItem, WakeUp, type Choice } from './scheduled-item.js'
+import type { QueueScheduler } from './schedule.js'
 import type { Standstill } from './standstill.js'
 
 const WAIT = { kind: 'wait' } as const
@@ -22,30 +22,6 @@ interface SchedulerParts {
 const canSchedule = (time: SchedulerClock): time is Pick<Clock, 'monotonicNow'> & Timer =>
   typeof time.schedule === 'function'
 
-/** @throws {TypeError | RangeError} if the decision is invalid. */
-function choiceOf<T>(
-  decision: ScheduleDecision<T>,
-  { items, now }: { readonly items: readonly ScheduledItem<T>[]; readonly now: MonotonicInstant },
-): Choice<T> {
-  switch (decision.kind) {
-    case 'wait':
-      return WAIT
-    case 'wake': {
-      const { at } = decision
-      if (MonotonicInstant.compare(at, now) > 0) return { kind: 'wake', delay: at.since(now) }
-      throw new RangeError('Expected order.schedule to wake at a later instant')
-    }
-    case 'select': {
-      const { entry } = decision
-      const item = items.find((each) => each.entry === entry)
-      if (item !== undefined) return { kind: 'select', item }
-      throw new TypeError('Expected order.schedule to select an eligible entry')
-    }
-    default:
-      throw new TypeError('Expected order.schedule to return a decision')
-  }
-}
-
 /**
  * Asks a custom scheduler which value leaves next. While consumers wait, its latest
  * choice holds until the queue changes or the wake-up that it asked for.
@@ -55,8 +31,6 @@ export class Scheduler<T> {
   readonly #parts: SchedulerParts
   readonly #time: Pick<Clock, 'monotonicNow'> & Timer
   #choice: Choice<T> | undefined
-  /** The timer of the current choice. */
-  #wakeUp: TimerHandle | undefined
   #failure: { readonly reason: unknown } | undefined
 
   /** @throws {TypeError} if the time source cannot start timers. */
@@ -99,17 +73,27 @@ export class Scheduler<T> {
   /**
    * Chooses for the items that the queue will hold once the last one is added.
    *
-   * @throws whatever the scheduler throws, or an error if its decision is invalid. Nothing changed then.
+   * @throws whatever the time source or scheduler throws, or an error if its decision is invalid.
+   * Nothing changed then.
    */
   anticipate(items: readonly ScheduledItem<T>[]): void {
     const incoming = items.at(-1)
-    if (incoming !== undefined) incoming.choice = this.#choose(items, incoming.entry.enqueuedAt)
+    if (incoming === undefined) return
+    const choice = this.#choose(items, incoming.entry.enqueuedAt)
+    if (choice.kind === 'wake') this.#start(choice)
+    incoming.choice = choice
   }
 
   /** Adopts what was anticipated for the item that the queue just added. */
   added(item: ScheduledItem<T>): void {
     this.forget()
     this.#choice = item.choice
+    item.choice = undefined
+  }
+
+  /** Drops what was anticipated for an item that the queue does not add. */
+  withdrawn(item: ScheduledItem<T>): void {
+    if (item.choice?.kind === 'wake') item.choice.cancel()
     item.choice = undefined
   }
 
@@ -130,17 +114,19 @@ export class Scheduler<T> {
    * @throws whatever the time source or scheduler throws, or an error if its decision is invalid.
    */
   prepare(items: () => readonly ScheduledItem<T>[]): boolean {
-    this.#choice ??= this.#choose(items())
-    if (this.#choice.kind === 'wake') this.#wakeUp ??= this.#startTimer(this.#choice)
-    return this.#choice.kind === 'select'
+    const choice = (this.#choice ??= this.#choose(items()))
+    if (choice.kind !== 'wake') return choice.kind === 'select'
+    this.#start(choice)
+    // Starting the timer can have interrupted the last consumer.
+    if (this.#choice !== choice) choice.cancel()
+    return false
   }
 
-  /** Drops the choice, because the queue changed or nobody waits for it anymore. */
+  /** Drops the choice, because the queue changed. */
   forget(): void {
-    const wakeUp = this.#wakeUp
+    const choice = this.#choice
     this.#choice = undefined
-    this.#wakeUp = undefined
-    wakeUp?.cancel()
+    if (choice?.kind === 'wake') choice.cancel()
   }
 
   fail(reason: unknown): void {
@@ -155,30 +141,45 @@ export class Scheduler<T> {
     const wasRunning = standstill.begin('scheduler')
     try {
       const now = instant ?? this.#time.monotonicNow()
-      const view: QueueSchedule<T> = {
-        eligible: items.map(({ entry }) => entry),
-        now,
-        closed: isClosed(),
-      }
+      const eligible = items.map(({ entry }) => entry)
       // Reading the decision can run application code too.
-      return choiceOf(schedule(view), { items, now })
+      const decision = schedule({ eligible, now, closed: isClosed() })
+      switch (decision.kind) {
+        case 'wait':
+          return WAIT
+        case 'wake': {
+          const { at } = decision
+          if (MonotonicInstant.compare(at, now) > 0) return new WakeUp(at.since(now))
+          throw new RangeError('Expected order.schedule to wake at a later instant')
+        }
+        case 'select': {
+          const { entry } = decision
+          const item = items.find((each) => each.entry === entry)
+          if (item !== undefined) return { kind: 'select', item }
+          throw new TypeError('Expected order.schedule to select an eligible entry')
+        }
+        default:
+          throw new TypeError('Expected order.schedule to return a decision')
+      }
     } finally {
       standstill.end(wasRunning)
     }
   }
 
-  #startTimer(choice: Choice<T> & { readonly kind: 'wake' }): TimerHandle {
-    const { onWake, standstill } = this.#parts
+  #start(wakeUp: WakeUp): void {
+    const { standstill } = this.#parts
     const wasRunning = standstill.begin('scheduler')
     try {
-      return this.#time.schedule(choice.delay, () => {
-        // A time source can fail to cancel a timer.
-        if (this.#choice !== choice) return
-        this.forget()
-        onWake()
-      })
+      wakeUp.start(this.#time, this.#onWake)
     } finally {
       standstill.end(wasRunning)
     }
+  }
+
+  readonly #onWake = (wakeUp: WakeUp): void => {
+    // A time source can fail to cancel a timer.
+    if (this.#choice !== wakeUp) return
+    this.forget()
+    this.#parts.onWake()
   }
 }

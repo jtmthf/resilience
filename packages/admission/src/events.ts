@@ -12,7 +12,8 @@ export interface QueueSnapshot {
   readonly closed: boolean
   /**
    * Whether `order.schedule` failed when no call could be told. The queue then keeps
-   * its values, and every call that would enqueue or dequeue fails with the same error.
+   * its values. Until it is disposed, calls to dequeue fail with the same error. So do
+   * calls to enqueue until it is closed.
    */
   readonly failed: boolean
 }

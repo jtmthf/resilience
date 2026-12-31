@@ -1,7 +1,7 @@
 import { Duration } from '@resiliencejs/time'
 import { createVirtualClock } from '@resiliencejs/time/testing'
 import { describe, expect, it } from '@fixture/test-runner'
-import { Queue, type QueueOrder, type QueueSchedule } from '../src/index.js'
+import { Queue, type QueueOrder, type SchedulerView } from '../src/index.js'
 import { lateScope } from './late-clock.js'
 import { changingQueue, delayedQueue, whenReady, type Job } from './scheduled-queue.js'
 
@@ -9,8 +9,8 @@ const item = (value: unknown) => ({ kind: 'item', value })
 const accepted = { kind: 'accepted' }
 const seconds = (count: number) => Duration.seconds(count)
 
-describe('a queue with a custom schedule', () => {
-  it('delivers the value that the schedule selects', () => {
+describe('a queue with a custom scheduler', () => {
+  it('delivers the value that the scheduler selects', () => {
     const { queue } = delayedQueue({}, ({ eligible }) => {
       const entry = eligible.at(-1)
       return entry === undefined ? { kind: 'wait' } : { kind: 'select', entry }
@@ -21,7 +21,7 @@ describe('a queue with a custom schedule', () => {
     expect(queue.tryDequeue()).toEqual({ kind: 'empty' })
   })
 
-  it('wakes a waiting consumer at the instant that the schedule asked for', async () => {
+  it('wakes a waiting consumer at the instant that the scheduler asked for', async () => {
     const { clock, queue, decisions } = delayedQueue()
     queue.tryEnqueue({ name: 'late', after: 5 })
     queue.tryEnqueue({ name: 'early', after: 2 })
@@ -41,8 +41,8 @@ describe('a queue with a custom schedule', () => {
     expect(clock.pendingTimerCount).toBe(0)
   })
 
-  it('gives the schedule frozen entries, one instant and whether the queue is closed', () => {
-    const views: QueueSchedule<Job>[] = []
+  it('gives the scheduler frozen entries, one instant and whether the queue is closed', () => {
+    const views: SchedulerView<Job>[] = []
     let readings = 0
     const clock = createVirtualClock({ monotonic: seconds(7) })
     const start = clock.monotonicNow()
@@ -91,7 +91,7 @@ describe('a queue with a custom schedule', () => {
     expect(instants).toEqual([true])
   })
 
-  it('asks the schedule only when a consumer could receive a value', () => {
+  it('asks the scheduler only when a consumer could receive a value', () => {
     const { clock, queue, decisions } = delayedQueue()
     queue.tryEnqueue({ name: 'a' })
     queue.tryEnqueue({ name: 'b' })
@@ -181,7 +181,7 @@ describe('a queue with a custom schedule', () => {
   })
 })
 
-describe('the wake-up of a schedule', () => {
+describe('the wake-up of a scheduler', () => {
   it('is cancelled once nobody waits for it', async () => {
     const { clock, queue } = delayedQueue()
     queue.tryEnqueue({ name: 'a', after: 5 })
@@ -242,7 +242,7 @@ describe('the wake-up of a schedule', () => {
   })
 })
 
-describe('a queue whose schedule is deciding', () => {
+describe('a queue whose scheduler is deciding', () => {
   it('refuses every change', () => {
     const { queue, current } = changingQueue()
     queue.tryEnqueue({ name: 'a', after: 0 })
@@ -273,7 +273,7 @@ describe('a queue whose schedule is deciding', () => {
     expect(queue.tryEnqueue({ name: 'b' })).toEqual(accepted)
   })
 
-  it('keeps the value if the schedule interrupts the dequeue', async () => {
+  it('keeps the value if the scheduler interrupts the dequeue', async () => {
     const { clock, queue, current } = changingQueue()
     queue.tryEnqueue({ name: 'a', after: 0 })
     const controller = new AbortController()
@@ -294,7 +294,7 @@ describe('a queue whose schedule is deciding', () => {
     expect(clock.pendingTimerCount).toBe(0)
   })
 
-  it('serves the next consumer if the schedule interrupts the first', async () => {
+  it('serves the next consumer if the scheduler interrupts the first', async () => {
     const { clock, queue, current } = changingQueue()
     queue.tryEnqueue({ name: 'a', after: 1 })
     const controller = new AbortController()
@@ -309,7 +309,7 @@ describe('a queue whose schedule is deciding', () => {
     expect(await second).toMatchObject({ value: { name: 'a' } })
   })
 
-  it('leaves no wake-up behind if the schedule interrupts the last consumer', async () => {
+  it('leaves no wake-up behind if the scheduler interrupts the last consumer', async () => {
     const { clock, queue, current } = changingQueue()
     queue.tryEnqueue({ name: 'a', after: 1 })
     const controller = new AbortController()
@@ -373,7 +373,7 @@ describe('a consumer whose clock uses the queue as a value is handed over', () =
   })
 })
 
-describe('the schedule option', () => {
+describe('the scheduler option', () => {
   const schedule = () => ({ kind: 'wait' })
   it.each<[string, object]>([
     ['a schedule that is no function', { order: { schedule: 'fifo' } }],

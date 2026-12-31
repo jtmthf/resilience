@@ -28,5 +28,5 @@ export type {
   DiscardedItem,
   EnqueueResult,
 } from './results.js'
-export type { QueueSchedule, QueueScheduler, ScheduleDecision, ScheduledEntry } from './schedule.js'
+export type { SchedulerView, QueueScheduler, ScheduleDecision, ScheduledEntry } from './schedule.js'
 export type { QueueIterator } from './waits.js'

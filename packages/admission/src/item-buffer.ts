@@ -68,7 +68,11 @@ export class ItemBuffer<T> {
   place(value: T, weight: number): Item<T> {
     if (this.#scheduler !== undefined) {
       const item = this.#scheduler.receive(value, weight)
-      if (this.#scheduler.awaited) this.#scheduler.anticipate([...this.#scheduledItems(), item])
+      if (this.#scheduler.awaited) {
+        const items = this.#scheduledItems()
+        items.push(item)
+        this.#scheduler.anticipate(items)
+      }
       return item
     }
     if (this.#ranking !== undefined) return this.#ranking.place(value, weight)
@@ -82,8 +86,9 @@ export class ItemBuffer<T> {
   placeInstead({ value, weight }: Weighed<T>, victims?: readonly Item<T>[]): Item<T> {
     if (this.#scheduler?.awaited !== true) return this.place(value, weight)
     const item = this.#scheduler.receive(value, weight)
-    const staying = this.#scheduledItems(victims ?? this.#oldest(weight))
-    this.#scheduler.anticipate([...staying, item])
+    const items = this.#scheduledItems(victims ?? this.#oldest(weight))
+    items.push(item)
+    this.#scheduler.anticipate(items)
     return item
   }
 
@@ -96,19 +101,18 @@ export class ItemBuffer<T> {
     this.#scheduler.added(item)
   }
 
-  /** Whether the item is still here, after application code ran. */
+  /** Whether a scheduled item is still here after application code ran. Others are taken before any does. */
   holds(item: Item<T>): boolean {
     return !isScheduled(item) || item.held
   }
 
   /**
-   * Asks the scheduler, if there is one, for the value to deliver now.
+   * Asks the scheduler for the value to deliver now.
    *
    * @throws whatever choosing it throws.
    */
   select(): Item<T> | undefined {
-    if (this.#scheduler === undefined) return this.next
-    return this.first === undefined ? undefined : this.#scheduler.select(this.#scheduledItems())
+    return this.first === undefined ? undefined : this.#scheduler?.select(this.#scheduledItems())
   }
 
   /**
@@ -122,9 +126,14 @@ export class ItemBuffer<T> {
     return this.#scheduler?.prepare(this.#scheduledItems) ?? true
   }
 
-  /** Drops the choice of the scheduler, because closing changed the queue or nobody waits for it. */
+  /** Makes the scheduler decide again, because the queue closed. */
   forgetChoice(): void {
     this.#scheduler?.forget()
+  }
+
+  /** Drops the choice of the scheduler, and its timer, if no consumer waits for it anymore. */
+  forgetIdleChoice(): void {
+    if (this.#scheduler?.awaited === false) this.#scheduler.forget()
   }
 
   /** Marks the scheduler as failed. The values stay. */
@@ -134,6 +143,7 @@ export class ItemBuffer<T> {
 
   withdraw(item: Item<T>): void {
     if (this.#ranking !== undefined && isRanked(item)) this.#ranking.delete(item)
+    else if (this.#scheduler !== undefined && isScheduled(item)) this.#scheduler.withdrawn(item)
   }
 
   toArray(): Item<T>[] {

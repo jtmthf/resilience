@@ -322,17 +322,19 @@ The queue holds at most three items and four units of weight. Each item weighs o
 
 [`Schedule.tla`](Schedule.tla) models a queue whose `order.schedule` decides about each delivery. It stands alone, because `Fifo.tla` already covers weights, limits on waiting callers, overdue deadlines and discard handling. It adds decisions that stand until the queue changes, a timer and a scheduler that can fail.
 
-The scheduler in the model selects the oldest item that is ready and otherwise asks to be woken for the next one. Each item becomes ready at an instant chosen at the start, or only once the queue is closed. The scheduler can fail at any decision, which stands for throwing and for returning something invalid. If it fails for a dequeue or an enqueue that does not wait, nothing changes, which needs no action.
+The scheduler in the model selects the oldest item that is ready and otherwise asks to be woken for the next one. Each item becomes ready at an instant chosen at the start, or only once the queue is closed. The scheduler can fail at any decision, which stands for throwing and for returning something invalid. If it fails for a dequeue or an enqueue that does not wait, nothing changes, which needs no action. Failing to start the timer of a decision counts as failing to decide.
+
+The scheduler and the time source can also interrupt callers while the queue stands still, which the model leaves out, as it does weights. [`schedule-reentry.portable.test.ts`](../../packages/admission/tests/schedule-reentry.portable.test.ts) covers both.
 
 | Action             | Implementation behavior                                                                                                                       |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `TryEnqueue`       | `ItemBuffer.place()` decides about the items that the queue will hold if a consumer waits, and `add()` adopts that decision                   |
+| `TryEnqueue`       | `ItemBuffer.place()` decides about the items that the queue will hold if a consumer waits, and starts the timer. `add()` adopts both          |
 | `WaitForSpace`     | `enqueue()` starts to wait                                                                                                                    |
 | `Dequeue`          | `dequeue()` with nobody ahead of it takes what `ItemBuffer.select()` selects. Otherwise it joins the line                                     |
 | `Interrupt`        | A wait ends. The last consumer to leave takes the decision and its timer along                                                                |
 | `Close`, `Dispose` | `close()` drops the decision, so that the loop asks again. `dispose()` drops it with the items                                                |
 | `Tick`, `Fire`     | Time passes. The timer fires at its instant or later, drops the decision and starts the loop                                                  |
-| `Decide`           | The loop asks the scheduler unless a decision stands, and starts the timer that it needs                                                      |
+| `Decide`           | The loop asks the scheduler unless a decision stands, and starts the timer of a new one                                                       |
 | `HandOver`         | The first consumer catches up with its deadline, whose listeners can use the queue. The selected item then goes to it if both are still there |
 | `Admit`            | The loop accepts the value of the oldest producer, which decides first as in `TryEnqueue`. A failure ends only that wait                      |
 | `Fail`             | The scheduler fails in the loop, which ends every wait and keeps the items                                                                    |
@@ -346,11 +348,12 @@ The scheduler in the model selects the oldest item that is ready and otherwise a
 | `Conservation`       | Each accepted item is in the queue, with one consumer or discarded                                                     | `keeps waiting if the selected value was evicted`                    |
 | `NeverEarly`         | No consumer receives an item before the scheduler could select it                                                      | `wakes a waiting consumer at the instant…`                           |
 | `NoStrandedConsumer` | While a consumer waits at rest, a timer is due for an item that is ready and pending for one that will be              | `decides again when…`                                                |
+| `NoStrandedProducer` | A producer waits only while the queue is full                                                                          | `lets producers wait while…`, `lets the next one in…`                |
 | `NoIdleTimer`        | There is no timer once nobody waits                                                                                    | `is cancelled once nobody waits for it`, `leaves no wake-up behind…` |
 | `FailureEndsWaits`   | Nobody is left waiting after the scheduler failed for good                                                             | `rejects every wait with its error and reports it`                   |
 | `FailureKeepsItems`  | That failure loses, delivers and discards nothing                                                                      | `leaves the values to be recovered by disposal`                      |
 | `OnlyAutonomous`     | The scheduler fails for good only at a decision that no call made for itself                                           | `fails the enqueue that…`, `fails only the waiting producer…`        |
-| `Progress`           | A consumer does not wait forever for an item that becomes ready at a known instant, if time passes and due timers fire |                                                                      |
+| `Progress`           | A consumer does not wait forever for an item that becomes ready at a known instant, if time passes and due timers fire | `serves a loop`                                                      |
 
 ### Explored bounds
 
@@ -358,9 +361,9 @@ The queue holds at most two items and time has three instants. One of the caller
 
 | Configuration                              | Items | Callers | Checks     | Distinct states | Depth |
 | ------------------------------------------ | ----: | ------: | ---------- | --------------: | ----: |
-| [`Schedule.cfg`](Schedule.cfg)             |     3 |       2 | Safety     |         368,996 |    22 |
-| [`Schedule.live.cfg`](Schedule.live.cfg)   |     2 |       2 | `Progress` |          35,252 |    18 |
-| [`Schedule.large.cfg`](Schedule.large.cfg) |     4 |       3 | Safety     |      19,960,828 |    27 |
+| [`Schedule.cfg`](Schedule.cfg)             |     3 |       2 | Safety     |         366,728 |    21 |
+| [`Schedule.live.cfg`](Schedule.live.cfg)   |     2 |       2 | `Progress` |          34,912 |    17 |
+| [`Schedule.large.cfg`](Schedule.large.cfg) |     4 |       3 | Safety     |      19,924,106 |    27 |
 
 ### Broken rules
 
@@ -371,6 +374,7 @@ The queue holds at most two items and time has three instants. One of the caller
 | [`close-quietly`](Schedule.close-quietly.cfg) | Decide again when the queue closes                                    | `NoStrandedConsumer` |
 | [`keep-timer`](Schedule.keep-timer.cfg)       | Cancel the timer when the last consumer leaves                        | `NoIdleTimer`        |
 | [`assume-held`](Schedule.assume-held.cfg)     | Check that the selected item is still there after listeners could run | `Conservation`       |
+| [`take-oldest`](Schedule.take-oldest.cfg)     | Hand over the item that was selected                                  | `NeverEarly`         |
 | [`fail-quietly`](Schedule.fail-quietly.cfg)   | End every wait when the scheduler fails for good                      | `FailureEndsWaits`   |
 | [`fail-lossy`](Schedule.fail-lossy.cfg)       | Keep the items then                                                   | `FailureKeepsItems`  |
 | [`fail-others`](Schedule.fail-others.cfg)     | Fail only the enqueue whose item the scheduler failed for             | `OnlyAutonomous`     |

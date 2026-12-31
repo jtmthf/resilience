@@ -1,11 +1,37 @@
-import type { Duration } from '@resiliencejs/time'
+import type { Duration, Timer, TimerHandle } from '@resiliencejs/time'
 import type { Item } from './item.js'
 import type { ScheduledEntry } from './schedule.js'
 
-/** A valid decision, with the item in place of its entry and the delay until its wake-up. */
+/** A valid decision to decide again after a delay. Owns the timer once one is needed. */
+export class WakeUp {
+  readonly kind = 'wake'
+  readonly #delay: Duration
+  #timer: TimerHandle | undefined
+
+  constructor(delay: Duration) {
+    this.#delay = delay
+  }
+
+  /** @throws whatever the time source throws. There is no timer then. */
+  start(time: Timer, onWake: (wakeUp: WakeUp) => void): void {
+    this.#timer ??= time.schedule(this.#delay, () => onWake(this))
+  }
+
+  cancel(): void {
+    const timer = this.#timer
+    this.#timer = undefined
+    try {
+      timer?.cancel()
+    } catch {
+      // The change that made the timer needless took effect. The timer has none if it still fires.
+    }
+  }
+}
+
+/** A valid decision, with the item in place of its entry. */
 export type Choice<T> =
   | { readonly kind: 'select'; readonly item: ScheduledItem<T> }
-  | { readonly kind: 'wake'; readonly delay: Duration }
+  | WakeUp
   | { readonly kind: 'wait' }
 
 /** A buffered value that leaves when a custom scheduler selects it. */

@@ -9,7 +9,7 @@ export interface ScheduledEntry<T> {
 }
 
 /** What a scheduler decides about, at one instant. */
-export interface QueueSchedule<T> {
+export interface SchedulerView<T> {
   /** The values that can leave, in the order they arrived. There is at least one. */
   readonly eligible: readonly ScheduledEntry<T>[]
   /** The only time to go by. Reading a clock again could give another. */
@@ -27,4 +27,4 @@ export type ScheduleDecision<T> =
   | { readonly kind: 'wait' }
 
 /** Decides which value a consumer receives next, if any. See `order.schedule`. */
-export type QueueScheduler<T> = (schedule: QueueSchedule<T>) => ScheduleDecision<T>
+export type QueueScheduler<T> = (schedule: SchedulerView<T>) => ScheduleDecision<T>

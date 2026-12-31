@@ -1,4 +1,4 @@
-import { Queue, type QueueSchedule, type ScheduleDecision } from '@resiliencejs/admission'
+import { Queue, type SchedulerView, type ScheduleDecision } from '@resiliencejs/admission'
 import type { WaitOptions } from '@resiliencejs/sync'
 import { MonotonicInstant, type Clock, type Duration, type Timer } from '@resiliencejs/time'
 
@@ -9,7 +9,7 @@ export interface Reminder {
 }
 
 /** Picks the reminder that is due first, or sleeps until then. */
-function earliest({ eligible, now }: QueueSchedule<Reminder>): ScheduleDecision<Reminder> {
+function earliest({ eligible, now }: SchedulerView<Reminder>): ScheduleDecision<Reminder> {
   const due = eligible.map((entry) => ({ entry, at: entry.enqueuedAt.add(entry.value.delay) }))
   const [first] = due.toSorted((left, right) => MonotonicInstant.compare(left.at, right.at))
   if (first === undefined) return { kind: 'wait' }

@@ -1,7 +1,7 @@
 import { Duration } from '@resiliencejs/time'
 import { createVirtualClock } from '@resiliencejs/time/testing'
 import { describe, expect, it } from '@fixture/test-runner'
-import type { QueueOptions, QueueSchedule } from '../src/index.js'
+import type { QueueOptions, SchedulerView } from '../src/index.js'
 import { lateScope } from './late-clock.js'
 import { changingQueue, delayedQueue, whenReady, type Job } from './scheduled-queue.js'
 
@@ -12,13 +12,13 @@ const fail = (): never => {
   throw failure
 }
 
-describe('a schedule that fails', () => {
+describe('a scheduler that fails', () => {
   const foreign = Object.freeze({
     value: { name: 'a' },
     weight: 1,
     enqueuedAt: createVirtualClock().monotonicNow(),
   })
-  it.each<[string, (view: QueueSchedule<Job>) => unknown, unknown]>([
+  it.each<[string, (view: SchedulerView<Job>) => unknown, unknown]>([
     ['throws', fail, failure],
     ['returns nothing', () => undefined, TypeError],
     ['returns a promise', () => Promise.resolve({ kind: 'wait' }), TypeError],
@@ -55,7 +55,7 @@ describe('a schedule that fails', () => {
     const { queue, current } = changingQueue()
     queue.tryEnqueue({ name: 'a', after: 0 })
     queue.tryEnqueue({ name: 'b', after: 0 })
-    let left: QueueSchedule<Job>['eligible'][number] | undefined
+    let left: SchedulerView<Job>['eligible'][number] | undefined
     current.schedule = (view) => {
       left = view.eligible[0]
       return whenReady(view)
@@ -163,7 +163,7 @@ describe('a schedule that fails', () => {
   })
 })
 
-describe('a schedule that fails when no call asked', () => {
+describe('a scheduler that fails when no call asked', () => {
   /** Fails on a wake-up, with two consumers and a producer waiting. */
   function failedQueue(options: QueueOptions<Job> = {}) {
     const parts = changingQueue({ capacity: { count: 1 }, ...options })
@@ -202,7 +202,7 @@ describe('a schedule that fails when no call asked', () => {
     expect(clock.pendingTimerCount).toBe(0)
   })
 
-  it('keeps the queue from being used, even if the schedule would work again', async () => {
+  it('keeps the queue from being used, even if the scheduler would work again', async () => {
     const { queue, current, waits } = failedQueue()
     await waits
     current.schedule = whenReady

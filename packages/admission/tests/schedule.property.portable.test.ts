@@ -1,8 +1,9 @@
 import { array, assert, property, constantFrom, nat, record } from 'fast-check'
+import { ClosedError } from '@resiliencejs/sync'
 import { Duration, MonotonicInstant } from '@resiliencejs/time'
 import { createVirtualClock } from '@resiliencejs/time/testing'
 import { expect, it } from '@fixture/test-runner'
-import { Queue, type QueueSchedule, type ScheduleDecision } from '../src/index.js'
+import { Queue, type SchedulerView, type ScheduleDecision } from '../src/index.js'
 
 /** `broken` jobs make every decision fail, and `fragile` ones those from when they are ready. */
 type Kind = 'sound' | 'broken' | 'fragile'
@@ -16,7 +17,7 @@ interface Job {
 const failure = new Error('undecided')
 
 /** Selects the oldest job that is ready. */
-function schedule({ eligible, now }: QueueSchedule<Job>): ScheduleDecision<Job> {
+function schedule({ eligible, now }: SchedulerView<Job>): ScheduleDecision<Job> {
   const timed = eligible.map((entry) => ({
     entry,
     at: entry.enqueuedAt.add(Duration.seconds(entry.value.delay)),
@@ -136,7 +137,7 @@ const action = record({
 const outcomeOf = (error: unknown) => {
   if (error === failure) return 'failed'
   if (error === 'stopped') return 'interrupted'
-  return (error as { code?: unknown }).code === 'ERR_CLOSED' ? 'closed' : String(error)
+  return ClosedError.is(error) ? 'closed' : String(error)
 }
 
 it('a scheduled queue agrees with its rules after every action', async () => {

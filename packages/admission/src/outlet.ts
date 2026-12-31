@@ -1,6 +1,7 @@
 import type { WaitOptions } from '@resiliencejs/sync'
 import { interruptionOf, Waiter } from '@resiliencejs/sync/internal'
 import type { Exchange } from './exchange.js'
+import type { Item } from './item.js'
 import { CLOSED, EMPTY, type DequeueResult } from './results.js'
 import { Search, type Interruption } from './search.js'
 import {
@@ -85,7 +86,7 @@ export class Outlet<T> {
       search.caller = receiver
       return delivery.meet(waits.producers, search) ?? search.interruption
     }
-    const item = buffer.select()
+    const item = buffer.scheduled ? this.#select() : buffer.next
     if (item === undefined) return undefined
     if (buffer.scheduled) {
       // The scheduler can have interrupted the call. Finding out can run listeners that use the queue.
@@ -100,6 +101,16 @@ export class Outlet<T> {
     return item
   }
 
+  /** Asks the scheduler, which can interrupt a producer that kept others waiting. */
+  #select(): Item<T> | undefined {
+    const { buffer, delivery, waits } = this.#exchange
+    try {
+      return buffer.select()
+    } finally {
+      if (waits.producers.first !== undefined) delivery.run()
+    }
+  }
+
   /** Takes the value of a producer for a call that has no wait to end. */
   readonly #passToCaller = (producer: Producer<T>): void => {
     this.#exchange.pass(producer.value, { producer })
@@ -108,7 +119,7 @@ export class Outlet<T> {
   #withdraw(consumer: Consumer<T>): void {
     const { buffer, diagnostics, waits } = this.#exchange
     waits.delete(consumer)
-    if (waits.consumers.first === undefined) buffer.forgetChoice()
+    buffer.forgetIdleChoice()
     diagnostics.publish('consumer.interrupted')
   }
 
@@ -116,17 +127,22 @@ export class Outlet<T> {
    * Lets the scheduler choose for a consumer that is about to join the line, so that a
    * failure is its own. Returns whether it can still join.
    */
-  #prepare(waiter: Pick<Waiter, 'ended' | 'reject' | 'release'>): boolean {
-    const { buffer, waits } = this.#exchange
+  #prepare(consumer: Consumer<T>, receiver: { readonly left: unknown }): boolean {
+    const { buffer, delivery, waits } = this.#exchange
+    const { waiter } = consumer
     try {
       if (waits.consumers.first === undefined) buffer.prepare()
     } catch (error) {
       waiter.reject(error)
-      waiter.release()
     }
-    // The scheduler can have interrupted the call too.
-    if (waiter.ended && waits.consumers.first === undefined) buffer.forgetChoice()
-    return !waiter.ended
+    // The scheduler can have interrupted the call, or made its iterator leave.
+    if (!waiter.ended && receiver.left !== undefined) consumer.end('left')
+    if (!waiter.ended) return true
+    waiter.release()
+    buffer.forgetIdleChoice()
+    // It can have interrupted a producer that kept others waiting too.
+    delivery.run()
+    return false
   }
 
   #waitForValue<Result>(
@@ -154,7 +170,7 @@ export class Outlet<T> {
       waiter.release()
       return waiter.promise
     }
-    if (buffer.scheduled && !this.#prepare(waiter)) return waiter.promise
+    if (buffer.scheduled && !this.#prepare(wait, receiver)) return waiter.promise
     consumer = wait
     waits.consumers.push(consumer)
     consumer.siblings?.add(consumer)

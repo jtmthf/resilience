@@ -73,6 +73,10 @@ Choice(b, t, p) ==
 \* The queue changed, so the decision is void and so is its wake-up.
 Forget == decision' = None /\ timer' = 0
 
+\* When the timer of a decision fires, or 0. A call starts it as part of its own decision, so failing to
+\* start it is a failure of that call.
+TimerOf(choice) == IF choice.kind = "wake" /\ Bug # "skipTimer" THEN choice.at ELSE 0
+
 -----------------------------------------------------------------------------
 \* Calls. Those made by listeners during a delivery leave the handoffs to it.
 
@@ -86,7 +90,7 @@ Accept ==
   /\ buffer' = Append(buffer, sent + 1)
   /\ decision' = IF Bug = "keepDecision" /\ decision # None THEN decision
                  ELSE IF consumers = <<>> THEN None ELSE Choice(buffer', now, phase)
-  /\ timer' = IF Bug = "keepDecision" THEN timer ELSE 0
+  /\ timer' = TimerOf(decision')
 
 TryEnqueue ==
   /\ Usable /\ producers = <<>> /\ Len(buffer) < MaxCount
@@ -121,8 +125,9 @@ Dequeue(t) ==
      ELSE /\ consumers' = Append(consumers, t)
           /\ st' = [st EXCEPT ![t] = "waiting"]
           /\ decision' = choice
+          /\ timer' = IF consumers = <<>> THEN TimerOf(choice) ELSE timer
           /\ delivering' = TRUE
-          /\ UNCHANGED <<buffer, producers, taken, timer, serving>>
+          /\ UNCHANGED <<buffer, producers, taken, serving>>
   /\ UNCHANGED <<fixed, sent, dropped>>
 
 \* The last consumer to leave takes the decision and its wake-up along.
@@ -196,14 +201,13 @@ Decide ==
   /\ decision' = choice
   /\ IF choice.kind = "select"
      THEN serving' = <<Head(consumers), choice.item>> /\ UNCHANGED timer
-     ELSE /\ timer' = IF choice.kind = "wake" /\ Bug # "skipTimer" THEN choice.at ELSE 0
-          /\ UNCHANGED serving
+     ELSE timer' = TimerOf(choice) /\ UNCHANGED serving
   /\ UNCHANGED <<fixed, sent, buffer, calls, taken, dropped, delivering>>
 
 \* The item goes to the consumer if both are still there.
 HandOver ==
   LET c == serving[1]
-      n == serving[2]
+      n == IF Bug = "takeOldest" /\ buffer # <<>> THEN Head(buffer) ELSE serving[2]
       held == n \in Range(buffer) \/ Bug = "assumeHeld"
   IN
   /\ serving' = <<>>
@@ -224,7 +228,8 @@ Admit ==
      \/ st' = [st EXCEPT ![p] = "failed"] /\ UNCHANGED <<sent, buffer, decision, timer>>
   /\ UNCHANGED <<fixed, consumers, taken, dropped, delivering, serving>>
 
-Settled == decision.kind \in {"wait", "wake"} /\ (decision.kind = "wake" => timer = decision.at \/ Bug = "skipTimer")
+\* Every item is held back.
+Settled == decision.kind \in {"wait", "wake"}
 
 Deliver ==
   /\ delivering
@@ -275,6 +280,9 @@ NoStrandedConsumer ==
   AtRest /\ consumers # <<>> /\ buffer # <<>> =>
     /\ (\E n \in Range(buffer) : IsReady(n, now, phase)) => timer # 0 /\ timer <= now
     /\ \A n \in Range(buffer) : ready[n] # Never => timer # 0 /\ timer <= ready[n]
+
+\* A producer waits only for space.
+NoStrandedProducer == AtRest /\ producers # <<>> => Len(buffer) = MaxCount
 
 \* A queue that nobody waits on leaves no timer behind.
 NoIdleTimer == AtRest /\ timer # 0 => consumers # <<>> /\ buffer # <<>>
