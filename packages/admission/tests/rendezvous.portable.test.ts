@@ -220,6 +220,33 @@ describe('an interruption around a handoff', () => {
     }
   })
 
+  it('gives way to closure if a listener closes the queue before it interrupts a call', async () => {
+    for (const end of ['close', 'dispose'] as const) {
+      for (const method of ['enqueue', 'dequeue', 'next'] as const) {
+        const queue = rendezvous()
+        const { scope, expire } = lateScope()
+        const controller = new AbortController()
+        scope.signal.addEventListener('abort', () => {
+          queue[end]()
+          controller.abort('stopped')
+        })
+        const overdue =
+          method === 'enqueue' ? queue.dequeue({ scope }) : queue.enqueue('a', { scope })
+        expire()
+        const options = { signal: controller.signal }
+        const calls = {
+          enqueue: () => queue.enqueue('b', options),
+          dequeue: () => queue.dequeue(options),
+          next: () => queue.items(options).next(),
+        }
+        if (method === 'next' && end === 'close') {
+          expect(await calls.next()).toEqual({ done: true, value: undefined })
+        } else await expect(calls[method]()).rejects.toBeInstanceOf(ClosedError)
+        await expect(overdue).rejects.toBeInstanceOf(DeadlineExceededError)
+      }
+    }
+  })
+
   it('takes no value for an iterator that its own clock leaves', async () => {
     for (let read = 1; ; read++) {
       const queue = rendezvous()

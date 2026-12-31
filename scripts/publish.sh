@@ -24,22 +24,22 @@ for package in time cancellation schedule execution policies sync admission core
   tar -xOf "$archive" package/package.json | jq -e --arg name "$name" --arg version "$version" \
     '.name == $name and .version == $version and .private != true and .publishConfig.access == "public"' >/dev/null
 
-  if [[ "$mode" == preview ]]; then
-    npm stage publish "$archive" --ignore-scripts --access public --dry-run
-    continue
-  fi
-
   # A retry can follow a partially completed release. Never silently accept different bytes.
   metadata=$(mktemp)
   status=$(curl -sS -o "$metadata" -w '%{http_code}' "https://registry.npmjs.org/$name/$version")
   case "$status" in
     200)
       integrity="sha512-$(openssl dgst -sha512 -binary "$archive" | openssl base64 -A)"
-      jq -e --arg integrity "$integrity" '.dist.integrity == $integrity' "$metadata"
+      jq -e --arg integrity "$integrity" '.dist.integrity == $integrity' "$metadata" >/dev/null || {
+        echo "$name@$version is on npm with different contents. Release it with a new change record" >&2
+        exit 1
+      }
       echo "Already published $name@$version"
       ;;
     404)
-      if [[ "$mode" == stage ]]; then
+      if [[ "$mode" == preview ]]; then
+        npm stage publish "$archive" --ignore-scripts --access public --dry-run
+      elif [[ "$mode" == stage ]]; then
         npm stage publish "$archive" --ignore-scripts --access public --provenance
       else
         npm publish "$archive" --ignore-scripts --access public --provenance

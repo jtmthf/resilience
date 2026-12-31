@@ -1,4 +1,5 @@
 import { LinkedQueue, type Linked } from '@resiliencejs/sync/internal'
+import type { ItemBuffer } from './item-buffer.js'
 
 /** Why the queue gave up a value: it was disposed, or full when another value arrived. */
 export type DiscardReason = 'disposed' | 'overflow'
@@ -33,6 +34,14 @@ export class Discards<T> {
   add(value: T, reason: DiscardReason): void {
     if (this.#handler === undefined && this.#observer === undefined) return
     this.#pending.push({ value, reason, previous: undefined, next: undefined })
+  }
+
+  /** Empties the buffer of a disposed queue. */
+  addAll(buffer: ItemBuffer<T>): void {
+    for (let item = buffer.first; item !== undefined; item = buffer.first) {
+      buffer.delete(item)
+      this.add(item.value, 'disposed')
+    }
   }
 
   /**

@@ -14,24 +14,24 @@ A queue moves from `open` to `closed` or `disposed`, or from `closed` to `dispos
 
 [Queue](../../packages/admission/src/queue.ts) implements every transition.
 
-| Action         | Implementation behavior                                                                                                                                                                                             |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Enqueue`      | `enqueue()` or `tryEnqueue()` buffers a value that fits if no producer waits, and starts the loop, unless it is running                                                                                             |
-| `Offer`        | `enqueue()` finds no space and starts to subscribe                                                                                                                                                                  |
-| `JoinProducer` | `enqueue()` queues its producer and starts the loop, or refuses it if the queue closed or too many wait                                                                                                             |
-| `Dequeue`      | `dequeue()` takes a buffered value if nobody waits, or starts to subscribe. `tryDequeue()` takes or does nothing                                                                                                    |
-| `Join`         | `dequeue()` queues its consumer and starts the loop, because a value or closure can have arrived while it subscribed. It refuses one consumer too many                                                              |
-| `Resume`       | The caller's continuation runs in a later microtask                                                                                                                                                                 |
-| `Expire`       | A deadline passes before its timer fires                                                                                                                                                                            |
-| `Interrupt`    | A signal, cancellation or deadline ends a wait, or a dequeue that has yet to join. So does `return()` on an iterator. A producer that leaves starts the loop                                                        |
-| `Close`        | `close()` refuses new values and starts the loop                                                                                                                                                                    |
-| `Dispose`      | `dispose()` also takes every buffered value out                                                                                                                                                                     |
-| `Handle`       | `onDiscard` receives one value                                                                                                                                                                                      |
-| `Deliver`      | One turn of the loop. It ends the waits of producers on a closed queue, drops an overdue caller, serves the oldest consumer, ends the waits on an exhausted queue, accepts the item of the oldest producer or stops |
+| Action         | Implementation behavior                                                                                                                                                                                                                                       |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Enqueue`      | `enqueue()` or `tryEnqueue()` buffers a value that fits if no producer waits, and starts the loop, unless it is running                                                                                                                                       |
+| `Offer`        | `enqueue()` finds no space and starts to subscribe                                                                                                                                                                                                            |
+| `JoinProducer` | `enqueue()` queues its producer and starts the loop, or refuses it if the queue closed or too many wait                                                                                                                                                       |
+| `Dequeue`      | `dequeue()` takes a buffered value if nobody waits, or starts to subscribe. `tryDequeue()` takes or does nothing                                                                                                                                              |
+| `Join`         | `dequeue()` queues its consumer and starts the loop, because a value can have arrived while it subscribed. It refuses one consumer too many, or any if the queue is exhausted. In the model the loop ends that wait instead                                   |
+| `Resume`       | The caller's continuation runs in a later microtask                                                                                                                                                                                                           |
+| `Expire`       | A deadline passes before its timer fires                                                                                                                                                                                                                      |
+| `Interrupt`    | A signal, cancellation or deadline ends a wait, or a dequeue that has yet to join. So does `return()` on an iterator. A producer that leaves starts the loop                                                                                                  |
+| `Close`        | `close()` refuses new values, ends the waits of producers, and of consumers if no item is left, even during a delivery, and starts the loop. In the model the loop ends them, so a later interruption can still win. The property test checks that it doesn't |
+| `Dispose`      | `dispose()` also takes every buffered value out                                                                                                                                                                                                               |
+| `Handle`       | `onDiscard` receives one value                                                                                                                                                                                                                                |
+| `Deliver`      | One turn of the loop. It drops an overdue caller, serves the oldest consumer, ends the waits as the last item of a closed queue leaves, accepts the item of the oldest producer or stops                                                                      |
 
 The model leaves out interruption reasons, weights that could never fit, calls rejected before they start and failures of discard handling, because none of them change the queue. Whether an exhausted wait rejects or ends a loop does not change it either. A clock that fails when the loop checks a deadline rejects that wait, so it counts as an interruption. Snapshots and events only read the state. An observer runs between actions and can call the queue as an abort listener does.
 
-`dispose()` ends the waits itself rather than through the loop, because one already in progress would only end them after the values were handled. Both apply overdue deadlines first. Reading the clock behind a producer's deadline can also close the queue without ending that wait, so the implementation checks for closure once more before it accepts the item. In the model that closure falls between two actions. A deadline that passes while the others are checked counts as later than the closure.
+`dispose()` ends the waits itself rather than leaving them to the loop, because one already in progress would only end them after the values were handled. So does `close()` for those that no item can reach, or an interruption that comes later in that delivery could win. Both first apply the overdue deadlines of everyone who waits, along with whatever their listeners do, because those deadlines passed before the closure. Nothing is delivered meanwhile. They tell observers of the closure only once the waits have ended. In the model, the loop ends the waits in turns of its own. A deadline that passes while the others are checked counts as later than the closure.
 
 ## Properties
 
@@ -52,7 +52,7 @@ The [property test](../../packages/admission/tests/queue.property.portable.test.
 | `IntakeEnds`         | A closed queue accepts nothing                                                                     | `refuses new values and lets consumers finish…`                                     |
 | `Exhaustion`         | Closure ends a wait only once no item is left                                                      | `serves a buffered value before it ends the other waits…`                           |
 | `HandledAfterCommit` | Discard handling sees a disposed queue without items or waits                                      | `runs after the queue was disposed and its waits ended…`                            |
-| `Completion`         | Closure ends every wait, and every discarded item is handled                                       | `does not strand a consumer whose clock calls…`                                     |
+| `Completion`         | Closure ends every wait, and every discarded item is handled                                       | `ends each wait once when an abort listener closes…`                                |
 
 The [closing](../../packages/admission/tests/closing.portable.test.ts), [disposal](../../packages/admission/tests/disposal.portable.test.ts) and [iteration](../../packages/admission/tests/iteration.portable.test.ts) tests cover the last four. The [waiting](../../packages/admission/tests/waiting.portable.test.ts) and [capacity](../../packages/admission/tests/capacity.portable.test.ts) tests cover producers and limits.
 
@@ -112,34 +112,37 @@ Each configuration breaks one rule and must produce a counterexample.
 
 [`Rendezvous.tla`](Rendezvous.tla) models a queue with a capacity of zero, where a producer owns its item until a consumer takes it. In `Fifo.tla` every accepted item is buffered first, so a producer succeeds before anyone is sure to receive the item. Here both calls succeed in one step, which has to respect the interruptions of both.
 
-A call that finds nobody ahead of it moves from `idle` to `calling` and looks for a peer that already waits. It checks the deadline of the oldest one, drops it if overdue and then tries the next. This can run abort listeners, which can use the queue, close it or interrupt the call itself, so each turn is its own action. Without a peer, an immediate call gives up and the others go on to `joining` and `waiting`, as in `Fifo.tla`. The loop pairs the oldest producer with the oldest consumer.
+A call that finds nobody ahead of it moves from `idle` to `calling` and looks for a peer that already waits. It checks the deadline of the oldest one, drops it if overdue and then tries the next. This can run abort listeners, which can use the queue, close it or interrupt the call itself, so each turn is its own action. If a listener closes the queue first, the call moves to `closing` and a later interruption changes nothing. Without a peer, an immediate call gives up and the others go on to `joining` and `waiting`, as in `Fifo.tla`. The loop pairs the oldest producer with the oldest consumer.
 
 Only one caller or the loop runs at a time. Calls made meanwhile do not look for a peer. They join their line, and the loop that follows serves them. A call that finds no peer joins behind them, as a caller already does behind those who join while it subscribes. Arrival order is the order of joining.
 
-| Action                   | Implementation behavior                                                                                                                          |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Call`                   | `enqueue()`, `tryEnqueue()`, `dequeue()` or `tryDequeue()` starts, and looks for a peer unless others are ahead or a handoff is in progress      |
-| `Look`                   | One turn of `Delivery.meet()`. It ends the call, drops an overdue peer, exchanges the item or finds nobody. All but the second then run the loop |
-| `Join`                   | The caller queues its wait and starts the loop, or is refused because the queue closed or too many wait                                          |
-| `Deliver`                | One turn of `Delivery.run()`. It ends the waits on a closed queue, drops an overdue caller, pairs two callers or stops                           |
-| `Dispose`, `EndDisposed` | `dispose()` ends the waits itself, even during a handoff. It has nothing to discard                                                              |
+| Action                          | Implementation behavior                                                                                                                          |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Call`                          | `enqueue()`, `tryEnqueue()`, `dequeue()` or `tryDequeue()` starts, and looks for a peer unless others are ahead or a handoff is in progress      |
+| `Look`                          | One turn of `Delivery.meet()`. It ends the call, drops an overdue peer, exchanges the item or finds nobody. All but the second then run the loop |
+| `Join`                          | The caller queues its wait and starts the loop, or is refused because the queue closed or too many wait                                          |
+| `Deliver`                       | One turn of `Delivery.run()`. It drops an overdue caller, pairs two callers or stops                                                             |
+| `Close`, `Dispose`, `EndClosed` | `close()` and `dispose()` end the call that looks for a peer and the waits, even during a handoff                                                |
 
-`Resume`, `Expire`, `Interrupt` and `Close` are as above. `Expire` also covers a call that is interrupted while it looks for a peer, because it subscribes to its sources only afterwards. A closed queue refuses a consumer that joins. The implementation lets it join and then ends its wait in the same turn.
+`Resume`, `Expire` and `Interrupt` are as above. `Expire` also covers a call that is interrupted while it looks for a peer, because it subscribes to its sources only afterwards. A closed queue refuses a consumer that joins.
 
 `Look` and `Deliver` check a deadline and hand the item over in one action. The implementation reads the clocks of both sides one after the other. A deadline that passes in between counts as later than the handoff.
+
+The model ends the call that looks for a peer in the same step as `Close`. The implementation first applies the deadlines of everyone who waits, which can run listeners. The property test covers what those can do before the calls end.
 
 ### Properties
 
 `Conservation`, `Bounded`, `InterruptionWins`, `IntakeEnds`, `Progress` and `Completion` have the same meaning as above. The [rendezvous tests](../../packages/admission/tests/rendezvous.portable.test.ts) replay the counterexamples, and the [property test](../../packages/admission/tests/queue.property.portable.test.ts) covers a queue without a buffer too.
 
-| Property           | Meaning                                                                      | Test                                                                                 |
-| ------------------ | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `Conservation`     | An offered item is with its producer, was handed over or was kept, only once | `queue gives each value one owner…` in the property test                             |
-| `Handoff`          | A producer succeeds exactly when a consumer receives its item                | `confirms a value only once a consumer takes it`                                     |
-| `ArrivalOrder`     | A caller is served only once everyone ahead on its side has left             | `serves both sides in arrival order`                                                 |
-| `NoStrandedPeer`   | Outside a handoff, a producer and a consumer never both wait                 | `is not stranded when…`, `finds no peer at once, but is served…`                     |
-| `InterruptionWins` | An interruption before the handoff wins on either side                       | `wins on either side once the deadline has passed…`, `ends an %s() that a listener…` |
-| `IntakeEnds`       | A closed queue hands nothing over                                            | `prevents the handoff on every path…`                                                |
+| Property           | Meaning                                                                                                                                                               | Test                                                                                                                      |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `Conservation`     | An offered item is with its producer, was handed over or was kept, only once                                                                                          | `queue gives each value one owner…` in the property test                                                                  |
+| `Handoff`          | A producer succeeds exactly when a consumer receives its item                                                                                                         | `confirms a value only once a consumer takes it`                                                                          |
+| `ArrivalOrder`     | A caller is served only once everyone ahead on its side has left                                                                                                      | `serves both sides in arrival order`                                                                                      |
+| `NoStrandedPeer`   | Outside a handoff, a producer and a consumer never both wait                                                                                                          | `is not stranded when…`, `finds no peer at once, but is served…`                                                          |
+| `InterruptionWins` | An interruption before the handoff or closure wins on either side                                                                                                     | `wins on either side once the deadline has passed…`, `ends an %s() that a listener…`, `is reported even if the listener…` |
+| `ClosureWins`      | Closure before an interruption ends a call that looks for a peer. The [closing tests](../../packages/admission/tests/closing.portable.test.ts) cover callers who wait | `gives way to closure if a listener closes the queue before…`                                                             |
+| `IntakeEnds`       | A closed queue hands nothing over                                                                                                                                     | `prevents the handoff on every path…`                                                                                     |
 
 ### Explored bounds
 
@@ -147,32 +150,33 @@ Two callers on each side make a limited number of calls. Without that limit, abo
 
 | Configuration                                        | Producers wait | Items | Dequeues | Checks       | Distinct states | Depth |
 | ---------------------------------------------------- | -------------: | ----: | -------: | ------------ | --------------: | ----: |
-| [`Rendezvous.cfg`](Rendezvous.cfg)                   |              2 |     2 |        3 | Safety       |          95,556 |    19 |
-| [`Rendezvous.crowded.cfg`](Rendezvous.crowded.cfg)   |              1 |     2 |        3 | Safety       |          66,420 |    19 |
-| [`Rendezvous.live.cfg`](Rendezvous.live.cfg)         |              2 |     2 |        2 | `Completion` |          46,014 |    16 |
-| [`Rendezvous.progress.cfg`](Rendezvous.progress.cfg) |              2 |     2 |        2 | `Progress`   |          46,014 |    16 |
-| [`Rendezvous.large.cfg`](Rendezvous.large.cfg)       |              2 |     3 |        4 | Safety       |         611,142 |    26 |
+| [`Rendezvous.cfg`](Rendezvous.cfg)                   |              2 |     2 |        3 | Safety       |         130,756 |    20 |
+| [`Rendezvous.crowded.cfg`](Rendezvous.crowded.cfg)   |              1 |     2 |        3 | Safety       |          95,540 |    20 |
+| [`Rendezvous.live.cfg`](Rendezvous.live.cfg)         |              2 |     2 |        2 | `Completion` |          63,198 |    16 |
+| [`Rendezvous.progress.cfg`](Rendezvous.progress.cfg) |              2 |     2 |        2 | `Progress`   |          63,198 |    16 |
+| [`Rendezvous.large.cfg`](Rendezvous.large.cfg)       |              2 |     3 |        4 | Safety       |         832,518 |    27 |
 
 As many consumers as producers can wait.
 
 ### Broken rules
 
-| Configuration                                                                                                  | Broken rule                                                               | Violated property              |
-| -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------ |
-| [`lose-item`](Rendezvous.lose-item.cfg), [`confirm-early`](Rendezvous.confirm-early.cfg)                       | Leave the item with its producer until the consumer is sure to receive it | `Conservation`, `Handoff`      |
-| [`keep-producer`](Rendezvous.keep-producer.cfg)                                                                | End the wait of the producer in the same step                             | `Conservation`                 |
-| [`barge`](Rendezvous.barge.cfg)                                                                                | Look for a peer only if nobody is ahead                                   | `ArrivalOrder`                 |
-| [`newest-consumer`](Rendezvous.newest-consumer.cfg)                                                            | Serve the oldest consumer                                                 | `ArrivalOrder`                 |
-| [`ignore-consumer`](Rendezvous.ignore-consumer.cfg), [`ignore-producer`](Rendezvous.ignore-producer.cfg)       | Check both deadlines before pairing two waits                             | `InterruptionWins`             |
-| [`ignore-peer`](Rendezvous.ignore-peer.cfg)                                                                    | Check the deadline of a peer before the exchange                          | `InterruptionWins`             |
-| [`ignore-caller`](Rendezvous.ignore-caller.cfg)                                                                | Check whether a listener interrupted the call itself                      | `InterruptionWins`             |
-| [`join-quietly`](Rendezvous.join-quietly.cfg), [`join-quietly-served`](Rendezvous.join-quietly-served.cfg)     | Start the loop after joining                                              | `NoStrandedPeer`, `Progress`   |
-| [`call-quietly`](Rendezvous.call-quietly.cfg)                                                                  | Start the loop after looking for a peer                                   | `NoStrandedPeer`               |
-| [`close-quietly`](Rendezvous.close-quietly.cfg), [`close-quietly-served`](Rendezvous.close-quietly-served.cfg) | End the waits when the queue closes                                       | `NoStrandedPeer`, `Completion` |
-| [`join-blindly`](Rendezvous.join-blindly.cfg)                                                                  | Check the limit on waiting callers again on joining                       | `Bounded`                      |
-| [`pair-closed`](Rendezvous.pair-closed.cfg)                                                                    | End waits instead of pairing them once closed                             | `IntakeEnds`                   |
-| [`call-closed`](Rendezvous.call-closed.cfg)                                                                    | End a call once a listener closed the queue                               | `IntakeEnds`                   |
-| [`close-caller`](Rendezvous.close-caller.cfg)                                                                  | Report an interruption that came before closure                           | `InterruptionWins`             |
+| Configuration                                                                                                    | Broken rule                                                               | Violated property              |
+| ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------ |
+| [`lose-item`](Rendezvous.lose-item.cfg), [`confirm-early`](Rendezvous.confirm-early.cfg)                         | Leave the item with its producer until the consumer is sure to receive it | `Conservation`, `Handoff`      |
+| [`keep-producer`](Rendezvous.keep-producer.cfg)                                                                  | End the wait of the producer in the same step                             | `Conservation`                 |
+| [`barge`](Rendezvous.barge.cfg)                                                                                  | Look for a peer only if nobody is ahead                                   | `ArrivalOrder`                 |
+| [`newest-consumer`](Rendezvous.newest-consumer.cfg)                                                              | Serve the oldest consumer                                                 | `ArrivalOrder`                 |
+| [`ignore-consumer`](Rendezvous.ignore-consumer.cfg), [`ignore-producer`](Rendezvous.ignore-producer.cfg)         | Check both deadlines before pairing two waits                             | `InterruptionWins`             |
+| [`ignore-peer`](Rendezvous.ignore-peer.cfg)                                                                      | Check the deadline of a peer before the exchange                          | `InterruptionWins`             |
+| [`ignore-caller`](Rendezvous.ignore-caller.cfg)                                                                  | Check whether a listener interrupted the call itself                      | `InterruptionWins`             |
+| [`join-quietly`](Rendezvous.join-quietly.cfg), [`join-quietly-served`](Rendezvous.join-quietly-served.cfg)       | Start the loop after joining                                              | `NoStrandedPeer`, `Progress`   |
+| [`call-quietly`](Rendezvous.call-quietly.cfg)                                                                    | Start the loop after looking for a peer                                   | `NoStrandedPeer`               |
+| [`close-quietly`](Rendezvous.close-quietly.cfg), [`close-quietly-served`](Rendezvous.close-quietly-served.cfg)   | End the waits when the queue closes                                       | `NoStrandedPeer`, `Completion` |
+| [`join-blindly`](Rendezvous.join-blindly.cfg)                                                                    | Check the limit on waiting callers again on joining                       | `Bounded`                      |
+| [`pair-closed`](Rendezvous.pair-closed.cfg)                                                                      | End waits instead of pairing them once closed                             | `IntakeEnds`                   |
+| [`call-closed`](Rendezvous.call-closed.cfg)                                                                      | End a call once a listener closed the queue                               | `IntakeEnds`                   |
+| [`close-caller`](Rendezvous.close-caller.cfg)                                                                    | Report an interruption that came before closure                           | `InterruptionWins`             |
+| [`forget-closure`](Rendezvous.forget-closure.cfg), [`close-search-quietly`](Rendezvous.close-search-quietly.cfg) | End a call that looks for a peer when the queue closes, and report that   | `ClosureWins`                  |
 
 ## Overflow
 

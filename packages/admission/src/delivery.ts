@@ -1,4 +1,5 @@
 import type { Waiter } from '@resiliencejs/sync/internal'
+import type { Search } from './search.js'
 
 interface Line<W> {
   readonly first: W | undefined
@@ -12,17 +13,26 @@ interface Line<W> {
 export class Delivery {
   readonly #advance: () => boolean
   #running = false
+  /** The call that looks for a peer. Others cannot start to look during a delivery. */
+  #search: Pick<Search<never>, 'close'> | undefined
 
   /** `advance` takes one step, or returns false if there is none to take. */
   constructor(advance: () => boolean) {
     this.#advance = advance
   }
 
-  /** Takes steps until none is left. Each starts from the queue as it then is. */
-  run(): void {
-    if (this.#running) return
+  /**
+   * Takes steps until none is left. Each starts from the queue as it then is.
+   * Those that `first` asks for wait until it is done.
+   */
+  run(first?: () => void): void {
+    if (this.#running) {
+      first?.()
+      return
+    }
     this.#running = true
     try {
+      first?.()
       while (this.#advance());
     } finally {
       this.#running = false
@@ -41,34 +51,46 @@ export class Delivery {
     this.#running = wasRunning
   }
 
+  /** Whether anyone in line could serve a call. Nobody can during a delivery. */
+  canMeet(line: Line<unknown>): boolean {
+    return !this.#running && line.first !== undefined
+  }
+
+  /** Ends the call that looks for a peer, if any, because the queue closed. */
+  endSearch(): void {
+    this.#search?.close()
+  }
+
   /**
    * Finds the first caller in line that is sure to be served and exchanges a
-   * value with it. For calls that have nobody ahead of them. Callers that
-   * listeners add meanwhile find no peer and join their lines, so it ends with a
-   * run. They are ahead of this call if it finds nobody and has to join as well.
-   *
-   * `isOver` tells whether a listener ended the call itself. It can run others.
+   * value with it. For calls that have nobody ahead of them and
+   * {@link canMeet} someone. Callers that listeners add meanwhile find no peer
+   * and join their lines, so it ends with a run. They are ahead of this call if
+   * it finds nobody and has to join as well.
    */
   meet<W extends { readonly waiter: Pick<Waiter, 'ended' | 'catchUp'> }>(
     line: Line<W>,
-    call: { readonly isOver: () => boolean; readonly exchange: (wait: W) => void },
+    search: Search<W>,
   ): W | undefined {
-    if (this.#running) return undefined
     this.#running = true
+    this.#search = search
+    let met: W | undefined
     try {
-      for (;;) {
+      while (met === undefined) {
         const wait = line.first
-        if (wait === undefined) return undefined
+        if (wait === undefined) break
         wait.waiter.catchUp()
-        if (call.isOver()) return undefined
+        if (search.catchUp()) break
         // Both can have run listeners, so only now is it certain whether the caller still waits.
         if (wait.waiter.ended) continue
-        call.exchange(wait)
-        return wait
+        search.exchange(wait)
+        met = wait
       }
     } finally {
       this.#running = false
       this.run()
+      this.#search = undefined
     }
+    return met
   }
 }
