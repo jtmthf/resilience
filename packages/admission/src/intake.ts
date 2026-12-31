@@ -100,13 +100,23 @@ export class Intake<T> {
     const { refusal } = this.#exchange
     if (refusal !== undefined) throw refusal.reason
     if (waits.producers.first !== undefined || !buffer.fits(weight)) return undefined
-    return buffer.place(value, weight)
+    try {
+      return buffer.place(value, weight)
+    } catch (error) {
+      this.#exchange.delivery.run()
+      throw error
+    }
   }
 
   #accept(item: Item<T> | undefined, options?: WaitOptions): boolean {
     if (item === undefined) return false
     const { buffer, delivery, diagnostics } = this.#exchange
-    buffer.checkInterruption(item, options)
+    try {
+      buffer.checkInterruption(item, options)
+    } catch (error) {
+      delivery.run()
+      throw error
+    }
     buffer.add(item)
     diagnostics.publish('item.enqueued')
     delivery.run()

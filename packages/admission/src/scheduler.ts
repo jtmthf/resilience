@@ -1,3 +1,5 @@
+import type { WaitOptions } from '@resiliencejs/sync'
+import { interruptionOf } from '@resiliencejs/sync/internal'
 import { MonotonicInstant, type Clock, type Timer } from '@resiliencejs/time'
 import { systemTimeSource } from '@resiliencejs/time/system'
 import { ScheduledItem, WakeUp, type Choice } from './scheduled-item.js'
@@ -87,7 +89,9 @@ export class Scheduler<T> {
   /** Adopts what was anticipated for the item that the queue just added. */
   added(item: ScheduledItem<T>): void {
     this.forget()
-    this.#choice = item.choice
+    const choice = item.choice
+    // An interruption check or the previous timer's cancellation can move the clock.
+    if (choice?.kind !== 'wake' || !choice.fired) this.#choice = choice
     item.choice = undefined
   }
 
@@ -215,5 +219,3 @@ export class Scheduler<T> {
     this.#parts.onWake()
   }
 }
-import type { WaitOptions } from '@resiliencejs/sync'
-import { interruptionOf } from '@resiliencejs/sync/internal'

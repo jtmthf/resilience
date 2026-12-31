@@ -227,7 +227,15 @@ export class Exchange<T> {
       this.#fail(producer, error)
       return
     }
-    // Ranking the value can interrupt its producer.
+    // Ranking the value can interrupt its producer. A scheduler can also move its deadline.
+    if (this.buffer.scheduled && !waiter.ended) {
+      const previous = this.standstill.begin('scheduler')
+      try {
+        waiter.catchUp()
+      } finally {
+        this.standstill.end(previous)
+      }
+    }
     if (waiter.ended) {
       this.buffer.withdraw(item)
       return

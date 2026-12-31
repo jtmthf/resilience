@@ -232,3 +232,59 @@ describe('a time source that fails', () => {
     expect(queue.snapshot()).toMatchObject({ buffered: 1, waitingConsumers: 0, failed: false })
   })
 })
+
+describe('interruption checks during scheduled enqueue', () => {
+  it.each([false, true])(
+    'processes wake-ups that fire during the check (interrupted: %s)',
+    async (abort) => {
+      const { clock, queue } = delayedQueue()
+      const controller = new AbortController()
+      let reads = 0
+      const delivery = queue.dequeue()
+      if (abort) queue.tryEnqueue({ name: 'a', after: 1 })
+      const producer = queue.enqueue(
+        { name: abort ? 'b' : 'a', after: 1 },
+        {
+          get signal() {
+            if (++reads === 2) {
+              clock.advanceBy(seconds(1))
+              if (abort) controller.abort('stopped')
+            }
+            return controller.signal
+          },
+        },
+      )
+      if (abort) await expect(producer).rejects.toBe('stopped')
+      else await expect(producer).resolves.toEqual(accepted)
+      expect(queue.snapshot()).toMatchObject({ buffered: 0, waitingConsumers: 0 })
+      await expect(delivery).resolves.toMatchObject({ value: { name: 'a' } })
+    },
+  )
+
+  it('leaves the value with a waiting producer whose deadline passes during placement', async () => {
+    const { scope, expire } = lateScope()
+    const clock = createVirtualClock()
+    let placing = false
+    const { queue } = delayedQueue(
+      {
+        capacity: { count: 1 },
+        time: {
+          monotonicNow() {
+            if (placing) expire()
+            return clock.monotonicNow()
+          },
+          schedule: (delay, callback) => clock.schedule(delay, callback),
+        },
+      },
+      (view) => {
+        placing = true
+        return whenReady(view)
+      },
+    )
+    queue.tryEnqueue({ name: 'a', after: 0 })
+    const producer = queue.enqueue({ name: 'b' }, { scope })
+    expect(queue.tryDequeue()).toMatchObject({ value: { name: 'a' } })
+    await expect(producer).rejects.toBe(scope.cancellation?.reason)
+    expect(queue.snapshot()).toMatchObject({ buffered: 0, waitingProducers: 0 })
+  })
+})

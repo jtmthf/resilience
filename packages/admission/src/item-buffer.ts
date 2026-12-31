@@ -1,3 +1,4 @@
+import type { WaitOptions } from '@resiliencejs/sync'
 import { LinkedQueue } from '@resiliencejs/sync/internal'
 import type { QueueBounds } from './bounds.js'
 import { isRanked, type Item } from './item.js'
@@ -231,4 +232,3 @@ export class ItemBuffer<T> {
     return oldest
   }
 }
-import type { WaitOptions } from '@resiliencejs/sync'
