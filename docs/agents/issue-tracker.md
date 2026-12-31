@@ -18,22 +18,30 @@ Infer the repo from `git remote -v`; `gh` does this automatically when run insid
 
 File issues only into the user's own repo. Never file into `mattpocock/skills` (the repo these skills come from) unless the user owns it. In a fork, `gh` can default to the upstream parent, so before the first `gh issue create` of a session, check the target with `gh repo view --json nameWithOwner` and confirm it with the user if it is not their repo.
 
+## Reviewing commits
+
+Match the review to the riskiest change among the commits that no review has covered:
+
+- **No change to published behavior** (docs, comments, renames, added tests, benchmarks, or local tooling that you have run): passing checks are enough. Release and CI workflows don't belong here.
+- **Contained fix**, where a test that failed before the fix covers everything it changes: reread the diff yourself and say so in the PR.
+- **Anything else**: call the Skill tool with `code-review` from the last reviewed commit, or from the merge base if there is none. This always includes changes to concurrency, reentrancy, cancellation, ownership or a public API, however small, because their failures show up in interleavings that the new test doesn't try. The fix for one such bug in #247 introduced its mirror image.
+
+Fix what the review finds, then apply this list to the fixes. A follow-up review covers only the commits since the last one. Reviewing is done when every commit is reviewed or falls under the first two cases.
+
+For a merge of `main`, consider only how its conflicts were resolved and how the two sides interact, not the changes already reviewed on `main`.
+
 ## Closing work
 
 Work reaches `main` through a pull request, and merging it closes the ticket. Put `Closes #<n>` in the PR body for each ticket it finishes.
+
+Finish [reviewing the commits](#reviewing-commits) before opening the PR, and before pushing later commits to it. An open PR can be merged at any moment.
 
 Opening a PR is done when:
 
 - every acceptance criterion it meets is ticked in the ticket body, and any it doesn't meet is named in the PR;
 - all triggered CI jobs have finished on the latest commit and you have reported the result.
 
-Before the merge, match the review of any commits since the last code review to their riskiest change:
-
-- **No behavior change** (docs, comments, renames, added tests, benchmark records): passing checks are enough.
-- **Contained fix**, where a test that failed before the fix covers everything it changes: reread the diff yourself and say so in the PR.
-- **Anything else**: call the Skill tool with `code-review` from the last reviewed commit. This always includes changes to concurrency, reentrancy, cancellation, ownership or a public API, however small, because their failures show up in interleavings that the new test doesn't try.
-
-Fixes from that review go through the same list, so reviewing stops once the remaining fixes are contained. For a merge of `main`, consider only how its conflicts were resolved and how the two sides interact, not the changes already reviewed on `main`.
+Timing needs an idle machine, so a ticket adds benchmark scenarios and [compares allocation](../../fixtures/bench/README.md#comparing-allocation), and the spec's final verification ticket measures time. Comment on that ticket with the scenarios to measure. When writing tickets, ask for that instead of a check for performance regressions.
 
 When a parent spec's last child closes, check the parent's own acceptance criteria against `main` and tick those that pass. Once all pass, close it with a comment linking the PRs. Otherwise leave it open and comment with the remaining work.
 
