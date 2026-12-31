@@ -192,6 +192,12 @@ describe('a fair queue that changes', () => {
     expect(queue.snapshot()).toMatchObject({ buffered: 0, activeGroups: 0 })
   })
 
+  it('refuses a group that is not known yet', () => {
+    const queue = fairQueue({ fairBy: ({ group }) => Promise.resolve(group) })
+    expect(() => queue.tryEnqueue(job('a1'))).toThrow(TypeError)
+    expect(queue.snapshot()).toMatchObject({ buffered: 0, activeGroups: 0 })
+  })
+
   it('cannot be used by its own functions', () => {
     const queue: Queue<Job> = fairQueue({
       fairBy: ({ group }) => {

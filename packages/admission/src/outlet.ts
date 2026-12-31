@@ -90,9 +90,12 @@ export class Outlet<T> {
     if (item === undefined) return undefined
     if (buffer.scheduled) {
       // The scheduler can have interrupted the call. Finding out can run listeners that use the queue.
+      const { charges } = buffer
       const interruption = interruptionOf(options)
       if (interruption !== undefined) return interruption
-      const overtaken = waits.consumers.length > 0 || !buffer.holds(item)
+      // Once another call took a value, a different group can be next.
+      const outdated = buffer.charges !== charges
+      const overtaken = outdated || waits.consumers.length > 0 || !buffer.holds(item)
       if (overtaken || receiver?.left !== undefined) return undefined
     }
     buffer.deliver(item)

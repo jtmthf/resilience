@@ -1,7 +1,7 @@
 import { Duration, type MonotonicInstant } from '@resiliencejs/time'
 import { createVirtualClock } from '@resiliencejs/time/testing'
 import { describe, expect, it } from '@fixture/test-runner'
-import type { QueueOptions, QueueScheduler } from '../src/index.js'
+import type { Queue, QueueOptions, QueueScheduler } from '../src/index.js'
 import { add, byGroup, fairQueue, job, jobs, take, type Job } from './fair-queue.js'
 import { lateScope } from './late-clock.js'
 
@@ -75,6 +75,62 @@ describe('a scheduler in a fair queue', () => {
     expect(take(queue, 3)).toBe('b1 b2 b3')
     held.current = false
     expect(take(queue)).toBe('a1 b4 a2 b5 a3 b6')
+  })
+
+  it('saves nothing for a group that is held back again and again in its turn', () => {
+    const time = createVirtualClock()
+    const held = { current: false }
+    const queue = fairQueue(
+      {
+        fairBy: byGroup,
+        share: () => 3,
+        schedule: ({ eligible: [entry] }) =>
+          entry === undefined || (held.current && entry.value.group === 'a')
+            ? { kind: 'wait' }
+            : { kind: 'select', entry },
+      },
+      { time },
+    )
+    add(queue, 'a a a a a a a a a a a a a')
+    add(queue, 'b b b b b b b b b b b b b')
+    for (let round = 0; round < 3; round++) {
+      held.current = false
+      expect(take(queue, 1)).toBe('a')
+      held.current = true
+      expect(take(queue, 3)).toBe('b b b')
+    }
+    held.current = false
+    expect(take(queue, 8)).toBe('a a a b b b a a')
+  })
+
+  it('charges no turn that a nested call already ended', async () => {
+    const preferred = { current: 'a3' }
+    const queue: Queue<Job> = fairQueue({
+      fairBy: byGroup,
+      share: () => 2,
+      schedule: ({ eligible }) => {
+        const entry = eligible.find(({ value }) => value.name === preferred.current) ?? eligible[0]
+        return entry === undefined ? { kind: 'wait' } : { kind: 'select', entry }
+      },
+    })
+    add(queue, 'a1 a2 a3 a4 b1 b2 b3')
+    preferred.current = 'a1'
+    expect(take(queue, 1)).toBe('a1')
+    preferred.current = 'a3'
+    const nested: string[] = []
+    const reads = { left: 0 }
+    const { scope } = lateScope(() => {
+      if (--reads.left !== 0) return
+      preferred.current = 'a2'
+      nested.push(take(queue, 1))
+    })
+    // The second reading comes after the scheduler selected a value for the call.
+    reads.left = 2
+    const { value } = await queue.dequeue({ scope })
+    // The turn of a was worth two values.
+    expect(nested).toEqual(['a2'])
+    expect(value.group).toBe('b')
+    expect(take(queue)).toBe('b2 a3 a4 b3')
   })
 
   it('saves up for a heavy value that it selected', () => {

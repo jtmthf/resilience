@@ -62,13 +62,17 @@ class Rounds {
       const [turn] = this.#ring
       if (turn === undefined) return undefined
       const next = this.#next(turn)
-      if (next !== undefined && !this.#inTurn) turn.credit += shareOf(turn.group)
-      this.#inTurn = true
+      if (next !== undefined && !this.#inTurn) {
+        turn.credit += shareOf(turn.group)
+        this.#inTurn = true
+      }
       if (next?.weight !== undefined && next.weight <= turn.credit) {
         turn.credit -= next.weight
         this.#remove(next)
         return next
       }
+      // What is left of a turn is lost if the group was held back in it.
+      if (next === undefined && this.#inTurn) turn.credit = 0
       this.#ring = [...this.#ring.slice(1), turn]
       this.#inTurn = false
     }

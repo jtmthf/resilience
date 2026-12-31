@@ -116,7 +116,7 @@ Choose ==
                ELSE credit
   /\ UNCHANGED <<sent, weight, items, held, ring, inTurn, steady, received>>
 
-\* The caller was interrupted, or the item left.
+\* The caller was interrupted, the item left, or a call made meanwhile received an item first.
 Abandon == /\ choice # None
            /\ choice' = None
            /\ UNCHANGED <<sent, weight, items, held, turns, steady, received>>
@@ -131,8 +131,11 @@ Deliver ==
                      IF h \notin Range(order) \/ choice.turns = 0 THEN 0
                      ELSE IF h \notin choice.candidates /\ Bug # "creditHeld" THEN 0
                      ELSE IF i <= at THEN choice.turns ELSE choice.turns - 1
+         \* A group that was held back in its turn loses what is left of it.
+         kept(h) == IF choice.turns > 0 /\ inTurn /\ h = Head(ring) /\ h \notin choice.candidates
+                       /\ Bug # "keepTurn" THEN 0 ELSE credit[h]
          cost == IF Bug = "countItems" THEN 1 ELSE weight[n]
-         later == [h \in Groups |-> credit[h] + begun(h) * Share(h) - IF h = g THEN cost ELSE 0]
+         later == [h \in Groups |-> kept(h) + begun(h) * Share(h) - IF h = g THEN cost ELSE 0]
      IN /\ g \in Range(ring) /\ n \in Range(items[g])
         /\ Remove(g, n, SubSeq(order, at, Len(order)) \o SubSeq(order, 1, at - 1), TRUE,
                   IF Bug = "chargeChoice" THEN credit ELSE later)
@@ -163,11 +166,15 @@ OnlyActiveGroups == /\ Range(ring) = {g \in Groups : items[g] # <<>>}
 \* A group starts without credit after it had no items.
 NoIdleCredit == \A g \in Groups : items[g] = <<>> => credit[g] = 0
 
-\* No group delivers what it cannot pay for, or saves more than its heaviest item and one turn are worth.
-CreditBound == \A g \in Groups : credit[g] >= 0 /\ credit[g] < MaxWeight + Share(g)
+\* No group delivers what it cannot pay for. Between its turns, a group saves less than its heaviest item weighs.
+\* During one, it has at most its share in addition.
+CreditBound ==
+  \A g \in Groups :
+    /\ credit[g] >= 0
+    /\ credit[g] < MaxWeight + IF inTurn /\ g = Head(ring) THEN Share(g) ELSE 0
 
-\* While two groups can both deliver, what they receive in proportion to their shares differs by at most two turns
-\* and the heaviest item of each, however light the items of one are.
+\* While two groups can both deliver, what they receive in proportion to their shares differs by at most one turn
+\* and what each can have saved for its heaviest item, however light the items of one are.
 FairShare ==
   \A g, h \in steady :
     received[g] * Promised(h) - received[h] * Promised(g)

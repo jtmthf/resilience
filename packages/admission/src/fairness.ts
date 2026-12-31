@@ -1,6 +1,8 @@
 import { checkInteger, LinkedQueue, type Linked } from '@resiliencejs/sync/internal'
 import type { FairGroups } from './order.js'
 
+const SHARE_RANGE = { name: 'Share', min: 1, max: Number.MAX_SAFE_INTEGER } as const
+
 /** The values of one group, for as long as it has any. */
 export class Group<Contents> implements Linked<Group<Contents>> {
   readonly key: unknown
@@ -33,8 +35,8 @@ export interface Award<Contents> {
 /**
  * Weighted deficit round robin. The groups that have values take turns. A turn adds
  * the share of the group to its credit, and lasts for as long as the credit covers the
- * weight of the next value. What is left counts towards later turns. A group
- * without values is forgotten along with its credit.
+ * weight of the next value. What is left counts towards later turns, unless the group
+ * was held back in its turn. A group without values is forgotten along with its credit.
  */
 export class Fairness<T, Contents> {
   readonly #fairBy: FairGroups<T>['fairBy']
@@ -65,11 +67,13 @@ export class Fairness<T, Contents> {
   join(value: T): Group<Contents> {
     const fairBy = this.#fairBy
     const key = fairBy(value)
+    // Each promise would be a group of its own.
+    if (key instanceof Promise) throw new TypeError('Expected order.fairBy to answer synchronously')
     let group = this.#groups.get(key)
     if (group === undefined) {
       const shareOf = this.#share
       const share = shareOf?.(value) ?? 1
-      checkInteger(share, { name: 'Share', min: 1, max: Number.MAX_SAFE_INTEGER })
+      if (shareOf !== undefined) checkInteger(share, SHARE_RANGE)
       group = new Group(key, { share, contents: this.#contents() })
       this.#groups.set(key, group)
       this.#ring.push(group)
@@ -123,7 +127,8 @@ export class Fairness<T, Contents> {
 
   /**
    * Begins the turns of an award and charges its group for the value that it delivers.
-   * The group still has to have that value. Others can have come and gone since the award.
+   * The group still has to have that value. Others can have come and gone since the award,
+   * but not delivered any.
    */
   charge(award: Award<Contents>, weight: number): void {
     if (award.turns > 0) this.#advance(award)
@@ -133,7 +138,11 @@ export class Fairness<T, Contents> {
   /** Lets every candidate have as many turns as the winner, but those behind it one fewer. */
   #advance({ group: winner, turns, candidates }: Award<Contents>): void {
     const ring = this.#ring
-    if (this.#inTurn) this.#rotate()
+    if (this.#inTurn) {
+      // It can still have more than the next value weighs. Saving that up would add to it each time.
+      if (ring.first !== undefined && candidates?.has(ring.first) === false) ring.first.credit = 0
+      this.#rotate()
+    }
     let begun = turns
     for (let group = ring.first; group !== undefined && begun > 0; group = group.next) {
       if (candidates?.has(group) !== false) group.credit += begun * group.share

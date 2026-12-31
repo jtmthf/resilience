@@ -10,7 +10,10 @@ export interface ScheduledEntry<T> {
 
 /** What a scheduler decides about, at one instant. */
 export interface SchedulerView<T> {
-  /** The values that can leave, in the order they arrived. There is at least one. */
+  /**
+   * The values that can leave, in the order they arrived. There is at least one. With
+   * `order.fairBy`, only those of one group.
+   */
   readonly eligible: readonly ScheduledEntry<T>[]
   /** The only time to go by. Reading a clock again could give another. */
   readonly now: MonotonicInstant
@@ -18,6 +21,7 @@ export interface SchedulerView<T> {
   readonly closed: boolean
 }
 
+/** With `order.fairBy`, a decision to deliver nothing holds back one group. Others can still deliver. */
 export type ScheduleDecision<T> =
   /** Deliver the value of this entry of `eligible`. */
   | { readonly kind: 'select'; readonly entry: ScheduledEntry<T> }

@@ -57,6 +57,11 @@ export class ItemBuffer<T> {
     return this.#weight
   }
 
+  /** See {@link Scheduler.charges}. */
+  get charges(): number {
+    return this.#scheduler?.charges ?? 0
+  }
+
   /** The number of groups that have values. Zero if the order is not fair. */
   get groups(): number {
     if (this.#scheduler !== undefined) return this.#scheduler.groups
@@ -192,11 +197,11 @@ export class ItemBuffer<T> {
    * lowest-ranked as make room for it, oldest first. Undefined if that would take
    * any that rank as high.
    *
-   * @throws {TypeError} if the values are not ranked.
+   * @throws {TypeError} if the values are not ranked, or only within groups.
    */
   outranked(item: Item<T>): Item<T>[] | undefined {
     if (!(this.#ranking instanceof Ranking) || !isRanked(item)) {
-      throw new TypeError('Only ranked values can outrank others')
+      throw new TypeError('Only values that are all ranked together can outrank others')
     }
     // Removing any item makes room for another by count.
     return this.#ranking.lastBehind(item, this.#weight + item.weight - this.#limits.weight)

@@ -383,7 +383,7 @@ The queue holds at most two items and time has three instants. One of the caller
 
 [`Fair.tla`](Fair.tla) models the turns that groups take in a queue with `order.fairBy`. It stands alone, because waits, closure and capacity are the same as in `Fifo.tla` and `Schedule.tla`. Its groups have shares of 1 and 2.
 
-The queue chooses the next item before it is certain that the consumer will receive it. Listeners can meanwhile add or evict items, or end the wait. The model therefore separates choosing from delivering. Any step can come between the two, which covers more interleavings than the implementation has.
+The queue chooses the next item before it is certain that the consumer will receive it. Listeners can meanwhile add or evict items, or end the wait. The model therefore separates choosing from delivering. Any arrival, eviction or change of the scheduler can come between the two. If a call made meanwhile receives an item, the implementation gives up the earlier choice, which the model covers as `Abandon` followed by another choice.
 
 | Action            | Implementation behavior                                                                                                              |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
@@ -391,7 +391,7 @@ The queue chooses the next item before it is certain that the consumer will rece
 | `Evict`           | An eviction, disposal or a value that was placed but not accepted. `Fairness.leave()` forgets the group with its last value          |
 | `Hold`, `Release` | `order.schedule` selects none of the values of the group, or one of them again                                                       |
 | `Choose`          | `Fairness.award()` finds the group that can pay for its next value after the fewest turns, without taking them one by one            |
-| `Abandon`         | The consumer was interrupted or the value left, so the choice has no effect                                                          |
+| `Abandon`         | The consumer was interrupted, the value left or a nested call was served, so the choice has no effect                                |
 | `Deliver`         | `Fairness.charge()` begins the turns that the choice counted and takes the weight off the credit of the group. The value then leaves |
 | `Observe`         | None. It starts a new period, so that `FairShare` is checked for each one                                                            |
 
@@ -401,34 +401,36 @@ A `fairBy` or `share` function that fails changes nothing, so it needs no action
 
 [`fair.property.portable.test.ts`](../../packages/admission/tests/fair.property.portable.test.ts) compares the implementation with turns taken one by one, and checks `FairShare` with random weights. The [fair](../../packages/admission/tests/fair.portable.test.ts) and [scheduled](../../packages/admission/tests/fair-schedule.portable.test.ts) tests replay the counterexamples.
 
-| Property               | Meaning                                                                                                                                                             | Test                                                       |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `OnlyActiveGroups`     | A group has one place in the ring while it has items, and none otherwise                                                                                            | `forgets groups without values…`                           |
-| `NoIdleCredit`         | A group without items has no credit                                                                                                                                 | `starts a group that had no values without credit…`        |
-| `CreditBound`          | No group delivers what it cannot pay for, or saves up more than its heaviest item and one turn are worth                                                            | `saves up for values that weigh more…`, `saves no credit…` |
-| `FairShare`            | While two groups can both deliver, the weights they receive, divided by their shares, differ by at most one turn and what each can have saved for its heaviest item | `two groups that have values throughout any period…`       |
-| `OnlyDeliveriesCharge` | Credit changes only with a delivery, or is lost with the last item                                                                                                  | `charges nobody for…`                                      |
-| `Progress`             | Every item leaves in the end, if deliveries go on and no group is held back forever                                                                                 | Follows from the comparison with turns taken one by one    |
+| Property               | Meaning                                                                                                                                                             | Test                                                                                                                                |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `OnlyActiveGroups`     | A group has one place in the ring while it has items, and none otherwise                                                                                            | `forgets groups without values…`                                                                                                    |
+| `NoIdleCredit`         | A group without items has no credit                                                                                                                                 | `starts a group that had no values without credit…`                                                                                 |
+| `CreditBound`          | No group delivers what it cannot pay for. Between its turns, it has saved less than its heaviest item weighs, and during one at most its share in addition          | `saves up for values that weigh more…`, `saves nothing for a group that is held back again…`, `charges no turn that a nested call…` |
+| `FairShare`            | While two groups can both deliver, the weights they receive, divided by their shares, differ by at most one turn and what each can have saved for its heaviest item | `two groups that have values throughout any period…`                                                                                |
+| `OnlyDeliveriesCharge` | Credit changes only with a delivery, or is lost with the last item                                                                                                  | `charges nobody for…`                                                                                                               |
+| `Progress`             | Every item leaves in the end, if deliveries go on and no group is held back forever                                                                                 | Follows from the comparison with turns taken one by one                                                                             |
 
 ### Explored bounds
 
-Items weigh one or three.
+Items weigh one or three, but only one in `Fair.paced.cfg`. There a turn is worth more than an item, so a group can be held back in the middle of one.
 
 | Configuration                      | Groups | Items | Held back | Checks     | Distinct states | Depth |
 | ---------------------------------- | -----: | ----: | --------- | ---------- | --------------: | ----: |
 | [`Fair.cfg`](Fair.cfg)             |      2 |     5 | No        | Safety     |       1,094,801 |    17 |
-| [`Fair.held.cfg`](Fair.held.cfg)   |      2 |     4 | Yes       | Safety     |         531,876 |    20 |
-| [`Fair.live.cfg`](Fair.live.cfg)   |      2 |     4 | Yes       | `Progress` |         531,876 |    20 |
-| [`Fair.large.cfg`](Fair.large.cfg) |      3 |     4 | Yes       | Safety     |       5,658,136 |    21 |
+| [`Fair.held.cfg`](Fair.held.cfg)   |      2 |     4 | Yes       | Safety     |         527,900 |    20 |
+| [`Fair.paced.cfg`](Fair.paced.cfg) |      2 |     5 | Yes       | Safety     |         307,764 |    21 |
+| [`Fair.live.cfg`](Fair.live.cfg)   |      2 |     4 | Yes       | `Progress` |         527,900 |    20 |
+| [`Fair.large.cfg`](Fair.large.cfg) |      3 |     4 | Yes       | Safety     |       5,612,352 |    21 |
 
 ### Broken rules
 
-| Configuration                             | Broken rule                                             | Violated property      |
-| ----------------------------------------- | ------------------------------------------------------- | ---------------------- |
-| [`keep-group`](Fair.keep-group.cfg)       | Forget a group with its last item                       | `OnlyActiveGroups`     |
-| [`keep-credit`](Fair.keep-credit.cfg)     | Reset the credit of a group without items               | `NoIdleCredit`         |
-| [`never-save`](Fair.never-save.cfg)       | Begin as many turns as it takes to pay for a heavy item | `CreditBound`          |
-| [`credit-held`](Fair.credit-held.cfg)     | Give no credit to a group that is held back             | `CreditBound`          |
-| [`count-items`](Fair.count-items.cfg)     | Charge the weight of an item, not one for each          | `FairShare`            |
-| [`ignore-share`](Fair.ignore-share.cfg)   | Make a turn worth the share of the group                | `FairShare`            |
-| [`charge-choice`](Fair.charge-choice.cfg) | Charge a group only once its item is delivered          | `OnlyDeliveriesCharge` |
+| Configuration                             | Broken rule                                                           | Violated property      |
+| ----------------------------------------- | --------------------------------------------------------------------- | ---------------------- |
+| [`keep-group`](Fair.keep-group.cfg)       | Forget a group with its last item                                     | `OnlyActiveGroups`     |
+| [`keep-credit`](Fair.keep-credit.cfg)     | Reset the credit of a group without items                             | `NoIdleCredit`         |
+| [`never-save`](Fair.never-save.cfg)       | Begin as many turns as it takes to pay for a heavy item               | `CreditBound`          |
+| [`credit-held`](Fair.credit-held.cfg)     | Give no credit to a group that is held back                           | `CreditBound`          |
+| [`keep-turn`](Fair.keep-turn.cfg)         | End the turn of a group that is held back, without what is left of it | `CreditBound`          |
+| [`count-items`](Fair.count-items.cfg)     | Charge the weight of an item, not one for each                        | `FairShare`            |
+| [`ignore-share`](Fair.ignore-share.cfg)   | Make a turn worth the share of the group                              | `FairShare`            |
+| [`charge-choice`](Fair.charge-choice.cfg) | Charge a group only once its item is delivered                        | `OnlyDeliveriesCharge` |

@@ -40,6 +40,7 @@ export class Scheduler<T> {
   readonly #fairness: Fairness<T, undefined> | undefined
   readonly #time: Pick<Clock, 'monotonicNow'> & Timer
   #choice: Choice<T> | undefined
+  #charges = 0
   #failure: { readonly reason: unknown } | undefined
 
   /** @throws {TypeError} if the time source cannot start timers. */
@@ -60,6 +61,11 @@ export class Scheduler<T> {
   /** Why the scheduler decides nothing anymore. */
   get failure(): { readonly reason: unknown } | undefined {
     return this.#failure
+  }
+
+  /** How often a group was charged. Each time can change which one is next. */
+  get charges(): number {
+    return this.#charges
   }
 
   /** The number of groups that have values. */
@@ -124,9 +130,11 @@ export class Scheduler<T> {
     if (item.group !== undefined) this.#fairness?.leave(item.group)
   }
 
-  /** Charges the group of an item that is about to be delivered. */
+  /** Charges the group of an item that is about to be delivered, if groups take turns. */
   charge({ award, weight }: ScheduledItem<T>): void {
-    if (award !== undefined) this.#fairness?.charge(award, weight)
+    if (award === undefined) return
+    this.#charges++
+    this.#fairness?.charge(award, weight)
   }
 
   /** Rechecks the caller before the anticipated buffer change can commit. */
@@ -199,22 +207,18 @@ export class Scheduler<T> {
     const wasRunning = standstill.begin('scheduler')
     try {
       const now = instant ?? this.#time.monotonicNow()
-      if (this.#fairness === undefined) return this.#ask(items, now)
-      return this.#chooseFairly(this.#fairness, { items, now })
+      return this.#fairness === undefined ? this.#ask(items, now) : this.#askGroups(items, now)
     } finally {
       standstill.end(wasRunning)
     }
   }
 
   /** Asks the scheduler about each group in turn, until it is clear which one is next. */
-  #chooseFairly(
-    fairness: Fairness<T, undefined>,
-    { items, now }: { readonly items: readonly ScheduledItem<T>[]; readonly now: MonotonicInstant },
-  ): Choice<T> {
+  #askGroups(items: readonly ScheduledItem<T>[], now: MonotonicInstant): Choice<T> {
     const itemsOf = Map.groupBy(items, ({ group }) => group)
     const selected = new Map<Group<undefined>, ScheduledItem<T>>()
     let earliest: WakeUp | undefined
-    const award = fairness.award((group) => {
+    const award = this.#fairness?.award((group) => {
       // A group has none if all of them are about to be evicted.
       const own = itemsOf.get(group)
       if (own === undefined) return undefined
@@ -228,7 +232,10 @@ export class Scheduler<T> {
     })
     const item = award && selected.get(award.group)
     if (award === undefined || item === undefined) return earliest ?? WAIT
-    return { kind: 'select', item, award: { ...award, candidates: new Set(selected.keys()) } }
+    // Only turns that begin depend on who could have had one.
+    if (award.turns === 0) return { kind: 'select', item, award }
+    const candidates = new Set(selected.keys())
+    return { kind: 'select', item, award: { ...award, candidates } }
   }
 
   /** @throws whatever the scheduler throws, or an error if its decision is invalid. */
