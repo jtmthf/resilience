@@ -31,9 +31,10 @@ export class AsyncSignal {
   #oldestTicket = 0
   readonly #autoReset: boolean
   /** Listeners that run while waits end can use the signal, so every state change goes through here. */
-  readonly #operations = new OperationStack<'set' | 'reset' | 'close'>((operation) => {
-    if (operation === 'close') return this.#commit('closed')
-    if (operation === 'set') return this.#autoReset ? this.#deliver() : this.#commit('set')
+  readonly #operations = new OperationStack<'set' | 'reset' | 'close'>((operation): boolean => {
+    if (operation === 'close') return this.#operations.endAll('closed', this.#group)
+    if (operation === 'set')
+      return this.#autoReset ? this.#deliver() : this.#operations.endAll('set', this.#group)
     if (this.#state === 'set') this.#state = 'unset'
     return true
   })
@@ -125,27 +126,16 @@ export class AsyncSignal {
     return true
   }
 
-  /**
-   * Changes state and ends every wait, unless the signal is closed. Returns
-   * false if operations that listeners requested must go first.
-   */
-  #commit(state: 'set' | 'closed'): boolean {
-    for (const waiter of this.#waiters.values()) {
-      waiter.catchUp()
-      if (this.#operations.interrupted) return false
-    }
-    // An operation that a listener requested can have closed the signal.
-    if (this.#state === 'closed') return true
-    this.#state = state
-    const waiters = this.#waiters
-    if (waiters.size === 0) return true
-    this.#waiters = new Map()
-    const error = state === 'closed' ? new ClosedError() : undefined
-    for (const waiter of waiters.values()) {
-      if (error === undefined) waiter.resolve(nothing)
-      else waiter.reject(error)
-    }
-    for (const waiter of waiters.values()) waiter.release()
-    return true
+  readonly #group = {
+    values: (waiters: Map<number, Waiter>): Iterable<Waiter> => waiters.values(),
+    current: (): Map<number, Waiter> => this.#waiters,
+    detach: (state: 'set' | 'closed'): Map<number, Waiter> | undefined => {
+      if (this.#state === 'closed') return undefined
+      this.#state = state
+      const waiters = this.#waiters
+      if (waiters.size === 0) return undefined
+      this.#waiters = new Map()
+      return waiters
+    },
   }
 }

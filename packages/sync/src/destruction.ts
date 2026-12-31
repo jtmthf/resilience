@@ -1,3 +1,4 @@
+import type { Resource } from './idle-resources.js'
 import { dispose } from './lease.js'
 
 export type DestructionOutcome =
@@ -6,19 +7,26 @@ export type DestructionOutcome =
 
 /**
  * Runs the most specific cleanup for each retired resource and counts unfinished destructions.
- * Slots are reserved with `reserve` before callbacks run, so a batch accounts for all of itself
- * before its first destroy call.
+ * Count the entire selection before cancelling the idle timer or running cleanup. Either
+ * callback can reenter the pool and must see every retired slot accounted for.
  */
 export class Destruction<T> {
   #active = 0
   readonly #destroy: ((value: T) => void | PromiseLike<void>) | undefined
+  readonly #disarmIfEmpty: () => void
   readonly #settled: (value: T, outcome: DestructionOutcome) => void
 
-  constructor(
-    destroy: ((value: T) => void | PromiseLike<void>) | undefined,
-    settled: (value: T, outcome: DestructionOutcome) => void,
-  ) {
+  constructor({
+    destroy,
+    disarmIfEmpty,
+    settled,
+  }: {
+    readonly destroy: ((value: T) => void | PromiseLike<void>) | undefined
+    readonly disarmIfEmpty: () => void
+    readonly settled: (value: T, outcome: DestructionOutcome) => void
+  }) {
     this.#destroy = destroy
+    this.#disarmIfEmpty = disarmIfEmpty
     this.#settled = settled
   }
 
@@ -26,14 +34,16 @@ export class Destruction<T> {
     return this.#active
   }
 
-  /** Counts a slot as destroying before its cleanup runs. */
-  reserve(): void {
+  retire(resource: Resource<T>): Promise<void> {
     this.#active++
+    this.#disarmIfEmpty()
+    return this.#execute(resource.value)
   }
 
-  /** Runs cleanup for a slot already reserved. Never rejects. */
-  run(value: T): Promise<void> {
-    return this.#execute(value)
+  retireAll(resources: readonly Resource<T>[]): void {
+    this.#active += resources.length
+    this.#disarmIfEmpty()
+    for (const resource of resources) void this.#execute(resource.value)
   }
 
   // Convert a synchronous throw into a rejection so the await below always suspends a microtask,

@@ -1,3 +1,12 @@
+import { ClosedError } from './errors.js'
+import { nothing, type Waiter } from './waiter.js'
+
+interface Group<State, Waiters> {
+  readonly current: () => Waiters
+  readonly detach: (state: State) => Waiters | undefined
+  readonly values: (waiters: Waiters) => Iterable<Waiter>
+}
+
 /**
  * Runs operations that catch up waiters. Catching up can run abort listeners,
  * and a listener can request more operations on the same primitive. Those
@@ -26,6 +35,29 @@ export class OperationStack<T extends string | object> {
   /** Whether a listener has requested operations that the one in progress must let go first. */
   get interrupted(): boolean {
     return this.#requests !== undefined
+  }
+
+  /**
+   * A listener can change the live group, so detach only after an uninterrupted pass.
+   * Releasing a subscription can interrupt a peer. Fix every outcome before releasing any.
+   */
+  endAll<State extends 'set' | 'closed', Waiters>(
+    state: State,
+    group: Group<State, Waiters>,
+  ): boolean {
+    for (const waiter of group.values(group.current())) {
+      waiter.catchUp()
+      if (this.interrupted) return false
+    }
+    const detached = group.detach(state)
+    if (detached === undefined) return true
+    const error = state === 'closed' ? new ClosedError() : undefined
+    for (const waiter of group.values(detached)) {
+      if (error === undefined) waiter.resolve(nothing)
+      else waiter.reject(error)
+    }
+    for (const waiter of group.values(detached)) waiter.release()
+    return true
   }
 
   /** Runs an operation to its end, or leaves it to the run in progress if a listener requests it. */

@@ -156,16 +156,19 @@ it('rejects invalid durations at construction and reports warmup failure without
 
 it('withdraws all excess idle resources before cleanup can borrow one', async () => {
   let calls = 0
+  const destroying: number[] = []
   let waiting: Promise<number> | undefined
   const pool: ResourcePool<number> = new ResourcePool({
     max: 2,
     create: () => ++calls,
     destroy() {
+      destroying.push(pool.destroying)
       waiting ??= pool.use((value) => value)
     },
   })
   await pool.warmup(2)
   pool.resize(0)
+  expect(destroying).toEqual([2, 2])
   expect(pool.pending).toBe(1)
   pool.resize(1)
   expect(await waiting).toBe(3)

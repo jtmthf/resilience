@@ -100,9 +100,15 @@ export class ResourcePool<T> {
     if (onDiagnostic !== undefined && typeof onDiagnostic !== 'function')
       throw new TypeError('Expected an onDiagnostic function')
     this.#idle = new IdleResources({ idleTimeout, time }, (resource) => {
-      void this.#retire(resource)
+      void this.#destruction.retire(resource)
     })
-    this.#destruction = new Destruction(destroy, this.#settled)
+    this.#destruction = new Destruction({
+      destroy,
+      disarmIfEmpty: (): void => {
+        this.#idle.disarmIfEmpty()
+      },
+      settled: this.#settled,
+    })
     this.#supplyPass = {
       demand: this.#demand,
       idle: this.#idle,
@@ -144,16 +150,14 @@ export class ResourcePool<T> {
   }
 
   #trim(): void {
-    // Account for the entire batch before any destroy callback can borrow from the pool.
+    const count = this.size - this.#destruction.active - this.#max
     const excess: Resource<T>[] = []
-    while (this.size - this.#destruction.active > this.#max) {
+    while (excess.length < count) {
       const resource = this.#idle.pop()
       if (!resource) break
-      this.#destruction.reserve()
       excess.push(resource)
     }
-    this.#idle.disarmIfEmpty()
-    for (const resource of excess) void this.#destruction.run(resource.value)
+    this.#destruction.retireAll(excess)
   }
 
   /** The most slots that can be occupied at once. */
@@ -292,7 +296,7 @@ export class ResourcePool<T> {
     const reserved = endDemand(this.#demand, () => new ClosedError('The resource pool was closed'))
     for (const resource of reserved) {
       this.#leased--
-      void this.#retire(resource)
+      void this.#destruction.retire(resource)
     }
     this.#idle.drain()
     this.#checkDrain()
@@ -405,14 +409,13 @@ export class ResourcePool<T> {
       this.#discard(resource, recipient)
       return
     }
-    if (recipient) this.#demand.supplyFromFirst(recipient)
-    void this.#offer(resource)
+    void this.#offer(resource, recipient)
   }
 
   /** Destroys a resource that its recipient cannot have, and finds the recipient another. */
   #discard(resource: Resource<T>, recipient: Request<T> | undefined): void {
-    if (recipient) this.#demand.supplyFromLast(recipient)
-    void this.#retire(resource)
+    if (recipient) this.#demand.discard(recipient)
+    void this.#destruction.retire(resource)
     this.#supply()
   }
 
@@ -457,14 +460,15 @@ export class ResourcePool<T> {
   }
 
   /** Routes a resource that needs no check to the first caller, idle storage or destruction. */
-  #offer(resource: Resource<T>): Promise<void> {
-    if (this.#closed || this.#excessive) return this.#retire(resource)
-    const request = this.#demand.first
-    if (request === undefined) {
+  #offer(resource: Resource<T>, recipient?: Request<T>): Promise<void> {
+    if (this.#closed || this.#excessive) return this.#destruction.retire(resource)
+    const reservation = this.#demand.offer(resource, recipient)
+    if (reservation === undefined) {
       this.#idle.push(resource)
       return settled
     }
-    const leavesSpare = this.#demand.reserve(resource, request)
+    const leavesSpare = 'reservedWithSpare' in reservation
+    const request = leavesSpare ? reservation.reservedWithSpare : reservation
     this.#leased++
     // The last interruption check can run listeners, so it must not happen inside a release.
     void settled.then(() => this.#fulfill(request, resource))
@@ -501,7 +505,7 @@ export class ResourcePool<T> {
   readonly #restore = (resource: Resource<T>): Promise<void> => {
     this.#leased--
     let result: Promise<void>
-    if (resource.invalid) result = this.#retire(resource)
+    if (resource.invalid) result = this.#destruction.retire(resource)
     else if (!this.#validate || this.#closed || this.#excessive || !this.#demand.first)
       result = this.#offer(resource)
     else {
@@ -513,13 +517,6 @@ export class ResourcePool<T> {
     }
     if (this.#closed) this.#checkDrain()
     return result
-  }
-
-  #retire(resource: Resource<T>): Promise<void> {
-    // Reserve the slot first: cancelling the idle timer can run callbacks that reenter the pool.
-    this.#destruction.reserve()
-    this.#idle.disarmIfEmpty()
-    return this.#destruction.run(resource.value)
   }
 
   readonly #settled = (value: T, outcome: DestructionOutcome): void => {
