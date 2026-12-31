@@ -178,7 +178,8 @@ function recordContext(
 /**
  * Cancelling first records the cancellation throughout the subtree, then aborts
  * the native signals from the leaves up. Listeners run only in the second
- * step, so nothing they do can replace a recorded source or reason.
+ * step, so nothing they do can replace a recorded source or reason. If a clock
+ * or timer asks for the second step early, the rest is recorded first.
  */
 class Scope implements CancellationScope {
   /** Created when something first reads the signal, which most scopes never see. */
@@ -219,6 +220,8 @@ class Scope implements CancellationScope {
   }
 
   #adopt(child: Scope): void {
+    // The clock or timer of the child can have cancelled this scope meanwhile.
+    if (this.#request !== undefined) return child.#inherit(this.#request)
     this.#children ??= new Set()
     this.#children.add(child)
   }
@@ -372,6 +375,8 @@ class Scope implements CancellationScope {
     const top = this.#recordExternal(undefined, ignoreClockErrors) ?? this
     if (top.#request !== undefined) top.#abort()
     if (this.#request === undefined) this.#deadlineEnforcer.#expireIfDue(ignoreClockErrors)
+    // The clock can have cancelled this scope and then failed before anyone was told.
+    if (this.#request !== undefined) this.#abort()
     return this.#request
   }
 
@@ -458,7 +463,8 @@ class Scope implements CancellationScope {
     request: Request,
     { notifying, ignoreClockErrors = false }: RecordContext = STRICT_RECORD,
   ): void {
-    this.#request = request
+    // Reading a clock to choose the request can already have cancelled this scope.
+    this.#request ??= request
     this.#release()
     if (this.#children === undefined) return
     const recorded: Scope[] = [this]
@@ -466,13 +472,13 @@ class Scope implements CancellationScope {
       for (const child of scope.#children ?? []) {
         if (child.#request !== undefined) continue
         const external = child.#external
+        let received = scope.#request
         if (external?.aborted === true && external !== notifying) {
-          child.#request = child.#winner(externalRequest(external), ignoreClockErrors)
-        } else if (child.#deadline !== scope.#deadline && scope.#request !== undefined) {
-          child.#request = child.#winner(scope.#request, ignoreClockErrors)
-        } else {
-          child.#request = scope.#request
+          received = child.#winner(externalRequest(external), ignoreClockErrors)
+        } else if (child.#deadline !== scope.#deadline && received !== undefined) {
+          received = child.#winner(received, ignoreClockErrors)
         }
+        child.#request ??= received
         child.#release()
         recorded.push(child)
       }
@@ -493,12 +499,31 @@ class Scope implements CancellationScope {
     return this.#expired(ignoreClockErrors) ? deadlineRequest() : request
   }
 
-  /** Aborts the recorded subtree's signals, descendants first, and releases it. */
+  /**
+   * Records the request of a cancelled parent unless there is an earlier one.
+   * Reading a clock here could recurse without end, so this misses a deadline
+   * that has passed unnoticed. An external signal that has aborted always wins.
+   */
+  #inherit(request: Request | undefined): void {
+    this.#request ??= this.#external?.aborted === true ? externalRequest(this.#external) : request
+    this.#release()
+  }
+
+  /**
+   * Aborts the recorded subtree's signals, descendants first, and releases it.
+   * A clock or timer can ask for this while the subtree is still being recorded,
+   * or have failed then, so this first records whoever is left.
+   */
   #abort(): void {
     if (this.#aborted) return
     if (this.#children === undefined) return this.#notify()
     const scopes: Scope[] = [this]
-    for (const scope of scopes) for (const child of scope.#children ?? []) scopes.push(child)
+    for (const scope of scopes) {
+      for (const child of scope.#children ?? []) {
+        if (child.#request === undefined) child.#inherit(scope.#request)
+        scopes.push(child)
+      }
+    }
     for (const scope of scopes.reverse()) scope.#notify()
   }
 
