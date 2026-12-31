@@ -14,7 +14,7 @@ import {
   type EnqueueResult,
 } from './results.js'
 import type { Standstill } from './standstill.js'
-import { closedError, type Weighed } from './waits.js'
+import type { Weighed } from './waits.js'
 
 /** A value and what it counts towards `capacity.weight`. */
 export interface QueueEntry<T> {
@@ -174,7 +174,8 @@ interface OverflowParts<T> {
   readonly buffer: ItemBuffer<T>
   readonly discards: Discards<T>
   readonly standstill: Standstill
-  readonly isClosed: () => boolean
+  /** Why the queue takes no more values. */
+  readonly refusal: () => { readonly reason: unknown } | undefined
 }
 
 /** Applies the strategy of one queue. Its queue publishes the change, runs the delivery and handles discards. */
@@ -199,10 +200,23 @@ export class Overflow<T> {
     if (typeof strategy === 'function') {
       const decision = this.#consult(strategy, offer)
       // This can run listeners that use the queue, so the decision is only validated afterwards.
-      const interruption = interruptionOf(options)
-      if (interruption !== undefined) throw interruption.reason
-      if (this.#parts.isClosed()) throw closedError()
-      return this.#carryOut(decision, offer)
+      const refusal = interruptionOf(options) ?? this.#parts.refusal()
+      if (refusal !== undefined) throw refusal.reason
+      switch (decision.kind) {
+        case 'wait':
+          return undefined
+        case 'reject':
+          return FULL
+        case 'discard':
+          return this.#discard(offer)
+        case 'evict': {
+          const { buffer } = this.#parts
+          const victims = buffer.victims(decision.items, offer.weight)
+          const item = buffer.placeInstead(offer, victims)
+          buffer.checkInterruption(item, options)
+          return this.#replace(item, victims)
+        }
+      }
     }
     switch (strategy) {
       case 'wait':
@@ -211,8 +225,12 @@ export class Overflow<T> {
         return FULL
       case 'discard-incoming':
         return this.#discard(offer)
-      case 'evict-oldest':
-        return this.#replace(offer)
+      case 'evict-oldest': {
+        const { buffer } = this.#parts
+        const item = buffer.placeInstead(offer)
+        buffer.checkInterruption(item, options)
+        return this.#replace(item)
+      }
       case 'evict-lowest':
         return this.#displace(offer)
     }
@@ -232,26 +250,11 @@ export class Overflow<T> {
     }
   }
 
-  #carryOut(decision: Decision<T>, offer: Weighed<T>): EnqueueResult | undefined {
-    switch (decision.kind) {
-      case 'wait':
-        return undefined
-      case 'reject':
-        return FULL
-      case 'discard':
-        return this.#discard(offer)
-      case 'evict':
-        return this.#replace(offer, this.#parts.buffer.victims(decision.items, offer.weight))
-    }
-  }
-
   /** Accepts the value in place of the victims, or of as many of the oldest values as it takes. */
-  #replace({ value, weight }: Weighed<T>, victims?: readonly Item<T>[]): AcceptedItem {
+  #replace(item: Item<T>, victims?: readonly Item<T>[]): AcceptedItem {
     const { buffer } = this.#parts
-    // Ranking it can fail, so it comes before any change.
-    const item = buffer.place(value, weight)
-    if (victims === undefined) this.#evictOldest(weight)
-    else for (const victim of victims) this.#evict(victim)
+    if (victims === undefined) this.#evictOldest(item.weight)
+    else for (const victim of victims) this.#evict(victim, true)
     buffer.add(item)
     return ACCEPTED
   }
@@ -278,12 +281,12 @@ export class Overflow<T> {
   #evictOldest(weight: number): void {
     const { buffer } = this.#parts
     for (let item = buffer.first; item !== undefined && !buffer.fits(weight); item = buffer.first) {
-      this.#evict(item)
+      this.#evict(item, true)
     }
   }
 
-  #evict(item: Item<T>): void {
-    this.#parts.buffer.delete(item)
+  #evict(item: Item<T>, replacing = false): void {
+    this.#parts.buffer.delete(item, replacing)
     this.#parts.discards.add(item.value, 'overflow')
   }
 }

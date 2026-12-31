@@ -1,6 +1,6 @@
 import type { Delivery } from './delivery.js'
 
-type Decider = 'order' | 'overflow strategy'
+type Decider = 'order' | 'overflow strategy' | 'scheduler'
 
 /** Keeps one queue as it is while application code decides something about its values. */
 export class Standstill {
@@ -19,13 +19,18 @@ export class Standstill {
   }
 
   /** Refuses changes until {@link end} receives what this returns. */
-  begin(decider: Decider): boolean {
+  begin(decider: Decider): Decider | boolean {
+    const previous = this.#decider
     this.#decider = decider
-    return this.#delivery.pause()
+    return previous ?? this.#delivery.pause()
   }
 
-  end(wasRunning: boolean): void {
-    this.#decider = undefined
-    this.#delivery.resume(wasRunning)
+  end(previous: Decider | boolean): void {
+    if (typeof previous === 'boolean') {
+      this.#decider = undefined
+      this.#delivery.resume(previous)
+    } else {
+      this.#decider = previous
+    }
   }
 }

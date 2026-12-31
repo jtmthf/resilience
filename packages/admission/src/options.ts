@@ -1,4 +1,4 @@
-import type { Clock } from '@resiliencejs/time'
+import type { Clock, Timer } from '@resiliencejs/time'
 import type { QueueBoundOptions } from './bounds.js'
 import type { DiscardHandler } from './discards.js'
 import type { QueueEventHandler } from './events.js'
@@ -11,8 +11,11 @@ export interface QueueOptions<T> extends QueueBoundOptions {
    * Producers and consumers are served in the order they arrived either way.
    */
   readonly order?: QueueOrder<T> | undefined
-  /** Measures how long values wait for `order.ageByOneEvery`. The host's monotonic clock by default. */
-  readonly time?: Pick<Clock, 'monotonicNow'> | undefined
+  /**
+   * Measures how long values wait for `order.ageByOneEvery`. With `order.schedule`, it
+   * supplies every instant and also has to start timers. The host's time by default.
+   */
+  readonly time?: (Pick<Clock, 'monotonicNow'> & Partial<Timer>) | undefined
   /** What to do with a value that would have to wait for space. Producers wait by default. */
   readonly overflow?: OverflowStrategy<T> | undefined
   /**

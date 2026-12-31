@@ -130,7 +130,8 @@ from `@resiliencejs/admission`. Give it a [capacity](../fixtures/compat/tests/bo
 slow producers down when consumers fall behind, or an
 [overflow strategy](../fixtures/compat/tests/overflow-example.ts) to refuse or discard values instead. An
 [order](../fixtures/compat/tests/order-example.ts) lets urgent values leave first. Priorities can
-[age](../fixtures/compat/tests/aging-example.ts), so that others get their turn. With a [capacity of zero](../fixtures/compat/tests/rendezvous-example.ts),
+[age](../fixtures/compat/tests/aging-example.ts), so that others get their turn. A
+[custom scheduler](../fixtures/compat/tests/schedule-example.ts) can also hold values back until later. With a [capacity of zero](../fixtures/compat/tests/rendezvous-example.ts),
 it tells a producer once a consumer has taken the value.
 
 Prefer callback helpers. If you acquire a permit yourself, release it in `finally` or use

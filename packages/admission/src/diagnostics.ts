@@ -7,7 +7,11 @@ import {
 } from './events.js'
 
 interface QueueParts {
-  readonly buffer: { readonly count: number; readonly weight: number }
+  readonly buffer: {
+    readonly count: number
+    readonly weight: number
+    readonly failure: object | undefined
+  }
   readonly waits: {
     readonly producers: { readonly length: number }
     readonly consumers: { readonly length: number }
@@ -38,6 +42,7 @@ export class Diagnostics implements DiscardObserver {
       waitingProducers: waits.producers.length,
       waitingConsumers: waits.consumers.length,
       closed: isClosed(),
+      failed: buffer.failure !== undefined,
     }
   }
 
@@ -52,11 +57,16 @@ export class Diagnostics implements DiscardObserver {
       waitingProducers: waits.producers.length,
       waitingConsumers: waits.consumers.length,
       closed: isClosed(),
+      failed: buffer.failure !== undefined,
     })
   }
 
   discarded(): void {
     this.publish('item.discarded')
+  }
+
+  schedulerFailed(error: unknown): void {
+    this.#events?.publish({ type: 'scheduler.failed', error, ...this.snapshot() })
   }
 
   failed(error: unknown): void {

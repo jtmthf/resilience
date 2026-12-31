@@ -51,6 +51,7 @@ describe('a queue without a buffer', () => {
       waitingProducers: 1,
       waitingConsumers: 0,
       closed: false,
+      failed: false,
     })
     expect(queue.tryDequeue()).toEqual(item('a'))
     expect(await waiting).toEqual(accepted)

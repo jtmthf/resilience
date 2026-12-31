@@ -91,6 +91,7 @@ export class Queue<T> {
    * @throws {ClosedError} if the queue is closed.
    * @throws whatever a custom overflow strategy throws, or an error if its action is invalid.
    * @throws whatever `order` or its clock throws, or an error if either returns something invalid.
+   * @throws the error of an `order.schedule` that failed earlier, see {@link QueueSnapshot.failed}.
    * @throws {RangeError} if the value weighs more than the queue can ever hold.
    */
   tryEnqueue(value: T): EnqueueResult {
@@ -121,7 +122,10 @@ export class Queue<T> {
   /**
    * Takes the next value at once, or that of the longest waiting producer if
    * the queue has no buffer. Reports `empty` if there is none or earlier
-   * consumers still wait, and `closed` once the queue is closed and has none left.
+   * consumers still wait, and `closed` once the queue is closed and has none left. Also
+   * reports `empty` if `order.schedule` selects none.
+   *
+   * @throws whatever `order.schedule` or its clock throws, or an error if its decision is invalid.
    */
   tryDequeue(): DequeueResult<T> {
     return this.#outlet.tryDequeue()
@@ -132,7 +136,8 @@ export class Queue<T> {
    * the original reason if the wait is interrupted first, or was before it
    * started, and the value stays available to other consumers. Rejects with a
    * {@link ClosedError} once the queue is closed and has no values left, and
-   * with a {@link WaiterLimitError} if too many consumers already wait.
+   * with a {@link WaiterLimitError} if too many consumers already wait. If `order.schedule`
+   * or its clock fails, rejects with that error.
    *
    * The caller owns the value once the promise fulfills, even if an
    * interruption follows before it resumes.

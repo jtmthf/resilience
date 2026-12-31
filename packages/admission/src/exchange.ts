@@ -7,10 +7,14 @@ import type { QueueTransitionType } from './events.js'
 import { ItemBuffer } from './item-buffer.js'
 import type { Item } from './item.js'
 import type { QueueOptions } from './options.js'
+import type { QueueOrder } from './order.js'
 import { Ranking } from './ranking.js'
 import { ACCEPTED } from './results.js'
+import { Scheduler } from './scheduler.js'
+import type { Interruption } from './search.js'
 import { Standstill } from './standstill.js'
 import {
+  closedError,
   Waits,
   type Consumer,
   type EndCause,
@@ -38,12 +42,8 @@ export class Exchange<T> {
   constructor(options: QueueOptions<T>, canWait: boolean) {
     const { onDiscard, onEvent, order, time } = options
     this.bounds = boundsOf(options, canWait)
-    const { standstill } = this
-    this.buffer = new ItemBuffer(
-      this.bounds,
-      order && new Ranking(order, { standstill, clock: time }),
-    )
     this.waits = new Waits(this.bounds)
+    this.buffer = new ItemBuffer(this.bounds, order && this.#arrange(order, time))
     this.diagnostics = new Diagnostics(onEvent, {
       buffer: this.buffer,
       waits: this.waits,
@@ -52,8 +52,25 @@ export class Exchange<T> {
     this.discards = new Discards(onDiscard, this.diagnostics.discardObserver)
   }
 
+  #arrange(order: QueueOrder<T>, time: QueueOptions<T>['time']): Ranking<T> | Scheduler<T> {
+    const { standstill } = this
+    if (order.schedule === undefined) return new Ranking(order, { standstill, clock: time })
+    return new Scheduler(order.schedule, {
+      standstill,
+      time,
+      consumers: this.waits.consumers,
+      isClosed: (): boolean => this.closed,
+      onWake: () => this.delivery.run(),
+    })
+  }
+
   get closed(): boolean {
     return this.#state !== 'open'
+  }
+
+  /** Why the queue takes no more values. */
+  get refusal(): Interruption | undefined {
+    return this.closed ? { reason: closedError() } : this.buffer.failure
   }
 
   /** Whether producers hand values straight to consumers, because the queue has no buffer. */
@@ -74,6 +91,8 @@ export class Exchange<T> {
     this.standstill.refuseReentry()
     if (this.closed) return
     this.#state = 'closed'
+    // A scheduler can decide otherwise now that nothing else will arrive.
+    this.buffer.forgetChoice()
     // A delivery in progress would end the waits only later, when an interruption could come first.
     this.delivery.run(() => this.#endCalls('queue.closed'))
   }
@@ -97,7 +116,16 @@ export class Exchange<T> {
   /** Ends the waits of a consumer that left. */
   leave(waits: readonly Consumer<T>[]): void {
     this.waits.end(waits, 'left')
+    this.forgetIdleChoice()
     this.#report(waits, 'interrupted')
+  }
+
+  /** Cancels an idle wake-up and resumes delivery if cancellation unblocked a producer. */
+  forgetIdleChoice(): void {
+    const producer = this.waits.producers.first
+    this.buffer.forgetIdleChoice()
+    const next = this.waits.producers.first
+    if (next !== undefined && next !== producer) this.delivery.run()
   }
 
   /** Moves a value straight to its consumer. A side that made an immediate call has no wait to end. */
@@ -122,25 +150,60 @@ export class Exchange<T> {
    */
   #advance(): boolean {
     const consumer = this.waits.consumers.first
+    if (consumer !== undefined && this.#prepare()) {
+      this.#handOver(consumer)
+      return true
+    }
+    // Only now, because the scheduler can have interrupted a producer.
     const producer = this.waits.producers.first
-    if (consumer !== undefined && this.buffer.first !== undefined) this.#handOver(consumer)
-    else if (producer !== undefined && this.buffer.fits(producer.weight)) this.#accept(producer)
-    // Only a queue without a buffer can have both and still not fit the value.
-    else if (producer !== undefined && consumer !== undefined) this.#introduce(producer, consumer)
-    else return false
+    if (producer !== undefined && this.buffer.fits(producer.weight)) this.#accept(producer)
+    else if (this.direct && producer !== undefined && consumer !== undefined) {
+      this.#introduce(producer, consumer)
+    } else {
+      // The scheduler can have interrupted the last consumer.
+      this.buffer.forgetIdleChoice()
+      const next = this.waits.producers.first
+      return next !== undefined && next !== producer
+    }
     return true
+  }
+
+  /** Whether a value can go to the first consumer. No call asked for this, so a failure ends every wait. */
+  #prepare(): boolean {
+    try {
+      return this.buffer.prepare()
+    } catch (error) {
+      this.#abandon(error)
+      return false
+    }
+  }
+
+  /** Ends every wait, because the scheduler failed. The queue and its producers keep their values. */
+  #abandon(error: unknown): void {
+    this.buffer.failScheduler(error)
+    // Deadlines that had passed come first, as when the queue closes.
+    for (const { waiter } of this.waits.toArray()) waiter.catchUp()
+    const ended = this.waits.toArray()
+    for (const wait of ended) {
+      this.waits.delete(wait)
+      wait.waiter.reject(error)
+    }
+    this.diagnostics.schedulerFailed(error)
+    this.#report(ended, 'failed')
   }
 
   #handOver(consumer: Consumer<T>): void {
     const { waiter } = consumer
     // The value stays in the queue until the consumer is sure to receive it. Catching up reads the
-    // caller's clock, which can change what comes next without ending the wait.
+    // caller's clock, which can change what comes next without ending the wait. What a scheduler
+    // selected stands, unless it left.
+    const selected = this.buffer.scheduled ? this.buffer.next : undefined
     if (waiter.catchUp()) return
-    const item = this.buffer.next
-    if (item === undefined) return
-    this.buffer.delete(item)
+    const item = selected ?? this.buffer.next
+    if (item === undefined || !this.buffer.holds(item)) return
     this.waits.delete(consumer)
     consumer.give(item.value)
+    this.buffer.delete(item)
     if (this.exhausted) this.#endCalls('item.dequeued')
     else this.diagnostics.publish('item.dequeued')
     waiter.release()
@@ -164,19 +227,27 @@ export class Exchange<T> {
       this.#fail(producer, error)
       return
     }
-    // Ranking the value can interrupt its producer.
+    // Ranking the value can interrupt its producer. A scheduler can also move its deadline.
+    if (this.buffer.scheduled && !waiter.ended) {
+      const previous = this.standstill.begin('scheduler')
+      try {
+        waiter.catchUp()
+      } finally {
+        this.standstill.end(previous)
+      }
+    }
     if (waiter.ended) {
       this.buffer.withdraw(item)
       return
     }
     this.waits.delete(producer)
-    this.buffer.add(item)
     waiter.resolve(() => ACCEPTED)
+    this.buffer.add(item)
     this.diagnostics.publish('item.enqueued')
     waiter.release()
   }
 
-  /** Ends the wait of a producer whose value could not be ranked. The call that made space did nothing wrong. */
+  /** Ends the wait of a producer whose value could not be placed. The call that made space did nothing wrong. */
   #fail(producer: Producer<T>, error: unknown): void {
     const { waiter } = producer
     if (waiter.ended) return
@@ -204,7 +275,7 @@ export class Exchange<T> {
     this.#report(ended, 'closed')
   }
 
-  #report(waits: readonly Wait<T>[], transition: 'closed' | 'interrupted'): void {
+  #report(waits: readonly Wait<T>[], transition: 'closed' | 'failed' | 'interrupted'): void {
     for (const { side, waiter } of waits) {
       this.diagnostics.publish(`${side}.${transition}`)
       waiter.release()

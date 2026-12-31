@@ -11,6 +11,8 @@ import {
   type QueueCapacity,
   type QueueEvent,
   type QueueIterator,
+  type QueueOrder,
+  type QueueScheduler,
 } from '@resiliencejs/admission'
 import {
   classifyOutcome,
@@ -489,6 +491,15 @@ const aging = new Queue({
   overflow: 'evict-lowest',
 })
 export const oldest: DequeueResult<{ readonly urgent?: number }> = aging.tryDequeue()
+const whenDueFirst: QueueScheduler<{ readonly due?: number }> = ({ eligible, now, closed }) => {
+  const entry = eligible.find(({ value }) => value.due !== undefined)
+  if (entry !== undefined) return { kind: 'select', entry }
+  return closed ? { kind: 'wait' } : { kind: 'wake', at: now.add(Duration.seconds(1)) }
+}
+const scheduled = new Queue({ order: { schedule: whenDueFirst } })
+export const whenDue: Promise<DequeuedItem<{ readonly due?: number }>> = scheduled.dequeue()
+// @ts-expect-error a scheduler decides alone
+export const both: QueueOrder<number> = { schedule: () => ({ kind: 'wait' }), priority: () => 0 }
 // @ts-expect-error the order decides what the queue holds
 ordered.tryEnqueue({ urgent: 1 })
 export const refusedWhenFull: boolean = QueueFullError.is(replaced)

@@ -3,6 +3,7 @@ import { interruptionOf, Waiter } from '@resiliencejs/sync/internal'
 import { checkedWeight } from './bounds.js'
 import { QueueFullError } from './errors.js'
 import type { Exchange } from './exchange.js'
+import type { Item } from './item.js'
 import type { QueueOptions } from './options.js'
 import { Overflow, type OverflowStrategy } from './overflow.js'
 import {
@@ -34,7 +35,7 @@ export class Intake<T> {
       buffer: exchange.buffer,
       discards: exchange.discards,
       standstill: exchange.standstill,
-      isClosed: (): boolean => exchange.closed,
+      refusal: (): Interruption | undefined => exchange.refusal,
     })
   }
 
@@ -59,7 +60,7 @@ export class Intake<T> {
       const weight = this.#weigh(value)
       const interruption = interruptionOf(options)
       if (interruption !== undefined) return Promise.reject(interruption.reason)
-      if (this.#offer(value, weight)) return Promise.resolve(ACCEPTED)
+      if (this.#accept(this.#place(value, weight), options)) return Promise.resolve(ACCEPTED)
       const offered = this.#offerDirectly(value, options)
       if (offered === 'accepted') return Promise.resolve(ACCEPTED)
       if (offered !== undefined) return Promise.reject(offered.reason)
@@ -91,12 +92,49 @@ export class Intake<T> {
     return checkedWeight(weigh(value), this.#exchange.bounds)
   }
 
-  /** Accepts the value if that needs no wait. If ranking it throws, nothing changed. */
+  /** Accepts a synchronous offer if it fits and no producer is ahead. */
   #offer(value: T, weight: number): boolean {
     const { buffer, delivery, diagnostics, waits } = this.#exchange
-    if (this.#exchange.closed) throw closedError()
+    const { refusal } = this.#exchange
+    if (refusal !== undefined) throw refusal.reason
     if (waits.producers.first !== undefined || !buffer.fits(weight)) return false
-    buffer.add(buffer.place(value, weight))
+    const item = buffer.scheduled
+      ? this.#placeScheduled(value, weight)
+      : buffer.place(value, weight)
+    buffer.add(item)
+    diagnostics.publish('item.enqueued')
+    delivery.run()
+    return true
+  }
+
+  /** Stages an offer for an enqueue that can still be interrupted before acceptance. */
+  #place(value: T, weight: number): Item<T> | undefined {
+    const { buffer, waits } = this.#exchange
+    const { refusal } = this.#exchange
+    if (refusal !== undefined) throw refusal.reason
+    if (waits.producers.first !== undefined || !buffer.fits(weight)) return undefined
+    return buffer.scheduled ? this.#placeScheduled(value, weight) : buffer.place(value, weight)
+  }
+
+  #placeScheduled(value: T, weight: number): Item<T> {
+    try {
+      return this.#exchange.buffer.place(value, weight)
+    } catch (error) {
+      this.#exchange.delivery.run()
+      throw error
+    }
+  }
+
+  #accept(item: Item<T> | undefined, options?: WaitOptions): boolean {
+    if (item === undefined) return false
+    const { buffer, delivery, diagnostics } = this.#exchange
+    try {
+      buffer.checkInterruption(item, options)
+    } catch (error) {
+      delivery.run()
+      throw error
+    }
+    buffer.add(item)
     diagnostics.publish('item.enqueued')
     delivery.run()
     return true
@@ -158,8 +196,9 @@ export class Intake<T> {
     })
     if (waiter.ended) return waiter.promise
     // Following the sources reads the caller's clock, which can have used the queue meanwhile.
-    if (this.#exchange.closed || waits.producers.full) {
-      waiter.reject(this.#exchange.closed ? closedError() : this.#exchange.refuse(waits.producers))
+    const { refusal } = this.#exchange
+    if (refusal !== undefined || waits.producers.full) {
+      waiter.reject(refusal === undefined ? this.#exchange.refuse(waits.producers) : refusal.reason)
       waiter.release()
       return waiter.promise
     }

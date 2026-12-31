@@ -8,9 +8,17 @@ export type {
   QueueSnapshot,
   QueueTransition,
   QueueTransitionType,
+  SchedulerFailure,
 } from './events.js'
 export type { OverflowAction, OverflowStrategy, QueueEntry, QueueOverflow } from './overflow.js'
-export type { ItemMetadata, QueueComparator, QueueOrder, QueuePriority } from './order.js'
+export type {
+  ItemMetadata,
+  QueueComparator,
+  QueueOrder,
+  QueuePriority,
+  RankedOrder,
+  ScheduledOrder,
+} from './order.js'
 export type { QueueOptions } from './options.js'
 export { Queue } from './queue.js'
 export type {
@@ -20,4 +28,5 @@ export type {
   DiscardedItem,
   EnqueueResult,
 } from './results.js'
+export type { SchedulerView, QueueScheduler, ScheduleDecision, ScheduledEntry } from './schedule.js'
 export type { QueueIterator } from './waits.js'

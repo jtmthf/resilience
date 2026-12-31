@@ -134,6 +134,22 @@ If autonomous scheduling fails with no initiating caller to receive the error, m
 failed, fail its pending requests with the underlying error and expose the failure through diagnostics.
 Preserve existing ownership.
 
+`order.schedule` replaces the other orders and decides alone. A queue asks it only when a consumer could receive an
+item. Unlike a priority or comparator, it therefore runs as items leave, so the queue decides early enough to blame
+the right call. An enqueue for a waiting consumer decides about the items that the queue would then hold, before it
+evicts or accepts any. If that fails, only that enqueue does, also for a producer that waited. A dequeue with nobody
+ahead of it decides for itself. No call is to blame for a decision after a handoff, a wake-up or closure. A failure
+then ends every wait with the error, including those of producers, and refuses later calls. Closing still
+takes effect. The items stay until the queue is disposed, which can recover them.
+
+A decision stands while consumers wait, until the queue changes or the wake-up is due. Only the current decision
+can wake the queue. A call starts a replacement timer before committing, so the earlier wake-up stays in effect if
+starting its replacement fails. The queue cancels superseded timers and cancels its current timer when nobody
+waits. An item accepted for a waiting consumer arrives at the instant of the decision, so
+one reading of the clock serves both. The scheduler learns whether the queue is closed, because one that waits
+for more items would otherwise hold back the last ones forever. Interruption is checked again after the
+decision. That can run listeners that use the queue, but the selected item is still delivered unless it left.
+
 ## Queue deadlines (53)
 
 Separate producer waits for space, expiration of accepted items and consumer waits for delivery. Support relative

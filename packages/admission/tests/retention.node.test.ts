@@ -3,10 +3,13 @@ import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { createCancellationScope } from '@resiliencejs/cancellation'
 import { expect, it } from 'vitest'
-import { Queue } from '../src/index.js'
+import { Queue, type QueueScheduler } from '../src/index.js'
 
 setFlagsFromString('--expose-gc')
 const collectGarbage = runInNewContext('gc') as () => void
+
+const selectFirst: QueueScheduler<object> = ({ eligible: [entry] }) =>
+  entry === undefined ? { kind: 'wait' } : { kind: 'select', entry }
 
 async function countRetained(references: readonly WeakRef<object>[]): Promise<number> {
   // A WeakRef keeps its target alive until the current job ends.
@@ -21,6 +24,8 @@ it.each([
   ['producer', undefined],
   ['consumer', undefined],
   ['producer', { compare: () => 0 }],
+  ['producer', { schedule: selectFirst }],
+  ['consumer', { schedule: selectFirst }],
 ] as const)(
   'releases values once delivered, when the %s came first with the order %o',
   async (first, order) => {
@@ -45,6 +50,7 @@ it.each([
       waitingProducers: 0,
       waitingConsumers: 0,
       closed: false,
+      failed: false,
     })
   },
 )
@@ -83,6 +89,7 @@ it('releases interrupted waits while the queue and signal live on', async () => 
     waitingProducers: 0,
     waitingConsumers: 0,
     closed: false,
+    failed: false,
   })
 })
 
@@ -111,6 +118,7 @@ it('releases discarded values and iterators that were left while the queue lives
     waitingProducers: 0,
     waitingConsumers: 0,
     closed: true,
+    failed: false,
   })
 })
 

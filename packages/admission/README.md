@@ -322,6 +322,7 @@ runs on every supported host.
 - Producers and consumers are still served in the order they started to wait. The order affects only values that
   the queue holds, so an urgent one waits its turn for space.
 - Values that keep being overtaken can stay forever, unless their [priorities age](#letting-priorities-age).
+- To hold values back or decide as time passes, [write a scheduler](#scheduling-by-your-own-rules).
 - `'evict-oldest'`, the `buffered` entries of an [overflow function](#choosing-what-overflows) and disposal still
   go by arrival.
 - [Without a buffer](#handing-values-over-directly) there is nothing to order, so `order` is invalid.
@@ -407,6 +408,105 @@ How long that takes depends on how many values arrive in the meantime and how fa
   the enqueue fails and the producer keeps the value.
 - A priority that is too large to convert to nanoseconds is refused with a `RangeError`.
 - Aging needs a `priority`. It is invalid with `compare`, which decides alone.
+
+### Scheduling by your own rules
+
+Set `order: { schedule }` to decide about every delivery yourself. The function can also hold all values back, until
+the queue changes or until a later time, without polling.
+
+```ts
+import { Queue, type SchedulerView, type ScheduleDecision } from '@resiliencejs/admission'
+import type { WaitOptions } from '@resiliencejs/sync'
+import { MonotonicInstant, type Clock, type Duration, type Timer } from '@resiliencejs/time'
+
+export interface Reminder {
+  readonly text: string
+  /** How long after it was added the reminder is due. */
+  readonly delay: Duration
+}
+
+/** Picks the reminder that is due first, or sleeps until then. */
+function earliest({ eligible, now }: SchedulerView<Reminder>): ScheduleDecision<Reminder> {
+  const due = eligible.map((entry) => ({ entry, at: entry.enqueuedAt.add(entry.value.delay) }))
+  const [first] = due.toSorted((left, right) => MonotonicInstant.compare(left.at, right.at))
+  if (first === undefined) return { kind: 'wait' }
+  const { entry, at } = first
+  return MonotonicInstant.compare(at, now) > 0 ? { kind: 'wake', at } : { kind: 'select', entry }
+}
+
+/** Delivers each reminder once it is due. */
+export class Reminders {
+  readonly #reminders: Queue<Reminder>
+
+  /** Tests can control the time. */
+  constructor(time?: Pick<Clock, 'monotonicNow'> & Timer) {
+    this.#reminders = new Queue<Reminder>({ order: { schedule: earliest }, time })
+  }
+
+  add(reminder: Reminder): void {
+    this.#reminders.tryEnqueue(reminder)
+  }
+
+  /** Delivers reminders until none are left after {@link close}. */
+  async deliver(notify: (text: string) => Promise<void>, options?: WaitOptions): Promise<void> {
+    for await (const { text } of this.#reminders.items(options)) await notify(text)
+  }
+
+  /** Accepts no more reminders. Those that are left are still delivered when they are due. */
+  close(): void {
+    this.#reminders.close()
+  }
+}
+```
+
+The [tested example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/schedule-example.ts)
+runs on every supported host.
+
+The queue calls `schedule({ eligible, now, closed })` when a consumer could receive a value. `eligible` lists the
+values it holds, oldest first, each as an entry with its `value`, its `weight` and `enqueuedAt`, when the queue
+accepted it. `now` is the instant to decide by, and `closed` tells whether nothing else will arrive. Return one of:
+
+| Decision                    | What the queue does                                                                                      |
+| --------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `{ kind: 'select', entry }` | Delivers the value of this entry of `eligible`                                                           |
+| `{ kind: 'wake', at }`      | Delivers nothing. Decides again at this `MonotonicInstant`, which is later than `now`, or after a change |
+| `{ kind: 'wait' }`          | Delivers nothing. Decides again after a change: a value arrives or leaves, or the queue closes           |
+
+While values are held back, `tryDequeue()` returns `{ kind: 'empty' }` and `dequeue()` waits.
+
+You are responsible for progress. The queue does not notice values that are never selected:
+
+- Consumers wait for as long as the function returns `wait`, even on a closed queue. Select what is left once
+  `closed` is true, or ask for a wake-up.
+- To age values, compare `now` with `enqueuedAt`. If the result can change with time alone while every value is held
+  back, ask for a wake-up at that time.
+- A wake-up can be late, but does not come early. Each one costs a timer, so do not ask for many in quick succession.
+- The function sees every value each time. With many values, a [priority or comparator](#choosing-what-leaves-first)
+  is faster.
+
+The queue takes care of the rest. Consumers are served in the order they started to wait. An interrupted one receives
+nothing, even if the function interrupts it. An `enqueue()` that needs no wait
+is different: if the function interrupts it, that comes too late. The timer is cancelled once nobody waits.
+
+The function has to answer synchronously and depend only on its argument. If it, or a listener or observer it
+triggers, tries to enqueue, dequeue, close or dispose meanwhile, that call fails with an error. If it throws or its
+decision is invalid, what happens depends on why the queue asked:
+
+| The queue asked because of                        | What fails                                                                                                      |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| A `dequeue()` or `tryDequeue()` with nobody ahead | That call. The values stay                                                                                      |
+| A value that arrives while a consumer waits       | Its `enqueue()` or `tryEnqueue()`. The producer keeps the value, nothing is evicted and consumers go on waiting |
+| A wake-up, a value that left or `close()`         | The scheduler, for good                                                                                         |
+
+In the last case no caller can be told, so every waiting `enqueue()` and `dequeue()` rejects with the error. `onEvent`
+receives `scheduler.failed` with it, and `snapshot().failed` is `true`. Later calls to dequeue fail with
+the same error, and so do those to enqueue until the queue is closed. The queue keeps its values, and `dispose()` passes them to `onDiscard`. `close()` itself never fails.
+
+- An invalid decision is a `TypeError`, or a `RangeError` for a wake-up that is not later than `now`.
+- `time` supplies `now` and starts the timers, so it needs `schedule` as well as `monotonicNow`. A virtual clock has
+  both. If reading it fails, that counts as a failure of the function.
+- `schedule` is invalid with `priority`, `compare` or `ageByOneEvery`, with `'evict-lowest'` and
+  [without a buffer](#handing-values-over-directly).
 
 ### Handing values over directly
 
@@ -524,8 +624,8 @@ passed on. Without `onEvent`, the failure is ignored. Without `onDiscard`, the v
 ### Observing a queue
 
 `snapshot()` returns the state at that moment: how many values are `buffered`, their `bufferedWeight`, how
-many `waitingProducers` and `waitingConsumers` there are and whether the queue is `closed`. Read
-`queue.closed` for the last alone.
+many `waitingProducers` and `waitingConsumers` there are, whether the queue is `closed` and whether its
+[scheduler](#scheduling-by-your-own-rules) has `failed`. Read `queue.closed` for closure alone.
 
 Pass `onEvent` to follow each transition. Without it, the queue creates no events.
 
@@ -543,12 +643,14 @@ const queue = new Queue<Mail>({
 | `producer.waiting`     | An `enqueue()` found no space or consumer and started to wait                                                                 |
 | `producer.interrupted` | An interruption or a failing clock ended the wait of a producer                                                               |
 | `producer.closed`      | Closure or disposal ended the wait of a producer                                                                              |
-| `producer.failed`      | The queue could not rank the value of a waiting producer, whose `enqueue()` rejects with the error                            |
+| `producer.failed`      | The order or scheduler failed for a waiting producer, whose `enqueue()` rejects with the error                                |
 | `producer.refused`     | An `enqueue()` was refused, because the overflow strategy rejected it or too many producers already waited                    |
 | `consumer.waiting`     | A `dequeue()` or iterator found no value and started to wait                                                                  |
 | `consumer.interrupted` | An interruption, a failing clock or leaving an iterator ended a wait                                                          |
 | `consumer.closed`      | Closure or disposal ended a wait                                                                                              |
 | `consumer.refused`     | A consumer would have waited, but too many already did                                                                        |
+| `consumer.failed`      | The scheduler failed for good, which ended a wait                                                                             |
+| `scheduler.failed`     | `order.schedule` failed with `error` when no call could be told, and ended every wait                                         |
 | `queue.closed`         | `close()` took effect and ended the waits that no value can reach. Not sent if a deadline's listener disposed the queue first |
 | `queue.disposed`       | `dispose()` took effect, whether or not the queue was closed                                                                  |
 | `discard.failed`       | `onDiscard` threw or rejected with `error`                                                                                    |

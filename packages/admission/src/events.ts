@@ -10,6 +10,12 @@ export interface QueueSnapshot {
   readonly waitingConsumers: number
   /** Whether the queue refuses new values. Those still buffered can be dequeued. */
   readonly closed: boolean
+  /**
+   * Whether `order.schedule` failed when no call could be told. The queue then keeps
+   * its values. Until it is disposed, calls to dequeue fail with the same error. So do
+   * calls to enqueue until it is closed.
+   */
+  readonly failed: boolean
 }
 
 export type QueueTransitionType =
@@ -24,6 +30,7 @@ export type QueueTransitionType =
   | 'consumer.waiting'
   | 'consumer.interrupted'
   | 'consumer.closed'
+  | 'consumer.failed'
   | 'consumer.refused'
   | 'queue.closed'
   | 'queue.disposed'
@@ -39,7 +46,13 @@ export interface DiscardFailure extends QueueSnapshot {
   readonly error: unknown
 }
 
-export type QueueEvent = QueueTransition | DiscardFailure
+/** `order.schedule` failed when no call could be told, so every wait ended with this error. */
+export interface SchedulerFailure extends QueueSnapshot {
+  readonly type: 'scheduler.failed'
+  readonly error: unknown
+}
+
+export type QueueEvent = QueueTransition | DiscardFailure | SchedulerFailure
 
 export type QueueEventHandler = (event: QueueEvent) => void
 
