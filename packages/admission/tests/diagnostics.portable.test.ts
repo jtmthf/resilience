@@ -182,7 +182,7 @@ describe('queue events', () => {
         buffered: 0,
         bufferedWeight: 0,
         waitingProducers: 0,
-        waitingConsumers: 2,
+        waitingConsumers: 0,
         closed: true,
       },
       {
@@ -235,7 +235,7 @@ describe('queue events', () => {
       'item.dequeued 0/0 1',
       'item.enqueued 1/3 0',
       'producer.waiting 1/3 1',
-      'queue.closed 1/3 1',
+      'queue.closed 1/3 0',
       'producer.closed 1/3 0',
     ])
   })
