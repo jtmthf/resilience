@@ -1,22 +1,46 @@
-import { ClosedError, type WaitOptions } from '@resiliencejs/sync'
+import type { WaitOptions } from '@resiliencejs/sync'
 import {
+  checkInteger,
   interruptionOf,
   LinkedQueue,
   Waiter,
   type DisposalHook,
   type Linked,
 } from '@resiliencejs/sync/internal'
+import { boundsOf, type QueueBoundOptions, type QueueBounds } from './bounds.js'
+import type { WaiterLimitError } from './errors.js'
 import {
   QueueEvents,
   type QueueEventHandler,
   type QueueSnapshot,
   type QueueTransitionType,
 } from './events.js'
+import type { AcceptedItem, DequeuedItem, DequeueResult, EnqueueResult } from './results.js'
+import {
+  closedError,
+  DEQUEUE,
+  DONE,
+  Iteration,
+  Producer,
+  ReceiverWait,
+  WaitingLine,
+  type Consumer,
+  type EndCause,
+  type Receiver,
+  type Wait,
+  type Weighed,
+} from './waits.js'
 
 /** Why the queue gave up a value. */
 export type DiscardReason = 'disposed'
 
-export interface QueueOptions<T> {
+export interface QueueOptions<T> extends QueueBoundOptions {
+  /**
+   * What a value counts towards `capacity.weight`, a positive safe integer.
+   * Called once per enqueue, before the queue decides anything. If it throws,
+   * so does the enqueue. Every value weighs 1 by default.
+   */
+  readonly weight?: ((value: T) => number) | undefined
   /**
    * Receives each transition synchronously, after it took effect. Failures are
    * ignored. The queue creates no events without it.
@@ -33,29 +57,7 @@ export interface QueueOptions<T> {
   readonly onDiscard?: ((value: T, reason: DiscardReason) => unknown) | undefined
 }
 
-/** The queue owns the value from now on. */
-export interface EnqueueResult {
-  readonly kind: 'accepted'
-}
-
-/**
- * A value that the caller now owns. The wrapper tells a queued `undefined` or
- * `null` from an empty queue, and keeps `await` from unwrapping a queued promise.
- */
-export interface DequeuedItem<T> {
-  readonly kind: 'item'
-  readonly value: T
-}
-
-/** `closed` means that no value will ever follow, while `empty` can change. */
-export type DequeueResult<T> =
-  | DequeuedItem<T>
-  | { readonly kind: 'empty' }
-  | { readonly kind: 'closed' }
-
-interface Item<T> extends Linked<Item<T>> {
-  readonly value: T
-}
+interface Item<T> extends Weighed<T>, Linked<Item<T>> {}
 
 /** Takes values as they are requested. It can be used in one `for await` loop or by hand. */
 export interface QueueIterator<T> extends AsyncIterableIterator<T, undefined, void> {
@@ -65,84 +67,16 @@ export interface QueueIterator<T> extends AsyncIterableIterator<T, undefined, vo
   [Symbol.asyncIterator](): QueueIterator<T>
 }
 
-/** How one kind of caller sees what the queue does. */
-interface Receiver<T, Result> {
-  item(value: T): Result
-  /** The result when a closed queue has no values left, or undefined to reject instead. */
-  readonly exhausted: Result | undefined
-  /** The result of every request once the caller has left, or undefined until then. */
-  readonly left: Result | undefined
-  /** The caller's waits, for callers that can leave. */
-  readonly waiting: Set<Consumer<T>> | undefined
-}
-
-/** Why the queue ended a wait without a value. */
-type EndCause = 'exhausted' | 'disposed' | 'left'
-
-/** One wait in the queue, whatever kind of result its caller expects. */
-interface Consumer<T> extends Linked<Consumer<T>> {
-  readonly waiter: Pick<Waiter, 'ended' | 'catchUp' | 'release'>
-  /** The caller's waits, which include this one. */
-  readonly siblings: Set<Consumer<T>> | undefined
-  give(value: T): void
-  end(cause: EndCause): void
-}
-
-class ReceiverWait<T, Result> implements Consumer<T> {
-  readonly waiter: Waiter<Result>
-  readonly #receiver: Receiver<T, Result>
-  previous: Consumer<T> | undefined = undefined
-  next: Consumer<T> | undefined = undefined
-
-  constructor(waiter: Waiter<Result>, receiver: Receiver<T, Result>) {
-    this.waiter = waiter
-    this.#receiver = receiver
-  }
-
-  get siblings(): Set<Consumer<T>> | undefined {
-    return this.#receiver.waiting
-  }
-
-  give(value: T): void {
-    this.waiter.resolve(() => this.#receiver.item(value))
-  }
-
-  end(cause: EndCause): void {
-    const { exhausted } = this.#receiver
-    if (cause === 'disposed' || exhausted === undefined) this.waiter.reject(closedError())
-    // Requests of a caller that left end in the same way as those on an exhausted queue.
-    else this.waiter.resolve(() => exhausted)
-  }
-}
-
-const DONE: IteratorReturnResult<undefined> = Object.freeze({ done: true, value: undefined })
-
-const DEQUEUE = {
-  item: <T>(value: T): DequeuedItem<T> => ({ kind: 'item', value }),
-  exhausted: undefined,
-  left: undefined,
-  waiting: undefined,
-}
-
-/** The requests of one iterator. */
-class Iteration<T> implements Receiver<T, IteratorResult<T, undefined>> {
-  readonly exhausted = DONE
-  readonly waiting = new Set<Consumer<T>>()
-  left: typeof DONE | undefined
-
-  item(value: T): IteratorResult<T, undefined> {
-    return { done: false, value }
-  }
-}
-
-const ACCEPTED: EnqueueResult = Object.freeze({ kind: 'accepted' })
+const ACCEPTED: AcceptedItem = Object.freeze({ kind: 'accepted' })
+const FULL: EnqueueResult = Object.freeze({ kind: 'full' })
 const EMPTY: DequeueResult<never> = Object.freeze({ kind: 'empty' })
 const CLOSED: DequeueResult<never> = Object.freeze({ kind: 'closed' })
 
 /**
  * Hands values from producers to consumers, each to exactly one. Values leave in
  * the order they were enqueued and consumers are served in the order they
- * arrived. The queue is unbounded, so enqueuing never waits.
+ * arrived. A `capacity` bounds what the queue holds. Producers then wait for
+ * space in the order they arrived, even if a later value would fit sooner.
  *
  * {@link close} lets consumers finish the buffered values. {@link dispose}
  * discards them, also at the end of a `using` block.
@@ -160,16 +94,26 @@ export class Queue<T> {
   }
 
   #items = new LinkedQueue<Item<T>>()
-  readonly #consumers = new LinkedQueue<Consumer<T>>()
+  readonly #producers: WaitingLine<Producer<T>>
+  readonly #consumers: WaitingLine<Consumer<T>>
+  readonly #bounds: QueueBounds
+  readonly #weight: QueueOptions<T>['weight']
   readonly #events: QueueEvents | undefined
   readonly #onDiscard: QueueOptions<T>['onDiscard']
   #state: 'open' | 'closed' | 'disposed' = 'open'
   #buffered = 0
-  #waitingConsumers = 0
+  #bufferedWeight = 0
   #delivering = false
 
   constructor(options: QueueOptions<T> = {}) {
-    const { onDiscard, onEvent } = options
+    const { onDiscard, onEvent, weight } = options
+    this.#bounds = boundsOf(options)
+    this.#producers = new WaitingLine('producer', this.#bounds.producers)
+    this.#consumers = new WaitingLine('consumer', this.#bounds.consumers)
+    if (weight !== undefined && typeof weight !== 'function') {
+      throw new TypeError('Expected weight to be a function')
+    }
+    this.#weight = weight
     if (onDiscard !== undefined && typeof onDiscard !== 'function') {
       throw new TypeError('Expected onDiscard to be a function')
     }
@@ -187,15 +131,17 @@ export class Queue<T> {
   snapshot(): QueueSnapshot {
     return {
       buffered: this.#buffered,
-      waitingConsumers: this.#waitingConsumers,
+      bufferedWeight: this.#bufferedWeight,
+      waitingProducers: this.#producers.length,
+      waitingConsumers: this.#consumers.length,
       closed: this.closed,
     }
   }
 
   /**
-   * Permanently refuses new values. Consumers still receive the buffered ones,
-   * and then pending and future waits reject with a {@link ClosedError}.
-   * Repeated calls have no effect.
+   * Permanently refuses new values, including those of waiting producers, who
+   * keep them. Consumers still receive the buffered ones, and then pending and
+   * future waits reject with a {@link ClosedError}. Repeated calls have no effect.
    */
   close(): void {
     if (this.closed) return
@@ -215,9 +161,10 @@ export class Queue<T> {
     const discarded = this.#items
     this.#items = new LinkedQueue()
     this.#buffered = 0
+    this.#bufferedWeight = 0
     this.#publish('queue.disposed')
     // A delivery in progress would end the waits only after the values were handled.
-    this.#endWaits()
+    this.#endWaits([...this.#producers.toArray(), ...this.#consumers.toArray()])
     for (let item = discarded.first; item !== undefined; item = discarded.first) {
       discarded.delete(item)
       this.#discard(item.value)
@@ -225,31 +172,39 @@ export class Queue<T> {
   }
 
   /**
-   * Gives the value to the queue at once, which passes it to the longest waiting consumer.
+   * Gives the value to the queue at once, which passes it to the longest
+   * waiting consumer. Reports `full` if it does not fit or earlier producers
+   * still wait. The caller keeps the value then, and if this throws.
    *
-   * @throws {ClosedError} if the queue is closed. The caller keeps the value.
+   * @throws {ClosedError} if the queue is closed.
+   * @throws {RangeError} if the value weighs more than the queue can ever hold.
    */
   tryEnqueue(value: T): EnqueueResult {
-    if (this.closed) throw closedError()
-    this.#items.push({ value, previous: undefined, next: undefined })
-    this.#buffered++
-    this.#publish('item.enqueued')
-    this.#deliver()
-    return ACCEPTED
+    return this.#offer(value, this.#weigh(value)) ? ACCEPTED : FULL
   }
 
   /**
-   * Gives the value to the queue. Rejects with the original reason if the
-   * caller was already interrupted, and otherwise with a {@link ClosedError} if
-   * the queue is closed. The caller then keeps the value.
+   * Gives the value to the queue once it fits and this caller's turn comes.
+   * The caller keeps the value if this rejects:
+   *
+   * - with the original reason if the wait is interrupted first, or was before it started
+   * - with a {@link ClosedError} if the queue is closed first
+   * - with a {@link WaiterLimitError} if too many producers already wait
+   * - with a `RangeError` if the value weighs more than the queue can ever hold
+   *
+   * The queue owns the value once the promise fulfills, even if an
+   * interruption follows before the caller resumes.
    */
-  enqueue(value: T, options?: WaitOptions): Promise<EnqueueResult> {
+  enqueue(value: T, options?: WaitOptions): Promise<AcceptedItem> {
     try {
+      const weight = this.#weigh(value)
       const interruption = interruptionOf(options)
       if (interruption !== undefined) return Promise.reject(interruption.reason)
-      return Promise.resolve(this.tryEnqueue(value))
+      if (this.#offer(value, weight)) return Promise.resolve(ACCEPTED)
+      if (this.#producers.full) return Promise.reject(this.#refuse(this.#producers))
+      return this.#waitForSpace({ value, weight }, options)
     } catch (error) {
-      // The queue is closed, the sources are invalid or the clock behind the scope's deadline failed.
+      // The queue is closed, the weight or sources are invalid or the clock behind the scope's deadline failed.
       return Promise.reject(error)
     }
   }
@@ -268,7 +223,8 @@ export class Queue<T> {
    * Fulfills with the oldest value once this caller's turn comes. Rejects with
    * the original reason if the wait is interrupted first, or was before it
    * started, and the value stays available to other consumers. Rejects with a
-   * {@link ClosedError} once the queue is closed and has no values left.
+   * {@link ClosedError} once the queue is closed and has no values left, and
+   * with a {@link WaiterLimitError} if too many consumers already wait.
    *
    * The caller owns the value once the promise fulfills, even if an
    * interruption follows before it resumes.
@@ -322,7 +278,10 @@ export class Queue<T> {
       if (interruption !== undefined) return Promise.reject(interruption.reason)
       const item = this.#take()
       if (item !== undefined) return Promise.resolve(receiver.item(item.value))
-      if (!this.#exhausted) return this.#wait(options, receiver)
+      if (!this.#exhausted) {
+        if (this.#consumers.full) return Promise.reject(this.#refuse(this.#consumers))
+        return this.#waitForValue(options, receiver)
+      }
       const { exhausted } = receiver
       return exhausted === undefined || this.#state === 'disposed'
         ? Promise.reject(closedError())
@@ -332,21 +291,80 @@ export class Queue<T> {
     }
   }
 
+  /** @throws {RangeError} if the weight is invalid or could never fit. */
+  #weigh(value: T): number {
+    const weigh = this.#weight
+    if (weigh === undefined) return 1
+    const weight = weigh(value)
+    const max = Math.min(this.#bounds.weight, Number.MAX_SAFE_INTEGER)
+    checkInteger(weight, { name: 'Weight', min: 1, max })
+    return weight
+  }
+
+  #fits(weight: number): boolean {
+    const { count, weight: maxWeight } = this.#bounds
+    return this.#buffered < count && this.#bufferedWeight + weight <= maxWeight
+  }
+
+  /** Accepts the value if that needs no wait. */
+  #offer(value: T, weight: number): boolean {
+    if (this.closed) throw closedError()
+    if (this.#producers.first !== undefined || !this.#fits(weight)) return false
+    this.#addItem(value, weight)
+    this.#publish('item.enqueued')
+    this.#deliver()
+    return true
+  }
+
+  /** Reports a caller that would exceed the limit and returns the reason to reject it with. */
+  #refuse(line: WaitingLine<Producer<T>> | WaitingLine<Consumer<T>>): WaiterLimitError {
+    this.#publish(`${line.side}.refused`)
+    return line.limitError()
+  }
+
+  #waitForSpace(offer: Weighed<T>, options: WaitOptions | undefined): Promise<AcceptedItem> {
+    // An interruption during construction has no producer to withdraw yet.
+    let producer: Producer<T> | undefined = undefined
+    const waiter = new Waiter<AcceptedItem>(options, () => {
+      if (producer === undefined) return
+      this.#removeWait(producer)
+      this.#publish('producer.interrupted')
+      // The value of the next producer can be lighter.
+      this.#deliver()
+    })
+    if (waiter.ended) return waiter.promise
+    // Following the sources reads the caller's clock, which can have used the queue meanwhile.
+    if (this.closed || this.#producers.full) {
+      waiter.reject(this.closed ? closedError() : this.#refuse(this.#producers))
+      waiter.release()
+      return waiter.promise
+    }
+    producer = new Producer(waiter, offer)
+    this.#producers.push(producer)
+    this.#publish('producer.waiting')
+    this.#deliver()
+    return waiter.promise
+  }
+
   #take(): Item<T> | undefined {
     const item = this.#items.first
     // While values are being delivered, those left are for the consumers that already wait.
     if (item === undefined || this.#consumers.first !== undefined) return undefined
     this.#removeItem(item)
     this.#publish('item.dequeued')
+    if (this.#producers.first !== undefined) this.#deliver()
     return item
   }
 
-  #wait<Result>(options: WaitOptions | undefined, receiver: Receiver<T, Result>): Promise<Result> {
+  #waitForValue<Result>(
+    options: WaitOptions | undefined,
+    receiver: Receiver<T, Result>,
+  ): Promise<Result> {
     // An interruption during construction has no consumer to withdraw yet.
     let consumer: Consumer<T> | undefined = undefined
     const waiter = new Waiter<Result>(options, () => {
       if (consumer === undefined) return
-      this.#removeConsumer(consumer)
+      this.#removeWait(consumer)
       this.#publish('consumer.interrupted')
     })
     if (waiter.ended) return waiter.promise
@@ -357,10 +375,14 @@ export class Queue<T> {
       waiter.release()
       return waiter.promise
     }
+    if (this.#consumers.full) {
+      waiter.reject(this.#refuse(this.#consumers))
+      waiter.release()
+      return waiter.promise
+    }
     consumer = new ReceiverWait(waiter, receiver)
     this.#consumers.push(consumer)
     consumer.siblings?.add(consumer)
-    this.#waitingConsumers++
     this.#publish('consumer.waiting')
     this.#deliver()
     return waiter.promise
@@ -372,57 +394,76 @@ export class Queue<T> {
   }
 
   /**
-   * Passes values to waiting consumers until either runs out. If the queue is
-   * then exhausted, ends the remaining waits. Catching up removes a consumer
-   * whose interruption came first, and its listeners can use this queue. They
-   * leave deliveries to the loop in progress, which starts each turn from the
-   * queue as it then is, so that they never nest.
+   * Passes values to waiting consumers and accepts those of waiting producers
+   * until neither can continue. Once the queue is closed, ends the waits that
+   * nothing can satisfy. Catching up removes a caller whose interruption came
+   * first, and its listeners can use this queue. They leave deliveries to the
+   * loop in progress, which starts each turn from the queue as it then is, so
+   * that they never nest.
    */
   #deliver(): void {
     if (this.#delivering) return
     this.#delivering = true
     try {
-      for (;;) {
-        const item = this.#items.first
-        const consumer = this.#consumers.first
-        if (consumer === undefined) return
-        if (item === undefined) {
-          if (this.closed) this.#endWaits()
-          return
-        }
-        const { waiter } = consumer
-        // The value stays in the queue until the consumer is sure to receive it.
-        if (waiter.catchUp()) continue
-        this.#removeItem(item)
-        this.#removeConsumer(consumer)
-        consumer.give(item.value)
-        this.#publish('item.dequeued')
-        waiter.release()
-      }
+      while (this.#advance());
     } finally {
       this.#delivering = false
     }
   }
 
-  /**
-   * Ends every wait on an exhausted queue. Catching up can run listeners that
-   * end some of them first, even through this method. Nobody can join meanwhile.
-   */
-  #endWaits(): void {
-    const consumers = this.#consumers.toArray()
-    for (const { waiter } of consumers) waiter.catchUp()
-    const pending = consumers.filter(({ waiter }) => !waiter.ended)
-    this.#endTogether(pending, this.#state === 'disposed' ? 'disposed' : 'exhausted')
+  /** Takes one step of a delivery, or returns false if there is none to take. */
+  #advance(): boolean {
+    const item = this.#items.first
+    const consumer = this.#consumers.first
+    const producer = this.#producers.first
+    if (producer !== undefined && this.closed) this.#endWaits(this.#producers.toArray())
+    else if (consumer !== undefined && item !== undefined) this.#handOver(item, consumer)
+    else if (consumer !== undefined && this.closed) this.#endWaits(this.#consumers.toArray())
+    else if (producer !== undefined && this.#fits(producer.weight)) this.#accept(producer)
+    else return false
+    return true
   }
 
-  /** Removes all the consumers before observers run, because the queue cannot serve an ended wait. */
-  #endTogether(consumers: readonly Consumer<T>[], cause: EndCause): void {
-    for (const consumer of consumers) {
-      this.#removeConsumer(consumer)
-      consumer.end(cause)
+  #handOver(item: Item<T>, consumer: Consumer<T>): void {
+    const { waiter } = consumer
+    // The value stays in the queue until the consumer is sure to receive it.
+    if (waiter.catchUp()) return
+    this.#removeItem(item)
+    this.#removeWait(consumer)
+    consumer.give(item.value)
+    this.#publish('item.dequeued')
+    waiter.release()
+  }
+
+  #accept(producer: Producer<T>): void {
+    const { waiter, value, weight } = producer
+    // Catching up reads the caller's clock, which can close the queue without ending the wait.
+    if (waiter.catchUp() || this.closed) return
+    this.#removeWait(producer)
+    this.#addItem(value, weight)
+    waiter.resolve(() => ACCEPTED)
+    this.#publish('item.enqueued')
+    waiter.release()
+  }
+
+  /**
+   * Ends waits that a closed queue cannot satisfy. Catching up can run listeners
+   * that end some of them first, even through this method.
+   */
+  #endWaits(waits: readonly Wait<T>[]): void {
+    for (const { waiter } of waits) waiter.catchUp()
+    const pending = waits.filter(({ waiter }) => !waiter.ended)
+    this.#endTogether(pending, this.#state === 'disposed' ? 'disposed' : 'closed')
+  }
+
+  /** Removes all the waits before observers run, because the queue cannot serve an ended one. */
+  #endTogether(waits: readonly Wait<T>[], cause: EndCause): void {
+    for (const wait of waits) {
+      this.#removeWait(wait)
+      wait.end(cause)
     }
-    for (const { waiter } of consumers) {
-      this.#publish(cause === 'left' ? 'consumer.interrupted' : 'consumer.closed')
+    for (const { side, waiter } of waits) {
+      this.#publish(cause === 'left' ? `${side}.interrupted` : `${side}.closed`)
       waiter.release()
     }
   }
@@ -440,15 +481,26 @@ export class Queue<T> {
     }
   }
 
+  #addItem(value: T, weight: number): void {
+    this.#items.push({ value, weight, previous: undefined, next: undefined })
+    this.#buffered++
+    this.#bufferedWeight += weight
+  }
+
   #removeItem(item: Item<T>): void {
     this.#items.delete(item)
     this.#buffered--
+    // Without a weight limit, the total can exceed what a number holds exactly.
+    this.#bufferedWeight = this.#buffered === 0 ? 0 : this.#bufferedWeight - item.weight
   }
 
-  #removeConsumer(consumer: Consumer<T>): void {
-    this.#consumers.delete(consumer)
-    consumer.siblings?.delete(consumer)
-    this.#waitingConsumers--
+  #removeWait(wait: Wait<T>): void {
+    if (wait.side === 'producer') {
+      this.#producers.delete(wait)
+      return
+    }
+    this.#consumers.delete(wait)
+    wait.siblings?.delete(wait)
   }
 
   #publish(type: QueueTransitionType): void {
@@ -456,7 +508,9 @@ export class Queue<T> {
     this.#events?.publish({
       type,
       buffered: this.#buffered,
-      waitingConsumers: this.#waitingConsumers,
+      bufferedWeight: this.#bufferedWeight,
+      waitingProducers: this.#producers.length,
+      waitingConsumers: this.#consumers.length,
       closed: this.closed,
     })
   }
@@ -464,8 +518,4 @@ export class Queue<T> {
   #reportDiscardFailure(error: unknown): void {
     this.#events?.publish({ type: 'discard.failed', error, ...this.snapshot() })
   }
-}
-
-function closedError(): ClosedError {
-  return new ClosedError('The queue was closed')
 }

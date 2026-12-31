@@ -35,7 +35,13 @@ it.each(['producer', 'consumer'])(
       for (let index = 0; index < count; index++) wait()
     }
     expect(await countRetained(references)).toBeLessThanOrEqual(2)
-    expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 0, closed: false })
+    expect(queue.snapshot()).toEqual({
+      buffered: 0,
+      bufferedWeight: 0,
+      waitingProducers: 0,
+      waitingConsumers: 0,
+      closed: false,
+    })
   },
 )
 
@@ -67,7 +73,13 @@ it('releases interrupted waits while the queue and signal live on', async () => 
   for (const controller of controllers) controller.abort()
   expect(await countRetained(references)).toBeLessThanOrEqual(2)
   expect(controllers.every(({ signal }) => signal.aborted)).toBe(true)
-  expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 0, closed: false })
+  expect(queue.snapshot()).toEqual({
+    buffered: 0,
+    bufferedWeight: 0,
+    waitingProducers: 0,
+    waitingConsumers: 0,
+    closed: false,
+  })
 })
 
 it('releases discarded values and iterators that were left while the queue lives on', async () => {
@@ -89,7 +101,13 @@ it('releases discarded values and iterators that were left while the queue lives
   queue.dispose()
   expect(await countRetained(values)).toBeLessThanOrEqual(2)
   expect(await countRetained(iterators)).toBeLessThanOrEqual(2)
-  expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 0, closed: true })
+  expect(queue.snapshot()).toEqual({
+    buffered: 0,
+    bufferedWeight: 0,
+    waitingProducers: 0,
+    waitingConsumers: 0,
+    closed: true,
+  })
 })
 
 it.each(['close', 'dispose'] as const)(
@@ -108,3 +126,38 @@ it.each(['close', 'dispose'] as const)(
     expect(signal.aborted).toBe(false)
   },
 )
+
+it('releases what interrupted producers wanted to enqueue while the queue and signals live on', async () => {
+  const count = 500
+  const queue = new Queue<object>({ capacity: { count: 1 }, waiters: { producers: count } })
+  queue.tryEnqueue({})
+  const values: WeakRef<object>[] = []
+  const controllers = Array.from({ length: count }, () => new AbortController())
+  const wait = (signal: AbortSignal) => {
+    const value = {}
+    values.push(new WeakRef(value))
+    queue.enqueue(value, { signal }).catch(() => {})
+  }
+  for (const { signal } of controllers) wait(signal)
+  expect(await countRetained(values)).toBe(count)
+  for (const controller of controllers) controller.abort()
+  expect(await countRetained(values)).toBeLessThanOrEqual(2)
+  expect(controllers.every(({ signal }) => signal.aborted)).toBe(true)
+  expect(queue.snapshot()).toMatchObject({ buffered: 1, waitingProducers: 0 })
+})
+
+it('releases waits of accepted producers while their signal and scope live on', async () => {
+  const count = 500
+  const queue = new Queue<number>({ capacity: { count: 1 }, waiters: { producers: count } })
+  queue.tryEnqueue(-1)
+  const { signal } = new AbortController()
+  const scope = createCancellationScope()
+  const waits = Array.from({ length: count }, (_, index) => {
+    return new WeakRef(queue.enqueue(index, { signal, scope }))
+  })
+  expect(await countRetained(waits)).toBe(count)
+  while (queue.tryDequeue().kind === 'item');
+  expect(await countRetained(waits)).toBeLessThanOrEqual(2)
+  // Keep the sources reachable until the count is taken.
+  expect([signal.aborted, scope.signal.aborted]).toEqual([false, false])
+})

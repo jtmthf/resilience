@@ -3,5 +3,5 @@ import { packageConfig } from '../../scripts/tsdown-config.ts'
 
 export default packageConfig({
   entry: ['src/index.ts'],
-  imports: ['@resiliencejs/sync'],
+  imports: ['@resiliencejs/cancellation', '@resiliencejs/sync'],
 }) satisfies UserConfig

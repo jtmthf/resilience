@@ -1,8 +1,12 @@
 // ES-only consumers can compose the public packages without host ambient types.
 import {
   Queue,
+  WaiterLimitError,
+  type AcceptedItem,
   type DequeuedItem,
   type DequeueResult,
+  type EnqueueResult,
+  type QueueCapacity,
   type QueueEvent,
   type QueueIterator,
 } from '@resiliencejs/admission'
@@ -446,12 +450,22 @@ const queue = new Queue<string | undefined>({
   onEvent: (event) => events.push(event),
   onDiscard: (value) => discarded.push(value),
 })
-export const enqueued: Promise<{ readonly kind: 'accepted' }> = queue.enqueue('a', waitOptions)
+export const enqueued: Promise<AcceptedItem> = queue.enqueue('a', waitOptions)
 export const dequeued: Promise<DequeuedItem<string | undefined>> = queue.dequeue(waitOptions)
 export const takenNow: DequeueResult<string | undefined> = queue.tryDequeue()
 // @ts-expect-error check for an item before reading its value
 export const uncheckedValue: string | undefined = takenNow.value
 export const bufferedCount: number = queue.snapshot().buffered
+const capacity: QueueCapacity = { count: 2, weight: 8 }
+const bounded = new Queue({
+  capacity,
+  weight: (value: string) => value.length,
+  waiters: { producers: 1, consumers: 1 },
+})
+export const offered: EnqueueResult = bounded.tryEnqueue('a')
+export const refused: boolean = WaiterLimitError.is(offered)
+// @ts-expect-error the weight function decides what the queue holds
+bounded.tryEnqueue(1)
 export const iterator: QueueIterator<string | undefined> = queue.items(waitOptions)
 export async function firstOf(values: Queue<string>): Promise<string | undefined> {
   for await (const value of values) return value

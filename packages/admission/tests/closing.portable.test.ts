@@ -78,7 +78,13 @@ describe('closing a queue', () => {
           return
         }
         await expect(delivery).rejects.toBeInstanceOf(ClosedError)
-        expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 0, closed: true })
+        expect(queue.snapshot()).toEqual({
+          buffered: 0,
+          bufferedWeight: 0,
+          waitingProducers: 0,
+          waitingConsumers: 0,
+          closed: true,
+        })
       }
     },
   )
@@ -101,7 +107,13 @@ describe('closing a queue', () => {
     })
     expire()
     queue.close()
-    expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 0, closed: true })
+    expect(queue.snapshot()).toEqual({
+      buffered: 0,
+      bufferedWeight: 0,
+      waitingProducers: 0,
+      waitingConsumers: 0,
+      closed: true,
+    })
     await Promise.all(waits)
     expect(outcomes.toSorted()).toEqual(['first true', 'last true', 'late true', 'overdue false'])
   })

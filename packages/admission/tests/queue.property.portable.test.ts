@@ -2,7 +2,7 @@ import { array, assert, constantFrom, nat, oneof, property, record } from 'fast-
 import { DeadlineExceededError } from '@resiliencejs/cancellation'
 import { ClosedError } from '@resiliencejs/sync'
 import { describe, expect, it } from '@fixture/test-runner'
-import { Queue, type DequeueResult } from '../src/index.js'
+import { Queue, WaiterLimitError, type DequeueResult, type QueueOptions } from '../src/index.js'
 import { lateScope } from './late-clock.js'
 
 const keys = [0, 1, 2, 3]
@@ -12,38 +12,79 @@ const reentrant = new Set([2, 3])
 const disposing = 3
 
 const action = oneof(
-  { weight: 5, arbitrary: record({ type: constantFrom('dequeue'), key: nat(3) }) },
+  { weight: 10, arbitrary: record({ type: constantFrom('dequeue', 'enqueue'), key: nat(3) }) },
   {
     weight: 3,
     arbitrary: record({ type: constantFrom('abort', 'cancel', 'elapse'), key: nat(3) }),
   },
-  { weight: 5, arbitrary: record({ type: constantFrom('enqueue', 'tryDequeue', 'resume') }) },
+  { weight: 5, arbitrary: record({ type: constantFrom('tryEnqueue', 'tryDequeue', 'resume') }) },
   { weight: 1, arbitrary: record({ type: constantFrom('close', 'dispose') }) },
 )
 
 const describeResult = (result: DequeueResult<number>) =>
   result.kind === 'item' ? `item ${result.value}` : result.kind
 
-/** The rules of models/queue/Fifo.tla, with lists for both queues. Values are numbered as they are enqueued. */
+/** Every third value weighs twice as much as the others. */
+const weigh = (value: number) => (value % 3 === 0 ? 2 : 1)
+
+interface Limits {
+  readonly count: number
+  readonly weight: number
+  readonly producers: number
+  readonly consumers: number
+}
+
+interface ConsumerWait {
+  readonly side: 'consumer'
+  readonly key: number
+  outcome: string
+}
+
+interface ProducerWait {
+  readonly side: 'producer'
+  readonly key: number
+  readonly value: number
+  outcome: string
+}
+
+type Wait = ProducerWait | ConsumerWait
+
+/** The rules of models/queue/Fifo.tla, with lists for all queues. Values are numbered as they are offered. */
 class QueueRules {
-  readonly waits: { readonly key: number; outcome: string }[] = []
-  /** What each immediate dequeue returned. */
+  readonly waits: Wait[] = []
+  /** What each immediate call returned. */
   readonly immediate: string[] = []
   readonly buffer: number[] = []
   readonly discarded: number[] = []
   phase: 'open' | 'closed' | 'disposed' = 'open'
+  readonly #limits: Limits
   readonly #aborted = new Set<number>()
   readonly #ended = new Map<number, string>()
   readonly #overdue = new Set<number>()
   #sent = 0
   #delivering = false
 
-  get pending() {
-    return this.waits.filter(({ outcome }) => outcome === 'pending')
+  constructor(limits: Limits) {
+    this.#limits = limits
+  }
+
+  pending<Side extends Wait['side']>(side: Side) {
+    return this.waits.filter(
+      (wait): wait is Extract<Wait, { side: Side }> =>
+        wait.side === side && wait.outcome === 'pending',
+    )
+  }
+
+  get bufferedWeight() {
+    return this.buffer.reduce((total, value) => total + weigh(value), 0)
   }
 
   #interrupt(key: number, outcome: string): void {
-    for (const wait of this.pending) if (wait.key === key) wait.outcome = outcome
+    const producers = this.pending('producer').some((wait) => wait.key === key)
+    for (const wait of this.waits) {
+      if (wait.key === key && wait.outcome === 'pending') wait.outcome = outcome
+    }
+    if (producers) this.#deliver()
   }
 
   /** Enforces a deadline that has passed, as reading its scope does. */
@@ -52,35 +93,71 @@ class QueueRules {
     this.#ended.set(key, 'expired')
     this.#interrupt(key, 'expired')
     if (!reentrant.has(key)) return
-    this.enqueue()
+    this.tryEnqueue()
     this.tryDequeue()
     if (key === disposing) this.dispose()
   }
 
-  enqueue(): void {
-    const value = this.#sent++
-    if (this.phase !== 'open') return
+  #fits(value: number): boolean {
+    const { count, weight } = this.#limits
+    return this.buffer.length < count && this.bufferedWeight + weigh(value) <= weight
+  }
+
+  /** Accepts or refuses the value, or returns undefined if it has to wait. */
+  #offer(value: number): string | undefined {
+    if (this.phase !== 'open') return 'closed'
+    if (this.pending('producer').length > 0 || !this.#fits(value)) return undefined
     this.buffer.push(value)
     this.#deliver()
+    return 'accepted'
+  }
+
+  tryEnqueue(): void {
+    this.immediate.push(this.#offer(this.#sent++) ?? 'full')
+  }
+
+  #interruption(key: number): string | undefined {
+    this.#enforce(key)
+    return this.#ended.get(key) ?? (this.#aborted.has(key) ? 'abort' : undefined)
+  }
+
+  #crowded(side: 'producer' | 'consumer'): string | undefined {
+    return this.pending(side).length >= this.#limits[`${side}s`] ? 'crowded' : undefined
+  }
+
+  enqueue(key: number): void {
+    const value = this.#sent++
+    const settled = this.#interruption(key) ?? this.#offer(value) ?? this.#crowded('producer')
+    this.waits.push({ side: 'producer', key, value, outcome: settled ?? 'pending' })
   }
 
   #deliver(): void {
     if (this.#delivering) return
     this.#delivering = true
-    for (let [next] = this.pending; next && this.buffer.length > 0; [next] = this.pending) {
-      if (this.#overdue.has(next.key)) this.#enforce(next.key)
-      else next.outcome = `item ${this.buffer.shift()}`
+    for (;;) {
+      const [producer] = this.pending('producer')
+      const [consumer] = this.pending('consumer')
+      const closed = this.phase !== 'open'
+      if (producer && closed) this.#endWaits(['producer'])
+      else if (consumer && this.buffer.length > 0) {
+        if (this.#overdue.has(consumer.key)) this.#enforce(consumer.key)
+        else consumer.outcome = `item ${this.buffer.shift()}`
+      } else if (consumer && closed) this.#endWaits(['consumer'])
+      else if (producer && this.#fits(producer.value)) {
+        if (this.#overdue.has(producer.key)) this.#enforce(producer.key)
+        else {
+          producer.outcome = 'accepted'
+          this.buffer.push(producer.value)
+        }
+      } else break
     }
-    if (this.phase !== 'open') this.#endWaits()
     this.#delivering = false
   }
 
-  #endWaits(): void {
-    if (this.buffer.length > 0) return
-    for (const wait of this.pending) {
-      this.#enforce(wait.key)
-    }
-    for (const wait of this.pending) wait.outcome = 'closed'
+  #endWaits(sides: readonly Wait['side'][]): void {
+    const waits = sides.flatMap((side): Wait[] => this.pending(side))
+    for (const { key, outcome } of waits) if (outcome === 'pending') this.#enforce(key)
+    for (const wait of waits) if (wait.outcome === 'pending') wait.outcome = 'closed'
   }
 
   close(): void {
@@ -93,7 +170,7 @@ class QueueRules {
     if (this.phase === 'disposed' || (this.phase === 'closed' && this.buffer.length === 0)) return
     this.phase = 'disposed'
     this.discarded.push(...this.buffer.splice(0))
-    this.#endWaits()
+    this.#endWaits(['producer', 'consumer'])
   }
 
   get #refusal(): string | undefined {
@@ -101,8 +178,10 @@ class QueueRules {
   }
 
   #take(): string | undefined {
-    if (this.pending.length > 0 || this.buffer.length === 0) return undefined
-    return `item ${this.buffer.shift()}`
+    if (this.pending('consumer').length > 0 || this.buffer.length === 0) return undefined
+    const value = this.buffer.shift()
+    this.#deliver()
+    return `item ${value}`
   }
 
   tryDequeue(): void {
@@ -110,9 +189,9 @@ class QueueRules {
   }
 
   dequeue(key: number): void {
-    this.#enforce(key)
-    const interrupted = this.#ended.get(key) ?? (this.#aborted.has(key) ? 'abort' : undefined)
-    this.waits.push({ key, outcome: interrupted ?? this.#take() ?? this.#refusal ?? 'pending' })
+    const settled =
+      this.#interruption(key) ?? this.#take() ?? this.#refusal ?? this.#crowded('consumer')
+    this.waits.push({ side: 'consumer', key, outcome: settled ?? 'pending' })
   }
 
   elapse(key: number): void {
@@ -132,26 +211,54 @@ class QueueRules {
   }
 }
 
+/** How a call failed, in the words of the rules. */
+function describeFailure(reason: unknown): string {
+  if (ClosedError.is(reason)) return 'closed'
+  if (WaiterLimitError.is(reason)) return 'crowded'
+  return reason instanceof DeadlineExceededError ? 'expired' : String(reason)
+}
+
+const unbounded = { count: Infinity, weight: Infinity, producers: 0, consumers: Infinity }
+
 describe('Queue properties', () => {
-  it('gives each value to the oldest uninterrupted consumer, keeps it or discards it', async () => {
+  it.each<[string, Limits, QueueOptions<number>]>([
+    ['an unbounded', unbounded, {}],
+    [
+      'a bounded',
+      { count: 2, weight: 3, producers: 2, consumers: 2 },
+      { capacity: { count: 2, weight: 3 }, waiters: { consumers: 2 } },
+    ],
+    [
+      'a weight-bounded',
+      { ...unbounded, weight: 4, producers: 3 },
+      { capacity: { weight: 4 }, waiters: { producers: 3 } },
+    ],
+  ])('%s queue gives each value one owner in arrival order', async (_name, limits, options) => {
     await assert(
       property(array(action, { maxLength: 40 }), async (actions) => {
         const discarded: number[] = []
-        const queue = new Queue<number>({ onDiscard: (value) => discarded.push(value) })
-        const rules = new QueueRules()
+        const queue = new Queue<number>({
+          ...options,
+          weight: weigh,
+          onDiscard: (value) => discarded.push(value),
+        })
+        const rules = new QueueRules(limits)
         const immediate: string[] = []
-        const deliveries: Promise<string>[] = []
-        const refused: number[] = []
+        const outcomes: Promise<string>[] = []
+        /** Values that their producer still owns. */
+        const kept: number[] = []
         let sent = 0
         const operations = {
-          enqueue: () => {
+          tryEnqueue: () => {
             const value = sent++
+            let outcome: string
             try {
-              queue.tryEnqueue(value)
+              outcome = queue.tryEnqueue(value).kind
             } catch (error) {
-              if (!ClosedError.is(error)) throw error
-              refused.push(value)
+              outcome = describeFailure(error)
             }
+            immediate.push(outcome)
+            if (outcome !== 'accepted') kept.push(value)
           },
           close: () => queue.close(),
           dispose: () => queue.dispose(),
@@ -161,7 +268,7 @@ describe('Queue properties', () => {
           const { scope, expire } = lateScope()
           scope.signal.addEventListener('abort', () => {
             if (!reentrant.has(key) || scope.cancellation?.source !== 'deadline') return
-            operations.enqueue()
+            operations.tryEnqueue()
             operations.tryDequeue()
             if (key === disposing) operations.dispose()
           })
@@ -180,32 +287,44 @@ describe('Queue properties', () => {
             const source = sources[key]
             if (source === undefined) throw new Error('Expected a source for every key')
             const { expire, controller, scope } = source
+            const interruption = { signal: controller.signal, scope }
             rules[type](key)
             if (type === 'abort') controller.abort('abort')
             else if (type === 'cancel') scope.cancel('cancel')
             else if (type === 'elapse') expire()
-            else {
-              deliveries.push(
-                queue
-                  .dequeue({ signal: controller.signal, scope })
-                  .then(describeResult, (reason: unknown) => {
-                    if (ClosedError.is(reason)) return 'closed'
-                    return reason instanceof DeadlineExceededError ? 'expired' : String(reason)
-                  }),
+            else if (type === 'dequeue') {
+              outcomes.push(queue.dequeue(interruption).then(describeResult, describeFailure))
+            } else {
+              const value = sent++
+              outcomes.push(
+                queue.enqueue(value, interruption).then(
+                  ({ kind }) => kind,
+                  (reason: unknown) => {
+                    kept.push(value)
+                    return describeFailure(reason)
+                  },
+                ),
               )
             }
           }
-          expect(queue.snapshot()).toEqual({
+          const snapshot = queue.snapshot()
+          expect(snapshot).toEqual({
             buffered: rules.buffer.length,
-            waitingConsumers: rules.pending.length,
+            bufferedWeight: rules.bufferedWeight,
+            waitingProducers: rules.pending('producer').length,
+            waitingConsumers: rules.pending('consumer').length,
             closed: rules.phase !== 'open',
           })
+          expect(snapshot.buffered).toBeLessThanOrEqual(limits.count)
+          expect(snapshot.bufferedWeight).toBeLessThanOrEqual(limits.weight)
+          expect(snapshot.waitingProducers).toBeLessThanOrEqual(limits.producers)
+          expect(snapshot.waitingConsumers).toBeLessThanOrEqual(limits.consumers)
         }
 
         // Serving whoever is left also proves that they were still waiting.
-        while (rules.pending.length > 0) {
-          operations.enqueue()
-          rules.enqueue()
+        while (rules.pending('consumer').length > 0) {
+          operations.tryEnqueue()
+          rules.tryEnqueue()
         }
         while (rules.buffer.length > 0) {
           operations.tryDequeue()
@@ -213,14 +332,15 @@ describe('Queue properties', () => {
         }
         operations.tryDequeue()
         rules.tryDequeue()
-        expect(await Promise.all(deliveries)).toEqual(rules.waits.map(({ outcome }) => outcome))
+        expect(rules.pending('producer')).toEqual([])
+        expect(await Promise.all(outcomes)).toEqual(rules.waits.map(({ outcome }) => outcome))
         expect(immediate).toEqual(rules.immediate)
         expect(discarded).toEqual(rules.discarded)
         // Every value has exactly one owner.
         const owned = [...immediate, ...rules.waits.map(({ outcome }) => outcome)].filter(
           (result) => result.startsWith('item'),
         )
-        for (const value of [...discarded, ...refused]) owned.push(`item ${value}`)
+        for (const value of [...discarded, ...kept]) owned.push(`item ${value}`)
         expect(owned.toSorted()).toEqual(
           Array.from({ length: sent }, (_, value) => `item ${value}`).toSorted(),
         )

@@ -42,6 +42,7 @@
     "vitest": "catalog:"
   },
   "peerDependencies": {
+    "@resiliencejs/cancellation": "workspace:^",
     "@resiliencejs/sync": "workspace:^"
   }
 }

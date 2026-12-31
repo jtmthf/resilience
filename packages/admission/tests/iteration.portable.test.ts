@@ -189,7 +189,13 @@ describe('leaving an iterator', () => {
         return
       }
       expect(await next).toEqual(done)
-      expect(queue.snapshot()).toEqual({ buffered: 1, waitingConsumers: 0, closed: false })
+      expect(queue.snapshot()).toEqual({
+        buffered: 1,
+        bufferedWeight: 1,
+        waitingProducers: 0,
+        waitingConsumers: 0,
+        closed: false,
+      })
     }
   })
 })

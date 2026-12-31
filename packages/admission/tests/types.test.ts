@@ -2,6 +2,7 @@ import { expect, expectTypeOf, it } from 'vitest'
 import type { WaitOptions } from '@resiliencejs/sync'
 import {
   Queue,
+  type AcceptedItem,
   type DequeuedItem,
   type DequeueResult,
   type DiscardReason,
@@ -28,6 +29,12 @@ export function rejectedUsage(queue: Queue<string>, controller: AbortController)
   expectTypeOf<DequeueResult<string>>(new Queue().tryDequeue())
   // @ts-expect-error pass a signal under a named option
   queue.items(controller.signal)
+  // @ts-expect-error a capacity limits the count, the weight or both
+  new Queue({ capacity: {} })
+  // @ts-expect-error a weight is a number
+  new Queue<string>({ weight: (value) => value })
+  // @ts-expect-error limit producers and consumers separately
+  new Queue({ waiters: 5 })
   // @ts-expect-error the handler must accept every value that the queue holds
   new Queue<string | number>({ onDiscard: (value: string) => value })
 }
@@ -36,7 +43,7 @@ it('carries the value type from the type argument to every result', () => {
   const queue = new Queue<string | undefined>()
   const options: WaitOptions = {}
   expectTypeOf(queue.tryEnqueue('a')).toEqualTypeOf<EnqueueResult>()
-  expectTypeOf(queue.enqueue('b', options)).toEqualTypeOf<Promise<EnqueueResult>>()
+  expectTypeOf(queue.enqueue('b', options)).toEqualTypeOf<Promise<AcceptedItem>>()
   expectTypeOf(queue.dequeue(options)).toEqualTypeOf<Promise<DequeuedItem<string | undefined>>>()
   expectTypeOf(queue.snapshot()).toEqualTypeOf<QueueSnapshot>()
   const taken = queue.tryDequeue()
@@ -68,6 +75,24 @@ it('infers the value from an annotated discard handler', () => {
   queue.tryEnqueue(1)
   queue.dispose()
   expect(discarded).toEqual([1])
+})
+
+it('infers the value from an annotated weight function', async () => {
+  const queue = new Queue({ capacity: { count: 1 }, weight: (job: { cost: number }) => job.cost })
+  expectTypeOf(queue).toEqualTypeOf<Queue<{ cost: number }>>()
+  expect(await queue.enqueue({ cost: 2 })).toEqual({ kind: 'accepted' })
+  const refused = queue.tryEnqueue({ cost: 2 })
+  expectTypeOf(refused.kind).toEqualTypeOf<'accepted' | 'full'>()
+  expect(refused.kind).toBe('full')
+})
+
+it('passes the value to an inline weight function', () => {
+  new Queue<string>({
+    weight: (value) => {
+      expectTypeOf(value).toEqualTypeOf<string>()
+      return value.length
+    },
+  })
 })
 
 it('passes the value and reason to an inline discard handler', () => {
