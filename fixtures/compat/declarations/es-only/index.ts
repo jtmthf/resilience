@@ -475,6 +475,16 @@ const evicting = new Queue<string>({
     incoming.value === '' ? { kind: 'discard' } : { kind: 'evict', entries: buffered },
 })
 export const replaced: Promise<AcceptedItem | DiscardedItem> = evicting.enqueue('a', waitOptions)
+const ordered = new Queue({
+  order: {
+    priority: (value: { readonly due: number; readonly urgent?: number }) => value.urgent,
+    compare: (left, right) => left.due - right.due,
+  },
+})
+export const earliest: DequeueResult<{ readonly due: number; readonly urgent?: number }> =
+  ordered.tryDequeue()
+// @ts-expect-error the order decides what the queue holds
+ordered.tryEnqueue({ urgent: 1 })
 export const refusedWhenFull: boolean = QueueFullError.is(replaced)
 // @ts-expect-error the weight function decides what the queue holds
 bounded.tryEnqueue(1)

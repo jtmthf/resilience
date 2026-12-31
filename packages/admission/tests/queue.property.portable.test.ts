@@ -17,6 +17,7 @@ import {
   WaiterLimitError,
   type DequeueResult,
   type OverflowAction,
+  type QueueComparator,
   type QueueOptions,
   type QueueOverflow,
 } from '../src/index.js'
@@ -83,6 +84,19 @@ const describeResult = (result: DequeueResult<number>) =>
 /** Every third value weighs twice as much as the others. */
 const weigh = (value: number) => (value % 3 === 0 ? 2 : 1)
 
+/** Many values rank the same. */
+const rank = (value: number) => [0, 1, 0, -1, 1][value % 5] ?? 0
+
+const incomparable = new Error('incomparable')
+/** Comparing these fails, unless the queue is empty when they arrive. */
+const isIncomparable = (value: number) => value % 7 === 6
+
+const compare: QueueComparator<number> = (left, right, leftMetadata, rightMetadata) => {
+  const incoming = leftMetadata.arrival > rightMetadata.arrival ? left : right
+  if (isIncomparable(incoming)) throw incomparable
+  return rank(right) - rank(left)
+}
+
 /** Decides by value: wait, discard, evict the newest value, or evict all but the oldest. */
 function decide({ incoming, buffered }: QueueOverflow<number>): OverflowAction<number> {
   if (incoming.value % 4 === 0) return { kind: 'wait' }
@@ -95,6 +109,7 @@ function decide({ incoming, buffered }: QueueOverflow<number>): OverflowAction<n
 
 interface Limits {
   readonly overflow?: 'reject' | 'discard-incoming' | 'evict-oldest' | 'custom'
+  readonly order?: 'priority' | 'comparator'
   readonly count: number
   readonly weight: number
   readonly producers: number
@@ -121,6 +136,7 @@ class QueueRules {
   readonly waits: Wait[] = []
   /** What each immediate call returned. */
   readonly immediate: string[] = []
+  /** Oldest first. */
   readonly buffer: number[] = []
   readonly discarded: number[] = []
   phase: 'open' | 'closed' | 'disposed' = 'open'
@@ -175,6 +191,25 @@ class QueueRules {
     return this.buffer.length < count && this.bufferedWeight + weigh(value) <= weight
   }
 
+  /** Buffers the value, or returns false if comparing it fails. */
+  #place(value: number, victims: readonly number[] = []): boolean {
+    const { buffer } = this
+    if (this.#limits.order === 'comparator' && buffer.length > 0 && isIncomparable(value)) {
+      return false
+    }
+    this.discarded.push(...victims)
+    buffer.splice(0, buffer.length, ...buffer.filter((other) => !victims.includes(other)), value)
+    return true
+  }
+
+  /** Takes out the oldest of the values that rank highest. */
+  #leave(): number | undefined {
+    const { buffer } = this
+    const highest = Math.max(...buffer.map(rank))
+    const index = this.#limits.order && buffer.findIndex((value) => rank(value) === highest)
+    return buffer.splice(index ?? 0, 1)[0]
+  }
+
   /**
    * Finds a peer for a call on a queue without a buffer, or nobody during a
    * delivery. Gives up if a listener ends the call or closes the queue.
@@ -216,7 +251,7 @@ class QueueRules {
       return this.#look(key, (call) => this.#meet('consumer', call, `item ${value}`) && 'accepted')
     }
     if (this.pending('producer').length > 0 || !this.#fits(value)) return undefined
-    this.buffer.push(value)
+    if (!this.#place(value)) return 'incomparable'
     this.#deliver()
     return 'accepted'
   }
@@ -228,7 +263,12 @@ class QueueRules {
     if (overflow === 'reject') return 'full'
     if (overflow === 'discard-incoming') return this.#discard(value)
     if (overflow === 'evict-oldest') {
-      while (!this.#fits(value)) this.discarded.push(...buffer.splice(0, 1))
+      const needed = buffer.findIndex((_, index) => {
+        const left = buffer.slice(index + 1)
+        const total = left.reduce((sum, other) => sum + weigh(other), weigh(value))
+        return left.length < count && total <= weight
+      })
+      if (!this.#place(value, buffer.slice(0, needed + 1))) return 'incomparable'
     } else if (overflow === 'custom' && value % 4 !== 0) {
       if (value % 4 === 1) return this.#discard(value)
       const victims = value % 4 === 2 ? buffer.slice(-1) : buffer.slice(1)
@@ -236,10 +276,8 @@ class QueueRules {
       const left = buffer.filter((other) => !victims.includes(other))
       const total = left.reduce((sum, other) => sum + weigh(other), weigh(value))
       if (left.length >= count || total > weight) return 'invalid'
-      buffer.splice(0, buffer.length, ...left)
-      this.discarded.push(...victims)
+      if (!this.#place(value, victims)) return 'incomparable'
     } else return undefined
-    buffer.push(value)
     this.#deliver()
     return 'accepted'
   }
@@ -281,14 +319,11 @@ class QueueRules {
       const [consumer] = this.pending('consumer')
       if (consumer && this.buffer.length > 0) {
         if (this.#overdue.has(consumer.key)) this.#enforce(consumer.key)
-        else consumer.outcome = `item ${this.buffer.shift()}`
+        else consumer.outcome = `item ${this.#leave()}`
       } else if (consumer && this.phase !== 'open') this.#endCalls()
       else if (producer && this.#fits(producer.value)) {
         if (this.#overdue.has(producer.key)) this.#enforce(producer.key)
-        else {
-          producer.outcome = 'accepted'
-          this.buffer.push(producer.value)
-        }
+        else producer.outcome = this.#place(producer.value) ? 'accepted' : 'incomparable'
       } else if (producer && consumer) {
         if (this.#overdue.has(consumer.key)) this.#enforce(consumer.key)
         else if (this.#overdue.has(producer.key)) this.#enforce(producer.key)
@@ -342,7 +377,7 @@ class QueueRules {
       })
     }
     if (this.buffer.length === 0) return undefined
-    const value = this.buffer.shift()
+    const value = this.#leave()
     this.#deliver()
     return `item ${value}`
   }
@@ -380,6 +415,7 @@ function describeFailure(reason: unknown): string {
   if (WaiterLimitError.is(reason)) return 'crowded'
   if (QueueFullError.is(reason)) return 'full'
   if (reason instanceof RangeError) return 'invalid'
+  if (reason === incomparable) return 'incomparable'
   return reason instanceof DeadlineExceededError ? 'expired' : String(reason)
 }
 
@@ -416,11 +452,35 @@ describe('Queue properties', () => {
       { capacity: { count: 3, weight: 4 }, waiters: { producers: 2 }, overflow: decide },
     ],
     [
+      'a prioritized',
+      { count: 3, weight: 4, producers: 3, consumers: 2, order: 'priority' },
+      {
+        capacity: { count: 3, weight: 4 },
+        waiters: { consumers: 2 },
+        order: { priority: rank },
+      },
+    ],
+    [
+      'a sorted',
+      { ...unbounded, count: 3, weight: 5, producers: 3, order: 'comparator' },
+      { capacity: { count: 3, weight: 5 }, order: { compare } },
+    ],
+    ...(
+      [
+        ['evict-oldest', 'evict-oldest', 0],
+        ['custom', decide, 3],
+      ] as const
+    ).map(([overflow, strategy, producers]): [string, Limits, QueueOptions<number>] => [
+      `a full sorted (${overflow})`,
+      { ...unbounded, count: 3, weight: 4, producers, overflow, order: 'comparator' },
+      { capacity: { count: 3, weight: 4 }, overflow: strategy, order: { compare } },
+    ]),
+    [
       'a rejecting rendezvous',
       { ...unbounded, count: 0, overflow: 'reject' },
       { capacity: { count: 0 }, overflow: 'reject' },
     ],
-  ])('%s queue gives each value one owner in arrival order', async (_name, limits, options) => {
+  ])('%s queue gives each value one owner in the right order', async (_name, limits, options) => {
     await assert(
       property(array(action, { maxLength: 40 }), async (actions) => {
         const discarded: number[] = []

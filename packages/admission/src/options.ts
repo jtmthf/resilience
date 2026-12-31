@@ -1,9 +1,15 @@
 import type { QueueBoundOptions } from './bounds.js'
 import type { DiscardHandler } from './discards.js'
 import type { QueueEventHandler } from './events.js'
+import type { QueueOrder } from './order.js'
 import type { OverflowStrategy } from './overflow.js'
 
 export interface QueueOptions<T> extends QueueBoundOptions {
+  /**
+   * Which value leaves next. By default, they leave in the order they arrived.
+   * Producers and consumers are served in the order they arrived either way.
+   */
+  readonly order?: QueueOrder<T> | undefined
   /** What to do with a value that would have to wait for space. Producers wait by default. */
   readonly overflow?: OverflowStrategy<T> | undefined
   /**

@@ -1,22 +1,30 @@
-import { LinkedQueue, type Linked } from '@resiliencejs/sync/internal'
+import { LinkedQueue } from '@resiliencejs/sync/internal'
 import type { QueueBounds } from './bounds.js'
-import type { Weighed } from './waits.js'
+import { isRanked, type Item } from './item.js'
+import type { Ranking } from './ranking.js'
 
-export interface Item<T> extends Weighed<T>, Linked<Item<T>> {}
-
-/** The values that a queue owns, oldest first, and what they add up to. */
+/** The values that a queue owns, oldest first, which of them leaves next and what they add up to. */
 export class ItemBuffer<T> {
   readonly #items = new LinkedQueue<Item<T>>()
   readonly #limits: Pick<QueueBounds, 'count' | 'weight'>
+  /** Undefined if values leave in the order they arrived. */
+  readonly #ranking: Ranking<T> | undefined
   #count = 0
   #weight = 0
 
-  constructor(limits: Pick<QueueBounds, 'count' | 'weight'>) {
+  constructor(limits: Pick<QueueBounds, 'count' | 'weight'>, ranking: Ranking<T> | undefined) {
     this.#limits = limits
+    this.#ranking = ranking
   }
 
+  /** The oldest value. */
   get first(): Item<T> | undefined {
     return this.#items.first
+  }
+
+  /** The value to deliver next. */
+  get next(): Item<T> | undefined {
+    return this.#ranking === undefined ? this.#items.first : this.#ranking.first
   }
 
   get count(): number {
@@ -31,10 +39,25 @@ export class ItemBuffer<T> {
     return this.#count < this.#limits.count && this.#weight + weight <= this.#limits.weight
   }
 
-  push(value: T, weight: number): void {
-    this.#items.push({ value, weight, previous: undefined, next: undefined })
+  /**
+   * Finds the place of a value among the others. The caller then has to
+   * {@link add} or {@link withdraw} the item before anything else happens.
+   *
+   * @throws whatever ranking it throws. Nothing changed then.
+   */
+  place(value: T, weight: number): Item<T> {
+    if (this.#ranking !== undefined) return this.#ranking.place(value, weight)
+    return { value, weight, previous: undefined, next: undefined }
+  }
+
+  add(item: Item<T>): void {
+    this.#items.push(item)
     this.#count++
-    this.#weight += weight
+    this.#weight += item.weight
+  }
+
+  withdraw(item: Item<T>): void {
+    if (this.#ranking !== undefined && isRanked(item)) this.#ranking.delete(item)
   }
 
   toArray(): Item<T>[] {
@@ -69,6 +92,7 @@ export class ItemBuffer<T> {
   }
 
   delete(item: Item<T>): void {
+    this.withdraw(item)
     this.#items.delete(item)
     this.#count--
     // Without a weight limit, the total can exceed what a number holds exactly.

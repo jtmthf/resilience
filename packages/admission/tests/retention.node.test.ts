@@ -17,10 +17,14 @@ async function countRetained(references: readonly WeakRef<object>[]): Promise<nu
   return references.filter((reference) => reference.deref() !== undefined).length
 }
 
-it.each(['producer', 'consumer'])(
-  'releases values once delivered, when the %s came first',
-  async (first) => {
-    const queue = new Queue<object>()
+it.each([
+  ['producer', undefined],
+  ['consumer', undefined],
+  ['producer', { compare: () => 0 }],
+] as const)(
+  'releases values once delivered, when the %s came first with the order %o',
+  async (first, order) => {
+    const queue = new Queue<object>({ order })
     const count = 500
     const references: WeakRef<object>[] = []
     const wait = () => void queue.dequeue()

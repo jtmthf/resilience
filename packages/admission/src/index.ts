@@ -10,6 +10,7 @@ export type {
   QueueTransitionType,
 } from './events.js'
 export type { OverflowAction, OverflowStrategy, QueueEntry, QueueOverflow } from './overflow.js'
+export type { ItemMetadata, QueueComparator, QueueOrder, QueuePriority } from './order.js'
 export type { QueueOptions } from './options.js'
 export { Queue } from './queue.js'
 export type {

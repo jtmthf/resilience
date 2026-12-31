@@ -19,6 +19,7 @@ export type QueueTransitionType =
   | 'producer.waiting'
   | 'producer.interrupted'
   | 'producer.closed'
+  | 'producer.failed'
   | 'producer.refused'
   | 'consumer.waiting'
   | 'consumer.interrupted'

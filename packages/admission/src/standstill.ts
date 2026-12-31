@@ -1,0 +1,31 @@
+import type { Delivery } from './delivery.js'
+
+type Decider = 'order' | 'overflow strategy'
+
+/** Keeps one queue as it is while application code decides something about its values. */
+export class Standstill {
+  readonly #delivery: Delivery
+  #decider: Decider | undefined
+
+  constructor(delivery: Delivery) {
+    this.#delivery = delivery
+  }
+
+  /** @throws {Error} if a decision is being made, which relies on a queue that stands still. */
+  refuseReentry(): void {
+    if (this.#decider !== undefined) {
+      throw new Error(`The queue cannot be used while its ${this.#decider} decides`)
+    }
+  }
+
+  /** Refuses changes until {@link end} receives what this returns. */
+  begin(decider: Decider): boolean {
+    this.#decider = decider
+    return this.#delivery.pause()
+  }
+
+  end(wasRunning: boolean): void {
+    this.#decider = undefined
+    this.#delivery.resume(wasRunning)
+  }
+}
