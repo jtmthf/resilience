@@ -14,3 +14,18 @@ java = "temurin-25.0.5.1+2.0.LTS"
 version = "1.7.4"
 url = "https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar"
 checksum = "sha256:936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
+
+[tools."http:tlx"]
+version = "0.4.1"
+
+[tools."http:tlx".platforms.macos-arm64]
+url = "https://github.com/tlaplus-x/tlx/releases/download/v{{ version }}/tlx-aarch64-apple-darwin-v{{ version }}.tar.gz"
+checksum = "sha256:e3eb63e29246d36d0f390eb8cf48b623a018bf40c8cf94d4804493d07dec55a3"
+
+[tools."http:tlx".platforms.linux-x64]
+url = "https://github.com/tlaplus-x/tlx/releases/download/v{{ version }}/tlx-x86_64-unknown-linux-gnu-v{{ version }}.tar.gz"
+checksum = "sha256:bdcad0858df8b1194a17f29701c3618b9194b41e5e1ec2c6e5a117ba0bb4b192"
+
+[tools."http:tlx".platforms.linux-arm64]
+url = "https://github.com/tlaplus-x/tlx/releases/download/v{{ version }}/tlx-aarch64-unknown-linux-gnu-v{{ version }}.tar.gz"
+checksum = "sha256:f19138ee449e33068eceb2f4d79169b24f384e2af968661ad20fa8852992410f"
