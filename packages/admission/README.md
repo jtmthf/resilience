@@ -214,8 +214,8 @@ runs on every supported host.
 - `capacity.weight` is invalid, because nothing is held. The `weight` function has no effect on capacity.
 - Abort listeners, clocks and observers that use the queue during a handoff find no peer, even if one waits.
   Their `tryEnqueue()` reports `full` and their `tryDequeue()` reports `empty`. Their `enqueue()` or `dequeue()`
-  has to wait, so it needs a place within the limits. It is served right after the handoff, and can be ahead of
-  the call that ran the listener if that call has yet to start waiting.
+  has to wait, so it needs a place within the limits. It is served right after the handoff if a peer still
+  waits for it, and can be ahead of the call that ran the listener if that call has yet to start waiting.
 
 Without a capacity, a queue is the opposite. It accepts every value and never makes a producer wait.
 
@@ -260,6 +260,8 @@ passed on. Without `onEvent`, the failure is ignored. Without `onDiscard`, the v
 
 - A producer owns its value until the queue accepts it. If `enqueue()` rejects, the producer still does.
 - An interrupted producer gives up its place. If its value was heavy, those behind it can now fit.
+- Whichever comes first ends a wait, an interruption or closing the queue. A deadline comes first if it had
+  passed when the queue closed, even if its timer is late.
 - An interrupted `dequeue()` takes nothing. The value goes to the next consumer or stays in the queue,
   even if a deadline has passed whose timer is late.
 - A consumer owns the value once its promise fulfills. Interrupting it afterwards, even before it

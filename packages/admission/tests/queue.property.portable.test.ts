@@ -1,24 +1,53 @@
-import { array, assert, constantFrom, nat, oneof, property, record } from 'fast-check'
+import {
+  array,
+  assert,
+  constantFrom,
+  nat,
+  oneof,
+  property,
+  record,
+  type Arbitrary,
+} from 'fast-check'
 import { DeadlineExceededError } from '@resiliencejs/cancellation'
 import { ClosedError } from '@resiliencejs/sync'
 import { describe, expect, it } from '@fixture/test-runner'
 import { Queue, WaiterLimitError, type DequeueResult, type QueueOptions } from '../src/index.js'
 import { lateScope } from './late-clock.js'
 
-const keys = [0, 1, 2, 3]
+const keys = [0, 1, 2, 3, 4, 5]
 /** Expiry of these scopes enqueues a value and tries to take one from an abort listener. */
 const reentrant = new Set([2, 3])
 /** Expiry of this scope then disposes the queue. */
 const disposing = 3
+/** Expiry of these scopes closes the queue and aborts the calls of another key, in either order. */
+const abortsThenCloses = 4
+const closesThenAborts = 5
+const abortedByListener = 0
 
 const action = oneof(
-  { weight: 10, arbitrary: record({ type: constantFrom('dequeue', 'enqueue'), key: nat(3) }) },
+  { weight: 10, arbitrary: record({ type: constantFrom('dequeue', 'enqueue'), key: nat(5) }) },
   {
     weight: 3,
-    arbitrary: record({ type: constantFrom('abort', 'cancel', 'elapse'), key: nat(3) }),
+    arbitrary: record({ type: constantFrom('abort', 'cancel', 'elapse'), key: nat(5) }),
   },
   { weight: 5, arbitrary: record({ type: constantFrom('tryEnqueue', 'tryDequeue', 'resume') }) },
   { weight: 1, arbitrary: record({ type: constantFrom('close', 'dispose') }) },
+)
+
+type Action = typeof action extends Arbitrary<infer Value> ? Value : never
+
+/** Random runs rarely close the queue around an interruption while another call looks for a peer. */
+const closures = [abortsThenCloses, closesThenAborts].flatMap((key) =>
+  (['dequeue', 'enqueue'] as const).flatMap((peer) =>
+    (['dequeue', 'enqueue'] as const).map((call): [Action[]] => [
+      [
+        { type: peer, key },
+        { type: peer, key: abortedByListener },
+        { type: 'elapse', key },
+        { type: call, key: abortedByListener },
+      ],
+    ]),
+  ),
 )
 
 const describeResult = (result: DequeueResult<number>) =>
@@ -61,6 +90,8 @@ class QueueRules {
   readonly #aborted = new Set<number>()
   readonly #ended = new Map<number, string>()
   readonly #overdue = new Set<number>()
+  /** Calls that look for a peer. The first interruption or closure ends them, as it ends a wait. */
+  readonly #looking = new Set<{ readonly key: number; outcome: string }>()
   #sent = 0
   #delivering = false
 
@@ -81,7 +112,7 @@ class QueueRules {
 
   #interrupt(key: number, outcome: string): void {
     const producers = this.pending('producer').some((wait) => wait.key === key)
-    for (const wait of this.waits) {
+    for (const wait of [...this.waits, ...this.#looking]) {
       if (wait.key === key && wait.outcome === 'pending') wait.outcome = outcome
     }
     if (producers) this.#deliver()
@@ -92,6 +123,9 @@ class QueueRules {
     if (!this.#overdue.delete(key)) return
     this.#ended.set(key, 'expired')
     this.#interrupt(key, 'expired')
+    if (key === abortsThenCloses) this.abort(abortedByListener)
+    if (key === abortsThenCloses || key === closesThenAborts) this.close()
+    if (key === closesThenAborts) this.abort(abortedByListener)
     if (!reentrant.has(key)) return
     this.tryEnqueue()
     this.tryDequeue()
@@ -105,11 +139,11 @@ class QueueRules {
 
   /**
    * Finds a peer for a call on a queue without a buffer, or nobody during a
-   * delivery. Gives up if a listener ends the call of `key` or closes the queue.
+   * delivery. Gives up if a listener ends the call or closes the queue.
    */
   #meet<Side extends Wait['side']>(
     side: Side,
-    key: number | undefined,
+    call: { readonly outcome: string },
     outcomeOfPeer: string,
   ): Extract<Wait, { side: Side }> | undefined {
     if (this.#delivering) return undefined
@@ -119,8 +153,7 @@ class QueueRules {
       const [peer] = this.pending(side)
       if (peer === undefined) break
       this.#enforce(peer.key)
-      if (key !== undefined && this.#interruption(key) !== undefined) break
-      if (this.phase !== 'open') break
+      if (call.outcome !== 'pending' || this.phase !== 'open') break
       if (peer.outcome === 'pending') met = peer
     }
     if (met !== undefined) met.outcome = outcomeOfPeer
@@ -129,13 +162,20 @@ class QueueRules {
     return met
   }
 
+  /** Runs a call that looks for a peer, and returns how it ended or undefined if it has yet to. */
+  #look(key: number | undefined, meet: (call: { outcome: string }) => string | undefined) {
+    const call = { key: key ?? -1, outcome: 'pending' }
+    this.#looking.add(call)
+    const met = meet(call)
+    this.#looking.delete(call)
+    return met ?? (call.outcome === 'pending' ? undefined : call.outcome)
+  }
+
   /** Accepts or refuses the value, or returns undefined if it has to wait. */
   #offer(value: number, key?: number): string | undefined {
     if (this.phase !== 'open') return 'closed'
     if (this.#limits.count === 0 && this.pending('producer').length === 0) {
-      if (this.#meet('consumer', key, `item ${value}`) !== undefined) return 'accepted'
-      const late = key === undefined ? undefined : this.#interruption(key)
-      return late ?? (this.phase === 'open' ? undefined : 'closed')
+      return this.#look(key, (call) => this.#meet('consumer', call, `item ${value}`) && 'accepted')
     }
     if (this.pending('producer').length > 0 || !this.#fits(value)) return undefined
     this.buffer.push(value)
@@ -201,13 +241,22 @@ class QueueRules {
   close(): void {
     if (this.phase !== 'open') return
     this.phase = 'closed'
+    this.#endLooking()
+    // Only consumers that a buffered value could still reach go on waiting.
+    this.#endWaits(['producer'])
+    if (this.buffer.length === 0) this.#endWaits(['consumer'])
     this.#deliver()
+  }
+
+  #endLooking(): void {
+    for (const call of this.#looking) if (call.outcome === 'pending') call.outcome = 'closed'
   }
 
   dispose(): void {
     if (this.phase === 'disposed' || (this.phase === 'closed' && this.buffer.length === 0)) return
     this.phase = 'disposed'
     this.discarded.push(...this.buffer.splice(0))
+    this.#endLooking()
     this.#endWaits(['producer', 'consumer'])
   }
 
@@ -218,8 +267,10 @@ class QueueRules {
   #take(key?: number): string | undefined {
     if (this.pending('consumer').length > 0) return undefined
     if (this.#limits.count === 0) {
-      const producer = this.#meet('producer', key, 'accepted')
-      return producer && `item ${producer.value}`
+      return this.#look(key, (call) => {
+        const producer = this.#meet('producer', call, 'accepted')
+        return producer && `item ${producer.value}`
+      })
     }
     if (this.buffer.length === 0) return undefined
     const value = this.buffer.shift()
@@ -233,11 +284,7 @@ class QueueRules {
 
   dequeue(key: number): void {
     const settled =
-      this.#interruption(key) ??
-      this.#take(key) ??
-      this.#interruption(key) ??
-      this.#refusal ??
-      this.#crowded('consumer')
+      this.#interruption(key) ?? this.#take(key) ?? this.#refusal ?? this.#crowded('consumer')
     this.waits.push({ side: 'consumer', key, outcome: settled ?? 'pending' })
   }
 
@@ -319,7 +366,12 @@ describe('Queue properties', () => {
         const sources = keys.map((key) => {
           const { scope, expire } = lateScope()
           scope.signal.addEventListener('abort', () => {
-            if (!reentrant.has(key) || scope.cancellation?.source !== 'deadline') return
+            if (scope.cancellation?.source !== 'deadline') return
+            const abortOther = () => sources[abortedByListener]?.controller.abort('abort')
+            if (key === abortsThenCloses) abortOther()
+            if (key === abortsThenCloses || key === closesThenAborts) operations.close()
+            if (key === closesThenAborts) abortOther()
+            if (!reentrant.has(key)) return
             operations.tryEnqueue()
             operations.tryDequeue()
             if (key === disposing) operations.dispose()
@@ -397,7 +449,7 @@ describe('Queue properties', () => {
           Array.from({ length: sent }, (_, value) => `item ${value}`).toSorted(),
         )
       }),
-      { numRuns: 500 },
+      { numRuns: 500, examples: closures },
     )
   })
 })
