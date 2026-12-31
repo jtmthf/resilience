@@ -101,6 +101,12 @@ export class Outlet<T> {
     this.#exchange.pass(producer.value, { producer })
   }
 
+  #withdraw(consumer: Consumer<T>): void {
+    const { diagnostics, waits } = this.#exchange
+    waits.delete(consumer)
+    diagnostics.publish('consumer.interrupted')
+  }
+
   #waitForValue<Result>(
     options: WaitOptions | undefined,
     receiver: Receiver<T, Result>,
@@ -109,9 +115,7 @@ export class Outlet<T> {
     // An interruption during construction has no consumer to withdraw yet.
     let consumer: Consumer<T> | undefined = undefined
     const waiter = new Waiter<Result>(options, () => {
-      if (consumer === undefined) return
-      waits.delete(consumer)
-      diagnostics.publish('consumer.interrupted')
+      if (consumer !== undefined) this.#withdraw(consumer)
     })
     if (waiter.ended) return waiter.promise
     // Following the sources reads the caller's clock, which can have used the queue meanwhile.

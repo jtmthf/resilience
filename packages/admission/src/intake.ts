@@ -139,17 +139,21 @@ export class Intake<T> {
     return consumer === undefined ? search.interruption : 'accepted'
   }
 
+  #withdraw(producer: Producer<T>): void {
+    const { delivery, diagnostics, waits } = this.#exchange
+    waits.delete(producer)
+    diagnostics.publish('producer.interrupted')
+    // The value of the next producer can be lighter.
+    delivery.run()
+  }
+
   /** Lets a producer join the line. The caller has to run the delivery afterwards. */
   #waitForSpace(offer: Weighed<T>, options: WaitOptions | undefined): Promise<AcceptedItem> {
-    const { delivery, diagnostics, waits } = this.#exchange
+    const { diagnostics, waits } = this.#exchange
     // An interruption during construction has no producer to withdraw yet.
     let producer: Producer<T> | undefined = undefined
     const waiter = new Waiter<AcceptedItem>(options, () => {
-      if (producer === undefined) return
-      waits.delete(producer)
-      diagnostics.publish('producer.interrupted')
-      // The value of the next producer can be lighter.
-      delivery.run()
+      if (producer !== undefined) this.#withdraw(producer)
     })
     if (waiter.ended) return waiter.promise
     // Following the sources reads the caller's clock, which can have used the queue meanwhile.
