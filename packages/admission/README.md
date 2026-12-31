@@ -261,7 +261,7 @@ passed on. Without `onEvent`, the failure is ignored. Without `onDiscard`, the v
 - A producer owns its value until the queue accepts it. If `enqueue()` rejects, the producer still does.
 - An interrupted producer gives up its place. If its value was heavy, those behind it can now fit.
 - Whichever comes first ends a wait, an interruption or closing the queue. A deadline comes first if it had
-  passed when the queue closed, even if its timer is late.
+  passed when the queue closed, even if its timer is late. So does whatever its listeners interrupt.
 - An interrupted `dequeue()` takes nothing. The value goes to the next consumer or stays in the queue,
   even if a deadline has passed whose timer is late.
 - A consumer owns the value once its promise fulfills. Interrupting it afterwards, even before it
@@ -294,7 +294,7 @@ const queue = new Queue<Mail>({
 | `consumer.interrupted` | An interruption, a failing clock or leaving an iterator ended a wait |
 | `consumer.closed`      | Closure or disposal ended a wait                                     |
 | `consumer.refused`     | A consumer would have waited, but too many already did               |
-| `queue.closed`         | `close()` took effect                                                |
+| `queue.closed`         | `close()` took effect and ended the waits that no value can reach    |
 | `queue.disposed`       | `dispose()` took effect, whether or not the queue was closed         |
 | `discard.failed`       | `onDiscard` threw or rejected with `error`                           |
 

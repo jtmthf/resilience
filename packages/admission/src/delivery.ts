@@ -32,6 +32,11 @@ export class Delivery {
     }
   }
 
+  /** Whether anyone in line could serve a call. Nobody can during a delivery. */
+  canMeet(line: Line<unknown>): boolean {
+    return !this.#running && line.first !== undefined
+  }
+
   /** Ends the calls that look for a peer. Called as soon as the queue closes. */
   endSearches(): void {
     for (let search = this.#search; search !== undefined; search = search.outer) search.close()
@@ -39,16 +44,16 @@ export class Delivery {
 
   /**
    * Finds the first caller in line that is sure to be served and exchanges a
-   * value with it. For calls that have nobody ahead of them. Callers that
+   * value with it. For calls that have nobody ahead of them and
+   * {@link canMeet} someone. Callers that
    * listeners add meanwhile find no peer and join their lines, so it ends with a
    * run. They are ahead of this call if it finds nobody and has to join as well.
-   * Whatever interrupts the call until this returns, the search records it.
+   * The search records whatever ends the call before this returns.
    */
   meet<W extends { readonly waiter: Pick<Waiter, 'ended' | 'catchUp'> }>(
     line: Line<W>,
     search: Search<W>,
   ): W | undefined {
-    if (this.#running) return undefined
     this.#running = true
     search.outer = this.#search
     this.#search = search
@@ -67,8 +72,6 @@ export class Delivery {
     } finally {
       this.#running = false
       this.run()
-      // The run can have interrupted a call that has yet to be served.
-      if (met === undefined) search.catchUp()
       this.#search = search.outer
     }
     return met

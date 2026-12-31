@@ -148,11 +148,9 @@ export class Queue<T> {
     if (this.closed) return
     this.#state = 'closed'
     this.#delivery.endSearches()
-    this.#publish('queue.closed')
     // A delivery in progress would end the waits only later, when an interruption could come first.
-    this.#endWaits(this.#producers.toArray())
-    if (this.#exhausted) this.#endWaits(this.#consumers.toArray())
-    this.#delivery.run()
+    const consumers = this.#exhausted ? this.#consumers.toArray() : []
+    this.#endWaits([...this.#producers.toArray(), ...consumers], 'queue.closed')
   }
 
   /**
@@ -166,9 +164,8 @@ export class Queue<T> {
     this.#delivery.endSearches()
     const discarded = this.#buffer
     this.#buffer = new ItemBuffer(this.#bounds)
-    this.#publish('queue.disposed')
     // A delivery in progress would end the waits only after the values were handled.
-    this.#endWaits([...this.#producers.toArray(), ...this.#consumers.toArray()])
+    this.#endWaits([...this.#producers.toArray(), ...this.#consumers.toArray()], 'queue.disposed')
     for (let item = discarded.first; item !== undefined; item = discarded.first) {
       discarded.delete(item)
       this.#discard(item.value)
@@ -340,6 +337,7 @@ export class Queue<T> {
   /** Hands the value to a waiting consumer if the queue has no buffer, or returns what interrupted that. */
   #offerDirectly(value: T, options?: WaitOptions): 'accepted' | Interruption | undefined {
     if (!this.#direct || this.#producers.first !== undefined) return undefined
+    if (!this.#delivery.canMeet(this.#consumers)) return undefined
     const search = new Search<Consumer<T>>((consumer) => this.#pass(value, { consumer }), options)
     const consumer = this.#delivery.meet(this.#consumers, search)
     return consumer === undefined ? search.interruption : 'accepted'
@@ -383,6 +381,7 @@ export class Queue<T> {
     // While values are being delivered, those left are for the consumers that already wait.
     if (this.#consumers.first !== undefined) return undefined
     if (this.#direct) {
+      if (!this.#delivery.canMeet(this.#producers)) return undefined
       const search = new Search<Producer<T>>(this.#passToCaller, options)
       search.caller = receiver
       return this.#delivery.meet(this.#producers, search) ?? search.interruption
@@ -449,7 +448,9 @@ export class Queue<T> {
 
   #leave(iteration: Iteration<T>): void {
     iteration.left = DONE
-    this.#endTogether([...iteration.waiting], 'left')
+    const waits = [...iteration.waiting]
+    this.#settle(waits, 'left')
+    this.#report(waits, 'interrupted')
   }
 
   /**
@@ -478,7 +479,8 @@ export class Queue<T> {
     this.#buffer.delete(item)
     this.#removeWait(consumer)
     consumer.give(item.value)
-    this.#publish('item.dequeued')
+    if (this.#exhausted) this.#endWaits(this.#consumers.toArray(), 'item.dequeued')
+    else this.#publish('item.dequeued')
     waiter.release()
   }
 
@@ -502,23 +504,29 @@ export class Queue<T> {
   }
 
   /**
-   * Ends waits that a closed queue cannot satisfy. Catching up can run listeners
-   * that end some of them first, even through this method.
+   * Ends waits that a closed queue cannot satisfy. Deadlines that had passed
+   * come first, with whatever their listeners do. Then all the waits end before
+   * observers hear of the transition that caused it, because they could interrupt them.
    */
-  #endWaits(waits: readonly Wait<T>[]): void {
+  #endWaits(waits: readonly Wait<T>[], cause?: QueueTransitionType): void {
     for (const { waiter } of waits) waiter.catchUp()
     const pending = waits.filter(({ waiter }) => !waiter.ended)
-    this.#endTogether(pending, this.#state === 'disposed' ? 'disposed' : 'closed')
+    this.#settle(pending, this.#state === 'disposed' ? 'disposed' : 'closed')
+    if (cause !== undefined) this.#publish(cause)
+    this.#report(pending, 'closed')
   }
 
   /** Removes all the waits before observers run, because the queue cannot serve an ended one. */
-  #endTogether(waits: readonly Wait<T>[], cause: EndCause): void {
+  #settle(waits: readonly Wait<T>[], cause: EndCause): void {
     for (const wait of waits) {
       this.#removeWait(wait)
       wait.end(cause)
     }
+  }
+
+  #report(waits: readonly Wait<T>[], transition: 'closed' | 'interrupted'): void {
     for (const { side, waiter } of waits) {
-      this.#publish(cause === 'left' ? `${side}.interrupted` : `${side}.closed`)
+      this.#publish(`${side}.${transition}`)
       waiter.release()
     }
   }

@@ -31,11 +31,12 @@ VARIABLES
   asked,     \* How many dequeues have started.
   kept,      \* History: items that stayed with their producer, in order.
   taken,     \* History: items handed to a consumer, in order.
+  cut,       \* History: callers that looked for a peer, not overdue, when the queue closed.
   ahead      \* History: those who waited on the same side when a caller arrived, and still do.
 
-vars == <<producers, consumers, st, item, overdue, running, phase, offered, asked, kept, taken, ahead>>
+vars == <<producers, consumers, st, item, overdue, running, phase, offered, asked, kept, taken, cut, ahead>>
 
-\* idle -> calling -> joining -> waiting -> fulfilled or refused -> idle
+\* idle -> calling (-> closing) -> joining -> waiting -> fulfilled or refused -> idle
 \* "calling" means that the caller looks for a peer that waits. Finding one fulfills it at once.
 \* "joining" means that it found none and is subscribing to its interruption sources.
 \* "fulfilled" means that the promise has resolved but the caller has yet to resume.
@@ -60,6 +61,7 @@ Init == /\ producers = <<>>
         /\ asked = 0
         /\ kept = <<>>
         /\ taken = <<>>
+        /\ cut = {}
         /\ ahead = [c \in Callers |-> {}]
 
 -----------------------------------------------------------------------------
@@ -76,7 +78,7 @@ End(gone, outcome) ==
   /\ kept' = kept \o Items(gone \cap Producers)
   /\ overdue' = overdue \ gone
   /\ ahead' = [c \in Callers |-> IF c \in gone THEN {} ELSE ahead[c] \ gone]
-  /\ UNCHANGED <<phase, offered, asked, taken>>
+  /\ UNCHANGED <<phase, offered, asked, taken, cut>>
 
 \* The item moves from the producer to the task and both calls succeed, all in one step.
 Transfer(p, t) ==
@@ -88,7 +90,7 @@ Transfer(p, t) ==
   /\ taken' = Append(taken, item[p])
   /\ overdue' = overdue \ gone
   /\ ahead' = [c \in Callers |-> IF c \in gone THEN {} ELSE ahead[c] \ gone]
-  /\ UNCHANGED <<phase, offered, asked, kept>>
+  /\ UNCHANGED <<phase, offered, asked, kept, cut>>
 
 \* Start an enqueue or dequeue. If nobody is ahead, look for a peer. A call that is refused because
 \* the queue is closed or too many wait changes nothing.
@@ -110,7 +112,7 @@ Call(c) ==
           /\ st' = [st EXCEPT ![c] = "joining"]
           /\ UNCHANGED running
   /\ ahead' = [ahead EXCEPT ![c] = Range(LineOf(c))]
-  /\ UNCHANGED <<producers, consumers, overdue, phase, kept, taken>>
+  /\ UNCHANGED <<producers, consumers, overdue, phase, kept, taken, cut>>
 
 \* One turn of looking for a peer. The loop runs afterwards, because others can have joined meanwhile.
 \* An immediate call gives up without a peer. Others then join their line, unless too many wait.
@@ -127,7 +129,7 @@ Look(c) ==
           /\ \/ End({c}, "idle")
              \/ /\ Len(LineOf(c)) < LimitOf(c)
                 /\ st' = [st EXCEPT ![c] = "joining"]
-                /\ UNCHANGED <<producers, consumers, item, overdue, phase, offered, asked, kept, taken, ahead>>
+                /\ UNCHANGED <<producers, consumers, item, overdue, phase, offered, asked, kept, taken, ahead, cut>>
      ELSE IF Head(peers) \in overdue /\ Bug # "ignorePeer"
      THEN End({Head(peers)}, "idle") /\ UNCHANGED running
      ELSE /\ IF c \in Producers THEN Transfer(c, Head(peers)) ELSE Transfer(Head(peers), c)
@@ -143,20 +145,20 @@ Join(c) ==
           /\ st' = [st EXCEPT ![c] = "waiting"]
           /\ ahead' = [ahead EXCEPT ![c] = Range(LineOf(c))]
           /\ running' = IF running = Nobody /\ Bug # "joinQuietly" THEN Loop ELSE running
-          /\ UNCHANGED <<item, overdue, phase, offered, asked, kept, taken>>
+          /\ UNCHANGED <<item, overdue, phase, offered, asked, kept, taken, cut>>
      ELSE /\ End({c}, IF phase # "open" /\ c \notin overdue THEN "refused" ELSE "idle")
           /\ UNCHANGED running
 
 Resume(c) == /\ st[c] \in {"fulfilled", "refused"}
              /\ st' = [st EXCEPT ![c] = "idle"]
              /\ item' = [item EXCEPT ![c] = 0]
-             /\ UNCHANGED <<producers, consumers, overdue, running, phase, offered, asked, kept, taken, ahead>>
+             /\ UNCHANGED <<producers, consumers, overdue, running, phase, offered, asked, kept, taken, ahead, cut>>
 
 \* A deadline passes before its timer fires. A caller that looks for a peer has no subscription
 \* yet, so it notices every kind of interruption late.
 Expire(c) == /\ st[c] \in {"calling", "joining", "waiting"} /\ c \notin overdue
              /\ overdue' = overdue \cup {c}
-             /\ UNCHANGED <<producers, consumers, st, item, running, phase, offered, asked, kept, taken, ahead>>
+             /\ UNCHANGED <<producers, consumers, st, item, running, phase, offered, asked, kept, taken, ahead, cut>>
 
 \* Leaving an iterator also interrupts the dequeues that it has pending. Nobody behind can be served
 \* because of this, since peers never wait outside the loop. Interrupting a fulfilled caller changes nothing.
@@ -165,8 +167,10 @@ Interrupt(c) == /\ st[c] \in {"joining", "waiting"}
                 /\ UNCHANGED running
 
 \* Closure ends a call that looks for a peer at once, unless an interruption came first.
-EndSearch == st' = [c \in Callers |-> IF st[c] = "calling" /\ (c \notin overdue \/ Bug = "closeCaller")
-                                     THEN "closing" ELSE st[c]]
+EndSearch == /\ st' = [c \in Callers |->
+                       IF st[c] = "calling" /\ (c \notin overdue \/ Bug = "closeCaller") /\ Bug # "closeSearchQuietly"
+                       THEN "closing" ELSE st[c]]
+             /\ cut' = {c \in Callers \ overdue : st[c] = "calling"}
 
 Close == /\ phase = "open"
          /\ phase' = "closed"
@@ -185,7 +189,8 @@ Dispose == /\ phase = "open"
            /\ EndSearch
            /\ UNCHANGED <<producers, consumers, item, overdue, running, offered, asked, kept, taken, ahead>>
 
-\* Both end the waits themselves, even while the loop or a caller runs. If nobody does, closing leaves it to the loop.
+\* Both end the waits themselves, even while the loop or a caller runs. If nobody does, the
+\* model leaves it to the loop, which ends them in the same way.
 EndClosed == /\ phase = "disposed" \/ (phase = "closed" /\ running # Nobody)
              /\ Range(producers) \cup Range(consumers) # {}
              /\ EndWaits(Range(producers) \cup Range(consumers))
@@ -203,7 +208,7 @@ Pair ==
             /\ item' = [item EXCEPT ![p] = 0]
             /\ overdue' = overdue \ {p}
             /\ ahead' = [c \in Callers |-> ahead[c] \ {p}]
-            /\ UNCHANGED <<consumers, phase, offered, asked, kept, taken>>
+            /\ UNCHANGED <<consumers, phase, offered, asked, kept, taken, cut>>
        ELSE End({t}, "idle")
   ELSE IF p \in overdue /\ Bug # "ignoreProducer" THEN End({p}, "idle")
   ELSE Transfer(p, t)
@@ -217,7 +222,7 @@ Deliver ==
      ELSE IF phase # "open" /\ consumers # <<>>
      THEN EndWaits(Range(consumers)) /\ UNCHANGED running
      ELSE /\ running' = Nobody
-          /\ UNCHANGED <<producers, consumers, st, item, overdue, phase, offered, asked, kept, taken, ahead>>
+          /\ UNCHANGED <<producers, consumers, st, item, overdue, phase, offered, asked, kept, taken, ahead, cut>>
 
 Next == \/ \E c \in Callers : Call(c) \/ Look(c) \/ Join(c) \/ Resume(c) \/ Expire(c) \/ Interrupt(c)
         \/ Close \/ Dispose \/ EndClosed \/ Deliver
@@ -246,6 +251,7 @@ TypeOK == /\ st \in [Callers -> States]
           /\ running \in {Nobody, Loop} \cup Callers
           /\ \A c \in Callers : (st[c] \in {"calling", "closing"}) <=> (running = c)
           /\ phase \in {"open", "closed", "disposed"}
+          /\ cut \subseteq Callers
 
 Bounded == /\ Len(producers) <= MaxWaitingProducers
            /\ Len(consumers) <= MaxWaitingConsumers
@@ -271,8 +277,10 @@ Handoff == [][/\ Cardinality(Served \cap Producers) = Len(taken') - Len(taken)
 \* An interruption that comes before the handoff or refusal wins, on either side.
 InterruptionWins == [][(Served \cup Refused) \cap overdue = {}]_vars
 
-\* Closure that comes before an interruption wins as well.
-ClosureWins == [][\A c \in Callers : st[c] = "closing" => st'[c] \in {"closing", "refused"}]_vars
+\* Closure that comes before an interruption ends a call that looks for a peer. The order is not checked
+\* for those who wait, because an overdue deadline that closing applies first can interrupt others.
+ClosureWins ==
+  [][\A c \in cut : st[c] \in {"calling", "closing"} => st'[c] \in {st[c], "closing", "refused"}]_vars
 
 \* A caller is served only once everyone who waited on its side when it arrived has left. It arrives as it
 \* starts to look for a peer and, if it finds none, again as it joins its line. Others can join in between.

@@ -1,10 +1,50 @@
 import { createCancellationScope, DeadlineExceededError } from '@resiliencejs/cancellation'
 import { ClosedError } from '@resiliencejs/sync'
 import { describe, expect, it } from '@fixture/test-runner'
-import { Queue } from '../src/index.js'
+import { Queue, type QueueEvent } from '../src/index.js'
 import { lateScope } from './late-clock.js'
 
 describe('closing a queue', () => {
+  it.each(['close', 'dispose'] as const)(
+    'by %s() comes before an interruption by its observer',
+    async (method) => {
+      const controller = new AbortController()
+      const { signal } = controller
+      const onEvent = ({ type }: QueueEvent) => {
+        if (type === 'queue.closed' || type === 'queue.disposed') controller.abort('stopped')
+      }
+      const queue = new Queue<string>({
+        capacity: { count: 1 },
+        waiters: { producers: 1 },
+        onEvent,
+      })
+      const consumer = queue.dequeue({ signal })
+      queue[method]()
+      expect(signal.aborted).toBe(true)
+      await expect(consumer).rejects.toBeInstanceOf(ClosedError)
+    },
+  )
+
+  it('ends waits as its last value leaves, before an observer can interrupt them', async () => {
+    const controller = new AbortController()
+    const queue = new Queue<string>({
+      onEvent: ({ type }) => {
+        if (type === 'item.dequeued') controller.abort('stopped')
+      },
+    })
+    const { scope, expire } = lateScope()
+    scope.signal.addEventListener('abort', () => queue.close())
+    const overdue = queue.dequeue({ scope })
+    const served = queue.dequeue()
+    const left = queue.dequeue({ signal: controller.signal })
+    expire()
+    queue.tryEnqueue('a')
+    expect(controller.signal.aborted).toBe(true)
+    await expect(overdue).rejects.toBeInstanceOf(DeadlineExceededError)
+    expect(await served).toEqual({ kind: 'item', value: 'a' })
+    await expect(left).rejects.toBeInstanceOf(ClosedError)
+  })
+
   it('refuses new values and lets consumers finish the buffered ones', async () => {
     const queue = new Queue<string>()
     for (const value of ['a', 'b', 'c']) queue.tryEnqueue(value)
