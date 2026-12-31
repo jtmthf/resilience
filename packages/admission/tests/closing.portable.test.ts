@@ -1,5 +1,5 @@
 import { createCancellationScope, DeadlineExceededError } from '@resiliencejs/cancellation'
-import { ClosedError } from '@resiliencejs/sync'
+import { ClosedError, type WaitOptions } from '@resiliencejs/sync'
 import { describe, expect, it } from '@fixture/test-runner'
 import { Queue, type QueueEvent } from '../src/index.js'
 import { lateScope } from './late-clock.js'
@@ -240,6 +240,34 @@ describe('closing a queue', () => {
           closed: true,
         })
       }
+    },
+  )
+
+  it.each(['producer', 'consumer'] as const)(
+    'ends everyone behind a %s whose clock interrupts it in several ways',
+    async (side) => {
+      const queue = new Queue<string>({ capacity: { count: 0 }, waiters: { producers: 2 } })
+      const controller = new AbortController()
+      const { signal } = controller
+      const reads: (() => unknown)[] = []
+      const { scope } = lateScope(() => reads.shift()?.())
+      signal.addEventListener('abort', () => scope.cancel('cancelled'))
+      const wait = (options?: WaitOptions): Promise<unknown> =>
+        side === 'producer' ? queue.enqueue('a', options) : queue.dequeue(options)
+      const interrupted = wait({ scope, signal })
+      const behind = wait()
+      // Closing reads the clock for the overdue check, then twice more as the scope is cancelled.
+      reads.push(
+        () => controller.abort('stopped'),
+        () => {},
+        () => scope.cancellation,
+      )
+      queue.close()
+      expect(reads).toEqual([])
+      await expect(interrupted).rejects.toBe('stopped')
+      expect(queue.snapshot()).toMatchObject({ waitingProducers: 0, waitingConsumers: 0 })
+      const pending = Promise.resolve('pending')
+      await expect(Promise.race([behind, pending])).rejects.toBeInstanceOf(ClosedError)
     },
   )
 
