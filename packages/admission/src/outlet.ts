@@ -95,7 +95,7 @@ export class Outlet<T> {
       const overtaken = waits.consumers.length > 0 || !buffer.holds(item)
       if (overtaken || receiver?.left !== undefined) return undefined
     }
-    buffer.delete(item)
+    buffer.deliver(item)
     diagnostics.publish('item.dequeued')
     if (waits.producers.first !== undefined) delivery.run()
     return item

@@ -190,6 +190,7 @@ it('a scheduled queue agrees with its rules after every action', async () => {
           waitingConsumers,
           closed: rules.closed,
           failed: rules.failed,
+          activeGroups: 0,
         })
         // A timer runs only for a consumer that waits for a job.
         const isAwaited = waitingConsumers > 0 && rules.buffer.length > 0

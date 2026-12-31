@@ -1,30 +1,31 @@
 import type { WaitOptions } from '@resiliencejs/sync'
 import { LinkedQueue } from '@resiliencejs/sync/internal'
 import type { QueueBounds } from './bounds.js'
+import { FairRanking } from './fair-ranking.js'
 import { isRanked, type Item } from './item.js'
 import { Ranking } from './ranking.js'
 import { isScheduled, type ScheduledItem } from './scheduled-item.js'
 import { Scheduler } from './scheduler.js'
 import type { Weighed } from './waits.js'
 
+/** Decides which value leaves next. */
+export type ItemOrder<T> = Ranking<T> | FairRanking<T> | Scheduler<T>
+
 /** The values that a queue owns, oldest first, which of them leaves next and what they add up to. */
 export class ItemBuffer<T> {
   readonly #items = new LinkedQueue<Item<T>>()
   readonly #limits: Pick<QueueBounds, 'count' | 'weight'>
   /** Undefined if values leave in the order they arrived. */
-  readonly #ranking: Ranking<T> | undefined
+  readonly #ranking: Ranking<T> | FairRanking<T> | undefined
   /** Set if a custom scheduler selects the values that leave. */
   readonly #scheduler: Scheduler<T> | undefined
   #count = 0
   #weight = 0
 
-  constructor(
-    limits: Pick<QueueBounds, 'count' | 'weight'>,
-    order: Ranking<T> | Scheduler<T> | undefined,
-  ) {
+  constructor(limits: Pick<QueueBounds, 'count' | 'weight'>, order: ItemOrder<T> | undefined) {
     this.#limits = limits
-    this.#ranking = order instanceof Ranking ? order : undefined
     this.#scheduler = order instanceof Scheduler ? order : undefined
+    this.#ranking = order instanceof Scheduler ? undefined : order
   }
 
   /** The oldest value. */
@@ -54,6 +55,12 @@ export class ItemBuffer<T> {
 
   get weight(): number {
     return this.#weight
+  }
+
+  /** The number of groups that have values. Zero if the order is not fair. */
+  get groups(): number {
+    if (this.#scheduler !== undefined) return this.#scheduler.groups
+    return this.#ranking instanceof FairRanking ? this.#ranking.groups : 0
   }
 
   fits(weight: number): boolean {
@@ -188,11 +195,18 @@ export class ItemBuffer<T> {
    * @throws {TypeError} if the values are not ranked.
    */
   outranked(item: Item<T>): Item<T>[] | undefined {
-    if (this.#ranking === undefined || !isRanked(item)) {
+    if (!(this.#ranking instanceof Ranking) || !isRanked(item)) {
       throw new TypeError('Only ranked values can outrank others')
     }
     // Removing any item makes room for another by count.
     return this.#ranking.lastBehind(item, this.#weight + item.weight - this.#limits.weight)
+  }
+
+  /** Removes a value for a consumer, which counts towards the share of its group. */
+  deliver(item: Item<T>): void {
+    if (this.#ranking instanceof FairRanking && isRanked(item)) this.#ranking.charge(item)
+    else if (this.#scheduler !== undefined && isScheduled(item)) this.#scheduler.charge(item)
+    this.delete(item)
   }
 
   delete(item: Item<T>, replacing = false): void {

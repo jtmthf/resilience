@@ -15,6 +15,7 @@ describe('a snapshot of a queue', () => {
       waitingConsumers: 0,
       closed: false,
       failed: false,
+      activeGroups: 0,
     })
     queue.tryDequeue()
     await queue.dequeue()
@@ -29,6 +30,7 @@ describe('a snapshot of a queue', () => {
       waitingConsumers: 2,
       closed: false,
       failed: false,
+      activeGroups: 0,
     })
     controller.abort('stopped')
     expect(queue.snapshot()).toEqual({
@@ -38,6 +40,7 @@ describe('a snapshot of a queue', () => {
       waitingConsumers: 1,
       closed: false,
       failed: false,
+      activeGroups: 0,
     })
     queue.tryEnqueue('c')
     expect(queue.snapshot()).toEqual({
@@ -47,6 +50,7 @@ describe('a snapshot of a queue', () => {
       waitingConsumers: 0,
       closed: false,
       failed: false,
+      activeGroups: 0,
     })
     expect(empty).toEqual({
       buffered: 0,
@@ -55,6 +59,7 @@ describe('a snapshot of a queue', () => {
       waitingConsumers: 0,
       closed: false,
       failed: false,
+      activeGroups: 0,
     })
     await expect(interrupted).rejects.toBe('stopped')
     expect(await served).toEqual({ kind: 'item', value: 'c' })
@@ -86,6 +91,7 @@ describe('queue events', () => {
         waitingConsumers: 0,
         closed: false,
         failed: false,
+        activeGroups: 0,
       },
       {
         type: 'item.dequeued',
@@ -95,6 +101,7 @@ describe('queue events', () => {
         waitingConsumers: 0,
         closed: false,
         failed: false,
+        activeGroups: 0,
       },
       {
         type: 'consumer.waiting',
@@ -104,6 +111,7 @@ describe('queue events', () => {
         waitingConsumers: 1,
         closed: false,
         failed: false,
+        activeGroups: 0,
       },
       {
         type: 'consumer.waiting',
@@ -113,6 +121,7 @@ describe('queue events', () => {
         waitingConsumers: 2,
         closed: false,
         failed: false,
+        activeGroups: 0,
       },
       {
         type: 'consumer.interrupted',
@@ -122,6 +131,7 @@ describe('queue events', () => {
         waitingConsumers: 1,
         closed: false,
         failed: false,
+        activeGroups: 0,
       },
       {
         type: 'item.enqueued',
@@ -131,6 +141,7 @@ describe('queue events', () => {
         waitingConsumers: 1,
         closed: false,
         failed: false,
+        activeGroups: 0,
       },
       {
         type: 'item.dequeued',
@@ -140,6 +151,7 @@ describe('queue events', () => {
         waitingConsumers: 0,
         closed: false,
         failed: false,
+        activeGroups: 0,
       },
     ])
     expect(events.every((event) => Object.isFrozen(event))).toBe(true)
@@ -162,6 +174,7 @@ describe('queue events', () => {
         waitingConsumers: 0,
         closed: true,
         failed: false,
+        activeGroups: 0,
       },
       {
         type: 'item.dequeued',
@@ -171,6 +184,7 @@ describe('queue events', () => {
         waitingConsumers: 0,
         closed: true,
         failed: false,
+        activeGroups: 0,
       },
     ])
 
@@ -191,6 +205,7 @@ describe('queue events', () => {
         waitingConsumers: 2,
         closed: false,
         failed: false,
+        activeGroups: 0,
       },
       {
         type: 'queue.closed',
@@ -200,6 +215,7 @@ describe('queue events', () => {
         waitingConsumers: 0,
         closed: true,
         failed: false,
+        activeGroups: 0,
       },
       {
         type: 'consumer.closed',
@@ -209,6 +225,7 @@ describe('queue events', () => {
         waitingConsumers: 0,
         closed: true,
         failed: false,
+        activeGroups: 0,
       },
       {
         type: 'consumer.closed',
@@ -218,6 +235,7 @@ describe('queue events', () => {
         waitingConsumers: 0,
         closed: true,
         failed: false,
+        activeGroups: 0,
       },
     ])
   })
@@ -337,6 +355,7 @@ describe('queue events', () => {
       waitingConsumers: 0,
       closed: false,
       failed: false,
+      activeGroups: 0,
     })
     expect(calls).toBe(7)
   })
@@ -384,6 +403,7 @@ describe('queue events', () => {
       waitingConsumers: 0,
       closed: false,
       failed: false,
+      activeGroups: 0,
     })
   })
 
@@ -413,6 +433,7 @@ describe('queue events', () => {
       waitingConsumers: 0,
       closed: false,
       failed: false,
+      activeGroups: 0,
     })
   })
 })

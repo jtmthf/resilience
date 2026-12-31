@@ -239,6 +239,7 @@ describe('closing a queue', () => {
           waitingConsumers: 0,
           closed: true,
           failed: false,
+          activeGroups: 0,
         })
       }
     },
@@ -297,6 +298,7 @@ describe('closing a queue', () => {
       waitingConsumers: 0,
       closed: true,
       failed: false,
+      activeGroups: 0,
     })
     await Promise.all(waits)
     expect(outcomes.toSorted()).toEqual(['first true', 'last true', 'late true', 'overdue false'])

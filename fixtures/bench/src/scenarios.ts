@@ -2329,6 +2329,19 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
         drainRanked({ compare: (left, right) => priority(right) - priority(left) }),
     },
   },
+  'queue-fair': {
+    description: 'Fill a queue with 1,000 values of 10 groups, then take them.',
+    expected: VALUE,
+    calls: ITERATED,
+    concurrency: ITERATED,
+    libraries: {
+      resilience: (): Promise<string> => drainRanked({ fairBy: priority }),
+      'resilience (shares)': (): Promise<string> =>
+        drainRanked({ fairBy: priority, share: (each) => 1 + (priority(each) % 3) }),
+      'resilience (priority)': (): Promise<string> =>
+        drainRanked({ fairBy: ({ value }) => value, priority }),
+    },
+  },
   'queue-scheduled': {
     description: 'Wait for a value, then enqueue it, with a custom scheduler.',
     expected: VALUE,

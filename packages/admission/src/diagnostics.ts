@@ -10,6 +10,7 @@ interface QueueParts {
   readonly buffer: {
     readonly count: number
     readonly weight: number
+    readonly groups: number
     readonly failure: object | undefined
   }
   readonly waits: {
@@ -41,6 +42,7 @@ export class Diagnostics implements DiscardObserver {
       bufferedWeight: buffer.weight,
       waitingProducers: waits.producers.length,
       waitingConsumers: waits.consumers.length,
+      activeGroups: buffer.groups,
       closed: isClosed(),
       failed: buffer.failure !== undefined,
     }
@@ -56,6 +58,7 @@ export class Diagnostics implements DiscardObserver {
       bufferedWeight: buffer.weight,
       waitingProducers: waits.producers.length,
       waitingConsumers: waits.consumers.length,
+      activeGroups: buffer.groups,
       closed: isClosed(),
       failed: buffer.failure !== undefined,
     })

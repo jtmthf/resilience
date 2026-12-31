@@ -1,7 +1,9 @@
 import type { WaitOptions } from '@resiliencejs/sync'
 import { interruptionOf } from '@resiliencejs/sync/internal'
-import { MonotonicInstant, type Clock, type Timer } from '@resiliencejs/time'
+import { Duration, MonotonicInstant, type Clock, type Timer } from '@resiliencejs/time'
 import { systemTimeSource } from '@resiliencejs/time/system'
+import { Fairness, type Group } from './fairness.js'
+import { isFair, type QueueOrder } from './order.js'
 import { ScheduledItem, WakeUp, type Choice } from './scheduled-item.js'
 import type { QueueScheduler } from './schedule.js'
 import type { Standstill } from './standstill.js'
@@ -24,6 +26,9 @@ interface SchedulerParts {
 const canSchedule = (time: SchedulerClock): time is Pick<Clock, 'monotonicNow'> & Timer =>
   typeof time.schedule === 'function'
 
+const earlier = (wakeUp: WakeUp, other: WakeUp | undefined): WakeUp =>
+  other === undefined || Duration.compare(wakeUp.delay, other.delay) < 0 ? wakeUp : other
+
 /**
  * Asks a custom scheduler which value leaves next. While consumers wait, its latest
  * choice holds until the queue changes or the wake-up that it asked for.
@@ -31,13 +36,19 @@ const canSchedule = (time: SchedulerClock): time is Pick<Clock, 'monotonicNow'> 
 export class Scheduler<T> {
   readonly #schedule: QueueScheduler<T>
   readonly #parts: SchedulerParts
+  /** Set if groups take turns. The scheduler then chooses among the values of one. */
+  readonly #fairness: Fairness<T, undefined> | undefined
   readonly #time: Pick<Clock, 'monotonicNow'> & Timer
   #choice: Choice<T> | undefined
   #failure: { readonly reason: unknown } | undefined
 
   /** @throws {TypeError} if the time source cannot start timers. */
-  constructor(schedule: QueueScheduler<T>, parts: SchedulerParts) {
-    this.#schedule = schedule
+  constructor(
+    order: QueueOrder<T> & { readonly schedule: QueueScheduler<T> },
+    parts: SchedulerParts,
+  ) {
+    this.#schedule = order.schedule
+    this.#fairness = isFair(order) ? new Fairness(order, () => undefined) : undefined
     this.#parts = parts
     const time = parts.time ?? systemTimeSource
     if (!canSchedule(time)) {
@@ -51,6 +62,11 @@ export class Scheduler<T> {
     return this.#failure
   }
 
+  /** The number of groups that have values. */
+  get groups(): number {
+    return this.#fairness?.size ?? 0
+  }
+
   /** The item to deliver, if the current choice is to deliver one. */
   get selected(): ScheduledItem<T> | undefined {
     return this.#choice?.kind === 'select' ? this.#choice.item : undefined
@@ -61,12 +77,13 @@ export class Scheduler<T> {
     return this.#parts.consumers.first !== undefined
   }
 
-  /** @throws whatever the clock throws. */
+  /** @throws whatever the clock or the functions of a fair order throw, or an error if the share is invalid. */
   receive(value: T, weight: number): ScheduledItem<T> {
     const { standstill } = this.#parts
     const wasRunning = standstill.begin('scheduler')
     try {
-      return new ScheduledItem({ value, weight, enqueuedAt: this.#time.monotonicNow() })
+      const enqueuedAt = this.#time.monotonicNow()
+      return new ScheduledItem({ value, weight, enqueuedAt }, this.#fairness?.join(value))
     } finally {
       standstill.end(wasRunning)
     }
@@ -80,10 +97,15 @@ export class Scheduler<T> {
    */
   anticipate(items: ScheduledItem<T>[], incoming: ScheduledItem<T>): void {
     items.push(incoming)
-    const choice = this.#choose(items, incoming.entry.enqueuedAt)
-    if (!this.awaited) return
-    if (choice.kind === 'wake') this.#start(choice)
-    incoming.choice = choice
+    try {
+      const choice = this.#choose(items, incoming.entry.enqueuedAt)
+      if (!this.awaited) return
+      if (choice.kind === 'wake') this.#start(choice)
+      incoming.choice = choice
+    } catch (error) {
+      this.withdrawn(incoming)
+      throw error
+    }
   }
 
   /** Adopts what was anticipated for the item that the queue just added. */
@@ -91,14 +113,20 @@ export class Scheduler<T> {
     this.forget()
     const choice = item.choice
     // An interruption check or the previous timer's cancellation can move the clock.
-    if (choice?.kind !== 'wake' || !choice.fired) this.#choice = choice
+    if (choice !== undefined && (choice.kind !== 'wake' || !choice.fired)) this.#adopt(choice)
     item.choice = undefined
   }
 
-  /** Drops what was anticipated for an item that the queue does not add. */
+  /** Drops an item that the queue does not add or that leaves it, with what was anticipated for it. */
   withdrawn(item: ScheduledItem<T>): void {
     if (item.choice?.kind === 'wake') this.#cancel(item.choice)
     item.choice = undefined
+    if (item.group !== undefined) this.#fairness?.leave(item.group)
+  }
+
+  /** Charges the group of an item that is about to be delivered. */
+  charge({ award, weight }: ScheduledItem<T>): void {
+    if (award !== undefined) this.#fairness?.charge(award, weight)
   }
 
   /** Rechecks the caller before the anticipated buffer change can commit. */
@@ -124,7 +152,7 @@ export class Scheduler<T> {
    */
   select(items: readonly ScheduledItem<T>[]): ScheduledItem<T> | undefined {
     this.forget()
-    this.#choice = this.#choose(items)
+    this.#adopt(this.#choose(items))
     return this.selected
   }
 
@@ -134,7 +162,7 @@ export class Scheduler<T> {
    * @throws whatever the time source or scheduler throws, or an error if its decision is invalid.
    */
   prepare(items: () => readonly ScheduledItem<T>[], joining: boolean): boolean {
-    const choice = (this.#choice ??= this.#choose(items()))
+    const choice = this.#choice ?? this.#adopt(this.#choose(items()))
     if (!joining && !this.awaited) {
       this.forget()
       return false
@@ -158,35 +186,73 @@ export class Scheduler<T> {
     this.forget()
   }
 
+  /** Lets a choice stand until the queue changes. */
+  #adopt(choice: Choice<T>): Choice<T> {
+    this.#choice = choice
+    if (choice.kind === 'select') choice.item.award = choice.award
+    return choice
+  }
+
   #choose(items: readonly ScheduledItem<T>[], instant?: MonotonicInstant): Choice<T> {
     if (this.#failure !== undefined) throw this.#failure.reason
-    const { isClosed, standstill } = this.#parts
-    const schedule = this.#schedule
+    const { standstill } = this.#parts
     const wasRunning = standstill.begin('scheduler')
     try {
       const now = instant ?? this.#time.monotonicNow()
-      const eligible = items.map(({ entry }) => entry)
-      // Reading the decision can run application code too.
-      const decision = schedule({ eligible, now, closed: isClosed() })
-      switch (decision.kind) {
-        case 'wait':
-          return WAIT
-        case 'wake': {
-          const { at } = decision
-          if (MonotonicInstant.compare(at, now) > 0) return new WakeUp(at.since(now))
-          throw new RangeError('Expected order.schedule to wake at a later instant')
-        }
-        case 'select': {
-          const { entry } = decision
-          const item = items.find((each) => each.entry === entry)
-          if (item !== undefined) return { kind: 'select', item }
-          throw new TypeError('Expected order.schedule to select an eligible entry')
-        }
-        default:
-          throw new TypeError('Expected order.schedule to return a decision')
-      }
+      if (this.#fairness === undefined) return this.#ask(items, now)
+      return this.#chooseFairly(this.#fairness, { items, now })
     } finally {
       standstill.end(wasRunning)
+    }
+  }
+
+  /** Asks the scheduler about each group in turn, until it is clear which one is next. */
+  #chooseFairly(
+    fairness: Fairness<T, undefined>,
+    { items, now }: { readonly items: readonly ScheduledItem<T>[]; readonly now: MonotonicInstant },
+  ): Choice<T> {
+    const itemsOf = Map.groupBy(items, ({ group }) => group)
+    const selected = new Map<Group<undefined>, ScheduledItem<T>>()
+    let earliest: WakeUp | undefined
+    const award = fairness.award((group) => {
+      // A group has none if all of them are about to be evicted.
+      const own = itemsOf.get(group)
+      if (own === undefined) return undefined
+      const choice = this.#ask(own, now)
+      if (choice.kind === 'select') {
+        selected.set(group, choice.item)
+        return choice.item.weight
+      }
+      if (choice.kind === 'wake') earliest = earlier(choice, earliest)
+      return undefined
+    })
+    const item = award && selected.get(award.group)
+    if (award === undefined || item === undefined) return earliest ?? WAIT
+    return { kind: 'select', item, award: { ...award, candidates: new Set(selected.keys()) } }
+  }
+
+  /** @throws whatever the scheduler throws, or an error if its decision is invalid. */
+  #ask(items: readonly ScheduledItem<T>[], now: MonotonicInstant): Choice<T> {
+    const schedule = this.#schedule
+    const eligible = items.map(({ entry }) => entry)
+    // Reading the decision can run application code too.
+    const decision = schedule({ eligible, now, closed: this.#parts.isClosed() })
+    switch (decision.kind) {
+      case 'wait':
+        return WAIT
+      case 'wake': {
+        const { at } = decision
+        if (MonotonicInstant.compare(at, now) > 0) return new WakeUp(at.since(now))
+        throw new RangeError('Expected order.schedule to wake at a later instant')
+      }
+      case 'select': {
+        const { entry } = decision
+        const item = items.find((each) => each.entry === entry)
+        if (item !== undefined) return { kind: 'select', item }
+        throw new TypeError('Expected order.schedule to select an eligible entry')
+      }
+      default:
+        throw new TypeError('Expected order.schedule to return a decision')
     }
   }
 

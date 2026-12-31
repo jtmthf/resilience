@@ -4,10 +4,11 @@ import { Diagnostics } from './diagnostics.js'
 import { Discards } from './discards.js'
 import type { WaiterLimitError } from './errors.js'
 import type { QueueTransitionType } from './events.js'
-import { ItemBuffer } from './item-buffer.js'
+import { FairRanking } from './fair-ranking.js'
+import { ItemBuffer, type ItemOrder } from './item-buffer.js'
 import type { Item } from './item.js'
 import type { QueueOptions } from './options.js'
-import type { QueueOrder } from './order.js'
+import { isFair, type QueueOrder } from './order.js'
 import { Ranking } from './ranking.js'
 import { ACCEPTED } from './results.js'
 import { Scheduler } from './scheduler.js'
@@ -52,10 +53,13 @@ export class Exchange<T> {
     this.discards = new Discards(onDiscard, this.diagnostics.discardObserver)
   }
 
-  #arrange(order: QueueOrder<T>, time: QueueOptions<T>['time']): Ranking<T> | Scheduler<T> {
+  #arrange(order: QueueOrder<T>, time: QueueOptions<T>['time']): ItemOrder<T> {
     const { standstill } = this
-    if (order.schedule === undefined) return new Ranking(order, { standstill, clock: time })
-    return new Scheduler(order.schedule, {
+    if (order.schedule === undefined) {
+      const parts = { standstill, clock: time }
+      return isFair(order) ? new FairRanking(order, parts) : new Ranking(order, parts)
+    }
+    return new Scheduler(order, {
       standstill,
       time,
       consumers: this.waits.consumers,
@@ -203,7 +207,7 @@ export class Exchange<T> {
     if (item === undefined || !this.buffer.holds(item)) return
     this.waits.delete(consumer)
     consumer.give(item.value)
-    this.buffer.delete(item)
+    this.buffer.deliver(item)
     if (this.exhausted) this.#endCalls('item.dequeued')
     else this.diagnostics.publish('item.dequeued')
     waiter.release()

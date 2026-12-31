@@ -26,6 +26,8 @@ it.each([
   ['producer', { compare: () => 0 }],
   ['producer', { schedule: selectFirst }],
   ['consumer', { schedule: selectFirst }],
+  ['producer', { fairBy: (value: object) => value }],
+  ['consumer', { fairBy: (value: object) => value, schedule: selectFirst }],
 ] as const)(
   'releases values once delivered, when the %s came first with the order %o',
   async (first, order) => {
@@ -51,6 +53,7 @@ it.each([
       waitingConsumers: 0,
       closed: false,
       failed: false,
+      activeGroups: 0,
     })
   },
 )
@@ -90,6 +93,7 @@ it('releases interrupted waits while the queue and signal live on', async () => 
     waitingConsumers: 0,
     closed: false,
     failed: false,
+    activeGroups: 0,
   })
 })
 
@@ -119,6 +123,7 @@ it('releases discarded values and iterators that were left while the queue lives
     waitingConsumers: 0,
     closed: true,
     failed: false,
+    activeGroups: 0,
   })
 })
 
