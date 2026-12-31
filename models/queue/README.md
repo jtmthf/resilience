@@ -52,7 +52,7 @@ The [property test](../../packages/admission/tests/queue.property.portable.test.
 | `IntakeEnds`         | A closed queue accepts nothing                                                                     | `refuses new values and lets consumers finish…`                                     |
 | `Exhaustion`         | Closure ends a wait only once no item is left                                                      | `serves a buffered value before it ends the other waits…`                           |
 | `HandledAfterCommit` | Discard handling sees a disposed queue without items or waits                                      | `runs after the queue was disposed and its waits ended…`                            |
-| `Completion`         | Closure ends every wait, and every discarded item is handled                                       | `does not strand a consumer whose clock calls…`                                     |
+| `Completion`         | Closure ends every wait, and every discarded item is handled                                       | `ends each wait once when an abort listener closes…`                                |
 
 The [closing](../../packages/admission/tests/closing.portable.test.ts), [disposal](../../packages/admission/tests/disposal.portable.test.ts) and [iteration](../../packages/admission/tests/iteration.portable.test.ts) tests cover the last four. The [waiting](../../packages/admission/tests/waiting.portable.test.ts) and [capacity](../../packages/admission/tests/capacity.portable.test.ts) tests cover producers and limits.
 
