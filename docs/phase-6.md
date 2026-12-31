@@ -69,7 +69,7 @@ After commit, invoke discard handling once per discarded item and report callbac
 Serve waiting producers and waiting consumers in FIFO order independently of buffered item ordering.
 For positive count capacity, default the waiting producer limit to that capacity and allow an override.
 Weight-only and rendezvous queues require an explicit producer limit to enable blocking producers.
-Constructing a weight-only queue without one fails, and zero opts out of waiting. An immediate enqueue reports
+Constructing either without one fails, and zero opts out of waiting. An immediate enqueue reports
 a full queue as a result, while an excess waiter rejects with a `WaiterLimitError`. Weights that can never fit
 fail with a `RangeError`, as they do for a semaphore. Closing also rejects waiting producers, who keep their items.
 

@@ -1,11 +1,14 @@
 import { checkInteger } from '@resiliencejs/sync/internal'
 
-/** The most that a queue holds. It refuses or delays a value that would exceed either limit. */
+/**
+ * The most that a queue holds. It refuses or delays a value that would exceed
+ * either limit. A `count` of zero makes producers hand values straight to consumers.
+ */
 export type QueueCapacity =
   | {
-      /** The number of values. A positive safe integer. */
+      /** The number of values. A safe integer, zero or more. */
       readonly count: number
-      /** The weight of all values together. A positive safe integer. */
+      /** The weight of all values together. A positive safe integer. Invalid if `count` is zero. */
       readonly weight?: number | undefined
     }
   | { readonly count?: undefined; readonly weight: number }
@@ -13,10 +16,10 @@ export type QueueCapacity =
 /** How many callers can wait at once. Any more are refused with a `WaiterLimitError`. */
 export interface QueueWaiters {
   /**
-   * Producers waiting for space, each holding on to one value. Zero makes
-   * `enqueue()` fail instead of waiting. Defaults to `capacity.count` and is
-   * required if only the weight is limited. Invalid without a capacity, because
-   * nobody waits then.
+   * Producers waiting for space or, if the queue holds nothing, for a consumer.
+   * Each holds on to one value. Zero makes `enqueue()` fail instead of waiting.
+   * Defaults to `capacity.count` and is required if that is zero or absent.
+   * Invalid without a capacity, because nobody waits then.
    */
   readonly producers?: number | undefined
   /** Consumers and iterators waiting for a value. Not limited by default. */
@@ -51,18 +54,26 @@ function producerLimitOf({ capacity, waiters }: QueueBoundOptions): number {
     if (producers === undefined) return 0
     throw new TypeError('waiters.producers has no effect without a capacity')
   }
-  const limit = producers ?? capacity.count
-  if (limit !== undefined) return limit
-  throw new TypeError('A capacity that limits only the weight requires waiters.producers')
+  if (producers !== undefined) return producers
+  if (capacity.count === undefined) {
+    throw new TypeError('A capacity that limits only the weight requires waiters.producers')
+  }
+  if (capacity.count === 0) {
+    throw new TypeError('A capacity of zero requires waiters.producers')
+  }
+  return capacity.count
 }
 
 /** @throws {TypeError | RangeError} if a limit is invalid or missing. */
 export function boundsOf(options: QueueBoundOptions): QueueBounds {
   const { capacity, waiters } = options
-  const count = limitOf(capacity?.count, { name: 'Capacity count', min: 1 })
+  const count = limitOf(capacity?.count, { name: 'Capacity count', min: 0 })
   const weight = limitOf(capacity?.weight, { name: 'Capacity weight', min: 1 })
   if (capacity !== undefined && count === undefined && weight === undefined) {
     throw new TypeError('Expected capacity to limit the count, the weight or both')
+  }
+  if (count === 0 && weight !== undefined) {
+    throw new TypeError('capacity.weight has no effect on a queue that holds no values')
   }
   const consumers = limitOf(waiters?.consumers, { name: 'Waiting consumers', min: 0 })
   return {

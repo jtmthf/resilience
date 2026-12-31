@@ -139,9 +139,9 @@ runs on every supported host.
 
 | Option              | Limit                                                                                                                     |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `capacity.count`    | Values in the queue                                                                                                       |
+| `capacity.count`    | Values in the queue. Zero [holds none](#handing-values-over-directly)                                                     |
 | `capacity.weight`   | What those values weigh together                                                                                          |
-| `waiters.producers` | Producers waiting for space. Defaults to `capacity.count`. Required if only weight is limited, invalid without a capacity |
+| `waiters.producers` | Producers waiting for space. Defaults to `capacity.count`. Required if that is zero or absent, invalid without a capacity |
 | `waiters.consumers` | Consumers and iterators waiting for a value. Unlimited by default                                                         |
 
 - `weight(value)` returns a positive safe integer. It is called once per enqueue. Values weigh 1 without it.
@@ -154,6 +154,68 @@ runs on every supported host.
   in memory.
 - One caller too many is refused with a `WaiterLimitError`. The limits apply only to callers that would have
   to wait. With `producers: 0`, `enqueue()` never waits.
+
+### Handing values over directly
+
+With a `capacity` of `{ count: 0 }`, the queue never owns a value. `enqueue()` resolves once a consumer has
+taken the value, so a producer knows that somebody else is responsible for it.
+
+```ts
+import { Queue } from '@resiliencejs/admission'
+import type { WaitOptions } from '@resiliencejs/sync'
+
+export interface Order {
+  readonly id: string
+}
+
+/** Hands orders straight to couriers. An order never waits here without someone being responsible for it. */
+export class Dispatch {
+  readonly #orders = new Queue<Order>({
+    capacity: { count: 0 },
+    // How many callers may wait for a courier.
+    waiters: { producers: 2 },
+  })
+
+  /** Resolves once a courier has the order. If it rejects, none has, and the caller can assign it elsewhere. */
+  async assign(order: Order, options?: WaitOptions): Promise<void> {
+    await this.#orders.enqueue(order, options)
+  }
+
+  /** Assigns the order only if a courier is free now. */
+  tryAssign(order: Order): boolean {
+    return this.#orders.tryEnqueue(order).kind === 'accepted'
+  }
+
+  /** Delivers one order after another until the dispatch closes. */
+  async work(deliver: (order: Order) => Promise<void>, options?: WaitOptions): Promise<void> {
+    for await (const order of this.#orders.items(options)) await deliver(order)
+  }
+
+  /** Refuses new orders, including those of waiting callers. */
+  close(): void {
+    this.#orders.close()
+  }
+}
+```
+
+The [tested example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/rendezvous-example.ts)
+runs on every supported host.
+
+- Either side waits for the other. Both are served in arrival order, and both calls succeed at the same moment.
+- `tryEnqueue()` returns `{ kind: 'full' }` unless a consumer waits. `tryDequeue()` returns `{ kind: 'empty' }`
+  unless a producer waits.
+- Set `waiters.producers`, which has no default here. With `producers: 0`, `enqueue()` succeeds only if a
+  consumer waits.
+- An interruption before the handoff leaves the value with its producer. One that comes later changes
+  nothing for either side.
+- A consumer owns the value even if it fails to process it. The producer is not told.
+- Closing leaves every value with its producer. There is nothing to deliver or to pass to `onDiscard`.
+- `capacity.weight` is invalid, because nothing is held. The `weight` function has no effect on capacity.
+- An abort listener that runs while the queue looks for a waiting peer finds none itself. Its `tryEnqueue()`
+  reports `full` and its `tryDequeue()` reports `empty`. An `enqueue()` or `dequeue()` waits its turn and
+  counts towards the limits.
+
+Without a capacity, a queue is the opposite. It accepts every value and never makes a producer wait.
 
 ### Iterating
 
@@ -220,7 +282,7 @@ const queue = new Queue<Mail>({
 | `item.enqueued`        | The queue accepted a value                                           |
 | `item.dequeued`        | A consumer received a value                                          |
 | `item.discarded`       | Disposal gave up a value, before `onDiscard` receives it             |
-| `producer.waiting`     | An `enqueue()` found no space and started to wait                    |
+| `producer.waiting`     | An `enqueue()` found no space or consumer and started to wait        |
 | `producer.interrupted` | An interruption or a failing clock ended a wait for space            |
 | `producer.closed`      | Closure or disposal ended a wait for space                           |
 | `producer.refused`     | An `enqueue()` would have waited, but too many producers already did |
@@ -234,5 +296,5 @@ const queue = new Queue<Mail>({
 
 Each event carries the state that the transition left, but not the value. A value for a waiting
 consumer is reported as enqueued and then dequeued. That of a waiting producer is reported as enqueued
-once the queue accepts it. The observer runs synchronously and can use the
+once the queue accepts it. A queue without a buffer reports both at once, with nothing buffered. The observer runs synchronously and can use the
 queue. Events that it causes arrive after it returns. Whatever it throws or rejects with is ignored.

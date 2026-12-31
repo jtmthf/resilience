@@ -49,7 +49,7 @@ interface ProducerWait {
 
 type Wait = ProducerWait | ConsumerWait
 
-/** The rules of models/queue/Fifo.tla, with lists for all queues. Values are numbered as they are offered. */
+/** The rules of models/queue, with lists for all queues. Values are numbered as they are offered. */
 class QueueRules {
   readonly waits: Wait[] = []
   /** What each immediate call returned. */
@@ -103,9 +103,39 @@ class QueueRules {
     return this.buffer.length < count && this.bufferedWeight + weigh(value) <= weight
   }
 
+  /**
+   * Finds a peer for a call on a queue without a buffer, or nobody during a
+   * delivery. Gives up if a listener ends the call of `key` or closes the queue.
+   */
+  #meet<Side extends Wait['side']>(
+    side: Side,
+    key: number | undefined,
+    outcomeOfPeer: string,
+  ): Extract<Wait, { side: Side }> | undefined {
+    if (this.#delivering) return undefined
+    this.#delivering = true
+    let met: Extract<Wait, { side: Side }> | undefined
+    while (met === undefined) {
+      const [peer] = this.pending(side)
+      if (peer === undefined) break
+      this.#enforce(peer.key)
+      if (key !== undefined && this.#interruption(key) !== undefined) break
+      if (this.phase !== 'open') break
+      if (peer.outcome === 'pending') met = peer
+    }
+    if (met !== undefined) met.outcome = outcomeOfPeer
+    this.#delivering = false
+    this.#deliver()
+    return met
+  }
+
   /** Accepts or refuses the value, or returns undefined if it has to wait. */
-  #offer(value: number): string | undefined {
+  #offer(value: number, key?: number): string | undefined {
     if (this.phase !== 'open') return 'closed'
+    if (this.#limits.count === 0 && this.pending('producer').length === 0) {
+      if (this.#meet('consumer', key, `item ${value}`) !== undefined) return 'accepted'
+      return this.phase === 'open' ? undefined : 'closed'
+    }
     if (this.pending('producer').length > 0 || !this.#fits(value)) return undefined
     this.buffer.push(value)
     this.#deliver()
@@ -127,7 +157,11 @@ class QueueRules {
 
   enqueue(key: number): void {
     const value = this.#sent++
-    const settled = this.#interruption(key) ?? this.#offer(value) ?? this.#crowded('producer')
+    const settled =
+      this.#interruption(key) ??
+      this.#offer(value, key) ??
+      this.#interruption(key) ??
+      this.#crowded('producer')
     this.waits.push({ side: 'producer', key, value, outcome: settled ?? 'pending' })
   }
 
@@ -148,6 +182,13 @@ class QueueRules {
         else {
           producer.outcome = 'accepted'
           this.buffer.push(producer.value)
+        }
+      } else if (producer && consumer) {
+        if (this.#overdue.has(consumer.key)) this.#enforce(consumer.key)
+        else if (this.#overdue.has(producer.key)) this.#enforce(producer.key)
+        else {
+          producer.outcome = 'accepted'
+          consumer.outcome = `item ${producer.value}`
         }
       } else break
     }
@@ -177,8 +218,13 @@ class QueueRules {
     return this.phase !== 'open' && this.buffer.length === 0 ? 'closed' : undefined
   }
 
-  #take(): string | undefined {
-    if (this.pending('consumer').length > 0 || this.buffer.length === 0) return undefined
+  #take(key?: number): string | undefined {
+    if (this.pending('consumer').length > 0) return undefined
+    if (this.#limits.count === 0) {
+      const producer = this.#meet('producer', key, 'accepted')
+      return producer && `item ${producer.value}`
+    }
+    if (this.buffer.length === 0) return undefined
     const value = this.buffer.shift()
     this.#deliver()
     return `item ${value}`
@@ -190,7 +236,11 @@ class QueueRules {
 
   dequeue(key: number): void {
     const settled =
-      this.#interruption(key) ?? this.#take() ?? this.#refusal ?? this.#crowded('consumer')
+      this.#interruption(key) ??
+      this.#take(key) ??
+      this.#refusal ??
+      this.#interruption(key) ??
+      this.#crowded('consumer')
     this.waits.push({ side: 'consumer', key, outcome: settled ?? 'pending' })
   }
 
@@ -232,6 +282,11 @@ describe('Queue properties', () => {
       'a weight-bounded',
       { ...unbounded, weight: 4, producers: 3 },
       { capacity: { weight: 4 }, waiters: { producers: 3 } },
+    ],
+    [
+      'a rendezvous',
+      { ...unbounded, count: 0, producers: 2, consumers: 2 },
+      { capacity: { count: 0 }, waiters: { producers: 2, consumers: 2 } },
     ],
   ])('%s queue gives each value one owner in arrival order', async (_name, limits, options) => {
     await assert(
@@ -326,7 +381,7 @@ describe('Queue properties', () => {
           operations.tryEnqueue()
           rules.tryEnqueue()
         }
-        while (rules.buffer.length > 0) {
+        while (rules.buffer.length > 0 || rules.pending('producer').length > 0) {
           operations.tryDequeue()
           rules.tryDequeue()
         }

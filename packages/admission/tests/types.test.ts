@@ -86,6 +86,15 @@ it('infers the value from an annotated weight function', async () => {
   expect(refused.kind).toBe('full')
 })
 
+it('gives a queue without a buffer the same types as any other', async () => {
+  const queue = new Queue<string>({ capacity: { count: 0 }, waiters: { producers: 1 } })
+  expectTypeOf(queue).toEqualTypeOf<Queue<string>>()
+  const confirmed = queue.enqueue('a')
+  expectTypeOf(confirmed).toEqualTypeOf<Promise<AcceptedItem>>()
+  expect(queue.tryDequeue()).toEqual({ kind: 'item', value: 'a' })
+  expect(await confirmed).toEqual({ kind: 'accepted' })
+})
+
 it('passes the value to an inline weight function', () => {
   new Queue<string>({
     weight: (value) => {
