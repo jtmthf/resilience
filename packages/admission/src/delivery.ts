@@ -31,8 +31,9 @@ export class Delivery {
 
   /**
    * Finds the first caller in line that is sure to be served and exchanges a
-   * value with it. For calls that have nobody ahead of them. Listeners find no
-   * peer meanwhile and join their lines behind this call, so it ends with a run.
+   * value with it. For calls that have nobody ahead of them. Callers that
+   * listeners add meanwhile find no peer and join their lines, so it ends with a
+   * run. They are ahead of this call if it finds nobody and has to join as well.
    *
    * `isOver` tells whether a listener ended the call itself. It can run others.
    */

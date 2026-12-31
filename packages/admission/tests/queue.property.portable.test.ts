@@ -134,7 +134,8 @@ class QueueRules {
     if (this.phase !== 'open') return 'closed'
     if (this.#limits.count === 0 && this.pending('producer').length === 0) {
       if (this.#meet('consumer', key, `item ${value}`) !== undefined) return 'accepted'
-      return this.phase === 'open' ? undefined : 'closed'
+      const late = key === undefined ? undefined : this.#interruption(key)
+      return late ?? (this.phase === 'open' ? undefined : 'closed')
     }
     if (this.pending('producer').length > 0 || !this.#fits(value)) return undefined
     this.buffer.push(value)
@@ -157,11 +158,7 @@ class QueueRules {
 
   enqueue(key: number): void {
     const value = this.#sent++
-    const settled =
-      this.#interruption(key) ??
-      this.#offer(value, key) ??
-      this.#interruption(key) ??
-      this.#crowded('producer')
+    const settled = this.#interruption(key) ?? this.#offer(value, key) ?? this.#crowded('producer')
     this.waits.push({ side: 'producer', key, value, outcome: settled ?? 'pending' })
   }
 
@@ -238,8 +235,8 @@ class QueueRules {
     const settled =
       this.#interruption(key) ??
       this.#take(key) ??
-      this.#refusal ??
       this.#interruption(key) ??
+      this.#refusal ??
       this.#crowded('consumer')
     this.waits.push({ side: 'consumer', key, outcome: settled ?? 'pending' })
   }

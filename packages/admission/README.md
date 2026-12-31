@@ -201,7 +201,8 @@ export class Dispatch {
 The [tested example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/rendezvous-example.ts)
 runs on every supported host.
 
-- Either side waits for the other. Both are served in arrival order, and both calls succeed at the same moment.
+- Either side waits for the other. Both are served in the order they started to wait, and both calls succeed at
+  the same moment.
 - `tryEnqueue()` returns `{ kind: 'full' }` unless a consumer waits. `tryDequeue()` returns `{ kind: 'empty' }`
   unless a producer waits.
 - Set `waiters.producers`, which has no default here. With `producers: 0`, `enqueue()` succeeds only if a
@@ -211,9 +212,10 @@ runs on every supported host.
 - A consumer owns the value even if it fails to process it. The producer is not told.
 - Closing leaves every value with its producer. There is nothing to deliver or to pass to `onDiscard`.
 - `capacity.weight` is invalid, because nothing is held. The `weight` function has no effect on capacity.
-- An abort listener that runs while the queue looks for a waiting peer finds none itself. Its `tryEnqueue()`
-  reports `full` and its `tryDequeue()` reports `empty`. An `enqueue()` or `dequeue()` waits its turn and
-  counts towards the limits.
+- Abort listeners, clocks and observers that use the queue during a handoff find no peer, even if one waits.
+  Their `tryEnqueue()` reports `full` and their `tryDequeue()` reports `empty`. Their `enqueue()` or `dequeue()`
+  has to wait, so it needs a place within the limits. It is served right after the handoff, and can be ahead of
+  the call that ran the listener if that call has yet to start waiting.
 
 Without a capacity, a queue is the opposite. It accepts every value and never makes a producer wait.
 
@@ -279,12 +281,12 @@ const queue = new Queue<Mail>({
 
 | Event                  | When                                                                 |
 | ---------------------- | -------------------------------------------------------------------- |
-| `item.enqueued`        | The queue accepted a value                                           |
+| `item.enqueued`        | The queue, or a consumer directly, accepted a value                  |
 | `item.dequeued`        | A consumer received a value                                          |
 | `item.discarded`       | Disposal gave up a value, before `onDiscard` receives it             |
 | `producer.waiting`     | An `enqueue()` found no space or consumer and started to wait        |
-| `producer.interrupted` | An interruption or a failing clock ended a wait for space            |
-| `producer.closed`      | Closure or disposal ended a wait for space                           |
+| `producer.interrupted` | An interruption or a failing clock ended the wait of a producer      |
+| `producer.closed`      | Closure or disposal ended the wait of a producer                     |
 | `producer.refused`     | An `enqueue()` would have waited, but too many producers already did |
 | `consumer.waiting`     | A `dequeue()` or iterator found no value and started to wait         |
 | `consumer.interrupted` | An interruption, a failing clock or leaving an iterator ended a wait |

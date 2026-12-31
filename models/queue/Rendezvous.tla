@@ -39,7 +39,7 @@ vars == <<producers, consumers, st, item, overdue, running, phase, offered, aske
 \* "calling" means that the caller looks for a peer that waits. Finding one fulfills it at once.
 \* "joining" means that it found none and is subscribing to its interruption sources.
 \* "fulfilled" means that the promise has resolved but the caller has yet to resume.
-\* "refused" means that closure ended the wait.
+\* "refused" means that closure ended the call.
 States == {"idle", "calling", "joining", "waiting", "fulfilled", "refused"}
 
 Range(q) == {q[i] : i \in DOMAIN q}
@@ -117,8 +117,10 @@ Look(c) ==
   LET peers == PeersOf(c)
       after == IF Bug = "callQuietly" THEN Nobody ELSE Loop IN
   /\ running = c
-  /\ IF phase # "open" \/ (c \in overdue /\ Bug # "ignoreCaller")
-     THEN End({c}, "idle") /\ running' = after
+  /\ IF (phase # "open" /\ Bug # "callClosed") \/ (c \in overdue /\ Bug # "ignoreCaller")
+     THEN \* An interruption that came first is reported rather than closure.
+          /\ End({c}, IF c \in overdue /\ Bug # "closeCaller" THEN "idle" ELSE "refused")
+          /\ running' = after
      ELSE IF peers = <<>>
      THEN /\ running' = after
           /\ \/ End({c}, "idle")
@@ -141,7 +143,8 @@ Join(c) ==
           /\ ahead' = [ahead EXCEPT ![c] = Range(LineOf(c))]
           /\ running' = IF running = Nobody /\ Bug # "joinQuietly" THEN Loop ELSE running
           /\ UNCHANGED <<item, overdue, phase, offered, asked, kept, taken>>
-     ELSE End({c}, "idle") /\ UNCHANGED running
+     ELSE /\ End({c}, IF phase # "open" /\ c \notin overdue THEN "refused" ELSE "idle")
+          /\ UNCHANGED running
 
 Resume(c) == /\ st[c] \in {"fulfilled", "refused"}
              /\ st' = [st EXCEPT ![c] = "idle"]
@@ -260,7 +263,8 @@ Handoff == [][/\ Cardinality(Served \cap Producers) = Len(taken') - Len(taken)
 \* An interruption that comes before the handoff or refusal wins, on either side.
 InterruptionWins == [][(Served \cup Refused) \cap overdue = {}]_vars
 
-\* A caller is served only once everyone who waited on its side when it arrived has left.
+\* A caller is served only once everyone who waited on its side when it arrived has left. It arrives as it
+\* starts to look for a peer and, if it finds none, again as it joins its line. Others can join in between.
 ArrivalOrder == [][\A c \in Served : ahead[c] = {}]_vars
 
 \* Nothing is handed over once the queue is closed.

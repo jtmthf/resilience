@@ -182,8 +182,10 @@ export class Queue<T> {
    * @throws {RangeError} if the value weighs more than the queue can ever hold.
    */
   tryEnqueue(value: T): EnqueueResult {
-    const weight = this.#weigh(value)
-    return this.#offer(value, weight) || this.#offerDirectly(value) ? ACCEPTED : FULL
+    if (this.#offer(value, this.#weigh(value)) || this.#offerDirectly(value)) return ACCEPTED
+    // Looking for a consumer can have run listeners that closed the queue.
+    if (this.closed) throw closedError()
+    return FULL
   }
 
   /**
@@ -207,7 +209,10 @@ export class Queue<T> {
       if (this.#offer(value, weight) || this.#offerDirectly(value, options)) {
         return Promise.resolve(ACCEPTED)
       }
-      if (this.#producers.full) return this.#refuseCaller(this.#producers, options)
+      const late = this.#interruptionMeanwhile(options)
+      if (late !== undefined) return Promise.reject(late.reason)
+      if (this.closed) return Promise.reject(closedError())
+      if (this.#producers.full) return Promise.reject(this.#refuse(this.#producers))
       return this.#waitForSpace({ value, weight }, options)
     } catch (error) {
       // The queue is closed, the weight or sources are invalid or the clock behind the scope's deadline failed.
@@ -268,6 +273,11 @@ export class Queue<T> {
     }
   }
 
+  /** Whether producers hand values straight to consumers, because the queue has no buffer. */
+  get #direct(): boolean {
+    return this.#bounds.count === 0
+  }
+
   /** Whether no value is left and none can follow. Nothing can change this. */
   get #exhausted(): boolean {
     return this.closed && this.#buffer.first === undefined
@@ -285,10 +295,11 @@ export class Queue<T> {
       if (interruption !== undefined) return Promise.reject(interruption.reason)
       const item = this.#take(receiver, options)
       if (item !== undefined) return Promise.resolve(receiver.item(item.value))
-      // So can looking for a producer.
+      const late = this.#interruptionMeanwhile(options)
       if (receiver.left !== undefined) return Promise.resolve(receiver.left)
+      if (late !== undefined) return Promise.reject(late.reason)
       if (!this.#exhausted) {
-        if (this.#consumers.full) return this.#refuseCaller(this.#consumers, options)
+        if (this.#consumers.full) return Promise.reject(this.#refuse(this.#consumers))
         return this.#waitForValue(options, receiver)
       }
       const { exhausted } = receiver
@@ -322,12 +333,11 @@ export class Queue<T> {
 
   /** Hands the value to a waiting consumer if the queue has no buffer. */
   #offerDirectly(value: T, options?: WaitOptions): boolean {
-    if (this.#bounds.count > 0 || this.#producers.first !== undefined) return false
+    if (!this.#direct || this.#producers.first !== undefined) return false
     const consumer = this.#delivery.meet(this.#consumers, {
       isOver: () => isInterrupted(options) || this.closed,
       exchange: (found) => this.#pass(value, { consumer: found }),
     })
-    if (consumer === undefined && this.closed) throw closedError()
     return consumer !== undefined
   }
 
@@ -337,13 +347,9 @@ export class Queue<T> {
     return line.limitError()
   }
 
-  /** Rejects a caller that cannot wait, unless looking for a peer ran listeners that interrupted it. */
-  #refuseCaller(
-    line: WaitingLine<Producer<T>> | WaitingLine<Consumer<T>>,
-    options: WaitOptions | undefined,
-  ): Promise<never> {
-    const interruption = this.#bounds.count === 0 ? interruptionOf(options) : undefined
-    return Promise.reject(interruption === undefined ? this.#refuse(line) : interruption.reason)
+  /** What interrupted a call while it looked for a peer, which can run listeners. */
+  #interruptionMeanwhile(options: WaitOptions | undefined): ReturnType<typeof interruptionOf> {
+    return this.#direct ? interruptionOf(options) : undefined
   }
 
   #waitForSpace(offer: Weighed<T>, options: WaitOptions | undefined): Promise<AcceptedItem> {
@@ -374,9 +380,10 @@ export class Queue<T> {
   #take(receiver?: Receiver<T, unknown>, options?: WaitOptions): Weighed<T> | undefined {
     // While values are being delivered, those left are for the consumers that already wait.
     if (this.#consumers.first !== undefined) return undefined
-    if (this.#bounds.count === 0) {
+    if (this.#direct) {
       return this.#delivery.meet(this.#producers, {
-        isOver: () => receiver?.left !== undefined || isInterrupted(options) || this.closed,
+        // Reading the sources can run listeners, so it comes first.
+        isOver: () => isInterrupted(options) || receiver?.left !== undefined || this.closed,
         exchange: (producer) => this.#pass(producer.value, { producer }),
       })
     }

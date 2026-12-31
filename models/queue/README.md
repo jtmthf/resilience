@@ -114,7 +114,7 @@ Each configuration breaks one rule and must produce a counterexample.
 
 A call that finds nobody ahead of it moves from `idle` to `calling` and looks for a peer that already waits. It checks the deadline of the oldest one, drops it if overdue and then tries the next. This can run abort listeners, which can use the queue, close it or interrupt the call itself, so each turn is its own action. Without a peer, an immediate call gives up and the others go on to `joining` and `waiting`, as in `Fifo.tla`. The loop pairs the oldest producer with the oldest consumer.
 
-Only one caller or the loop runs at a time. Calls made meanwhile do not look for a peer. They join their line, and the loop that follows serves them.
+Only one caller or the loop runs at a time. Calls made meanwhile do not look for a peer. They join their line, and the loop that follows serves them. A call that finds no peer joins behind them, as a caller already does behind those who join while it subscribes. Arrival order is the order of joining.
 
 | Action                   | Implementation behavior                                                                                                                          |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -147,11 +147,11 @@ Two callers on each side make a limited number of calls. Without that limit, abo
 
 | Configuration                                        | Producers wait | Items | Dequeues | Checks       | Distinct states | Depth |
 | ---------------------------------------------------- | -------------: | ----: | -------: | ------------ | --------------: | ----: |
-| [`Rendezvous.cfg`](Rendezvous.cfg)                   |              2 |     2 |        3 | Safety       |          80,028 |    19 |
-| [`Rendezvous.crowded.cfg`](Rendezvous.crowded.cfg)   |              1 |     2 |        3 | Safety       |          53,456 |    19 |
-| [`Rendezvous.live.cfg`](Rendezvous.live.cfg)         |              2 |     2 |        2 | `Completion` |          38,502 |    16 |
-| [`Rendezvous.progress.cfg`](Rendezvous.progress.cfg) |              2 |     2 |        2 | `Progress`   |          38,502 |    16 |
-| [`Rendezvous.large.cfg`](Rendezvous.large.cfg)       |              2 |     3 |        4 | Safety       |         511,486 |    26 |
+| [`Rendezvous.cfg`](Rendezvous.cfg)                   |              2 |     2 |        3 | Safety       |          95,556 |    19 |
+| [`Rendezvous.crowded.cfg`](Rendezvous.crowded.cfg)   |              1 |     2 |        3 | Safety       |          66,420 |    19 |
+| [`Rendezvous.live.cfg`](Rendezvous.live.cfg)         |              2 |     2 |        2 | `Completion` |          46,014 |    16 |
+| [`Rendezvous.progress.cfg`](Rendezvous.progress.cfg) |              2 |     2 |        2 | `Progress`   |          46,014 |    16 |
+| [`Rendezvous.large.cfg`](Rendezvous.large.cfg)       |              2 |     3 |        4 | Safety       |         611,142 |    26 |
 
 As many consumers as producers can wait.
 
@@ -166,8 +166,10 @@ As many consumers as producers can wait.
 | [`ignore-consumer`](Rendezvous.ignore-consumer.cfg), [`ignore-producer`](Rendezvous.ignore-producer.cfg)       | Check both deadlines before pairing two waits                             | `InterruptionWins`             |
 | [`ignore-peer`](Rendezvous.ignore-peer.cfg)                                                                    | Check the deadline of a peer before the exchange                          | `InterruptionWins`             |
 | [`ignore-caller`](Rendezvous.ignore-caller.cfg)                                                                | Check whether a listener interrupted the call itself                      | `InterruptionWins`             |
-| [`join-quietly`](Rendezvous.join-quietly.cfg)                                                                  | Start the loop after joining                                              | `NoStrandedPeer`               |
+| [`join-quietly`](Rendezvous.join-quietly.cfg), [`join-quietly-served`](Rendezvous.join-quietly-served.cfg)     | Start the loop after joining                                              | `NoStrandedPeer`, `Progress`   |
 | [`call-quietly`](Rendezvous.call-quietly.cfg)                                                                  | Start the loop after looking for a peer                                   | `NoStrandedPeer`               |
 | [`close-quietly`](Rendezvous.close-quietly.cfg), [`close-quietly-served`](Rendezvous.close-quietly-served.cfg) | End the waits when the queue closes                                       | `NoStrandedPeer`, `Completion` |
 | [`join-blindly`](Rendezvous.join-blindly.cfg)                                                                  | Check the limit on waiting callers again on joining                       | `Bounded`                      |
 | [`pair-closed`](Rendezvous.pair-closed.cfg)                                                                    | End waits instead of pairing them once closed                             | `IntakeEnds`                   |
+| [`call-closed`](Rendezvous.call-closed.cfg)                                                                    | End a call once a listener closed the queue                               | `IntakeEnds`                   |
+| [`close-caller`](Rendezvous.close-caller.cfg)                                                                  | Report an interruption that came before closure                           | `InterruptionWins`             |

@@ -195,6 +195,57 @@ describe('an interruption around a handoff', () => {
     },
   )
 
+  it('is reported even if the listener that interrupts a call then closes the queue', async () => {
+    for (const limit of [0, 1]) {
+      for (const method of ['enqueue', 'dequeue', 'next'] as const) {
+        const queue = method === 'enqueue' ? rendezvous(limit) : rendezvous(1, limit)
+        const { scope, expire } = lateScope()
+        const controller = new AbortController()
+        scope.signal.addEventListener('abort', () => {
+          controller.abort('stopped')
+          queue.close()
+        })
+        const overdue =
+          method === 'enqueue' ? queue.dequeue({ scope }) : queue.enqueue('a', { scope })
+        expire()
+        const options = { signal: controller.signal }
+        const calls = {
+          enqueue: () => queue.enqueue('b', options),
+          dequeue: () => queue.dequeue(options),
+          next: () => queue.items(options).next(),
+        }
+        await expect(calls[method]()).rejects.toBe('stopped')
+        await expect(overdue).rejects.toBeInstanceOf(DeadlineExceededError)
+      }
+    }
+  })
+
+  it('takes no value for an iterator that its own clock leaves', async () => {
+    for (let read = 1; ; read++) {
+      const queue = rendezvous()
+      const waiting = queue.enqueue('a')
+      let reads = -Infinity
+      let left = false
+      const { scope } = lateScope(() => {
+        if (++reads !== read) return
+        left = true
+        void values.return()
+      })
+      const values = queue.items({ scope })
+      reads = 0
+      const result = await values.next()
+      if (!left) {
+        expect(read).toBeGreaterThan(2)
+        expect(result).toEqual({ done: false, value: 'a' })
+        await waiting
+        return
+      }
+      expect(result).toEqual({ done: true, value: undefined })
+      expect(queue.tryDequeue()).toEqual(item('a'))
+      await waiting
+    }
+  })
+
   it('takes no value for an iterator that a listener leaves while it looks for one', async () => {
     const queue = rendezvous()
     const { scope, expire } = lateScope()
