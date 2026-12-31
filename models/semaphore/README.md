@@ -64,7 +64,7 @@ Tasks request again after they finish, so waits face endless competition. Every 
 | [`Permit.weighted.cfg`](Permit.weighted.cfg) |     3 | 0–2        | 1–2     |           1,776 |     9 |
 | [`Permit.large.cfg`](Permit.large.cfg)       |     4 | 0–3        | 1–3     |          73,812 |    11 |
 
-The large configuration takes under 30 seconds on eight cores. It uses several workers, so TLC can report a slightly different depth. The original trial also passes, with the 190 states reported in #140.
+The large configuration uses several workers, so TLC can report a slightly different depth. The original trial also passes, with the 190 states reported in #140.
 
 ## Broken rules
 
