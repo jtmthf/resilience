@@ -147,10 +147,8 @@ export class Queue<T> {
   close(): void {
     if (this.closed) return
     this.#state = 'closed'
-    this.#delivery.endSearches()
     // A delivery in progress would end the waits only later, when an interruption could come first.
-    const consumers = this.#exhausted ? this.#consumers.toArray() : []
-    this.#endWaits([...this.#producers.toArray(), ...consumers], 'queue.closed')
+    this.#delivery.run(() => this.#endCalls('queue.closed'))
   }
 
   /**
@@ -161,11 +159,10 @@ export class Queue<T> {
   dispose(): void {
     if (this.#state === 'disposed' || this.#exhausted) return
     this.#state = 'disposed'
-    this.#delivery.endSearches()
     const discarded = this.#buffer
     this.#buffer = new ItemBuffer(this.#bounds)
     // A delivery in progress would end the waits only after the values were handled.
-    this.#endWaits([...this.#producers.toArray(), ...this.#consumers.toArray()], 'queue.disposed')
+    this.#delivery.run(() => this.#endCalls('queue.disposed'))
     for (let item = discarded.first; item !== undefined; item = discarded.first) {
       discarded.delete(item)
       this.#discard(item.value)
@@ -462,9 +459,8 @@ export class Queue<T> {
     const item = this.#buffer.first
     const consumer = this.#consumers.first
     const producer = this.#producers.first
-    if (producer !== undefined && this.closed) this.#endWaits(this.#producers.toArray())
-    else if (consumer !== undefined && item !== undefined) this.#handOver(item, consumer)
-    else if (consumer !== undefined && this.closed) this.#endWaits(this.#consumers.toArray())
+    if (consumer !== undefined && item !== undefined) this.#handOver(item, consumer)
+    else if (consumer !== undefined && this.closed) this.#endCalls()
     else if (producer !== undefined && this.#buffer.fits(producer.weight)) this.#accept(producer)
     // Only a queue without a buffer can have both and still not fit the value.
     else if (producer !== undefined && consumer !== undefined) this.#introduce(producer, consumer)
@@ -479,7 +475,7 @@ export class Queue<T> {
     this.#buffer.delete(item)
     this.#removeWait(consumer)
     consumer.give(item.value)
-    if (this.#exhausted) this.#endWaits(this.#consumers.toArray(), 'item.dequeued')
+    if (this.#exhausted) this.#endCalls('item.dequeued')
     else this.#publish('item.dequeued')
     waiter.release()
   }
@@ -504,16 +500,26 @@ export class Queue<T> {
   }
 
   /**
-   * Ends waits that a closed queue cannot satisfy. Deadlines that had passed
-   * come first, with whatever their listeners do. Then all the waits end before
-   * observers hear of the transition that caused it, because they could interrupt them.
+   * Ends the calls that a closed queue cannot satisfy. Deadlines that had passed
+   * come first, with whatever their listeners do. Then all the calls end before
+   * observers hear of the transition that caused it, because they could interrupt
+   * them. Runs as part of a delivery, so that nothing is handed over meanwhile.
    */
-  #endWaits(waits: readonly Wait<T>[], cause?: QueueTransitionType): void {
-    for (const { waiter } of waits) waiter.catchUp()
-    const pending = waits.filter(({ waiter }) => !waiter.ended)
-    this.#settle(pending, this.#state === 'disposed' ? 'disposed' : 'closed')
-    if (cause !== undefined) this.#publish(cause)
-    this.#report(pending, 'closed')
+  #endCalls(cause?: QueueTransitionType): void {
+    for (const { waiter } of this.#waits()) waiter.catchUp()
+    this.#delivery.endSearch()
+    const ended = this.#waits(this.#exhausted)
+    const disposed = this.#state === 'disposed'
+    this.#settle(ended, disposed ? 'disposed' : 'closed')
+    // A listener that disposed the queue has already ended everything and reported that.
+    if (cause !== undefined && !(disposed && cause === 'queue.closed')) this.#publish(cause)
+    this.#report(ended, 'closed')
+  }
+
+  /** Everyone who waits, or only the producers. */
+  #waits(withConsumers = true): Wait<T>[] {
+    const producers = this.#producers.toArray()
+    return withConsumers ? [...producers, ...this.#consumers.toArray()] : producers
   }
 
   /** Removes all the waits before observers run, because the queue cannot serve an ended one. */

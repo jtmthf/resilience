@@ -37,7 +37,7 @@ const action = oneof(
 type Action = typeof action extends Arbitrary<infer Value> ? Value : never
 
 /** Random runs rarely close the queue around an interruption while another call looks for a peer. */
-const closures = [abortsThenCloses, closesThenAborts].flatMap((key) =>
+const closuresWhileLooking = [abortsThenCloses, closesThenAborts].flatMap((key) =>
   (['dequeue', 'enqueue'] as const).flatMap((peer) =>
     (['dequeue', 'enqueue'] as const).map((call): [Action[]] => [
       [
@@ -45,6 +45,25 @@ const closures = [abortsThenCloses, closesThenAborts].flatMap((key) =>
         { type: peer, key: abortedByListener },
         { type: 'elapse', key },
         { type: call, key: abortedByListener },
+      ],
+    ]),
+  ),
+)
+
+/** Nor do they often close it while several deadlines have passed unnoticed. */
+const closuresWhileOverdue = (['dequeue', 'enqueue'] as const).flatMap((type) =>
+  [
+    [2, 1],
+    [abortsThenCloses, abortedByListener],
+    [closesThenAborts, abortsThenCloses],
+    [disposing, closesThenAborts],
+  ].flatMap((waiting) =>
+    (['close', 'dispose', 'tryDequeue', 'tryEnqueue'] as const).map((last): [Action[]] => [
+      [
+        ...waiting.map((key) => ({ type, key })),
+        ...waiting.filter((key) => key > 1).map((key) => ({ type: 'elapse' as const, key })),
+        { type: type === 'dequeue' ? 'enqueue' : 'dequeue', key: abortedByListener },
+        { type: last },
       ],
     ]),
   ),
@@ -208,12 +227,10 @@ class QueueRules {
     for (;;) {
       const [producer] = this.pending('producer')
       const [consumer] = this.pending('consumer')
-      const closed = this.phase !== 'open'
-      if (producer && closed) this.#endWaits(['producer'])
-      else if (consumer && this.buffer.length > 0) {
+      if (consumer && this.buffer.length > 0) {
         if (this.#overdue.has(consumer.key)) this.#enforce(consumer.key)
         else consumer.outcome = `item ${this.buffer.shift()}`
-      } else if (consumer && closed) this.#endWaits(['consumer'])
+      } else if (consumer && this.phase !== 'open') this.#endCalls()
       else if (producer && this.#fits(producer.value)) {
         if (this.#overdue.has(producer.key)) this.#enforce(producer.key)
         else {
@@ -232,32 +249,32 @@ class QueueRules {
     this.#delivering = false
   }
 
-  #endWaits(sides: readonly Wait['side'][]): void {
-    const waits = sides.flatMap((side): Wait[] => this.pending(side))
-    for (const { key, outcome } of waits) if (outcome === 'pending') this.#enforce(key)
-    for (const wait of waits) if (wait.outcome === 'pending') wait.outcome = 'closed'
+  /** Deadlines that had passed come before the closure. Nothing is delivered meanwhile. */
+  #endCalls(): void {
+    const delivering = this.#delivering
+    this.#delivering = true
+    for (const wait of [...this.pending('producer'), ...this.pending('consumer')]) {
+      if (wait.outcome === 'pending') this.#enforce(wait.key)
+    }
+    const ended: { outcome: string }[] = [...this.#looking, ...this.pending('producer')]
+    // Only consumers that a buffered value could still reach go on waiting.
+    if (this.buffer.length === 0) ended.push(...this.pending('consumer'))
+    for (const call of ended) if (call.outcome === 'pending') call.outcome = 'closed'
+    this.#delivering = delivering
+    this.#deliver()
   }
 
   close(): void {
     if (this.phase !== 'open') return
     this.phase = 'closed'
-    this.#endLooking()
-    // Only consumers that a buffered value could still reach go on waiting.
-    this.#endWaits(['producer'])
-    if (this.buffer.length === 0) this.#endWaits(['consumer'])
-    this.#deliver()
-  }
-
-  #endLooking(): void {
-    for (const call of this.#looking) if (call.outcome === 'pending') call.outcome = 'closed'
+    this.#endCalls()
   }
 
   dispose(): void {
     if (this.phase === 'disposed' || (this.phase === 'closed' && this.buffer.length === 0)) return
     this.phase = 'disposed'
     this.discarded.push(...this.buffer.splice(0))
-    this.#endLooking()
-    this.#endWaits(['producer', 'consumer'])
+    this.#endCalls()
   }
 
   get #refusal(): string | undefined {
@@ -449,7 +466,7 @@ describe('Queue properties', () => {
           Array.from({ length: sent }, (_, value) => `item ${value}`).toSorted(),
         )
       }),
-      { numRuns: 500, examples: closures },
+      { numRuns: 500, examples: [...closuresWhileLooking, ...closuresWhileOverdue] },
     )
   })
 })

@@ -25,6 +25,112 @@ describe('closing a queue', () => {
     },
   )
 
+  describe('while a deadline that had passed has yet to be noticed', () => {
+    const ends = ['close', 'dispose'] as const
+
+    /** A queue where producers wait, because it is full or holds nothing. */
+    function crowded(count: 0 | 1, onEvent?: (event: QueueEvent) => void) {
+      const queue = new Queue<string>({
+        capacity: { count },
+        waiters: { producers: 3 },
+        onEvent,
+      })
+      if (count === 1) queue.tryEnqueue('buffered')
+      return queue
+    }
+
+    it.each(ends)('%s() lets its listeners interrupt others first', async (end) => {
+      for (const count of [0, 1] as const) {
+        const events: string[] = []
+        const queue = crowded(count, ({ type }) => events.push(type))
+        const { scope, expire } = lateScope()
+        const controller = new AbortController()
+        const overdue = queue.enqueue('a', { scope })
+        const interrupted = queue.enqueue('b', { signal: controller.signal })
+        const last = queue.enqueue('c')
+        scope.signal.addEventListener('abort', () => controller.abort('stopped'))
+        expire()
+        events.length = 0
+        queue[end]()
+        await expect(overdue).rejects.toBeInstanceOf(DeadlineExceededError)
+        await expect(interrupted).rejects.toBe('stopped')
+        await expect(last).rejects.toBeInstanceOf(ClosedError)
+        expect(events.slice(0, 4)).toEqual([
+          'producer.interrupted',
+          'producer.interrupted',
+          end === 'close' ? 'queue.closed' : 'queue.disposed',
+          'producer.closed',
+        ])
+      }
+    })
+
+    it.each(ends)('%s() hands nothing over', async (end) => {
+      const results: unknown[] = []
+      const queue: Queue<string> = crowded(0, ({ type }) => {
+        if (type === 'producer.interrupted') results.push(queue.tryDequeue())
+      })
+      const { scope, expire } = lateScope()
+      const overdue = queue.enqueue('a', { scope })
+      const waiting = queue.enqueue('b')
+      expire()
+      queue[end]()
+      expect(results).toEqual([{ kind: 'closed' }])
+      await expect(overdue).rejects.toBeInstanceOf(DeadlineExceededError)
+      await expect(waiting).rejects.toBeInstanceOf(ClosedError)
+    })
+
+    it('reports only disposal if a listener disposes the queue as it closes', async () => {
+      const events: string[] = []
+      const queue = crowded(1, ({ type }) => events.push(type))
+      const { scope, expire } = lateScope()
+      scope.signal.addEventListener('abort', () => queue.dispose())
+      const overdue = queue.enqueue('a', { scope })
+      expire()
+      events.length = 0
+      queue.close()
+      await expect(overdue).rejects.toBeInstanceOf(DeadlineExceededError)
+      expect(events).toEqual(['producer.interrupted', 'queue.disposed', 'item.discarded'])
+    })
+
+    it('interrupts a call that looks for a peer', async () => {
+      const queue = crowded(0)
+      const closing = lateScope()
+      const interrupting = lateScope()
+      const controller = new AbortController()
+      closing.scope.signal.addEventListener('abort', () => queue.close())
+      interrupting.scope.signal.addEventListener('abort', () => controller.abort('stopped'))
+      const producers = [closing, interrupting].map(({ scope }) => queue.enqueue('a', { scope }))
+      closing.expire()
+      interrupting.expire()
+      await expect(queue.dequeue({ signal: controller.signal })).rejects.toBe('stopped')
+      for (const producer of producers) {
+        await expect(producer).rejects.toBeInstanceOf(DeadlineExceededError)
+      }
+    })
+
+    it('interrupts a producer while consumers can still be served', async () => {
+      const queue = new Queue<string>({ capacity: { count: 1 }, waiters: { producers: 1 } })
+      const closing = lateScope()
+      const interrupting = lateScope()
+      const controller = new AbortController()
+      let producer: Promise<unknown> = Promise.resolve()
+      closing.scope.signal.addEventListener('abort', () => {
+        producer = queue.enqueue('b', { signal: controller.signal })
+        queue.close()
+      })
+      interrupting.scope.signal.addEventListener('abort', () => controller.abort('stopped'))
+      const consumers = [closing, interrupting].map(({ scope }) => queue.dequeue({ scope }))
+      closing.expire()
+      interrupting.expire()
+      queue.tryEnqueue('a')
+      await expect(producer).rejects.toBe('stopped')
+      for (const consumer of consumers) {
+        await expect(consumer).rejects.toBeInstanceOf(DeadlineExceededError)
+      }
+      expect(queue.tryDequeue()).toEqual({ kind: 'item', value: 'a' })
+    })
+  })
+
   it('ends waits as its last value leaves, before an observer can interrupt them', async () => {
     const controller = new AbortController()
     const queue = new Queue<string>({

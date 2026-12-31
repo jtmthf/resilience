@@ -12,8 +12,6 @@ export class Search<W> {
   readonly exchange: (peer: W) => void
   /** Set for callers that can leave before the call ends. */
   caller: { readonly left: unknown } | undefined = undefined
-  /** The search during which this one started, from a clock. */
-  outer: Pick<Search<never>, 'close' | 'outer'> | undefined = undefined
   readonly #options: WaitOptions | undefined
   #end: Interruption | 'closed' | undefined
 
