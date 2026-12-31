@@ -5,10 +5,10 @@ on:
     inputs:
       mode:
         type: choice
-        description: Preview, stage for npm approval, or publish directly via OIDC
+        description: Open the release pull request or, once it is merged, stage its packages for npm approval or publish them via OIDC
         required: true
-        default: preview
-        options: [preview, stage, publish]
+        default: pull-request
+        options: [pull-request, stage, publish]
 
 permissions:
   contents: read
@@ -18,15 +18,71 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  prepare:
-    if: github.ref == 'refs/heads/main'
+  pull-request:
+    if: inputs.mode == 'pull-request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
+      actions: write
       contents: write
-    outputs:
-      commit: ${{ steps.commit.outputs.sha }}
+      pull-requests: write
+    env:
+      BRANCH: release/next
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm release:version
+      - name: Push the release commit
+        run: |
+          git add -A -- .changeset packages pnpm-lock.yaml
+          if git diff --cached --quiet -- 'packages/*/CHANGELOG.md'; then
+            echo "::error::No change records to release"
+            exit 1
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'chore: release public packages'
+          git push --force origin "HEAD:refs/heads/$BRANCH"
+      - name: Open or update the pull request
+        run: |
+          {
+            echo 'Merge this to fix the versions and changelogs below. Then run the Release workflow again with **stage** or **publish**. Run it with **pull-request** to include later changes.'
+            git diff --name-only HEAD^ -- 'packages/*/CHANGELOG.md' | while read -r changelog; do
+              printf '\n## %s\n\n' "$(jq -r '"\(.name) \(.version)"' "$(dirname "$changelog")/package.json")"
+              git diff -U0 HEAD^ -- "$changelog" | sed -n '/^+++/d; s/^+//p' | sed '/^##* *[@0-9]/d'
+            done
+          } | head -c 60000 > "$RUNNER_TEMP/body.md"
+          if [[ -n "$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[].number')" ]]; then
+            gh pr edit "$BRANCH" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --head "$BRANCH" --base main --title 'Release public packages' --body-file "$RUNNER_TEMP/body.md"
+          fi
+      # Pushes and pull requests made with this token start no workflows, but a dispatch does.
+      - run: gh workflow run ci.yml --ref "$BRANCH"
+
+  prepare:
+    if: inputs.mode != 'pull-request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.release.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the last merged release
+        id: release
+        run: |
+          commit=$(git log -1 --first-parent --format=%H -- 'packages/*/CHANGELOG.md')
+          test -n "$commit" || { echo "::error::Merge a release pull request first"; exit 1; }
+          git checkout "$commit"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          git diff HEAD^1 -- 'packages/*/CHANGELOG.md' >> "$GITHUB_STEP_SUMMARY"
       - uses: pnpm/action-setup@v6
       - uses: jdx/mise-action@v5
         with:
@@ -37,18 +93,15 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @fixture/compat exec playwright install --with-deps chromium
-      - run: pnpm release:version
       - run: pnpm check:compat
       - run: |
           mkdir "$RUNNER_TEMP/packed"
           PACK_DESTINATION="$RUNNER_TEMP/packed" pnpm check
       - name: Select packages with generated changelog entries
         run: |
-          git add -A -- .changeset packages pnpm-lock.yaml
-          git diff --cached -- 'packages/*/CHANGELOG.md' >> "$GITHUB_STEP_SUMMARY"
           mkdir "$RUNNER_TEMP/release"
           for package in time cancellation schedule execution policies sync admission core neverthrow; do
-            if ! git diff --cached --quiet -- "packages/$package/CHANGELOG.md"; then
+            if ! git diff --quiet HEAD^1 -- "packages/$package/CHANGELOG.md"; then
               cp "$RUNNER_TEMP/packed/"*"-$package-"*.tgz "$RUNNER_TEMP/release/"
             fi
           done
@@ -58,19 +111,9 @@ jobs:
           name: npm-release
           path: ${{ runner.temp }}/release/*.tgz
           if-no-files-found: error
-      - name: Commit versions and changelogs
-        if: inputs.mode != 'preview'
-        id: commit
-        run: |
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m 'chore: release public packages'
-          git push origin HEAD:main
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   upload:
     needs: prepare
-    if: inputs.mode != 'preview'
     environment: npm
     runs-on: ubuntu-latest
     permissions:
