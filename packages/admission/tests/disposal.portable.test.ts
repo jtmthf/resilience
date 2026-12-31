@@ -82,7 +82,13 @@ describe('discard handling', () => {
     })
     expire()
     queue.tryEnqueue('a')
-    const after = { buffered: 0, waitingConsumers: 0, closed: true }
+    const after = {
+      buffered: 0,
+      bufferedWeight: 0,
+      waitingProducers: 0,
+      waitingConsumers: 0,
+      closed: true,
+    }
     expect(seen).toEqual([
       ['a', after, { kind: 'closed' }],
       ['b', after, { kind: 'closed' }],
@@ -106,7 +112,13 @@ describe('discard handling', () => {
     events.length = 0
     queue.dispose()
     expect(discarded).toEqual(['throws', 'rejects', 'fine'])
-    const counts = { buffered: 0, waitingConsumers: 0, closed: true }
+    const counts = {
+      buffered: 0,
+      bufferedWeight: 0,
+      waitingProducers: 0,
+      waitingConsumers: 0,
+      closed: true,
+    }
     const committed = [
       { type: 'queue.disposed', ...counts },
       { type: 'item.discarded', ...counts },

@@ -349,6 +349,10 @@ class HandWrittenValueQueue {
 
 const handWrittenValueQueue = new HandWrittenValueQueue()
 const resilienceQueue = new Queue<string>()
+const boundedQueue = new Queue<string>({
+  capacity: { count: 16, weight: 64 },
+  weight: (): number => 4,
+})
 const observedQueue = new Queue<string>({ onEvent: (): void => {} })
 
 async function valueOf(delivery: Promise<{ readonly value: string }>): Promise<string> {
@@ -391,6 +395,7 @@ const handWrittenPass: Record<Side, Run> = {
 const queueLibraries = (first: Side): Scenario['libraries'] => ({
   'hand-written': handWrittenPass[first],
   resilience: passValue()[first],
+  'resilience (bounded)': passValue(undefined, boundedQueue)[first],
   'resilience (observed)': passValue(undefined, observedQueue)[first],
   'resilience (signal)': passValue({ signal: liveSignal })[first],
   'resilience (scope)': passValue({ scope: liveScope })[first],
@@ -425,6 +430,60 @@ function filledQueue(): Queue<string> {
   for (let i = 0; i < ITERATED; i++) queue.tryEnqueue(VALUE)
   queue.close()
   return queue
+}
+
+/** The least code that makes producers wait: one place, and a list of values with their resolvers. */
+class HandWrittenFullQueue {
+  #held: string | undefined
+  readonly #producers: { readonly value: string; readonly accept: () => void }[] = []
+
+  enqueue(value: string): Promise<void> {
+    if (this.#held === undefined) {
+      this.#held = value
+      return Promise.resolve()
+    }
+    return new Promise((accept) => {
+      this.#producers.push({ value, accept })
+    })
+  }
+
+  take(): string | undefined {
+    const value = this.#held
+    const next = this.#producers.shift()
+    this.#held = next?.value
+    next?.accept()
+    return value
+  }
+}
+
+interface FullQueue {
+  enqueue(value: string): Promise<unknown>
+  take(): string | undefined
+}
+
+function fullQueue(options?: WaitOptions): FullQueue {
+  const queue = new Queue<string>({ capacity: { count: 1 }, waiters: { producers: ITERATED } })
+  return {
+    enqueue: (value): Promise<unknown> => queue.enqueue(value, options),
+    take: (): string | undefined => {
+      const result = queue.tryDequeue()
+      return result.kind === 'item' ? result.value : undefined
+    },
+  }
+}
+
+/** Lets every producer but the first wait, then makes room for them one at a time. */
+function pushThrough(queue: FullQueue): Run {
+  return async (): Promise<string> => {
+    const producers = Array.from({ length: ITERATED }, (): Promise<unknown> => queue.enqueue(VALUE))
+    let last = ''
+    for (let value = queue.take(); value !== undefined; value = queue.take()) {
+      workCalls++
+      last = value
+    }
+    await Promise.all(producers)
+    return last
+  }
 }
 
 function conditionWake(blocked: number): Record<string, Run> {
@@ -2174,6 +2233,18 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
       resilience: (): Promise<string> => iterate(filledQueue()),
       'resilience (signal)': (): Promise<string> =>
         iterate(filledQueue().items({ signal: liveSignal })),
+    },
+  },
+  'queue-full': {
+    description: 'Let 1,000 producers wait for one place, then take their values.',
+    expected: VALUE,
+    calls: ITERATED,
+    concurrency: ITERATED,
+    libraries: {
+      'hand-written': pushThrough(new HandWrittenFullQueue()),
+      resilience: pushThrough(fullQueue()),
+      'resilience (signal)': pushThrough(fullQueue({ signal: liveSignal })),
+      'resilience (scope)': pushThrough(fullQueue({ scope: liveScope })),
     },
   },
   'signal-auto-reset-queue': {

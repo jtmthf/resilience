@@ -126,7 +126,8 @@ to coordinate work without execution policies. Each link below opens a runnable 
 | A lifetime for child work                                       | [withTaskGroup](../fixtures/compat/tests/task-group-example.ts) or [TaskGroup](../fixtures/compat/tests/task-group-failures-example.ts) for explicit disposal                                                                                               |
 
 To pass each value to exactly one consumer instead, use a [Queue](../fixtures/compat/tests/queue-example.ts)
-from `@resiliencejs/admission`.
+from `@resiliencejs/admission`. Give it a [capacity](../fixtures/compat/tests/bounded-queue-example.ts) to
+slow producers down when consumers fall behind.
 
 Prefer callback helpers. If you acquire a permit yourself, release it in `finally` or use
 `using`. Interrupting a wait can prevent work from starting. Once work starts, return its

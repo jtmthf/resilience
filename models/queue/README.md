@@ -1,65 +1,77 @@
 # FIFO queue
 
-[`Fifo.tla`](Fifo.tla) models an unbounded queue that hands items from producers to consumers. It extends the handoff in the [automatic-reset signal](../signal/README.md) with items that have an identity and an order, and never coalesce.
+[`Fifo.tla`](Fifo.tla) models a queue that hands items from producers to consumers, with or without a capacity. It extends the handoff in the [automatic-reset signal](../signal/README.md) with items that have an identity and an order, and never coalesce.
 
 A dequeue moves through `idle → joining → waiting → fulfilled → idle`, or from `waiting` to `refused` if closure ends it. While joining, it subscribes to its interruption sources. That reads the caller's clock, which can use the queue. The consumer owns the item once its promise fulfills, even before it resumes.
 
-Every enqueued item is buffered first. One loop then moves items to waiting consumers. Before each transfer it checks whether the oldest consumer's deadline is overdue, which can run abort listeners that use the same queue. Each iteration is therefore its own action. Calls made by those listeners leave their deliveries to the loop in progress, so it never nests. Between iterations the model also allows calls that no listener makes, so it covers more interleavings than the implementation has.
+An enqueue that finds no space moves through the same states. Its producer owns the item until the queue accepts it, which fulfills the promise in the same step. Producers wait in arrival order, so a light item stays behind a heavy one. A caller that would exceed the limit on waiting callers returns to `idle`. The limit is checked again on joining, because others can have joined while the caller subscribed.
 
-A queue moves from `open` to `closed` or `disposed`, or from `closed` to `disposed` while items are left. Closing refuses new items. Once the buffer is empty, the loop ends the remaining waits together, after it has applied interruptions that came first. Disposal removes every buffered item in one step. Discard handling then receives them one by one, after the waits have ended.
+Every accepted item is buffered first. One loop then moves items to waiting consumers and accepts items from waiting producers as space returns. Before each step it checks whether the deadline of the caller it serves is overdue, which can run abort listeners that use the same queue. Each iteration is therefore its own action. Calls made by those listeners leave their deliveries to the loop in progress, so it never nests. Between iterations the model also allows calls that no listener makes, so it covers more interleavings than the implementation has.
+
+A queue moves from `open` to `closed` or `disposed`, or from `closed` to `disposed` while items are left. Closing refuses new items and ends the waits of producers, who keep theirs. Once the buffer is empty, the loop ends the remaining waits together, after it has applied interruptions that came first. Disposal removes every buffered item in one step. Discard handling then receives them one by one, after the waits have ended.
 
 ## Transitions
 
 [Queue](../../packages/admission/src/queue.ts) implements every transition.
 
-| Action      | Implementation behavior                                                                                                  |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `Enqueue`   | `enqueue()` or `tryEnqueue()` buffers a value and starts the loop, unless it is running                                  |
-| `Dequeue`   | `dequeue()` takes a buffered value if nobody waits, or starts to subscribe. `tryDequeue()` takes or does nothing         |
-| `Join`      | `dequeue()` queues its consumer and starts the loop, because a value or closure can have arrived while it subscribed     |
-| `Resume`    | The caller's continuation runs in a later microtask                                                                      |
-| `Expire`    | A deadline passes before its timer fires                                                                                 |
-| `Interrupt` | A signal, cancellation or deadline ends a wait, or a dequeue that has yet to join. So does `return()` on an iterator     |
-| `Close`     | `close()` refuses new values and starts the loop                                                                         |
-| `Dispose`   | `dispose()` also takes every buffered value out                                                                          |
-| `Handle`    | `onDiscard` receives one value                                                                                           |
-| `Deliver`   | One turn of the loop. It drops an overdue consumer, serves the oldest one, ends the waits on an exhausted queue or stops |
+| Action         | Implementation behavior                                                                                                                                                                                             |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Enqueue`      | `enqueue()` or `tryEnqueue()` buffers a value that fits if no producer waits, and starts the loop, unless it is running                                                                                             |
+| `Offer`        | `enqueue()` finds no space and starts to subscribe                                                                                                                                                                  |
+| `JoinProducer` | `enqueue()` queues its producer and starts the loop, or refuses it if the queue closed or too many wait                                                                                                             |
+| `Dequeue`      | `dequeue()` takes a buffered value if nobody waits, or starts to subscribe. `tryDequeue()` takes or does nothing                                                                                                    |
+| `Join`         | `dequeue()` queues its consumer and starts the loop, because a value or closure can have arrived while it subscribed. It refuses one consumer too many                                                              |
+| `Resume`       | The caller's continuation runs in a later microtask                                                                                                                                                                 |
+| `Expire`       | A deadline passes before its timer fires                                                                                                                                                                            |
+| `Interrupt`    | A signal, cancellation or deadline ends a wait, or a dequeue that has yet to join. So does `return()` on an iterator. A producer that leaves starts the loop                                                        |
+| `Close`        | `close()` refuses new values and starts the loop                                                                                                                                                                    |
+| `Dispose`      | `dispose()` also takes every buffered value out                                                                                                                                                                     |
+| `Handle`       | `onDiscard` receives one value                                                                                                                                                                                      |
+| `Deliver`      | One turn of the loop. It ends the waits of producers on a closed queue, drops an overdue caller, serves the oldest consumer, ends the waits on an exhausted queue, accepts the item of the oldest producer or stops |
 
-The model leaves out interruption reasons, calls rejected before they start and failures of discard handling, because none of them change the queue. Whether an exhausted wait rejects or ends a loop does not change it either. A clock that fails when the loop checks a deadline rejects that wait, so it counts as an interruption. Snapshots and events only read the state. An observer runs between actions and can call the queue as an abort listener does.
+The model leaves out interruption reasons, weights that could never fit, calls rejected before they start and failures of discard handling, because none of them change the queue. Whether an exhausted wait rejects or ends a loop does not change it either. A clock that fails when the loop checks a deadline rejects that wait, so it counts as an interruption. Snapshots and events only read the state. An observer runs between actions and can call the queue as an abort listener does.
 
-`dispose()` ends the waits itself rather than through the loop, because one already in progress would only end them after the values were handled. Both apply overdue deadlines first. A deadline that passes while the others are checked counts as later than the closure.
+`dispose()` ends the waits itself rather than through the loop, because one already in progress would only end them after the values were handled. Both apply overdue deadlines first. Reading the clock behind a producer's deadline can also close the queue without ending that wait, so the implementation checks for closure once more before it accepts the item. In the model that closure falls between two actions. A deadline that passes while the others are checked counts as later than the closure.
 
 ## Properties
 
 The [property test](../../packages/admission/tests/queue.property.portable.test.ts) runs random operations against the queue and a plain restatement of these rules, including nested calls. The [queue tests](../../packages/admission/tests/queue.portable.test.ts) replay the counterexamples below.
 
-| Property             | Meaning                                                                                              | Test                                                               |
-| -------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `Conservation`       | Every accepted item is buffered, was handed over or was discarded, exactly once                      | `keeps a value it was given before the interruption…`              |
-| `ItemOrder`          | Items leave in the order they were accepted, also when discarded                                     | `returns values in the order they were enqueued…`                  |
-| `NoStrandedConsumer` | Outside the loop, nobody waits while an item is buffered or the queue is closed                      | `does not strand a consumer whose clock enqueues a value…`         |
-| `InterruptionWins`   | A consumer whose deadline passed before the transfer or closure sees that, even if its timer is late | `never receives a value after its deadline…`                       |
-| `ArrivalOrder`       | A consumer is served only once everyone ahead has left                                               | `serves waiting consumers…`, `cannot take a value from consumers…` |
-| `Progress`           | While items are buffered, every wait ends                                                            | Follows from `ArrivalOrder` in the property test                   |
-| `IntakeEnds`         | A closed queue accepts nothing                                                                       | `refuses new values and lets consumers finish…`                    |
-| `Exhaustion`         | Closure ends a wait only once no item is left                                                        | `serves a buffered value before it ends the other waits…`          |
-| `HandledAfterCommit` | Discard handling sees a disposed queue without items or waits                                        | `runs after the queue was disposed and its waits ended…`           |
-| `Completion`         | Closure ends every wait, and every discarded item is handled                                         | `does not strand a consumer whose clock calls…`                    |
+| Property             | Meaning                                                                                              | Test                                                                                |
+| -------------------- | ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `Conservation`       | Every accepted item is buffered, was handed over or was discarded, exactly once                      | `keeps a value it was given before the interruption…`                               |
+| `ItemOrder`          | Items leave in the order they were accepted, also when discarded                                     | `returns values in the order they were enqueued…`                                   |
+| `NoStrandedConsumer` | Outside the loop, nobody waits while an item is buffered or the queue is closed                      | `does not strand a consumer whose clock enqueues a value…`                          |
+| `InterruptionWins`   | A consumer whose deadline passed before the transfer or closure sees that, even if its timer is late | `never receives a value after its deadline…`                                        |
+| `ArrivalOrder`       | A consumer is served only once everyone ahead has left                                               | `serves waiting consumers…`, `cannot take a value from consumers…`                  |
+| `Progress`           | While items are buffered, every wait ends                                                            | Follows from `ArrivalOrder` in the property test                                    |
+| `Bounded`            | Neither the buffer nor the number of waiting callers exceeds its limits                              | `queue gives each value one owner…` in the property test                            |
+| `NoStrandedProducer` | Outside the loop, the first producer waits only while its item does not fit an open queue            | `is not stranded when space returns meanwhile`, `lets a lighter value behind it in` |
+| `ProducerOrder`      | An item is accepted only once every producer ahead has left                                          | `is served in arrival order…`, `waits behind a heavier value…`                      |
+| `ProducerOwnership`  | A waiting producer gives up its item exactly when the queue accepts it                               | `cannot take back a value…`, `never has its value accepted…`                        |
+| `IntakeEnds`         | A closed queue accepts nothing                                                                       | `refuses new values and lets consumers finish…`                                     |
+| `Exhaustion`         | Closure ends a wait only once no item is left                                                        | `serves a buffered value before it ends the other waits…`                           |
+| `HandledAfterCommit` | Discard handling sees a disposed queue without items or waits                                        | `runs after the queue was disposed and its waits ended…`                            |
+| `Completion`         | Closure ends every wait, and every discarded item is handled                                         | `does not strand a consumer whose clock calls…`                                     |
 
-The [closing](../../packages/admission/tests/closing.portable.test.ts), [disposal](../../packages/admission/tests/disposal.portable.test.ts) and [iteration](../../packages/admission/tests/iteration.portable.test.ts) tests cover the last four.
+The [closing](../../packages/admission/tests/closing.portable.test.ts), [disposal](../../packages/admission/tests/disposal.portable.test.ts) and [iteration](../../packages/admission/tests/iteration.portable.test.ts) tests cover the last four. The [waiting](../../packages/admission/tests/waiting.portable.test.ts) and [capacity](../../packages/admission/tests/capacity.portable.test.ts) tests cover producers and limits.
 
 `Progress` and `Completion` assume that the host keeps running microtasks and that abort listeners and discard handling return.
 
 ## Explored bounds
 
-Consumers dequeue again after they finish, so waits face endless competition. Every reachable state is checked within these bounds.
+Callers start again after they finish, so waits face endless competition. Every reachable state is checked within these bounds.
 
-| Configuration                      | Consumers | Items | Distinct states | Depth |
-| ---------------------------------- | --------: | ----: | --------------: | ----: |
-| [`Fifo.cfg`](Fifo.cfg)             |         3 |     3 |          12,598 |    20 |
-| [`Fifo.large.cfg`](Fifo.large.cfg) |         4 |     5 |         335,212 |    29 |
+| Configuration                                      | Consumers | Waiting producers | Items | Distinct states | Depth |
+| -------------------------------------------------- | --------: | ----------------: | ----: | --------------: | ----: |
+| [`Fifo.cfg`](Fifo.cfg)                             |         3 |                 0 |     3 |          12,598 |    20 |
+| [`Fifo.bounded.cfg`](Fifo.bounded.cfg)             |         1 |                 2 |     3 |          18,872 |    20 |
+| [`Fifo.large.cfg`](Fifo.large.cfg)                 |         4 |                 0 |     5 |         335,212 |    29 |
+| [`Fifo.bounded.large.cfg`](Fifo.bounded.large.cfg) |         2 |                 2 |     3 |          86,278 |    23 |
 
-The large configuration uses several workers, so TLC can report a slightly different depth.
+The bounded configurations hold at most two items, each weighing one or two, and three units of weight. In the large one, two consumers compete for one place to wait. The other configurations never fill the queue.
+
+The large configurations use several workers, so TLC can report a slightly different depth.
 
 ## Broken rules
 
@@ -84,3 +96,13 @@ Each configuration breaks one rule and must produce a counterexample.
 | [`keep-discards`](Fifo.keep-discards.cfg)                                                          | Remove disposed items from the buffer                    | `Conservation`                     |
 | [`handle-twice`](Fifo.handle-twice.cfg)                                                            | Handle each discarded item once                          | `Conservation`                     |
 | [`handle-early`](Fifo.handle-early.cfg)                                                            | End the waits before discard handling runs               | `HandledAfterCommit`               |
+| [`ignore-count`](Fifo.ignore-count.cfg), [`ignore-weight`](Fifo.ignore-weight.cfg)                 | Accept an item only if it fits both limits               | `Bounded`                          |
+| [`join-blindly`](Fifo.join-blindly.cfg)                                                            | Check the limit on waiting callers again on joining      | `Bounded`                          |
+| [`barge-producer`](Fifo.barge-producer.cfg)                                                        | Refuse an immediate enqueue while others wait            | `ProducerOrder`                    |
+| [`pass-heavy`](Fifo.pass-heavy.cfg)                                                                | Keep a light item behind a heavy one                     | `ProducerOrder`                    |
+| [`take-quietly`](Fifo.take-quietly.cfg)                                                            | Start the loop when a dequeue frees space                | `NoStrandedProducer`               |
+| [`leave-quietly`](Fifo.leave-quietly.cfg)                                                          | Start the loop when a producer leaves                    | `NoStrandedProducer`               |
+| [`join-producer-quietly`](Fifo.join-producer-quietly.cfg)                                          | Start the loop after a producer joins                    | `NoStrandedProducer`               |
+| [`ignore-overdue-producer`](Fifo.ignore-overdue-producer.cfg)                                      | Check the producer's deadline before accepting its item  | `InterruptionWins`                 |
+| [`accept-interrupted`](Fifo.accept-interrupted.cfg)                                                | Leave the item with an interrupted producer              | `ProducerOwnership`                |
+| [`admit-closed`](Fifo.admit-closed.cfg)                                                            | End the waits of producers when the queue closes         | `IntakeEnds`                       |

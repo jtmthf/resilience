@@ -8,19 +8,49 @@ describe('a snapshot of a queue', () => {
     const empty = queue.snapshot()
     queue.tryEnqueue('a')
     queue.tryEnqueue('b')
-    expect(queue.snapshot()).toEqual({ buffered: 2, waitingConsumers: 0, closed: false })
+    expect(queue.snapshot()).toEqual({
+      buffered: 2,
+      bufferedWeight: 2,
+      waitingProducers: 0,
+      waitingConsumers: 0,
+      closed: false,
+    })
     queue.tryDequeue()
     await queue.dequeue()
 
     const controller = new AbortController()
     const interrupted = queue.dequeue({ signal: controller.signal })
     const served = queue.dequeue()
-    expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 2, closed: false })
+    expect(queue.snapshot()).toEqual({
+      buffered: 0,
+      bufferedWeight: 0,
+      waitingProducers: 0,
+      waitingConsumers: 2,
+      closed: false,
+    })
     controller.abort('stopped')
-    expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 1, closed: false })
+    expect(queue.snapshot()).toEqual({
+      buffered: 0,
+      bufferedWeight: 0,
+      waitingProducers: 0,
+      waitingConsumers: 1,
+      closed: false,
+    })
     queue.tryEnqueue('c')
-    expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 0, closed: false })
-    expect(empty).toEqual({ buffered: 0, waitingConsumers: 0, closed: false })
+    expect(queue.snapshot()).toEqual({
+      buffered: 0,
+      bufferedWeight: 0,
+      waitingProducers: 0,
+      waitingConsumers: 0,
+      closed: false,
+    })
+    expect(empty).toEqual({
+      buffered: 0,
+      bufferedWeight: 0,
+      waitingProducers: 0,
+      waitingConsumers: 0,
+      closed: false,
+    })
     await expect(interrupted).rejects.toBe('stopped')
     expect(await served).toEqual({ kind: 'item', value: 'c' })
   })
@@ -43,13 +73,62 @@ describe('queue events', () => {
     // A caller interrupted before it starts never waits.
     await expect(queue.dequeue({ signal: controller.signal })).rejects.toBe('stopped')
     expect(events).toEqual([
-      { type: 'item.enqueued', buffered: 1, waitingConsumers: 0, closed: false },
-      { type: 'item.dequeued', buffered: 0, waitingConsumers: 0, closed: false },
-      { type: 'consumer.waiting', buffered: 0, waitingConsumers: 1, closed: false },
-      { type: 'consumer.waiting', buffered: 0, waitingConsumers: 2, closed: false },
-      { type: 'consumer.interrupted', buffered: 0, waitingConsumers: 1, closed: false },
-      { type: 'item.enqueued', buffered: 1, waitingConsumers: 1, closed: false },
-      { type: 'item.dequeued', buffered: 0, waitingConsumers: 0, closed: false },
+      {
+        type: 'item.enqueued',
+        buffered: 1,
+        bufferedWeight: 1,
+        waitingProducers: 0,
+        waitingConsumers: 0,
+        closed: false,
+      },
+      {
+        type: 'item.dequeued',
+        buffered: 0,
+        bufferedWeight: 0,
+        waitingProducers: 0,
+        waitingConsumers: 0,
+        closed: false,
+      },
+      {
+        type: 'consumer.waiting',
+        buffered: 0,
+        bufferedWeight: 0,
+        waitingProducers: 0,
+        waitingConsumers: 1,
+        closed: false,
+      },
+      {
+        type: 'consumer.waiting',
+        buffered: 0,
+        bufferedWeight: 0,
+        waitingProducers: 0,
+        waitingConsumers: 2,
+        closed: false,
+      },
+      {
+        type: 'consumer.interrupted',
+        buffered: 0,
+        bufferedWeight: 0,
+        waitingProducers: 0,
+        waitingConsumers: 1,
+        closed: false,
+      },
+      {
+        type: 'item.enqueued',
+        buffered: 1,
+        bufferedWeight: 1,
+        waitingProducers: 0,
+        waitingConsumers: 1,
+        closed: false,
+      },
+      {
+        type: 'item.dequeued',
+        buffered: 0,
+        bufferedWeight: 0,
+        waitingProducers: 0,
+        waitingConsumers: 0,
+        closed: false,
+      },
     ])
     expect(events.every((event) => Object.isFrozen(event))).toBe(true)
   })
@@ -63,8 +142,22 @@ describe('queue events', () => {
     queue.tryDequeue()
     queue.dispose()
     expect(events.slice(1)).toEqual([
-      { type: 'queue.closed', buffered: 1, waitingConsumers: 0, closed: true },
-      { type: 'item.dequeued', buffered: 0, waitingConsumers: 0, closed: true },
+      {
+        type: 'queue.closed',
+        buffered: 1,
+        bufferedWeight: 1,
+        waitingProducers: 0,
+        waitingConsumers: 0,
+        closed: true,
+      },
+      {
+        type: 'item.dequeued',
+        buffered: 0,
+        bufferedWeight: 0,
+        waitingProducers: 0,
+        waitingConsumers: 0,
+        closed: true,
+      },
     ])
 
     events.length = 0
@@ -76,11 +169,109 @@ describe('queue events', () => {
     waited.close()
     await Promise.all(waits)
     expect(events.slice(3)).toEqual([
-      { type: 'consumer.interrupted', buffered: 0, waitingConsumers: 2, closed: false },
-      { type: 'queue.closed', buffered: 0, waitingConsumers: 2, closed: true },
-      { type: 'consumer.closed', buffered: 0, waitingConsumers: 0, closed: true },
-      { type: 'consumer.closed', buffered: 0, waitingConsumers: 0, closed: true },
+      {
+        type: 'consumer.interrupted',
+        buffered: 0,
+        bufferedWeight: 0,
+        waitingProducers: 0,
+        waitingConsumers: 2,
+        closed: false,
+      },
+      {
+        type: 'queue.closed',
+        buffered: 0,
+        bufferedWeight: 0,
+        waitingProducers: 0,
+        waitingConsumers: 2,
+        closed: true,
+      },
+      {
+        type: 'consumer.closed',
+        buffered: 0,
+        bufferedWeight: 0,
+        waitingProducers: 0,
+        waitingConsumers: 0,
+        closed: true,
+      },
+      {
+        type: 'consumer.closed',
+        buffered: 0,
+        bufferedWeight: 0,
+        waitingProducers: 0,
+        waitingConsumers: 0,
+        closed: true,
+      },
     ])
+  })
+
+  it('report how a producer waited and how its wait ended', async () => {
+    const events: string[] = []
+    const queue = new Queue<number>({
+      capacity: { count: 2, weight: 5 },
+      weight: (value) => value,
+      waiters: { consumers: 1 },
+      onEvent: ({ type, buffered, bufferedWeight, waitingProducers }) =>
+        events.push(`${type} ${buffered}/${bufferedWeight} ${waitingProducers}`),
+    })
+    queue.tryEnqueue(4)
+    expect(queue.tryEnqueue(3)).toEqual({ kind: 'full' })
+    const controller = new AbortController()
+    const waits = [
+      queue.enqueue(3),
+      queue.enqueue(2, { signal: controller.signal }),
+      queue.enqueue(1),
+    ].map((wait) => wait.catch(() => {}))
+    controller.abort()
+    queue.tryDequeue()
+    waits.push(queue.enqueue(5).catch(() => {}))
+    queue.close()
+    await Promise.all(waits)
+    expect(events).toEqual([
+      'item.enqueued 1/4 0',
+      'producer.waiting 1/4 1',
+      'producer.waiting 1/4 2',
+      'producer.refused 1/4 2',
+      'producer.interrupted 1/4 1',
+      'item.dequeued 0/0 1',
+      'item.enqueued 1/3 0',
+      'producer.waiting 1/3 1',
+      'queue.closed 1/3 1',
+      'producer.closed 1/3 0',
+    ])
+  })
+
+  it('report a consumer that was refused because too many wait', async () => {
+    const types: string[] = []
+    const queue = new Queue<string>({
+      waiters: { consumers: 1 },
+      onEvent: ({ type }) => types.push(type),
+    })
+    const waiting = queue.dequeue()
+    await expect(queue.dequeue()).rejects.toThrow('limit: 1')
+    queue.tryEnqueue('a')
+    await waiting
+    expect(types).toEqual([
+      'consumer.waiting',
+      'consumer.refused',
+      'item.enqueued',
+      'item.dequeued',
+    ])
+  })
+
+  it('leave waiting producers unaffected by an observer that throws or uses the queue', async () => {
+    const taken: unknown[] = []
+    const queue: Queue<string> = new Queue<string>({
+      capacity: { count: 1 },
+      onEvent({ type }) {
+        // Space returns while the producer is still being told to wait.
+        if (type === 'producer.waiting') taken.push(queue.tryDequeue())
+        throw new Error('observer failed')
+      },
+    })
+    queue.tryEnqueue('a')
+    expect(await queue.enqueue('b')).toEqual({ kind: 'accepted' })
+    expect(taken).toEqual([{ kind: 'item', value: 'a' }])
+    expect(queue.tryDequeue()).toEqual({ kind: 'item', value: 'b' })
   })
 
   it('report a late deadline between the enqueue that found it and the delivery', async () => {
@@ -121,7 +312,13 @@ describe('queue events', () => {
     expect(await served).toEqual({ kind: 'item', value: 'a' })
     expect(await queue.enqueue('b')).toEqual({ kind: 'accepted' })
     expect(queue.tryDequeue()).toEqual({ kind: 'item', value: 'b' })
-    expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 0, closed: false })
+    expect(queue.snapshot()).toEqual({
+      buffered: 0,
+      bufferedWeight: 0,
+      waitingProducers: 0,
+      waitingConsumers: 0,
+      closed: false,
+    })
     expect(calls).toBe(7)
   })
 
@@ -161,7 +358,13 @@ describe('queue events', () => {
       },
     })
     expect(await queue.dequeue()).toEqual({ kind: 'item', value: 'a' })
-    expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 0, closed: false })
+    expect(queue.snapshot()).toEqual({
+      buffered: 0,
+      bufferedWeight: 0,
+      waitingProducers: 0,
+      waitingConsumers: 0,
+      closed: false,
+    })
   })
 
   it('keep the value for the next consumer when the observer interrupts the first', async () => {
@@ -185,6 +388,8 @@ describe('queue events', () => {
     expect(() => new Queue({ onEvent: 'log' as unknown as () => void })).toThrow(TypeError)
     expect(new Queue({ onEvent: undefined }).snapshot()).toEqual({
       buffered: 0,
+      bufferedWeight: 0,
+      waitingProducers: 0,
       waitingConsumers: 0,
       closed: false,
     })

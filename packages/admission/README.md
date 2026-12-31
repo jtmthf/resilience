@@ -3,7 +3,8 @@
 Pass values from producers to consumers with explicit ownership. Queues work without execution
 policies and behave the same on every supported host.
 
-Install with `npm install @resiliencejs/admission @resiliencejs/sync` and use ESM imports.
+Install with `npm install @resiliencejs/admission @resiliencejs/sync @resiliencejs/cancellation` and use
+ESM imports.
 
 ## Queues
 
@@ -71,13 +72,88 @@ runs on every supported host.
   A queued `undefined` or `null` is never mistaken for an empty queue.
 - `dequeue()` waits for a value and resolves to the same `{ kind: 'item', value }`. Values pass
   through unchanged, even promises.
-- The queue is unbounded, so `enqueue()` never waits. Unlike `tryEnqueue()`, it refuses a value from a
-  caller that was already interrupted.
+- Without a [capacity](#bounding-a-queue), a queue accepts every value and `enqueue()` never waits. Unlike
+  `tryEnqueue()`, it refuses a value from a caller that was already interrupted.
 - Nobody overtakes a waiting consumer. An abort listener that calls `tryDequeue()` while the queue is
   passing a value on sees `empty` if earlier consumers still wait.
 
 Give the constructor a type argument, as in `new Queue<Mail>()`, or annotate the parameter of
 `onDiscard`. Nothing else says what an empty queue will hold.
+
+### Bounding a queue
+
+Set a `capacity` to limit what the queue holds when producers are faster than consumers.
+
+```ts
+import { Queue } from '@resiliencejs/admission'
+import type { WaitOptions } from '@resiliencejs/sync'
+
+export interface Upload {
+  readonly name: string
+  readonly bytes: Uint8Array
+}
+
+export interface UploadLimits {
+  readonly maxUploads: number
+  readonly maxBytes: number
+}
+
+/** Holds uploads in memory until they are stored, within limits on their number and total size. */
+export class UploadBuffer {
+  readonly #uploads: Queue<Upload>
+
+  constructor({ maxUploads, maxBytes }: UploadLimits) {
+    this.#uploads = new Queue<Upload>({
+      capacity: { count: maxUploads, weight: maxBytes },
+      // A weight is at least 1, even for an empty file.
+      weight: ({ bytes }) => Math.max(1, bytes.length),
+      // Each waiting sender holds one more upload in memory.
+      waiters: { producers: 2 },
+    })
+  }
+
+  /** Waits for space, so that senders slow down to the pace of storage. Rejects if too many already wait. */
+  async add(upload: Upload, options?: WaitOptions): Promise<void> {
+    await this.#uploads.enqueue(upload, options)
+  }
+
+  /** Accepts the upload only if there is space now. */
+  offer(upload: Upload): boolean {
+    return this.#uploads.tryEnqueue(upload).kind === 'accepted'
+  }
+
+  /** Stores uploads until the buffer is closed and empty. */
+  async store(save: (upload: Upload) => Promise<void>, options?: WaitOptions): Promise<void> {
+    for await (const upload of this.#uploads.items(options)) await save(upload)
+  }
+
+  /** Refuses new uploads, including those of waiting senders. */
+  close(): void {
+    this.#uploads.close()
+  }
+}
+```
+
+The [tested example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/bounded-queue-example.ts)
+runs on every supported host.
+
+| Option              | Limit                                                                                         |
+| ------------------- | --------------------------------------------------------------------------------------------- |
+| `capacity.count`    | Values in the queue                                                                           |
+| `capacity.weight`   | What those values weigh together                                                              |
+| `waiters.producers` | Producers waiting for space. Defaults to `capacity.count`. Required if only weight is limited |
+| `waiters.consumers` | Consumers and iterators waiting for a value. Unlimited by default                             |
+
+- `weight(value)` returns a positive safe integer. It is called once per enqueue. Values weigh 1 without it.
+- When a value does not fit, `enqueue()` waits and `tryEnqueue()` returns `{ kind: 'full' }`. The producer
+  owns the value until the queue accepts it.
+- Producers are served in arrival order. A light value waits behind a heavy one that arrived earlier, and
+  `tryEnqueue()` reports `full` while anyone waits.
+- A value heavier than `capacity.weight` could never fit, so both calls refuse it at once with a `RangeError`.
+- Every waiting producer holds a value too. Up to `capacity.count` plus `waiters.producers` values can be
+  in memory.
+- One caller too many is refused with a `WaiterLimitError`. The limits apply only to callers that would have
+  to wait. With `producers: 0`, `enqueue()` never waits.
 
 ### Iterating
 
@@ -94,14 +170,16 @@ loop that a signal or scope can interrupt.
 
 ### Closing and disposing
 
-|                 | `close()`                                       | `dispose()` or the end of a `using` block |
-| --------------- | ----------------------------------------------- | ----------------------------------------- |
-| New values      | Refused with a `ClosedError`                    | Refused with a `ClosedError`              |
-| Buffered values | Still delivered                                 | Passed to `onDiscard`                     |
-| `dequeue()`     | Rejects with a `ClosedError` once none are left | Rejects with a `ClosedError`              |
-| `for await`     | Ends once none are left                         | Throws a `ClosedError`                    |
+|                   | `close()`                                       | `dispose()` or the end of a `using` block |
+| ----------------- | ----------------------------------------------- | ----------------------------------------- |
+| New values        | Refused with a `ClosedError`                    | Refused with a `ClosedError`              |
+| Waiting producers | Rejected with a `ClosedError`                   | Rejected with a `ClosedError`             |
+| Buffered values   | Still delivered                                 | Passed to `onDiscard`                     |
+| `dequeue()`       | Rejects with a `ClosedError` once none are left | Rejects with a `ClosedError`              |
+| `for await`       | Ends once none are left                         | Throws a `ClosedError`                    |
 
-`tryEnqueue()` throws the error and `enqueue()` rejects with it. The producer then keeps the value.
+`tryEnqueue()` throws the error and `enqueue()` rejects with it. The producer then keeps the value, which
+is never passed to `onDiscard`.
 Repeated calls have no effect. You can dispose a closed queue to stop waiting for its consumers, which
 does nothing if no values are left.
 
@@ -117,6 +195,7 @@ passed on. Without `onEvent`, the failure is ignored. Without `onDiscard`, the v
 [rules shared by all waits](https://github.com/jtmthf/resilience/blob/main/packages/sync/README.md#interrupting-a-wait).
 
 - A producer owns its value until the queue accepts it. If `enqueue()` rejects, the producer still does.
+- An interrupted producer gives up its place. If its value was heavy, those behind it can now fit.
 - An interrupted `dequeue()` takes nothing. The value goes to the next consumer or stays in the queue,
   even if a deadline has passed whose timer is late.
 - A consumer owns the value once its promise fulfills. Interrupting it afterwards, even before it
@@ -124,8 +203,9 @@ passed on. Without `onEvent`, the failure is ignored. Without `onDiscard`, the v
 
 ### Observing a queue
 
-`snapshot()` returns the state at that moment: how many values are `buffered`, how many
-`waitingConsumers` there are and whether the queue is `closed`. Read `queue.closed` for the last alone.
+`snapshot()` returns the state at that moment: how many values are `buffered`, their `bufferedWeight`, how
+many `waitingProducers` and `waitingConsumers` there are and whether the queue is `closed`. Read
+`queue.closed` for the last alone.
 
 Pass `onEvent` to follow each transition. Without it, the queue creates no events.
 
@@ -139,14 +219,20 @@ const queue = new Queue<Mail>({
 | ---------------------- | -------------------------------------------------------------------- |
 | `item.enqueued`        | The queue accepted a value                                           |
 | `item.dequeued`        | A consumer received a value                                          |
+| `producer.waiting`     | An `enqueue()` found no space and started to wait                    |
+| `producer.interrupted` | An interruption or a failing clock ended a wait for space            |
+| `producer.closed`      | Closure or disposal ended a wait for space                           |
+| `producer.refused`     | An `enqueue()` would have waited, but too many producers already did |
 | `consumer.waiting`     | A `dequeue()` or iterator found no value and started to wait         |
 | `item.discarded`       | Disposal gave up a value, before `onDiscard` receives it             |
 | `consumer.interrupted` | An interruption, a failing clock or leaving an iterator ended a wait |
 | `consumer.closed`      | Closure or disposal ended a wait                                     |
+| `consumer.refused`     | A consumer would have waited, but too many already did               |
 | `queue.closed`         | `close()` took effect                                                |
 | `queue.disposed`       | `dispose()` took effect, whether or not the queue was closed         |
 | `discard.failed`       | `onDiscard` threw or rejected with `error`                           |
 
 Each event carries the state that the transition left, but not the value. A value for a waiting
-consumer is reported as enqueued and then dequeued. The observer runs synchronously and can use the
+consumer is reported as enqueued and then dequeued. That of a waiting producer is reported as enqueued
+once the queue accepts it. The observer runs synchronously and can use the
 queue. Events that it causes arrive after it returns. Whatever it throws or rejects with is ignored.
