@@ -102,6 +102,42 @@ describe('a clock that uses scopes while a cancellation reaches them', () => {
     expect(child.signal.aborted).toBe(true)
   })
 
+  it('cannot replace the deadline that a scope reached as it was created', () => {
+    const clock = createVirtualClock()
+    const second = Duration.seconds(1)
+    const parent = createCancellationScope()
+    const time = {
+      monotonicNow: () => clock.monotonicNow(),
+      schedule(_delay: Duration, expire: () => void) {
+        clock.advanceBy(second)
+        expire()
+        parent.cancel('later')
+        return { cancel() {} }
+      },
+    }
+    const child = createCancellationScope({ parent, deadline: Deadline.after(second, clock), time })
+    expect(child.cancellation?.source).toBe('deadline')
+  })
+
+  it.each(['cancel', 'dispose'] as const)('cannot keep %s() silent by failing', (end) => {
+    const { time, onNextRead } = meddlingTime()
+    const fail = () => {
+      throw new Error('clock failed')
+    }
+    const parentDeadline = Deadline.after(Duration.seconds(2), time)
+    const parent = createCancellationScope({ deadline: parentDeadline, time })
+    const deadline = Deadline.after(Duration.seconds(1), time)
+    const child = createCancellationScope({ parent, deadline })
+    const signals = [parent.signal, child.signal]
+    onNextRead(() => {
+      // The clock cancels the parent, which reads it for the parent and then fails for the child.
+      onNextRead(() => onNextRead(fail))
+      expect(() => parent.cancel('stopped')).toThrow('clock failed')
+    })
+    parent[end]()
+    expect(signals.map(({ aborted }) => aborted)).toEqual([true, true])
+  })
+
   it('cannot have its own cancellation of a descendant replaced', () => {
     const { parent, grandchild, aborted, onNextRead } = family()
     onNextRead(() => grandchild.cancel('first'))

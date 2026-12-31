@@ -178,7 +178,8 @@ function recordContext(
 /**
  * Cancelling first records the cancellation throughout the subtree, then aborts
  * the native signals from the leaves up. Listeners run only in the second
- * step, so nothing they do can replace a recorded source or reason.
+ * step, so nothing they do can replace a recorded source or reason. If a clock
+ * or timer asks for the second step early, the rest is recorded first.
  */
 class Scope implements CancellationScope {
   /** Created when something first reads the signal, which most scopes never see. */
@@ -374,6 +375,8 @@ class Scope implements CancellationScope {
     const top = this.#recordExternal(undefined, ignoreClockErrors) ?? this
     if (top.#request !== undefined) top.#abort()
     if (this.#request === undefined) this.#deadlineEnforcer.#expireIfDue(ignoreClockErrors)
+    // The clock can have cancelled this scope and then failed before anyone was told.
+    if (this.#request !== undefined) this.#abort()
     return this.#request
   }
 
@@ -496,10 +499,13 @@ class Scope implements CancellationScope {
     return this.#expired(ignoreClockErrors) ? deadlineRequest() : request
   }
 
-  /** Records the request of a cancelled parent without reading a clock. */
+  /**
+   * Records the request of a cancelled parent unless there is an earlier one.
+   * Reading a clock here could recurse without end, so this misses a deadline
+   * that has passed unnoticed. An external signal that has aborted always wins.
+   */
   #inherit(request: Request | undefined): void {
-    const external = this.#external
-    this.#request = external?.aborted === true ? externalRequest(external) : request
+    this.#request ??= this.#external?.aborted === true ? externalRequest(this.#external) : request
     this.#release()
   }
 

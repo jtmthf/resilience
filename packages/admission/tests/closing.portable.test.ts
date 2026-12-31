@@ -256,6 +256,7 @@ describe('closing a queue', () => {
         side === 'producer' ? queue.enqueue('a', options) : queue.dequeue(options)
       const interrupted = wait({ scope, signal })
       const behind = wait()
+      // Closing reads the clock for the overdue check, then twice more as the scope is cancelled.
       reads.push(
         () => controller.abort('stopped'),
         () => {},
