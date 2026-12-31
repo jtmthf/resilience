@@ -5,17 +5,25 @@ import {
   Waiter,
   type DisposalHook,
 } from '@resiliencejs/sync/internal'
-import { boundsOf, type QueueBoundOptions, type QueueBounds } from './bounds.js'
+import { boundsOf, type QueueBounds } from './bounds.js'
 import { Delivery } from './delivery.js'
-import type { WaiterLimitError } from './errors.js'
-import {
-  QueueEvents,
-  type QueueEventHandler,
-  type QueueSnapshot,
-  type QueueTransitionType,
-} from './events.js'
+import { Discards } from './discards.js'
+import { QueueFullError, type WaiterLimitError } from './errors.js'
+import { QueueEvents, type QueueSnapshot, type QueueTransitionType } from './events.js'
 import { ItemBuffer, type Item } from './item-buffer.js'
-import type { AcceptedItem, DequeuedItem, DequeueResult, EnqueueResult } from './results.js'
+import { checkCallbacks, type QueueOptions } from './options.js'
+import { canWait, Overflow, strategyOf } from './overflow.js'
+import {
+  ACCEPTED,
+  CLOSED,
+  EMPTY,
+  FULL,
+  type AcceptedItem,
+  type DequeuedItem,
+  type DequeueResult,
+  type DiscardedItem,
+  type EnqueueResult,
+} from './results.js'
 import {
   closedError,
   DEQUEUE,
@@ -31,32 +39,6 @@ import {
   type Weighed,
 } from './waits.js'
 
-/** Why the queue gave up a value. */
-export type DiscardReason = 'disposed'
-
-export interface QueueOptions<T> extends QueueBoundOptions {
-  /**
-   * What a value counts towards `capacity.weight`, a positive safe integer.
-   * Called once per enqueue, before the queue decides anything. If it throws,
-   * so does the enqueue. Every value weighs 1 by default.
-   */
-  readonly weight?: ((value: T) => number) | undefined
-  /**
-   * Receives each transition synchronously, after it took effect. Failures are
-   * ignored. The queue creates no events without it.
-   */
-  readonly onEvent?: QueueEventHandler | undefined
-  /**
-   * Receives each discarded value once and owns it from then on, for example to
-   * save it or release its resources. Without it, discarded values are dropped.
-   *
-   * It runs once the queue has finished the change that discarded the value. If
-   * it throws or returns a promise that rejects, `onEvent` receives a
-   * `discard.failed` event and nothing else is affected.
-   */
-  readonly onDiscard?: ((value: T, reason: DiscardReason) => unknown) | undefined
-}
-
 /** Takes values as they are requested. It can be used in one `for await` loop or by hand. */
 export interface QueueIterator<T> extends AsyncIterableIterator<T, undefined, void> {
   next(): Promise<IteratorResult<T, undefined>>
@@ -65,11 +47,6 @@ export interface QueueIterator<T> extends AsyncIterableIterator<T, undefined, vo
   [Symbol.asyncIterator](): QueueIterator<T>
 }
 
-const ACCEPTED: AcceptedItem = Object.freeze({ kind: 'accepted' })
-const FULL: EnqueueResult = Object.freeze({ kind: 'full' })
-const EMPTY: DequeueResult<never> = Object.freeze({ kind: 'empty' })
-const CLOSED: DequeueResult<never> = Object.freeze({ kind: 'closed' })
-
 const isInterrupted = (options: WaitOptions | undefined): boolean =>
   interruptionOf(options) !== undefined
 
@@ -77,7 +54,8 @@ const isInterrupted = (options: WaitOptions | undefined): boolean =>
  * Hands values from producers to consumers, each to exactly one. Values leave in
  * the order they were enqueued and consumers are served in the order they
  * arrived. A `capacity` bounds what the queue holds. Producers then wait for
- * space in the order they arrived, even if a later value would fit sooner.
+ * space in the order they arrived, even if a later value would fit sooner,
+ * unless `overflow` chooses another strategy.
  *
  * With a `capacity.count` of zero, the queue never owns a value. Producers hand
  * theirs straight to consumers, and either side waits for the other.
@@ -97,33 +75,38 @@ export class Queue<T> {
     }
   }
 
-  #buffer: ItemBuffer<T>
+  readonly #buffer: ItemBuffer<T>
   readonly #producers: WaitingLine<Producer<T>>
   readonly #consumers: WaitingLine<Consumer<T>>
   readonly #bounds: QueueBounds
   readonly #weight: QueueOptions<T>['weight']
   readonly #events: QueueEvents | undefined
-  readonly #onDiscard: QueueOptions<T>['onDiscard']
+  readonly #overflow: Overflow<T>
+  readonly #discards: Discards<T>
   #state: 'open' | 'closed' | 'disposed' = 'open'
   readonly #delivery = new Delivery(() => this.#advance())
 
   constructor(options: QueueOptions<T> = {}) {
+    checkCallbacks(options)
     const { onDiscard, onEvent, weight } = options
-    this.#bounds = boundsOf(options)
+    const strategy = strategyOf(options)
+    this.#bounds = boundsOf(options, canWait(strategy))
     this.#buffer = new ItemBuffer(this.#bounds)
     this.#producers = new WaitingLine('producer', this.#bounds.producers)
     this.#consumers = new WaitingLine('consumer', this.#bounds.consumers)
-    if (weight !== undefined && typeof weight !== 'function') {
-      throw new TypeError('Expected weight to be a function')
-    }
     this.#weight = weight
-    if (onDiscard !== undefined && typeof onDiscard !== 'function') {
-      throw new TypeError('Expected onDiscard to be a function')
-    }
-    this.#onDiscard = onDiscard
-    if (onEvent === undefined) return
-    if (typeof onEvent !== 'function') throw new TypeError('Expected onEvent to be a function')
-    this.#events = new QueueEvents(onEvent)
+    this.#discards = new Discards(onDiscard, {
+      discarded: (): void => this.#publish('item.discarded'),
+      failed: (error): void =>
+        this.#events?.publish({ type: 'discard.failed', error, ...this.snapshot() }),
+    })
+    this.#overflow = new Overflow(strategy, {
+      buffer: this.#buffer,
+      discards: this.#discards,
+      delivery: this.#delivery,
+      isClosed: (): boolean => this.closed,
+    })
+    if (onEvent !== undefined) this.#events = new QueueEvents(onEvent)
   }
 
   /** Whether the queue refuses new values. Those still buffered can be dequeued. */
@@ -147,6 +130,7 @@ export class Queue<T> {
    * future waits reject with a {@link ClosedError}. Repeated calls have no effect.
    */
   close(): void {
+    this.#overflow.refuseReentry()
     if (this.closed) return
     this.#state = 'closed'
     this.#publish('queue.closed')
@@ -159,33 +143,37 @@ export class Queue<T> {
    * closed with nothing left to deliver.
    */
   dispose(): void {
+    this.#overflow.refuseReentry()
     if (this.#state === 'disposed' || this.#exhausted) return
     this.#state = 'disposed'
-    const discarded = this.#buffer
-    this.#buffer = new ItemBuffer(this.#bounds)
+    for (let item = this.#buffer.first; item !== undefined; item = this.#buffer.first) {
+      this.#buffer.delete(item)
+      this.#discards.add(item.value, 'disposed')
+    }
     this.#publish('queue.disposed')
     // A delivery in progress would end the waits only after the values were handled.
     this.#endWaits([...this.#producers.toArray(), ...this.#consumers.toArray()])
-    for (let item = discarded.first; item !== undefined; item = discarded.first) {
-      discarded.delete(item)
-      this.#discard(item.value)
-    }
+    this.#discards.handle()
   }
 
   /**
    * Gives the value to the queue at once, which passes it to the longest
-   * waiting consumer. Reports `full` if it does not fit or earlier producers
-   * still wait. A queue without a buffer is full unless a consumer waits. The
-   * caller keeps the value then, and if this throws.
+   * waiting consumer. A value overflows if it does not fit or earlier producers
+   * still wait, and in a queue without a buffer unless a consumer waits. The
+   * `overflow` strategy can then make room for it or report it as `discarded`.
+   * Otherwise the result is `full`. The caller keeps the value then, and if this throws.
    *
    * @throws {ClosedError} if the queue is closed.
+   * @throws whatever a custom overflow strategy throws, or an error if its action is invalid.
    * @throws {RangeError} if the value weighs more than the queue can ever hold.
    */
   tryEnqueue(value: T): EnqueueResult {
-    if (this.#offer(value, this.#weigh(value)) || this.#offerDirectly(value)) return ACCEPTED
+    this.#overflow.refuseReentry()
+    const weight = this.#weigh(value)
+    if (this.#offer(value, weight) || this.#offerDirectly(value)) return ACCEPTED
     // Looking for a consumer can have run listeners that closed the queue.
     if (this.closed) throw closedError()
-    return FULL
+    return this.#handleOverflow({ value, weight }) ?? FULL
   }
 
   /**
@@ -195,14 +183,18 @@ export class Queue<T> {
    *
    * - with the original reason if the wait is interrupted first, or was before it started
    * - with a {@link ClosedError} if the queue is closed first
+   * - with a {@link QueueFullError} if the overflow strategy rejects the value
+   * - with the error of a custom overflow strategy that throws or returns an invalid action
    * - with a {@link WaiterLimitError} if too many producers already wait
    * - with a `RangeError` if the value weighs more than the queue can ever hold
    *
-   * The queue, or the consumer that took it, owns the value once the promise
-   * fulfills, even if an interruption follows before the caller resumes.
+   * If it fulfills as `discarded`, the overflow strategy passed the value to
+   * `onDiscard`. The queue, or the consumer that took it, owns the value once the
+   * promise fulfills, even if an interruption follows before the caller resumes.
    */
-  enqueue(value: T, options?: WaitOptions): Promise<AcceptedItem> {
+  enqueue(value: T, options?: WaitOptions): Promise<AcceptedItem | DiscardedItem> {
     try {
+      this.#overflow.refuseReentry()
       const weight = this.#weigh(value)
       const interruption = interruptionOf(options)
       if (interruption !== undefined) return Promise.reject(interruption.reason)
@@ -212,8 +204,15 @@ export class Queue<T> {
       const late = this.#interruptionMeanwhile(options)
       if (late !== undefined) return Promise.reject(late.reason)
       if (this.closed) return Promise.reject(closedError())
-      if (this.#producers.full) return Promise.reject(this.#refuse(this.#producers))
-      return this.#waitForSpace({ value, weight }, options)
+      const offer = { value, weight }
+      const result = this.#handleOverflow(offer, options)
+      if (result === undefined) {
+        if (this.#producers.full) return Promise.reject(this.#refuse(this.#producers))
+        return this.#waitForSpace(offer, options)
+      }
+      if (result.kind !== 'full') return Promise.resolve(result)
+      this.#publish('producer.refused')
+      return Promise.reject(new QueueFullError())
     } catch (error) {
       // The queue is closed, the weight or sources are invalid or the clock behind the scope's deadline failed.
       return Promise.reject(error)
@@ -226,6 +225,7 @@ export class Queue<T> {
    * consumers still wait, and `closed` once the queue is closed and has none left.
    */
   tryDequeue(): DequeueResult<T> {
+    this.#overflow.refuseReentry()
     const item = this.#take()
     if (item !== undefined) return DEQUEUE.item(item.value)
     return this.#exhausted ? CLOSED : EMPTY
@@ -288,6 +288,7 @@ export class Queue<T> {
     receiver: Receiver<T, Result>,
   ): Promise<Result> {
     try {
+      this.#overflow.refuseReentry()
       if (receiver.left !== undefined) return Promise.resolve(receiver.left)
       const interruption = interruptionOf(options)
       // Reading the sources can run listeners that make the caller leave.
@@ -329,6 +330,20 @@ export class Queue<T> {
     this.#publish('item.enqueued')
     this.#delivery.run()
     return true
+  }
+
+  /** Handles a value that would have to wait. Returns undefined if it still has to. */
+  #handleOverflow(offer: Weighed<T>, options?: WaitOptions): EnqueueResult | undefined {
+    let result: EnqueueResult | undefined
+    try {
+      result = this.#overflow.apply(offer, options)
+      if (result === ACCEPTED) this.#publish('item.enqueued')
+    } finally {
+      // An eviction can free more space than the value takes, and a strategy can interrupt waits.
+      this.#delivery.run()
+    }
+    this.#discards.handle()
+    return result
   }
 
   /** Hands the value to a waiting consumer if the queue has no buffer. */
@@ -468,8 +483,9 @@ export class Queue<T> {
 
   #handOver(item: Item<T>, consumer: Consumer<T>): void {
     const { waiter } = consumer
-    // The value stays in the queue until the consumer is sure to receive it.
-    if (waiter.catchUp()) return
+    // The value stays in the queue until the consumer is sure to receive it. Catching up reads the
+    // caller's clock, which can evict the value without ending the wait.
+    if (waiter.catchUp() || this.#buffer.first !== item) return
     this.#buffer.delete(item)
     this.#removeWait(consumer)
     consumer.give(item.value)
@@ -487,8 +503,8 @@ export class Queue<T> {
 
   #accept(producer: Producer<T>): void {
     const { waiter, value, weight } = producer
-    // Catching up reads the caller's clock, which can close the queue without ending the wait.
-    if (waiter.catchUp() || this.closed) return
+    // Catching up reads the caller's clock, which can close the queue or take the space without ending the wait.
+    if (waiter.catchUp() || this.closed || !this.#buffer.fits(weight)) return
     this.#removeWait(producer)
     this.#buffer.push(value, weight)
     waiter.resolve(() => ACCEPTED)
@@ -518,19 +534,6 @@ export class Queue<T> {
     }
   }
 
-  #discard(value: T): void {
-    this.#publish('item.discarded')
-    const onDiscard = this.#onDiscard
-    if (onDiscard === undefined) return
-    try {
-      const returned = onDiscard(value, 'disposed')
-      if (returned === undefined) return
-      void Promise.resolve(returned).catch((error: unknown) => this.#reportDiscardFailure(error))
-    } catch (error) {
-      this.#reportDiscardFailure(error)
-    }
-  }
-
   #removeWait(wait: Wait<T>): void {
     if (wait.side === 'producer') {
       this.#producers.delete(wait)
@@ -550,9 +553,5 @@ export class Queue<T> {
       waitingConsumers: this.#consumers.length,
       closed: this.closed,
     })
-  }
-
-  #reportDiscardFailure(error: unknown): void {
-    this.#events?.publish({ type: 'discard.failed', error, ...this.snapshot() })
   }
 }

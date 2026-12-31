@@ -204,7 +204,7 @@ Close == /\ phase = "open"
 \* disposing a closed queue whose buffer is empty.
 Dispose == /\ phase = "open" \/ (phase = "closed" /\ buffer # <<>>)
            /\ phase' = "disposed"
-           /\ discards' = IF Bug = "loseDiscards" THEN <<>> ELSE buffer
+           /\ discards' = IF Bug = "loseDiscards" THEN <<>> ELSE discards \o buffer
            /\ buffer' = IF Bug = "keepDiscards" THEN buffer ELSE <<>>
            /\ weight' = [n \in 1..MaxItems |-> 0]
            /\ delivering' = TRUE

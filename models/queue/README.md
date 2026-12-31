@@ -173,3 +173,54 @@ As many consumers as producers can wait.
 | [`pair-closed`](Rendezvous.pair-closed.cfg)                                                                    | End waits instead of pairing them once closed                             | `IntakeEnds`                   |
 | [`call-closed`](Rendezvous.call-closed.cfg)                                                                    | End a call once a listener closed the queue                               | `IntakeEnds`                   |
 | [`close-caller`](Rendezvous.close-caller.cfg)                                                                  | Report an interruption that came before closure                           | `InterruptionWins`             |
+
+## Overflow
+
+[`Overflow.tla`](Overflow.tla) extends `Fifo.tla` with strategies that discard an incoming item or evict buffered items for it. Waiting is `Offer` and refusing changes nothing. A discarded incoming item counts as accepted, because the queue takes responsibility for it.
+
+A custom strategy is application code. The implementation refuses calls that it makes and pauses the delivery loop, so the queue stands still while it decides. Checking afterwards whether the caller was interrupted can run listeners and clocks that use the queue. The model therefore allows every other action between the decision and its commit, which has to validate the victims again. That covers more interleavings than the implementation has. It allows one custom decision at a time, although such a listener could cause another. Built-in strategies decide and commit in one action, also in between.
+
+| Action            | Implementation behavior                                                                                                   |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `DiscardIncoming` | A value that would have to wait goes to discard handling                                                                  |
+| `EvictOldest`     | `'evict-oldest'` removes the oldest values until the new one fits, and adds it                                            |
+| `Nominate`        | A function returns the entries to evict. They can be too few                                                              |
+| `InterruptPlan`   | The caller is interrupted while the function decides                                                                      |
+| `Commit`          | `Overflow.apply()` replaces the values, or fails if the call was interrupted, the queue closed or the victims are invalid |
+| `HandleDiscard`   | `onDiscard` receives one value, in an open queue too                                                                      |
+
+`Deliver` checks a deadline and hands over or accepts an item in one action. In the implementation, reading the clock behind the deadline can evict the item or take the space without ending the wait, so it looks at both again and otherwise starts the turn over.
+
+### Properties
+
+`Conservation`, `Bounded`, `NoStrandedConsumer`, `NoStrandedProducer`, `InterruptionWins`, `ArrivalOrder` and `Completion` have the same meaning as above. The [overflow tests](../../packages/admission/tests/overflow.portable.test.ts) replay the counterexamples, and the [property test](../../packages/admission/tests/queue.property.portable.test.ts) runs every strategy.
+
+| Property               | Meaning                                                                          | Test                                                                  |
+| ---------------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `DeliveryOrder`        | Items that reach a consumer do so in the order they were accepted                | `queue gives each value one owner…` in the property test              |
+| `ReplacedTogether`     | Items are evicted only in the step that accepts the incoming one                 | `replaces the values it nominates in one step…`, `evicts nothing if…` |
+| `WaiterOrder`          | Only an eviction lets an item pass waiting producers, and those keep their order | `can let a value pass producers that wait…`                           |
+| `InterruptedKeeps`     | An interruption before the commit leaves the item with its producer              | `leaves the value with a producer that is interrupted meanwhile`      |
+| `ClosedAcceptsNothing` | A closed queue accepts nothing, whatever was decided before                      | `leaves the value with a producer whose clock closes the queue…`      |
+
+### Explored bounds
+
+The queue holds at most two items and three units of weight. One consumer waits.
+
+| Configuration                              | Producers | Items | Checks       | Distinct states | Depth |
+| ------------------------------------------ | --------: | ----: | ------------ | --------------: | ----: |
+| [`Overflow.cfg`](Overflow.cfg)             |         1 |     4 | Safety       |         855,434 |    23 |
+| [`Overflow.live.cfg`](Overflow.live.cfg)   |         1 |     3 | `Completion` |         135,128 |    21 |
+| [`Overflow.large.cfg`](Overflow.large.cfg) |         2 |     3 | Safety       |       1,296,880 |    25 |
+
+### Broken rules
+
+| Configuration                                                                              | Broken rule                                              | Violated property      |
+| ------------------------------------------------------------------------------------------ | -------------------------------------------------------- | ---------------------- |
+| [`lose-victims`](Overflow.lose-victims.cfg), [`lose-incoming`](Overflow.lose-incoming.cfg) | Pass every discarded item to discard handling            | `Conservation`         |
+| [`evict-twice`](Overflow.evict-twice.cfg)                                                  | Check that every victim is still buffered                | `Bounded`              |
+| [`commit-tight`](Overflow.commit-tight.cfg)                                                | Accept the item only if the victims make enough room     | `Bounded`              |
+| [`evict-partly`](Overflow.evict-partly.cfg)                                                | Validate every victim before removing any                | `ReplacedTogether`     |
+| [`commit-closed`](Overflow.commit-closed.cfg)                                              | Check for closure after the decision                     | `ClosedAcceptsNothing` |
+| [`commit-interrupted`](Overflow.commit-interrupted.cfg)                                    | Check for interruption after the decision                | `InterruptedKeeps`     |
+| [`evict-quietly`](Overflow.evict-quietly.cfg)                                              | Start the loop, because an eviction can free extra space | `NoStrandedProducer`   |

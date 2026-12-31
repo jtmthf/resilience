@@ -367,7 +367,7 @@ or reject valid selectors. Preserve each selector's return type if exposing type
 | Client    | Keep one numeric argument and immediate refusal. Should borrowing appear as an overload on the limiter or a separate discoverable `admit` adapter?                                                                                                  |
 | Gateway   | Naming dimensions once makes `fairBy` easy to find. Can a builder infer valid dimension names and key-specific diagnostics without repeating `Generation`? Decide whether to share waiting defaults across dimensions while keeping bounds visible. |
 | Streaming | Prefer explicit deferred completion. Should the adapter offer an attribute-key overload to avoid repeating the missing-input guard?                                                                                                                 |
-| Queue     | Keep one payload parameter. Should order and overflow use named factories for autocomplete or inline discriminated options for contextual typing? Specify the refusal returned for insufficient victims and how mixed watermarks combine.           |
+| Queue     | Keep one payload parameter. Should order and overflow use named factories for autocomplete or inline discriminated options for contextual typing? How do mixed watermarks combine?                                                                  |
 | Shutdown  | Keep one shared lifecycle. Should late failures arrive on the final report or a separate diagnostic channel?                                                                                                                                        |
 
 ## Verification when the APIs land

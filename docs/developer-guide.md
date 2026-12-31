@@ -127,7 +127,8 @@ to coordinate work without execution policies. Each link below opens a runnable 
 
 To pass each value to exactly one consumer instead, use a [Queue](../fixtures/compat/tests/queue-example.ts)
 from `@resiliencejs/admission`. Give it a [capacity](../fixtures/compat/tests/bounded-queue-example.ts) to
-slow producers down when consumers fall behind. With a [capacity of zero](../fixtures/compat/tests/rendezvous-example.ts),
+slow producers down when consumers fall behind, or an
+[overflow strategy](../fixtures/compat/tests/overflow-example.ts) to refuse or discard values instead. With a [capacity of zero](../fixtures/compat/tests/rendezvous-example.ts),
 it tells a producer once a consumer has taken the value.
 
 Prefer callback helpers. If you acquire a permit yourself, release it in `finally` or use

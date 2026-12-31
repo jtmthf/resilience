@@ -141,12 +141,12 @@ runs on every supported host.
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `capacity.count`    | Values in the queue. Zero [holds none](#handing-values-over-directly)                                                     |
 | `capacity.weight`   | What those values weigh together                                                                                          |
-| `waiters.producers` | Producers waiting for space. Defaults to `capacity.count`. Required if that is zero or absent, invalid without a capacity |
+| `waiters.producers` | Producers waiting for space. Defaults to `capacity.count`. Required if that is zero or absent, invalid if nobody can wait |
 | `waiters.consumers` | Consumers and iterators waiting for a value. Unlimited by default                                                         |
 
 - `weight(value)` returns a positive safe integer. It is called once per enqueue. Values weigh 1 without it.
-- When a value does not fit, `enqueue()` waits and `tryEnqueue()` returns `{ kind: 'full' }`. The producer
-  owns the value until the queue accepts it.
+- When a value does not fit, `enqueue()` waits and `tryEnqueue()` returns `{ kind: 'full' }`, unless you
+  [choose otherwise](#choosing-what-overflows). The producer owns the value until the queue accepts it.
 - Producers are served in arrival order. A light value waits behind a heavy one that arrived earlier, and
   `tryEnqueue()` reports `full` while anyone waits.
 - A value heavier than `capacity.weight` could never fit, so both calls refuse it at once with a `RangeError`.
@@ -154,6 +154,98 @@ runs on every supported host.
   in memory.
 - One caller too many is refused with a `WaiterLimitError`. The limits apply only to callers that would have
   to wait. With `producers: 0`, `enqueue()` never waits.
+
+### Choosing what overflows
+
+A value overflows if it would have to wait: it does not fit, or earlier producers still wait. `overflow` decides
+what happens to it.
+
+| `overflow`           | A value that overflows                                   | `tryEnqueue()` | `enqueue()`                     |
+| -------------------- | -------------------------------------------------------- | -------------- | ------------------------------- |
+| `'wait'` (default)   | Waits for space                                          | `full`         | Waits                           |
+| `'reject'`           | Stays with its producer                                  | `full`         | Rejects with a `QueueFullError` |
+| `'discard-incoming'` | Is passed to `onDiscard`                                 | `discarded`    | Resolves to `discarded`         |
+| `'evict-oldest'`     | Replaces as many of the oldest values as it takes to fit | `accepted`     | Resolves to `accepted`          |
+| A function           | Whichever of these the function chooses for it           | Any of these   | Any of these                    |
+
+If `enqueue()` rejects, the producer still owns the value. If it resolves, even to `{ kind: 'discarded' }`, the
+queue took responsibility for it. Discarded values go to `onDiscard` with the reason `'overflow'`.
+
+A function sees the `incoming` entry and the `buffered` ones, oldest first, each with its `value` and `weight`.
+It returns one of these actions:
+
+- `{ kind: 'wait' }`, `{ kind: 'reject' }` or `{ kind: 'discard' }`
+- `{ kind: 'evict', entries }`, to replace some of the `buffered` entries
+
+```ts
+import { Queue, type OverflowAction, type QueueEntry } from '@resiliencejs/admission'
+
+export interface Warmup {
+  readonly key: string
+  readonly cost: number
+  readonly urgent: boolean
+}
+
+/** Plans which cache entries to load, up to a total cost. Urgent ones replace optional ones. */
+export class CacheWarmer {
+  readonly #plan: Queue<Warmup>
+
+  /** `skip` receives each entry that was offered or planned but will not be loaded. */
+  constructor(maxCost: number, skip: (warmup: Warmup) => void) {
+    this.#plan = new Queue<Warmup>({
+      capacity: { weight: maxCost },
+      weight: ({ cost }) => cost,
+      // The strategy never lets a producer wait.
+      waiters: { producers: 0 },
+      overflow({ incoming, buffered }): OverflowAction<Warmup> {
+        if (!incoming.value.urgent) return { kind: 'discard' }
+        const planned = buffered.reduce((total, { weight }) => total + weight, 0)
+        let excess = planned + incoming.weight - maxCost
+        const entries: QueueEntry<Warmup>[] = []
+        for (const entry of buffered) {
+          if (excess <= 0) break
+          if (entry.value.urgent) continue
+          entries.push(entry)
+          excess -= entry.weight
+        }
+        return excess > 0 ? { kind: 'reject' } : { kind: 'evict', entries }
+      },
+      onDiscard: skip,
+    })
+  }
+
+  /** Returns false if the plan is full of urgent work. The caller then decides what to do with the entry. */
+  plan(warmup: Warmup): boolean {
+    return this.#plan.tryEnqueue(warmup).kind !== 'full'
+  }
+
+  /** Accepts no more entries and loads the planned ones. */
+  async load(warm: (key: string) => Promise<void>): Promise<void> {
+    this.#plan.close()
+    for await (const { key } of this.#plan) await warm(key)
+  }
+}
+```
+
+The [tested example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/overflow-example.ts)
+runs on every supported host.
+
+- An eviction takes effect as a whole or not at all. If the entries do not make enough room, the enqueue fails
+  with a `RangeError`. It fails with a `TypeError` if there are none, one is repeated or no longer buffered, or the
+  action is invalid in another way. If the function throws, the enqueue fails with that error. The queue and
+  `onDiscard` are unaffected each time.
+- The function has to decide synchronously and cannot change the queue. Calls that would, from the function or a
+  listener or observer it triggers, fail with an error. `snapshot()` works. An interruption while it decides
+  leaves the value with its producer.
+- It decides once for each value. One that starts to wait is accepted once it fits and its turn comes.
+- An eviction lets a value pass producers that already wait. They keep their order and use any space that is left.
+  A function that keeps evicting can make them wait forever.
+- The function needs `waiters.producers` wherever waiting does. The other strategies never let a producer wait, so
+  they refuse that option.
+- [Without a buffer](#handing-values-over-directly), a value overflows if no consumer waits. There is nothing to
+  evict, so `'evict-oldest'` is invalid.
+
+Do not enqueue a value again from `onDiscard` if that would evict another. Each eviction would cause the next.
 
 ### Handing values over directly
 
@@ -248,8 +340,9 @@ Repeated calls have no effect. You can dispose a closed queue to stop waiting fo
 does nothing if no values are left.
 
 `onDiscard(value, reason)` receives each discarded value once, oldest first, and owns it from then on.
-The reason is `'disposed'`. The handler runs after the queue has let go of every value and ended every
-wait. `dispose()` does not wait for a promise that it returns. If the handler throws or its promise
+The reason is `'disposed'`, or `'overflow'` if the queue [was full](#choosing-what-overflows). On disposal, the
+handler runs after the queue has let go of every value and ended every wait. After an overflow, it runs once the
+incoming value has taken its place. `dispose()` does not wait for a promise that it returns. If the handler throws or its promise
 rejects, `onEvent` receives a `discard.failed` event with the `error`, and the other values are still
 passed on. Without `onEvent`, the failure is ignored. Without `onDiscard`, the values are dropped.
 
@@ -279,24 +372,25 @@ const queue = new Queue<Mail>({
 })
 ```
 
-| Event                  | When                                                                 |
-| ---------------------- | -------------------------------------------------------------------- |
-| `item.enqueued`        | The queue, or a consumer directly, accepted a value                  |
-| `item.dequeued`        | A consumer received a value                                          |
-| `item.discarded`       | Disposal gave up a value, before `onDiscard` receives it             |
-| `producer.waiting`     | An `enqueue()` found no space or consumer and started to wait        |
-| `producer.interrupted` | An interruption or a failing clock ended the wait of a producer      |
-| `producer.closed`      | Closure or disposal ended the wait of a producer                     |
-| `producer.refused`     | An `enqueue()` would have waited, but too many producers already did |
-| `consumer.waiting`     | A `dequeue()` or iterator found no value and started to wait         |
-| `consumer.interrupted` | An interruption, a failing clock or leaving an iterator ended a wait |
-| `consumer.closed`      | Closure or disposal ended a wait                                     |
-| `consumer.refused`     | A consumer would have waited, but too many already did               |
-| `queue.closed`         | `close()` took effect                                                |
-| `queue.disposed`       | `dispose()` took effect, whether or not the queue was closed         |
-| `discard.failed`       | `onDiscard` threw or rejected with `error`                           |
+| Event                  | When                                                                                                       |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `item.enqueued`        | The queue, or a consumer directly, accepted a value                                                        |
+| `item.dequeued`        | A consumer received a value                                                                                |
+| `item.discarded`       | Disposal or an overflow gave up a value, before `onDiscard` receives it                                    |
+| `producer.waiting`     | An `enqueue()` found no space or consumer and started to wait                                              |
+| `producer.interrupted` | An interruption or a failing clock ended the wait of a producer                                            |
+| `producer.closed`      | Closure or disposal ended the wait of a producer                                                           |
+| `producer.refused`     | An `enqueue()` was refused, because the overflow strategy rejected it or too many producers already waited |
+| `consumer.waiting`     | A `dequeue()` or iterator found no value and started to wait                                               |
+| `consumer.interrupted` | An interruption, a failing clock or leaving an iterator ended a wait                                       |
+| `consumer.closed`      | Closure or disposal ended a wait                                                                           |
+| `consumer.refused`     | A consumer would have waited, but too many already did                                                     |
+| `queue.closed`         | `close()` took effect                                                                                      |
+| `queue.disposed`       | `dispose()` took effect, whether or not the queue was closed                                               |
+| `discard.failed`       | `onDiscard` threw or rejected with `error`                                                                 |
 
 Each event carries the state that the transition left, but not the value. A value for a waiting
 consumer is reported as enqueued and then dequeued. That of a waiting producer is reported as enqueued
-once the queue accepts it. A queue without a buffer reports both at once, with nothing buffered. The observer runs synchronously and can use the
+once the queue accepts it. An eviction reports the new value first and then each discarded one, all with the
+state after the change. A queue without a buffer reports both at once, with nothing buffered. The observer runs synchronously and can use the
 queue. Events that it causes arrive after it returns. Whatever it throws or rejects with is ignored.

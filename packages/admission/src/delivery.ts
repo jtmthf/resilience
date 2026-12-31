@@ -29,6 +29,17 @@ export class Delivery {
     }
   }
 
+  /** Takes no steps while `work` runs. The caller has to run the loop afterwards. */
+  hold<Result>(work: () => Result): Result {
+    const running = this.#running
+    this.#running = true
+    try {
+      return work()
+    } finally {
+      this.#running = running
+    }
+  }
+
   /**
    * Finds the first caller in line that is sure to be served and exchanges a
    * value with it. For calls that have nobody ahead of them. Callers that

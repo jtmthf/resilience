@@ -3,8 +3,13 @@ export interface AcceptedItem {
   readonly kind: 'accepted'
 }
 
-/** `full` means that the value would have to wait. The caller keeps it. */
-export type EnqueueResult = AcceptedItem | { readonly kind: 'full' }
+/** The queue was full and passed the value to `onDiscard`. The caller no longer owns it. */
+export interface DiscardedItem {
+  readonly kind: 'discarded'
+}
+
+/** `full` means that the value was refused or would have to wait. The caller keeps it. */
+export type EnqueueResult = AcceptedItem | DiscardedItem | { readonly kind: 'full' }
 
 /**
  * A value that the caller now owns. The wrapper tells a queued `undefined` or
@@ -20,3 +25,9 @@ export type DequeueResult<T> =
   | DequeuedItem<T>
   | { readonly kind: 'empty' }
   | { readonly kind: 'closed' }
+
+export const ACCEPTED: AcceptedItem = Object.freeze({ kind: 'accepted' })
+export const DISCARDED: DiscardedItem = Object.freeze({ kind: 'discarded' })
+export const FULL: EnqueueResult = Object.freeze({ kind: 'full' })
+export const EMPTY: DequeueResult<never> = Object.freeze({ kind: 'empty' })
+export const CLOSED: DequeueResult<never> = Object.freeze({ kind: 'closed' })

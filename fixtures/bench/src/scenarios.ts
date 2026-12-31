@@ -28,7 +28,7 @@ import {
   type DestructionFailure,
   type WaitOptions,
 } from '@resiliencejs/sync'
-import { Queue } from '@resiliencejs/admission'
+import { Queue, type OverflowAction } from '@resiliencejs/admission'
 import { Mutex as AsyncMutex, Semaphore as AsyncMutexSemaphore } from 'async-mutex'
 import asyncRetry from 'async-retry'
 import { Sema } from 'async-sema'
@@ -354,6 +354,11 @@ const boundedQueue = new Queue<string>({
   weight: (): number => 4,
 })
 const rendezvousQueue = new Queue<string>({ capacity: { count: 0 }, waiters: { producers: 1 } })
+const evictingQueue = new Queue<string>({ capacity: { count: 1 }, overflow: 'evict-oldest' })
+const customEvictingQueue = new Queue<string>({
+  capacity: { count: 1 },
+  overflow: ({ buffered }): OverflowAction<string> => ({ kind: 'evict', entries: buffered }),
+})
 const observedQueue = new Queue<string>({ onEvent: (): void => {} })
 
 async function valueOf(delivery: Promise<{ readonly value: string }>): Promise<string> {
@@ -410,6 +415,16 @@ function handOver(options?: WaitOptions): Run {
     const value = await valueOf(rendezvousQueue.dequeue(options))
     await accepted
     return value
+  }
+}
+
+/** Replaces the value of a queue that stays full. */
+function replaceValue(queue: Queue<string>): Run {
+  queue.tryEnqueue(VALUE)
+  return async (): Promise<string> => {
+    workCalls++
+    const { kind } = await queue.enqueue(VALUE)
+    return kind === 'accepted' ? VALUE : kind
   }
 }
 
@@ -2248,6 +2263,16 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
     calls: 1,
     concurrency: 1,
     libraries: autoResetLibraries,
+  },
+  'queue-overflow': {
+    description: 'Replace the only value of a full queue.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      resilience: replaceValue(evictingQueue),
+      'resilience (custom)': replaceValue(customEvictingQueue),
+    },
   },
   'queue-iterate': {
     description: 'Fill and close a queue, then iterate its 1,000 values.',
