@@ -4,7 +4,14 @@ import type { QueueCapacity } from './bounds.js'
 import type { Delivery } from './delivery.js'
 import type { Discards } from './discards.js'
 import type { Item, ItemBuffer } from './item-buffer.js'
-import { ACCEPTED, DISCARDED, FULL, type EnqueueResult } from './results.js'
+import {
+  ACCEPTED,
+  DISCARDED,
+  FULL,
+  type AcceptedItem,
+  type DiscardedItem,
+  type EnqueueResult,
+} from './results.js'
 import { closedError, type Weighed } from './waits.js'
 
 /** A value and what it counts towards `capacity.weight`. */
@@ -44,7 +51,7 @@ export type OverflowAction<T> =
  * - `evict-oldest` passes as many of the oldest values to `onDiscard` as it takes to make room
  *
  * A function decides for each value. It has to return synchronously and cannot
- * change the queue. If it throws, or its action is invalid, the enqueue fails
+ * enqueue, dequeue, close or dispose. If it throws, or its action is invalid, the enqueue fails
  * with that error and the queue stays as it was.
  */
 export type OverflowStrategy<T> =
@@ -109,8 +116,9 @@ class OverflowView<T> implements QueueOverflow<T> {
   readonly #buffer: ItemBuffer<T>
   #buffered: readonly QueueEntry<T>[] | undefined
 
-  constructor(incoming: QueueEntry<T>, buffer: ItemBuffer<T>) {
-    this.incoming = incoming
+  constructor({ value, weight }: Weighed<T>, buffer: ItemBuffer<T>) {
+    // A copy, because the queue goes by the value and weight of the original.
+    this.incoming = { value, weight }
     this.#buffer = buffer
   }
 
@@ -121,21 +129,24 @@ class OverflowView<T> implements QueueOverflow<T> {
 }
 
 /** A valid action, with the items to evict in place of their entries. */
-type Decision<T> = Exclude<OverflowStrategy<T>, (overflow: never) => unknown> | ReadonlySet<Item<T>>
+type Decision<T> =
+  | Exclude<OverflowAction<T>, { readonly kind: 'evict' }>
+  | { readonly kind: 'evict'; readonly items: ReadonlySet<Item<T>> }
 
 /** @throws {TypeError} if the action has the wrong shape. */
 function decisionOf<T>(action: OverflowAction<T>): Decision<T> {
   switch (action.kind) {
     case 'wait':
+      return { kind: 'wait' }
     case 'reject':
-      return action.kind
+      return { kind: 'reject' }
     case 'discard':
-      return 'discard-incoming'
+      return { kind: 'discard' }
     case 'evict': {
-      const items = Array.from(action.entries, (entry) => BufferedEntry.itemOf(entry))
-      const nominated = new Set(items)
-      if (nominated.size === 0) throw new TypeError('An eviction needs at least one entry')
-      if (nominated.size === items.length) return nominated
+      const listed = Array.from(action.entries, (entry) => BufferedEntry.itemOf(entry))
+      const items = new Set(listed)
+      if (items.size === 0) throw new TypeError('An eviction needs at least one entry')
+      if (items.size === listed.length) return { kind: 'evict', items }
       throw new TypeError('An entry can be evicted only once')
     }
     default:
@@ -152,11 +163,14 @@ interface OverflowParts<T> {
 
 /** Applies the strategy of one queue. Its queue publishes the change, runs the delivery and handles discards. */
 export class Overflow<T> {
+  /** Whether values that overflow always stay with their producer, so that the queue never changes. */
+  readonly passive: boolean
   readonly #strategy: OverflowStrategy<T>
   readonly #parts: OverflowParts<T>
   #deciding = false
 
   constructor(strategy: OverflowStrategy<T>, parts: OverflowParts<T>) {
+    this.passive = strategy === 'wait' || strategy === 'reject'
     this.#strategy = strategy
     this.#parts = parts
   }
@@ -174,29 +188,25 @@ export class Overflow<T> {
    */
   apply(offer: Weighed<T>, options: WaitOptions | undefined): EnqueueResult | undefined {
     const strategy = this.#strategy
-    const decision = typeof strategy === 'function' ? this.#consult(strategy, offer) : strategy
     if (typeof strategy === 'function') {
+      const decision = this.#consult(strategy, offer)
       // This can run listeners that use the queue, so the decision is only validated afterwards.
       const interruption = interruptionOf(options)
       if (interruption !== undefined) throw interruption.reason
       if (this.#parts.isClosed()) throw closedError()
+      return this.#carryOut(decision, offer)
     }
-    switch (decision) {
+    switch (strategy) {
       case 'wait':
         return undefined
       case 'reject':
         return FULL
       case 'discard-incoming':
-        this.#parts.discards.add(offer.value, 'overflow')
-        return DISCARDED
+        return this.#discard(offer)
       case 'evict-oldest':
         this.#evictOldest(offer.weight)
-        break
-      default:
-        for (const item of this.#parts.buffer.victims(decision, offer.weight)) this.#evict(item)
+        return this.#accept(offer)
     }
-    this.#parts.buffer.push(offer.value, offer.weight)
-    return ACCEPTED
   }
 
   #consult(
@@ -204,13 +214,41 @@ export class Overflow<T> {
     offer: Weighed<T>,
   ): Decision<T> {
     const { buffer, delivery } = this.#parts
+    const wasRunning = delivery.pause()
     this.#deciding = true
     try {
       // Reading the action can run application code too.
-      return delivery.hold(() => decisionOf(strategy(new OverflowView(offer, buffer))))
+      return decisionOf(strategy(new OverflowView(offer, buffer)))
     } finally {
       this.#deciding = false
+      delivery.resume(wasRunning)
     }
+  }
+
+  #carryOut(decision: Decision<T>, offer: Weighed<T>): EnqueueResult | undefined {
+    switch (decision.kind) {
+      case 'wait':
+        return undefined
+      case 'reject':
+        return FULL
+      case 'discard':
+        return this.#discard(offer)
+      case 'evict':
+        for (const item of this.#parts.buffer.victims(decision.items, offer.weight)) {
+          this.#evict(item)
+        }
+        return this.#accept(offer)
+    }
+  }
+
+  #accept({ value, weight }: Weighed<T>): AcceptedItem {
+    this.#parts.buffer.push(value, weight)
+    return ACCEPTED
+  }
+
+  #discard({ value }: Weighed<T>): DiscardedItem {
+    this.#parts.discards.add(value, 'overflow')
+    return DISCARDED
   }
 
   #evictOldest(weight: number): void {

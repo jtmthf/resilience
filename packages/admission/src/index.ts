@@ -11,7 +11,7 @@ export type {
 } from './events.js'
 export type { OverflowAction, OverflowStrategy, QueueEntry, QueueOverflow } from './overflow.js'
 export type { QueueOptions } from './options.js'
-export { Queue, type QueueIterator } from './queue.js'
+export { Queue } from './queue.js'
 export type {
   AcceptedItem,
   DequeuedItem,
@@ -19,3 +19,4 @@ export type {
   DiscardedItem,
   EnqueueResult,
 } from './results.js'
+export type { QueueIterator } from './waits.js'

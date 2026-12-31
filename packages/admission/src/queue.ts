@@ -34,18 +34,11 @@ import {
   WaitingLine,
   type Consumer,
   type EndCause,
+  type QueueIterator,
   type Receiver,
   type Wait,
   type Weighed,
 } from './waits.js'
-
-/** Takes values as they are requested. It can be used in one `for await` loop or by hand. */
-export interface QueueIterator<T> extends AsyncIterableIterator<T, undefined, void> {
-  next(): Promise<IteratorResult<T, undefined>>
-  /** Leaves the queue. Pending requests end as `done` without taking a value. */
-  return(): Promise<IteratorResult<T, undefined>>
-  [Symbol.asyncIterator](): QueueIterator<T>
-}
 
 const isInterrupted = (options: WaitOptions | undefined): boolean =>
   interruptionOf(options) !== undefined
@@ -95,18 +88,21 @@ export class Queue<T> {
     this.#producers = new WaitingLine('producer', this.#bounds.producers)
     this.#consumers = new WaitingLine('consumer', this.#bounds.consumers)
     this.#weight = weight
-    this.#discards = new Discards(onDiscard, {
-      discarded: (): void => this.#publish('item.discarded'),
-      failed: (error): void =>
-        this.#events?.publish({ type: 'discard.failed', error, ...this.snapshot() }),
-    })
+    if (onEvent !== undefined) this.#events = new QueueEvents(onEvent)
+    this.#discards = new Discards(
+      onDiscard,
+      this.#events && {
+        discarded: (): void => this.#publish('item.discarded'),
+        failed: (error): void =>
+          this.#events?.publish({ type: 'discard.failed', error, ...this.snapshot() }),
+      },
+    )
     this.#overflow = new Overflow(strategy, {
       buffer: this.#buffer,
       discards: this.#discards,
       delivery: this.#delivery,
       isClosed: (): boolean => this.closed,
     })
-    if (onEvent !== undefined) this.#events = new QueueEvents(onEvent)
   }
 
   /** Whether the queue refuses new values. Those still buffered can be dequeued. */
@@ -173,6 +169,7 @@ export class Queue<T> {
     if (this.#offer(value, weight) || this.#offerDirectly(value)) return ACCEPTED
     // Looking for a consumer can have run listeners that closed the queue.
     if (this.closed) throw closedError()
+    if (this.#overflow.passive) return FULL
     return this.#handleOverflow({ value, weight }) ?? FULL
   }
 
@@ -334,6 +331,7 @@ export class Queue<T> {
 
   /** Handles a value that would have to wait. Returns undefined if it still has to. */
   #handleOverflow(offer: Weighed<T>, options?: WaitOptions): EnqueueResult | undefined {
+    if (this.#overflow.passive) return this.#overflow.apply(offer, options)
     let result: EnqueueResult | undefined
     try {
       result = this.#overflow.apply(offer, options)

@@ -39,8 +39,10 @@ const weigh = (value: number) => (value % 3 === 0 ? 2 : 1)
 function decide({ incoming, buffered }: QueueOverflow<number>): OverflowAction<number> {
   if (incoming.value % 4 === 0) return { kind: 'wait' }
   if (incoming.value % 4 === 1) return { kind: 'discard' }
-  const newest = incoming.value % 4 === 2 ? buffered.slice(-1) : buffered.slice(1)
-  return newest.length === 0 ? { kind: 'reject' } : { kind: 'evict', entries: newest.toReversed() }
+  const victims = incoming.value % 4 === 2 ? buffered.slice(-1) : buffered.slice(1)
+  return victims.length === 0
+    ? { kind: 'reject' }
+    : { kind: 'evict', entries: victims.toReversed() }
 }
 
 interface Limits {

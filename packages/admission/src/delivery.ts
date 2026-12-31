@@ -29,15 +29,16 @@ export class Delivery {
     }
   }
 
-  /** Takes no steps while `work` runs. The caller has to run the loop afterwards. */
-  hold<Result>(work: () => Result): Result {
+  /** Takes no steps until {@link resume} receives what this returns. */
+  pause(): boolean {
     const running = this.#running
     this.#running = true
-    try {
-      return work()
-    } finally {
-      this.#running = running
-    }
+    return running
+  }
+
+  /** Allows steps again. The caller has to run the loop afterwards. */
+  resume(wasRunning: boolean): void {
+    this.#running = wasRunning
   }
 
   /**

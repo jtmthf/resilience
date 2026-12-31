@@ -140,6 +140,14 @@ export const DEQUEUE = {
   waiting: undefined,
 }
 
+/** Takes values as they are requested. It can be used in one `for await` loop or by hand. */
+export interface QueueIterator<T> extends AsyncIterableIterator<T, undefined, void> {
+  next(): Promise<IteratorResult<T, undefined>>
+  /** Leaves the queue. Pending requests end as `done` without taking a value. */
+  return(): Promise<IteratorResult<T, undefined>>
+  [Symbol.asyncIterator](): QueueIterator<T>
+}
+
 /** The requests of one iterator. */
 export class Iteration<T> implements Receiver<T, IteratorResult<T, undefined>> {
   readonly exhausted: typeof DONE = DONE

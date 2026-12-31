@@ -234,9 +234,9 @@ runs on every supported host.
   with a `RangeError`. It fails with a `TypeError` if there are none, one is repeated or no longer buffered, or the
   action is invalid in another way. If the function throws, the enqueue fails with that error. The queue and
   `onDiscard` are unaffected each time.
-- The function has to decide synchronously and cannot change the queue. Calls that would, from the function or a
-  listener or observer it triggers, fail with an error. `snapshot()` works. An interruption while it decides
-  leaves the value with its producer.
+- The function has to decide synchronously. If it, or a listener or observer it triggers, tries to enqueue,
+  dequeue, close or dispose meanwhile, that call fails with an error. `snapshot()` works, and waits can still be
+  interrupted. If the function interrupts its own `enqueue()`, the value stays with the producer.
 - It decides once for each value. One that starts to wait is accepted once it fits and its turn comes.
 - An eviction lets a value pass producers that already wait. They keep their order and use any space that is left.
   A function that keeps evicting can make them wait forever.
@@ -244,6 +244,10 @@ runs on every supported host.
   they refuse that option.
 - [Without a buffer](#handing-values-over-directly), a value overflows if no consumer waits. There is nothing to
   evict, so `'evict-oldest'` is invalid.
+
+While the queue passes a value on, it counts as full to abort listeners, clocks and observers that enqueue
+another, even if a consumer waits. The strategy then applies at once, and `'evict-oldest'` can evict the value being
+passed on. Enqueue from a later microtask instead, such as with `queueMicrotask()`.
 
 Do not enqueue a value again from `onDiscard` if that would evict another. Each eviction would cause the next.
 

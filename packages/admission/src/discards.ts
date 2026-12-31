@@ -23,14 +23,15 @@ interface DiscardObserver {
 export class Discards<T> {
   readonly #pending = new LinkedQueue<Discard<T>>()
   readonly #handler: DiscardHandler<T> | undefined
-  readonly #observer: DiscardObserver
+  readonly #observer: DiscardObserver | undefined
 
-  constructor(handler: DiscardHandler<T> | undefined, observer: DiscardObserver) {
+  constructor(handler: DiscardHandler<T> | undefined, observer: DiscardObserver | undefined) {
     this.#handler = handler
     this.#observer = observer
   }
 
   add(value: T, reason: DiscardReason): void {
+    if (this.#handler === undefined && this.#observer === undefined) return
     this.#pending.push({ value, reason, previous: undefined, next: undefined })
   }
 
@@ -41,7 +42,7 @@ export class Discards<T> {
   handle(): void {
     for (let next = this.#pending.first; next !== undefined; next = this.#pending.first) {
       this.#pending.delete(next)
-      this.#observer.discarded()
+      this.#observer?.discarded()
       this.#pass(next)
     }
   }
@@ -52,9 +53,9 @@ export class Discards<T> {
     try {
       const returned = handler(value, reason)
       if (returned === undefined) return
-      void Promise.resolve(returned).catch((error: unknown) => this.#observer.failed(error))
+      void Promise.resolve(returned).catch((error: unknown) => this.#observer?.failed(error))
     } catch (error) {
-      this.#observer.failed(error)
+      this.#observer?.failed(error)
     }
   }
 }

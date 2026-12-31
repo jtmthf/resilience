@@ -71,7 +71,9 @@ fitting. Evicting lets the incoming item pass those producers, because it makes 
 and use what is left. `enqueue` fulfills whenever the queue took responsibility for the item, as `accepted` or
 `discarded`, and rejects whenever the producer keeps it, so refusal is a `QueueFullError`. An immediate enqueue
 reports refusal as `full`. Victims that make too little room fail with a `RangeError` and any other invalid action
-with a `TypeError`. The queue refuses every call that a strategy makes to change it.
+with a `TypeError`. A strategy cannot enqueue, dequeue, close or
+dispose, but can still interrupt waits. An enqueue made synchronously during a delivery cannot wait for the space
+that follows, so its strategy applies at once.
 
 Serve waiting producers and waiting consumers in FIFO order independently of buffered item ordering.
 For positive count capacity, default the waiting producer limit to that capacity and allow an override.

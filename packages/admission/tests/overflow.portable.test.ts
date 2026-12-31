@@ -260,6 +260,28 @@ describe('a custom overflow strategy', () => {
     }
   })
 
+  it('cannot change the value or weight that it decides about', async () => {
+    const actions = ['evict', 'wait'] as const
+    let calls = 0
+    const { queue, drain } = weighted({
+      capacity: { weight: 3 },
+      waiters: { producers: 1 },
+      overflow: ({ incoming, buffered }) => {
+        const mutable: { value: number; weight: number } = incoming
+        mutable.value = 9
+        mutable.weight = 1
+        const kind = actions[calls++] ?? 'reject'
+        return kind === 'evict' ? { kind, entries: buffered.slice(0, 1) } : { kind }
+      },
+    })
+    queue.tryEnqueue(1)
+    queue.tryEnqueue(2)
+    expect(() => queue.tryEnqueue(3)).toThrow(RangeError)
+    const waiting = queue.enqueue(3)
+    expect(drain()).toEqual([1, 2, 3])
+    expect(await waiting).toEqual(accepted)
+  })
+
   it('passes on its own error and leaves the queue as it was', async () => {
     const failure = new Error('undecided')
     const { queue, discards, drain } = weighted({
@@ -493,6 +515,40 @@ describe('an eviction during a delivery', () => {
     expect(drain()).toEqual([4, 2])
     await waiting
   })
+})
+
+describe('an enqueue by an observer during a delivery', () => {
+  const expectations = {
+    reject: { outcome: full, delivered: 'a', expected: [] },
+    'discard-incoming': { outcome: discarded, delivered: 'a', expected: ['b'] },
+    'evict-oldest': { outcome: accepted, delivered: 'b', expected: ['a'] },
+  }
+
+  it.each(['reject', 'discard-incoming', 'evict-oldest'] as const)(
+    'finds the queue full with %s, although a consumer waits',
+    async (overflow) => {
+      const { outcome, delivered, expected } = expectations[overflow]
+      const outcomes: unknown[] = []
+      const discards: string[] = []
+      const queue: Queue<string> = new Queue<string>({
+        capacity: { count: 1 },
+        overflow,
+        onDiscard: (value) => discards.push(value),
+        onEvent: ({ type }) => {
+          if (type === 'item.enqueued' && outcomes.length === 0) {
+            outcomes.push('pending')
+            outcomes.push(queue.tryEnqueue('b'))
+          }
+        },
+      })
+      const waiting = queue.dequeue()
+      expect(queue.tryEnqueue('a')).toEqual(accepted)
+      expect(outcomes).toEqual(['pending', outcome])
+      expect(await waiting).toEqual({ kind: 'item', value: delivered })
+      expect(discards).toEqual(expected)
+      expect(queue.snapshot().buffered).toBe(0)
+    },
+  )
 })
 
 describe('discard handling after an overflow', () => {
