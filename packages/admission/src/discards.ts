@@ -11,7 +11,7 @@ interface Discard<T> extends Linked<Discard<T>> {
   readonly reason: DiscardReason
 }
 
-interface DiscardObserver {
+export interface DiscardObserver {
   discarded(): void
   failed(error: unknown): void
 }

@@ -12,7 +12,7 @@ A queue moves from `open` to `closed` or `disposed`, or from `closed` to `dispos
 
 ## Transitions
 
-[Queue](../../packages/admission/src/queue.ts) implements every transition.
+[Queue](../../packages/admission/src/queue.ts) implements every transition. Producers go through its [intake](../../packages/admission/src/intake.ts) and consumers through its [outlet](../../packages/admission/src/outlet.ts). Both share an [exchange](../../packages/admission/src/exchange.ts), which holds the state and runs the loop.
 
 | Action         | Implementation behavior                                                                                                                                                                                                                                       |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -228,3 +228,48 @@ The queue holds at most two items and three units of weight. One consumer waits.
 | [`commit-closed`](Overflow.commit-closed.cfg)                                              | Check for closure after the decision                     | `ClosedAcceptsNothing` |
 | [`commit-interrupted`](Overflow.commit-interrupted.cfg)                                    | Check for interruption after the decision                | `InterruptedKeeps`     |
 | [`evict-quietly`](Overflow.evict-quietly.cfg)                                              | Start the loop, because an eviction can free extra space | `NoStrandedProducer`   |
+
+## Order
+
+[`Order.tla`](Order.tla) extends `Fifo.tla` with items that leave by rank, and by arrival if their ranks are equal. The ranks are chosen at the start, so every combination is checked. The buffer holds items in the order they will leave, and an item finds its place as it is accepted.
+
+Ranking runs application code, which can fail but cannot use the queue, so the model ranks and accepts an item in one action. If ranking fails for an enqueue that does not wait, nothing changes, which needs no action. If the loop accepts the item of a waiting producer, that producer alone is told. Nothing is compared to deliver an item, so a dequeue cannot fail.
+
+| Action     | Implementation behavior                                                                                                            |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `REnqueue` | As `Enqueue`, but `ItemBuffer.place()` puts the value behind those that rank as high                                               |
+| `RAdmit`   | The loop accepts the value of the oldest producer, or drops it if overdue                                                          |
+| `Fail`     | Ranking the value fails, which rejects the `enqueue()` of its producer. The loop goes on to the next one                           |
+| `Serve`    | As in `Fifo.tla`. Reading the clock of the consumer can add a value that ranks higher, so the implementation chooses it afterwards |
+
+A producer that is interrupted while its value is ranked keeps it. In the model, that is an `Interrupt` before the loop's turn. The model discards items by rank on disposal, while the implementation discards them by arrival. The combination with [overflow strategies](#overflow) is left to the property test, because an eviction also ranks the incoming value before it changes anything.
+
+### Properties
+
+`Bounded`, `Conservation`, `NoStrandedConsumer`, `NoStrandedProducer`, `InterruptionWins`, `ArrivalOrder`, `ProducerOwnership`, `IntakeEnds`, `Exhaustion`, `HandledAfterCommit`, `Progress` and `Completion` have the same meaning as in `Fifo.tla`. The [order tests](../../packages/admission/tests/order.portable.test.ts) replay the counterexamples, and the [property test](../../packages/admission/tests/queue.property.portable.test.ts) runs ordered queues with values that cannot be ranked.
+
+| Property             | Meaning                                                                       | Test                                                                                   |
+| -------------------- | ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `BestFirst`          | A consumer receives the item with the highest rank, and the oldest of those   | `serves larger numbers first and ties in arrival order…`, `agrees with a stable sort…` |
+| `WaiterOrder`        | An item is accepted from a waiting producer only once everyone ahead has left | `serves producers and consumers in arrival order…`                                     |
+| `ProducerOwnership`  | A producer whose item cannot be ranked keeps it                               | `that %s leaves the value with its producer`                                           |
+| `NoStrandedProducer` | The loop goes on after a failure, so the next producer gets the space         | `tells only the producer whose value cannot be compared…`                              |
+
+### Explored bounds
+
+Items have one of two ranks. One consumer waits.
+
+| Configuration                        | Producers | Items | Capacity (count, weight) | Checks                   | Distinct states | Depth |
+| ------------------------------------ | --------: | ----: | ------------------------ | ------------------------ | --------------: | ----: |
+| [`Order.cfg`](Order.cfg)             |         1 |     4 | 3, 4                     | Safety                   |          91,662 |    21 |
+| [`Order.live.cfg`](Order.live.cfg)   |         1 |     3 | 2, 3                     | `Progress`, `Completion` |          20,982 |    18 |
+| [`Order.large.cfg`](Order.large.cfg) |         2 |     4 | 3, 4                     | Safety                   |         796,976 |    25 |
+
+### Broken rules
+
+| Configuration                              | Broken rule                                           | Violated property    |
+| ------------------------------------------ | ----------------------------------------------------- | -------------------- |
+| [`ignore-rank`](Order.ignore-rank.cfg)     | Put an item ahead of those that rank lower            | `BestFirst`          |
+| [`newest-tie`](Order.newest-tie.cfg)       | Put an item behind those that rank the same           | `BestFirst`          |
+| [`accept-failed`](Order.accept-failed.cfg) | Leave an item that cannot be ranked with its producer | `ProducerOwnership`  |
+| [`fail-quietly`](Order.fail-quietly.cfg)   | Go on with the next producer after a failure          | `NoStrandedProducer` |

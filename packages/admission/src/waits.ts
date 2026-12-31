@@ -1,5 +1,6 @@
 import { ClosedError } from '@resiliencejs/sync'
 import { LinkedQueue, type Linked, type Waiter } from '@resiliencejs/sync/internal'
+import type { QueueBounds } from './bounds.js'
 import { WaiterLimitError } from './errors.js'
 import type { AcceptedItem, DequeuedItem } from './results.js'
 
@@ -100,6 +101,38 @@ export class WaitingLine<W extends Linked<W>> {
     return new WaiterLimitError(
       `Too many ${this.side}s are already waiting (limit: ${this.#limit})`,
     )
+  }
+}
+
+/** Everyone who waits on one queue. */
+export class Waits<T> {
+  readonly producers: WaitingLine<Producer<T>>
+  readonly consumers: WaitingLine<Consumer<T>>
+
+  constructor(limits: Pick<QueueBounds, 'producers' | 'consumers'>) {
+    this.producers = new WaitingLine('producer', limits.producers)
+    this.consumers = new WaitingLine('consumer', limits.consumers)
+  }
+
+  delete(wait: Wait<T>): void {
+    if (wait.side === 'producer') {
+      this.producers.delete(wait)
+      return
+    }
+    this.consumers.delete(wait)
+    wait.siblings?.delete(wait)
+  }
+
+  /** Removes and ends these waits. */
+  end(waits: readonly Wait<T>[], cause: EndCause): void {
+    for (const wait of waits) {
+      this.delete(wait)
+      wait.end(cause)
+    }
+  }
+
+  toArray(): Wait<T>[] {
+    return [...this.producers.toArray(), ...this.consumers.toArray()]
   }
 }
 

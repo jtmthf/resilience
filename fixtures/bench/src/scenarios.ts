@@ -28,7 +28,7 @@ import {
   type DestructionFailure,
   type WaitOptions,
 } from '@resiliencejs/sync'
-import { Queue, type OverflowAction } from '@resiliencejs/admission'
+import { Queue, type OverflowAction, type QueueOrder } from '@resiliencejs/admission'
 import { Mutex as AsyncMutex, Semaphore as AsyncMutexSemaphore } from 'async-mutex'
 import asyncRetry from 'async-retry'
 import { Sema } from 'async-sema'
@@ -457,6 +457,28 @@ function filledQueue(): Queue<string> {
   for (let i = 0; i < ITERATED; i++) queue.tryEnqueue(VALUE)
   queue.close()
   return queue
+}
+
+interface Ranked {
+  readonly value: string
+  readonly rank: number
+}
+
+const rankedValues = Array.from({ length: ITERATED }, (_, index): Ranked => ({
+  value: VALUE,
+  rank: (index * 7) % 10,
+}))
+const priority = ({ rank }: Ranked): number => rank
+
+function drainRanked(order?: QueueOrder<Ranked>): Promise<string> {
+  const queue = new Queue<Ranked>({ order })
+  for (const each of rankedValues) queue.tryEnqueue(each)
+  let last = ''
+  for (let next = queue.tryDequeue(); next.kind === 'item'; next = queue.tryDequeue()) {
+    workCalls++
+    last = next.value.value
+  }
+  return Promise.resolve(last)
 }
 
 /** The least code that makes producers wait: one place, and a list of values with their resolvers. */
@@ -2272,6 +2294,18 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
     libraries: {
       resilience: replaceValue(evictingQueue),
       'resilience (custom)': replaceValue(customEvictingQueue),
+    },
+  },
+  'queue-ordered': {
+    description: 'Fill a queue with 1,000 values of 10 priorities, then take them.',
+    expected: VALUE,
+    calls: ITERATED,
+    concurrency: ITERATED,
+    libraries: {
+      'resilience (fifo)': (): Promise<string> => drainRanked(),
+      'resilience (priority)': (): Promise<string> => drainRanked({ priority }),
+      'resilience (comparator)': (): Promise<string> =>
+        drainRanked({ compare: (left, right) => priority(right) - priority(left) }),
     },
   },
   'queue-iterate': {

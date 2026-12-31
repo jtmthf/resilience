@@ -8,6 +8,7 @@ import {
   type DiscardedItem,
   type DiscardReason,
   type EnqueueResult,
+  type ItemMetadata,
   type OverflowAction,
   type QueueEntry,
   type QueueEvent,
@@ -51,6 +52,22 @@ export function rejectedUsage(queue: Queue<string>, controller: AbortController)
       // @ts-expect-error the view is read-only
       buffered.length = 0
       return { kind: 'evict', entries: buffered }
+    },
+  })
+  // @ts-expect-error an order needs a priority or a comparator
+  new Queue({ order: {} })
+  // @ts-expect-error a priority is a number
+  new Queue<string>({ order: { priority: (value) => value } })
+  // @ts-expect-error a comparator answers synchronously
+  new Queue<number>({ order: { compare: (left, right) => Promise.resolve(left - right) } })
+  new Queue<string>({
+    order: {
+      // oxlint-disable-next-line max-params -- matches the public signature
+      compare: (_left, _right, metadata) => {
+        // @ts-expect-error metadata is read-only
+        metadata.arrival = 0
+        return 0
+      },
     },
   })
   // @ts-expect-error the handler must accept every value that the queue holds
@@ -120,6 +137,35 @@ it('passes the value to an inline weight function', () => {
       return value.length
     },
   })
+})
+
+it('infers the value from an annotated priority or comparator', () => {
+  const ranked = new Queue({ order: { priority: (job: { rank?: number }) => job.rank } })
+  expectTypeOf(ranked).toEqualTypeOf<Queue<{ rank?: number }>>()
+  const sorted = new Queue({ order: { compare: (left: number, right: number) => left - right } })
+  expectTypeOf(sorted).toEqualTypeOf<Queue<number>>()
+  for (const value of [2, 1]) sorted.tryEnqueue(value)
+  expect(sorted.tryDequeue()).toEqual({ kind: 'item', value: 1 })
+})
+
+it('passes the values and their metadata to an inline comparator', () => {
+  const queue = new Queue<string>({
+    order: {
+      priority: (value) => {
+        expectTypeOf(value).toEqualTypeOf<string>()
+        return value.length
+      },
+      // oxlint-disable-next-line max-params -- matches the public signature
+      compare: (left, right, leftMetadata, rightMetadata) => {
+        expectTypeOf(left).toEqualTypeOf<string>()
+        expectTypeOf(right).toEqualTypeOf<string>()
+        expectTypeOf(leftMetadata).toEqualTypeOf<ItemMetadata>()
+        return leftMetadata.priority - rightMetadata.priority
+      },
+    },
+  })
+  for (const value of ['long', 'a']) queue.tryEnqueue(value)
+  expect(queue.tryDequeue()).toEqual({ kind: 'item', value: 'a' })
 })
 
 it('passes the value and reason to an inline discard handler', () => {

@@ -1,9 +1,9 @@
 import type { WaitOptions } from '@resiliencejs/sync'
 import { interruptionOf } from '@resiliencejs/sync/internal'
 import type { QueueCapacity } from './bounds.js'
-import type { Delivery } from './delivery.js'
 import type { Discards } from './discards.js'
-import type { Item, ItemBuffer } from './item-buffer.js'
+import type { ItemBuffer } from './item-buffer.js'
+import type { Item } from './item.js'
 import {
   ACCEPTED,
   DISCARDED,
@@ -12,6 +12,7 @@ import {
   type DiscardedItem,
   type EnqueueResult,
 } from './results.js'
+import type { Standstill } from './standstill.js'
 import { closedError, type Weighed } from './waits.js'
 
 /** A value and what it counts towards `capacity.weight`. */
@@ -161,7 +162,7 @@ function decisionOf<T>(action: OverflowAction<T>): Decision<T> {
 interface OverflowParts<T> {
   readonly buffer: ItemBuffer<T>
   readonly discards: Discards<T>
-  readonly delivery: Delivery
+  readonly standstill: Standstill
   readonly isClosed: () => boolean
 }
 
@@ -171,19 +172,11 @@ export class Overflow<T> {
   readonly passive: boolean
   readonly #strategy: OverflowStrategy<T>
   readonly #parts: OverflowParts<T>
-  #deciding = false
 
   constructor(strategy: OverflowStrategy<T>, parts: OverflowParts<T>) {
     this.passive = strategy === 'wait' || strategy === 'reject'
     this.#strategy = strategy
     this.#parts = parts
-  }
-
-  /** @throws {Error} if a custom strategy is deciding, which relies on a queue that stands still. */
-  refuseReentry(): void {
-    if (this.#deciding) {
-      throw new Error('The queue cannot be used while its overflow strategy decides')
-    }
   }
 
   /**
@@ -208,8 +201,7 @@ export class Overflow<T> {
       case 'discard-incoming':
         return this.#discard(offer)
       case 'evict-oldest':
-        this.#evictOldest(offer.weight)
-        return this.#accept(offer)
+        return this.#replace(offer)
     }
   }
 
@@ -217,15 +209,13 @@ export class Overflow<T> {
     strategy: (overflow: QueueOverflow<T>) => OverflowAction<T>,
     offer: Weighed<T>,
   ): Decision<T> {
-    const { buffer, delivery } = this.#parts
-    const wasRunning = delivery.pause()
-    this.#deciding = true
+    const { buffer, standstill } = this.#parts
+    const wasRunning = standstill.begin('overflow strategy')
     try {
       // Reading the action can run application code too.
       return decisionOf(strategy(new OverflowView(offer, buffer)))
     } finally {
-      this.#deciding = false
-      delivery.resume(wasRunning)
+      standstill.end(wasRunning)
     }
   }
 
@@ -238,15 +228,18 @@ export class Overflow<T> {
       case 'discard':
         return this.#discard(offer)
       case 'evict':
-        for (const item of this.#parts.buffer.victims(decision.items, offer.weight)) {
-          this.#evict(item)
-        }
-        return this.#accept(offer)
+        return this.#replace(offer, this.#parts.buffer.victims(decision.items, offer.weight))
     }
   }
 
-  #accept({ value, weight }: Weighed<T>): AcceptedItem {
-    this.#parts.buffer.push(value, weight)
+  /** Accepts the value in place of the victims, or of as many of the oldest values as it takes. */
+  #replace({ value, weight }: Weighed<T>, victims?: readonly Item<T>[]): AcceptedItem {
+    const { buffer } = this.#parts
+    // Ranking it can fail, so it comes before any change.
+    const item = buffer.place(value, weight)
+    if (victims === undefined) this.#evictOldest(weight)
+    else for (const victim of victims) this.#evict(victim)
+    buffer.add(item)
     return ACCEPTED
   }
 

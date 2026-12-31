@@ -102,6 +102,12 @@ priorities. A negative result places the first value earlier, a positive result 
 arrival order. Require consistent ordering. Built-in linear aging requires numeric priority. Reject incompatible
 options at construction. A custom scheduling strategy can use elapsed time to implement its own aging.
 
+A queue ranks a value when it accepts it, and never compares to deliver, evict or discard one. A priority or
+comparison that fails therefore always has an enqueue to blame, which fails without changing the queue. This also
+holds for a producer that waited. Only its own call fails, not the one that made space. The metadata counts arrivals
+instead of giving their time, so that ordering needs no clock. Arrival times come with aging, which reads one.
+A queue without a buffer refuses an order.
+
 Expose a public strategy for selecting among eligible entries. Require synchronous, deterministic decisions
 for ordering and overflow. Prohibit reentrant mutation. A thrown error or invalid selection fails the initiating
 operation without changing queue contents or capacity accounting. Preserve application errors. The library

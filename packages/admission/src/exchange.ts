@@ -1,0 +1,202 @@
+import { boundsOf, type QueueBounds } from './bounds.js'
+import { Delivery } from './delivery.js'
+import { Diagnostics } from './diagnostics.js'
+import { Discards } from './discards.js'
+import type { WaiterLimitError } from './errors.js'
+import type { QueueTransitionType } from './events.js'
+import { ItemBuffer } from './item-buffer.js'
+import type { Item } from './item.js'
+import type { QueueOptions } from './options.js'
+import { Ranking } from './ranking.js'
+import { ACCEPTED } from './results.js'
+import { Standstill } from './standstill.js'
+import {
+  Waits,
+  type Consumer,
+  type EndCause,
+  type Producer,
+  type Wait,
+  type WaitingLine,
+} from './waits.js'
+
+/**
+ * What one queue holds and who waits on it. Moves values between them, one step
+ * at a time, until the queue closes. The two sides of the queue share it.
+ */
+export class Exchange<T> {
+  readonly bounds: QueueBounds
+  readonly buffer: ItemBuffer<T>
+  readonly waits: Waits<T>
+  readonly diagnostics: Diagnostics
+  readonly discards: Discards<T>
+  readonly delivery: Delivery = new Delivery(() => this.#advance())
+  readonly standstill: Standstill = new Standstill(this.delivery)
+  #state: 'open' | 'closed' | 'disposed' = 'open'
+
+  /** `canWait` tells whether the overflow strategy lets producers wait. */
+  constructor(options: QueueOptions<T>, canWait: boolean) {
+    const { onDiscard, onEvent, order } = options
+    this.bounds = boundsOf(options, canWait)
+    this.buffer = new ItemBuffer(this.bounds, order && new Ranking(order, this.standstill))
+    this.waits = new Waits(this.bounds)
+    this.diagnostics = new Diagnostics(onEvent, {
+      buffer: this.buffer,
+      waits: this.waits,
+      isClosed: (): boolean => this.closed,
+    })
+    this.discards = new Discards(onDiscard, this.diagnostics.discardObserver)
+  }
+
+  get closed(): boolean {
+    return this.#state !== 'open'
+  }
+
+  /** Whether producers hand values straight to consumers, because the queue has no buffer. */
+  get direct(): boolean {
+    return this.bounds.count === 0
+  }
+
+  /** Whether no value is left and none can follow. Nothing can change this. */
+  get exhausted(): boolean {
+    return this.closed && this.buffer.first === undefined
+  }
+
+  get endCause(): EndCause {
+    return this.#state === 'disposed' ? 'disposed' : 'closed'
+  }
+
+  close(): void {
+    this.standstill.refuseReentry()
+    if (this.closed) return
+    this.#state = 'closed'
+    // A delivery in progress would end the waits only later, when an interruption could come first.
+    this.delivery.run(() => this.#endCalls('queue.closed'))
+  }
+
+  dispose(): void {
+    this.standstill.refuseReentry()
+    if (this.#state === 'disposed' || this.exhausted) return
+    this.#state = 'disposed'
+    this.discards.addBuffered(this.buffer)
+    // A delivery in progress would end the waits only after the values were handled.
+    this.delivery.run(() => this.#endCalls('queue.disposed'))
+    this.discards.handle()
+  }
+
+  /** Reports a caller that would exceed the limit and returns the reason to reject it with. */
+  refuse(line: WaitingLine<Producer<T>> | WaitingLine<Consumer<T>>): WaiterLimitError {
+    this.diagnostics.publish(`${line.side}.refused`)
+    return line.limitError()
+  }
+
+  /** Moves a value straight to its consumer. A side that made an immediate call has no wait to end. */
+  pass(
+    value: T,
+    { producer, consumer }: { readonly producer?: Producer<T>; readonly consumer?: Consumer<T> },
+  ): void {
+    if (producer !== undefined) this.waits.delete(producer)
+    if (consumer !== undefined) this.waits.delete(consumer)
+    producer?.waiter.resolve(() => ACCEPTED)
+    consumer?.give(value)
+    this.diagnostics.publish('item.enqueued')
+    this.diagnostics.publish('item.dequeued')
+    producer?.waiter.release()
+    consumer?.waiter.release()
+  }
+
+  /**
+   * Passes a value to a waiting consumer or accepts that of a waiting producer.
+   * Returns false if there is nothing to do, as on a closed queue without values,
+   * where nobody waits.
+   */
+  #advance(): boolean {
+    const consumer = this.waits.consumers.first
+    const producer = this.waits.producers.first
+    if (consumer !== undefined && this.buffer.first !== undefined) this.#handOver(consumer)
+    else if (producer !== undefined && this.buffer.fits(producer.weight)) this.#accept(producer)
+    // Only a queue without a buffer can have both and still not fit the value.
+    else if (producer !== undefined && consumer !== undefined) this.#introduce(producer, consumer)
+    else return false
+    return true
+  }
+
+  #handOver(consumer: Consumer<T>): void {
+    const { waiter } = consumer
+    // The value stays in the queue until the consumer is sure to receive it. Catching up reads the
+    // caller's clock, which can change what comes next without ending the wait.
+    if (waiter.catchUp()) return
+    const item = this.buffer.next
+    if (item === undefined) return
+    this.buffer.delete(item)
+    this.waits.delete(consumer)
+    consumer.give(item.value)
+    if (this.exhausted) this.#endCalls('item.dequeued')
+    else this.diagnostics.publish('item.dequeued')
+    waiter.release()
+  }
+
+  /** Lets two waiting callers exchange a value, once both are sure to take part. */
+  #introduce(producer: Producer<T>, consumer: Consumer<T>): void {
+    // Catching up with the producer can end the other wait.
+    if (consumer.waiter.catchUp() || producer.waiter.catchUp() || consumer.waiter.ended) return
+    this.pass(producer.value, { producer, consumer })
+  }
+
+  #accept(producer: Producer<T>): void {
+    const { waiter, value, weight } = producer
+    // Catching up reads the caller's clock, which can take the space without ending the wait.
+    if (waiter.catchUp() || !this.buffer.fits(weight)) return
+    let item: Item<T>
+    try {
+      item = this.buffer.place(value, weight)
+    } catch (error) {
+      this.#fail(producer, error)
+      return
+    }
+    // Ranking the value can interrupt its producer.
+    if (waiter.ended) {
+      this.buffer.withdraw(item)
+      return
+    }
+    this.waits.delete(producer)
+    this.buffer.add(item)
+    waiter.resolve(() => ACCEPTED)
+    this.diagnostics.publish('item.enqueued')
+    waiter.release()
+  }
+
+  /** Ends the wait of a producer whose value could not be ranked. The call that made space did nothing wrong. */
+  #fail(producer: Producer<T>, error: unknown): void {
+    const { waiter } = producer
+    if (waiter.ended) return
+    this.waits.delete(producer)
+    waiter.reject(error)
+    this.diagnostics.publish('producer.failed')
+    waiter.release()
+  }
+
+  /**
+   * Ends the calls that a closed queue cannot satisfy. Deadlines that had passed
+   * come first, with whatever their listeners do. Then all the calls end before
+   * observers hear of the transition that caused it, because they could interrupt
+   * them. Runs as part of a delivery, so that nothing is handed over meanwhile.
+   */
+  #endCalls(cause: QueueTransitionType): void {
+    for (const { waiter } of this.waits.toArray()) waiter.catchUp()
+    this.delivery.endSearch()
+    const consumers = this.exhausted ? this.waits.consumers.toArray() : []
+    const ended = [...this.waits.producers.toArray(), ...consumers]
+    // They all leave before observers run, because the queue cannot serve an ended one.
+    this.waits.end(ended, this.endCause)
+    // A listener that disposed the queue has already ended everything and reported that.
+    if (cause !== 'queue.closed' || this.#state !== 'disposed') this.diagnostics.publish(cause)
+    this.report(ended, 'closed')
+  }
+
+  report(waits: readonly Wait<T>[], transition: 'closed' | 'interrupted'): void {
+    for (const { side, waiter } of waits) {
+      this.diagnostics.publish(`${side}.${transition}`)
+      waiter.release()
+    }
+  }
+}

@@ -9,7 +9,7 @@ ESM imports.
 ## Queues
 
 `Queue<T>` gives each value to exactly one consumer. Values leave in the order they were enqueued,
-and waiting consumers are served in the order they arrived.
+unless you [choose another](#choosing-what-leaves-first), and waiting consumers are served in the order they arrived.
 
 ```ts
 import { Queue } from '@resiliencejs/admission'
@@ -252,6 +252,69 @@ consumer may wait. `enqueue()` can then still wait its turn, but every other str
 
 Do not enqueue a value again from `onDiscard` if that would evict another. Each eviction would cause the next.
 
+### Choosing what leaves first
+
+Set `order` to let some values overtake others. Pass a `priority` function to serve larger numbers first, as in
+`order: { priority: (job) => (job.urgent ? 10 : 0) }`, or a comparator for anything else. This one serves the
+earliest deadline first:
+
+```ts
+import { Queue } from '@resiliencejs/admission'
+import type { WaitOptions } from '@resiliencejs/sync'
+import { MonotonicInstant } from '@resiliencejs/time'
+
+export interface Render {
+  readonly page: string
+  /** When the page is needed. All jobs have to use the same clock. */
+  readonly due: MonotonicInstant
+}
+
+/** Renders pages in the order they are needed, and those needed at the same time in the order they were requested. */
+export class RenderQueue {
+  readonly #jobs = new Queue<Render>({
+    order: { compare: (left, right) => MonotonicInstant.compare(left.due, right.due) },
+  })
+
+  /** Throws if the due time comes from another clock. The queue is unaffected. */
+  request(job: Render): void {
+    this.#jobs.tryEnqueue(job)
+  }
+
+  /** Renders the most pressing page each time until the queue is closed and empty. */
+  async work(render: (page: string) => Promise<void>, options?: WaitOptions): Promise<void> {
+    for await (const { page } of this.#jobs.items(options)) await render(page)
+  }
+
+  close(): void {
+    this.#jobs.close()
+  }
+}
+```
+
+The [tested example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/order-example.ts)
+runs on every supported host.
+
+- Values that rank the same leave in the order they arrived.
+- `priority(value)` returns a finite number, which can be negative. `undefined` counts as zero.
+- `compare(left, right)` works as for `Array.prototype.sort`. A negative number lets `left` leave first. It also
+  receives the metadata of each value, `compare(left, right, leftMetadata, rightMetadata)`, with its `weight`, its
+  `priority` and its `arrival`, a number that grows with each accepted value. With both functions, `compare`
+  decides alone and `priority` only supplies the metadata.
+- Both functions run when the queue accepts a value, which for a waiting producer is when its turn comes. They
+  never run to deliver a value. Do not change what they depend on while the queue holds the value.
+- If either function throws or returns something invalid, the enqueue fails with that error, or with a `TypeError`
+  or `RangeError`. The producer keeps the value and nothing is evicted. If the producer was waiting, only its own
+  `enqueue()` fails.
+- Both functions have to answer synchronously. If one, or a listener or observer it triggers, tries to enqueue,
+  dequeue, close or dispose meanwhile, that call fails with an error. `snapshot()` works. Interrupting an
+  `enqueue()` that is already being accepted without a wait comes too late.
+- Producers and consumers are still served in the order they started to wait. The order affects only values that
+  the queue holds, so an urgent one waits its turn for space.
+- Values that keep being overtaken can stay forever. Nothing raises their rank over time.
+- `'evict-oldest'`, the `buffered` entries of an [overflow function](#choosing-what-overflows) and disposal still
+  go by arrival.
+- [Without a buffer](#handing-values-over-directly) there is nothing to order, so `order` is invalid.
+
 ### Handing values over directly
 
 With a `capacity` of `{ count: 0 }`, the queue never owns a value. `enqueue()` resolves once a consumer has
@@ -387,6 +450,7 @@ const queue = new Queue<Mail>({
 | `producer.waiting`     | An `enqueue()` found no space or consumer and started to wait                                                                 |
 | `producer.interrupted` | An interruption or a failing clock ended the wait of a producer                                                               |
 | `producer.closed`      | Closure or disposal ended the wait of a producer                                                                              |
+| `producer.failed`      | The queue could not rank the value of a waiting producer, whose `enqueue()` rejects with the error                            |
 | `producer.refused`     | An `enqueue()` was refused, because the overflow strategy rejected it or too many producers already waited                    |
 | `consumer.waiting`     | A `dequeue()` or iterator found no value and started to wait                                                                  |
 | `consumer.interrupted` | An interruption, a failing clock or leaving an iterator ended a wait                                                          |
