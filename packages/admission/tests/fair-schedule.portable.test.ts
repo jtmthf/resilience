@@ -103,8 +103,8 @@ describe('a scheduler in a fair queue', () => {
     expect(take(queue, 8)).toBe('a a a b b b a a')
   })
 
-  it.each([undefined, 0])(
-    'charges no turn that a nested call ended, with %s waiters',
+  it.each([1, 0])(
+    'charges no turn that a nested call ended, with room for %s to wait',
     async (consumers) => {
       const preferred = { current: 'a3' }
       const queue: Queue<Job> = fairQueue(

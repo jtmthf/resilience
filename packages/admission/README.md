@@ -614,7 +614,7 @@ queue delays those of others. Limit what each group can add if that matters, or 
 [overflow function](#choosing-what-overflows).
 
 - A `schedule` function is asked about one group at a time, in the order of their turns, until it is clear which can
-  deliver next. Every call for one delivery has the same `now`. A group whose values are all held back is passed over. It
+  deliver next. Every call for one decision has the same `now`. A group whose values are all held back is passed over. It
   saves no credit meanwhile, and loses what is left of its turn if that had begun. If all groups are held back, the earliest wake-up counts.
 - Only deliveries count towards the share of a group, not evictions, discards or consumers that are interrupted.
 - `fairBy` and `share` run when the queue accepts a value, and are subject to the same rules as `priority`. If one fails,

@@ -200,7 +200,7 @@ export class Exchange<T> {
     const { waiter } = consumer
     // The value stays in the queue until the consumer is sure to receive it. Catching up reads the
     // caller's clock, which can change what comes next without ending the wait. What a scheduler
-    // selected stands, unless it left.
+    // selected still goes to this consumer, unless it left.
     const selected = this.buffer.scheduled ? this.buffer.next : undefined
     if (waiter.catchUp()) return
     const item = selected ?? this.buffer.next
