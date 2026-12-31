@@ -140,6 +140,14 @@ export const DEQUEUE = {
   waiting: undefined,
 }
 
+/** Takes values as they are requested. It can be used in one `for await` loop or by hand. */
+export interface QueueIterator<T> extends AsyncIterableIterator<T, undefined, void> {
+  next(): Promise<IteratorResult<T, undefined>>
+  /** Leaves the queue. Pending requests end as `done` without taking a value. */
+  return(): Promise<IteratorResult<T, undefined>>
+  [Symbol.asyncIterator](): QueueIterator<T>
+}
+
 /** The requests of one iterator. */
 export class Iteration<T> implements Receiver<T, IteratorResult<T, undefined>> {
   readonly exhausted: typeof DONE = DONE
@@ -148,6 +156,26 @@ export class Iteration<T> implements Receiver<T, IteratorResult<T, undefined>> {
 
   item(value: T): IteratorResult<T, undefined> {
     return { done: false, value }
+  }
+}
+
+interface IterationCalls<T> {
+  readonly next: () => Promise<IteratorResult<T, undefined>>
+  /** Ends the pending requests of an iterator that was left. */
+  readonly leave: (waits: readonly Consumer<T>[]) => void
+}
+
+export function iteratorOf<T>(iteration: Iteration<T>, calls: IterationCalls<T>): QueueIterator<T> {
+  return {
+    next: calls.next,
+    return: (): Promise<typeof DONE> => {
+      iteration.left = DONE
+      calls.leave([...iteration.waiting])
+      return Promise.resolve(DONE)
+    },
+    [Symbol.asyncIterator](): QueueIterator<T> {
+      return this
+    },
   }
 }
 

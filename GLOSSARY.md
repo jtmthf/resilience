@@ -273,13 +273,16 @@ How competing eligible requests share opportunities to use capacity over time.
 An increase in a request's effective priority as it waits.
 
 **Overflow strategy**:
-The rule for handling an incoming item when the queue has no space for it.
+The rule for handling an incoming item that would have to wait for space in the queue.
+
+**Eviction**:
+The **Discard** of buffered items to make space for an incoming one. Both happen at the same moment.
 
 **Handoff**:
 The transfer of **Ownership** of an item to a consumer, directly from a producer or from a queue.
 
 **Discard**:
-The end of a queue's **Ownership** of an accepted item without a **Handoff**. The application receives the item once and can recover it.
+The end of a queue's **Ownership** of an item without a **Handoff**, also if the queue took the item only to discard it. The application receives the item once and can recover it. After a rejection, the producer keeps the item instead.
 
 **Item expiration**:
 The point when an accepted item ceases to be eligible for **Handoff** because its time in the queue has run out.

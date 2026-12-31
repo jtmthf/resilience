@@ -1,10 +1,12 @@
 // ES-only consumers can compose the public packages without host ambient types.
 import {
   Queue,
+  QueueFullError,
   WaiterLimitError,
   type AcceptedItem,
   type DequeuedItem,
   type DequeueResult,
+  type DiscardedItem,
   type EnqueueResult,
   type QueueCapacity,
   type QueueEvent,
@@ -450,7 +452,7 @@ const queue = new Queue<string | undefined>({
   onEvent: (event) => events.push(event),
   onDiscard: (value) => discarded.push(value),
 })
-export const enqueued: Promise<AcceptedItem> = queue.enqueue('a', waitOptions)
+export const enqueued: Promise<AcceptedItem | DiscardedItem> = queue.enqueue('a', waitOptions)
 export const dequeued: Promise<DequeuedItem<string | undefined>> = queue.dequeue(waitOptions)
 export const takenNow: DequeueResult<string | undefined> = queue.tryDequeue()
 // @ts-expect-error check for an item before reading its value
@@ -465,8 +467,15 @@ const bounded = new Queue({
 export const offered: EnqueueResult = bounded.tryEnqueue('a')
 export const refused: boolean = WaiterLimitError.is(offered)
 const rendezvous = new Queue<string>({ capacity: { count: 0 }, waiters: { producers: 1 } })
-export const confirmed: Promise<AcceptedItem> = rendezvous.enqueue('a', waitOptions)
+export const confirmed: Promise<AcceptedItem | DiscardedItem> = rendezvous.enqueue('a', waitOptions)
 export const received: DequeueResult<string> = rendezvous.tryDequeue()
+const evicting = new Queue<string>({
+  capacity: { count: 1 },
+  overflow: ({ incoming, buffered }) =>
+    incoming.value === '' ? { kind: 'discard' } : { kind: 'evict', entries: buffered },
+})
+export const replaced: Promise<AcceptedItem | DiscardedItem> = evicting.enqueue('a', waitOptions)
+export const refusedWhenFull: boolean = QueueFullError.is(replaced)
 // @ts-expect-error the weight function decides what the queue holds
 bounded.tryEnqueue(1)
 export const iterator: QueueIterator<string | undefined> = queue.items(waitOptions)

@@ -66,6 +66,15 @@ reject, discard the incoming item or nominate one or more buffered entries for e
 against count and weight limits before removing anything. Commit all evictions and insertion together.
 After commit, invoke discard handling once per discarded item and report callback failures separately.
 
+A strategy decides once for each value that would have to wait, including one that waiting producers keep from
+fitting. Evicting lets the incoming item pass those producers, because it makes its own space. They keep their order
+and use what is left. `enqueue` fulfills whenever the queue took responsibility for the item, as `accepted` or
+`discarded`, and rejects whenever the producer keeps it, so refusal is a `QueueFullError`. An immediate enqueue
+reports refusal as `full`. Victims that make too little room fail with a `RangeError` and any other invalid action
+with a `TypeError`. A strategy cannot enqueue, dequeue, close or
+dispose, but can still interrupt waits. An enqueue made synchronously during a delivery can wait for the space
+that follows, but any other strategy applies at once.
+
 Serve waiting producers and waiting consumers in FIFO order independently of buffered item ordering.
 For positive count capacity, default the waiting producer limit to that capacity and allow an override.
 Weight-only and rendezvous queues require an explicit producer limit to enable blocking producers.

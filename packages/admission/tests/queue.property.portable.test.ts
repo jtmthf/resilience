@@ -11,7 +11,15 @@ import {
 import { DeadlineExceededError } from '@resiliencejs/cancellation'
 import { ClosedError } from '@resiliencejs/sync'
 import { describe, expect, it } from '@fixture/test-runner'
-import { Queue, WaiterLimitError, type DequeueResult, type QueueOptions } from '../src/index.js'
+import {
+  Queue,
+  QueueFullError,
+  WaiterLimitError,
+  type DequeueResult,
+  type OverflowAction,
+  type QueueOptions,
+  type QueueOverflow,
+} from '../src/index.js'
 import { lateScope } from './late-clock.js'
 
 const keys = [0, 1, 2, 3, 4, 5]
@@ -75,7 +83,18 @@ const describeResult = (result: DequeueResult<number>) =>
 /** Every third value weighs twice as much as the others. */
 const weigh = (value: number) => (value % 3 === 0 ? 2 : 1)
 
+/** Decides by value: wait, discard, evict the newest value, or evict all but the oldest. */
+function decide({ incoming, buffered }: QueueOverflow<number>): OverflowAction<number> {
+  if (incoming.value % 4 === 0) return { kind: 'wait' }
+  if (incoming.value % 4 === 1) return { kind: 'discard' }
+  const victims = incoming.value % 4 === 2 ? buffered.slice(-1) : buffered.slice(1)
+  return victims.length === 0
+    ? { kind: 'reject' }
+    : { kind: 'evict', entries: victims.toReversed() }
+}
+
 interface Limits {
+  readonly overflow?: 'reject' | 'discard-incoming' | 'evict-oldest' | 'custom'
   readonly count: number
   readonly weight: number
   readonly producers: number
@@ -202,8 +221,37 @@ class QueueRules {
     return 'accepted'
   }
 
+  /** What happens to a value that would have to wait, or undefined if it waits. */
+  #overflow(value: number): string | undefined {
+    const { overflow, count, weight } = this.#limits
+    const { buffer } = this
+    if (overflow === 'reject') return 'full'
+    if (overflow === 'discard-incoming') return this.#discard(value)
+    if (overflow === 'evict-oldest') {
+      while (!this.#fits(value)) this.discarded.push(...buffer.splice(0, 1))
+    } else if (overflow === 'custom' && value % 4 !== 0) {
+      if (value % 4 === 1) return this.#discard(value)
+      const victims = value % 4 === 2 ? buffer.slice(-1) : buffer.slice(1)
+      if (victims.length === 0) return 'full'
+      const left = buffer.filter((other) => !victims.includes(other))
+      const total = left.reduce((sum, other) => sum + weigh(other), weigh(value))
+      if (left.length >= count || total > weight) return 'invalid'
+      buffer.splice(0, buffer.length, ...left)
+      this.discarded.push(...victims)
+    } else return undefined
+    buffer.push(value)
+    this.#deliver()
+    return 'accepted'
+  }
+
+  #discard(value: number): string {
+    this.discarded.push(value)
+    return 'discarded'
+  }
+
   tryEnqueue(): void {
-    this.immediate.push(this.#offer(this.#sent++) ?? 'full')
+    const value = this.#sent++
+    this.immediate.push(this.#offer(value) ?? this.#overflow(value) ?? 'full')
   }
 
   #interruption(key: number): string | undefined {
@@ -217,7 +265,11 @@ class QueueRules {
 
   enqueue(key: number): void {
     const value = this.#sent++
-    const settled = this.#interruption(key) ?? this.#offer(value, key) ?? this.#crowded('producer')
+    const settled =
+      this.#interruption(key) ??
+      this.#offer(value, key) ??
+      this.#overflow(value) ??
+      this.#crowded('producer')
     this.waits.push({ side: 'producer', key, value, outcome: settled ?? 'pending' })
   }
 
@@ -326,6 +378,8 @@ class QueueRules {
 function describeFailure(reason: unknown): string {
   if (ClosedError.is(reason)) return 'closed'
   if (WaiterLimitError.is(reason)) return 'crowded'
+  if (QueueFullError.is(reason)) return 'full'
+  if (reason instanceof RangeError) return 'invalid'
   return reason instanceof DeadlineExceededError ? 'expired' : String(reason)
 }
 
@@ -348,6 +402,23 @@ describe('Queue properties', () => {
       'a rendezvous',
       { ...unbounded, count: 0, producers: 2, consumers: 2 },
       { capacity: { count: 0 }, waiters: { producers: 2, consumers: 2 } },
+    ],
+    ...(['reject', 'discard-incoming', 'evict-oldest'] as const).map(
+      (overflow): [string, Limits, QueueOptions<number>] => [
+        `a full (${overflow})`,
+        { ...unbounded, count: 3, weight: 4, overflow },
+        { capacity: { count: 3, weight: 4 }, overflow },
+      ],
+    ),
+    [
+      'a full (custom)',
+      { ...unbounded, count: 3, weight: 4, producers: 2, overflow: 'custom' },
+      { capacity: { count: 3, weight: 4 }, waiters: { producers: 2 }, overflow: decide },
+    ],
+    [
+      'a rejecting rendezvous',
+      { ...unbounded, count: 0, overflow: 'reject' },
+      { capacity: { count: 0 }, overflow: 'reject' },
     ],
   ])('%s queue gives each value one owner in arrival order', async (_name, limits, options) => {
     await assert(
@@ -374,7 +445,7 @@ describe('Queue properties', () => {
               outcome = describeFailure(error)
             }
             immediate.push(outcome)
-            if (outcome !== 'accepted') kept.push(value)
+            if (outcome !== 'accepted' && outcome !== 'discarded') kept.push(value)
           },
           close: () => queue.close(),
           dispose: () => queue.dispose(),

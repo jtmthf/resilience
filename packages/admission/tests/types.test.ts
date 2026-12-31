@@ -5,10 +5,14 @@ import {
   type AcceptedItem,
   type DequeuedItem,
   type DequeueResult,
+  type DiscardedItem,
   type DiscardReason,
   type EnqueueResult,
+  type OverflowAction,
+  type QueueEntry,
   type QueueEvent,
   type QueueIterator,
+  type QueueOverflow,
   type QueueSnapshot,
 } from '../src/index.js'
 
@@ -35,6 +39,20 @@ export function rejectedUsage(queue: Queue<string>, controller: AbortController)
   new Queue<string>({ weight: (value) => value })
   // @ts-expect-error limit producers and consumers separately
   new Queue({ waiters: 5 })
+  // @ts-expect-error the strategy has another name
+  new Queue({ capacity: { count: 1 }, overflow: 'drop' })
+  // @ts-expect-error a strategy decides synchronously
+  new Queue({ capacity: { count: 1 }, overflow: () => Promise.resolve({ kind: 'wait' }) })
+  // @ts-expect-error an eviction names its entries
+  new Queue({ capacity: { count: 1 }, overflow: () => ({ kind: 'evict' }) })
+  new Queue<string>({
+    capacity: { count: 1 },
+    overflow: ({ buffered }) => {
+      // @ts-expect-error the view is read-only
+      buffered.length = 0
+      return { kind: 'evict', entries: buffered }
+    },
+  })
   // @ts-expect-error the handler must accept every value that the queue holds
   new Queue<string | number>({ onDiscard: (value: string) => value })
 }
@@ -43,7 +61,7 @@ it('carries the value type from the type argument to every result', () => {
   const queue = new Queue<string | undefined>()
   const options: WaitOptions = {}
   expectTypeOf(queue.tryEnqueue('a')).toEqualTypeOf<EnqueueResult>()
-  expectTypeOf(queue.enqueue('b', options)).toEqualTypeOf<Promise<AcceptedItem>>()
+  expectTypeOf(queue.enqueue('b', options)).toEqualTypeOf<Promise<AcceptedItem | DiscardedItem>>()
   expectTypeOf(queue.dequeue(options)).toEqualTypeOf<Promise<DequeuedItem<string | undefined>>>()
   expectTypeOf(queue.snapshot()).toEqualTypeOf<QueueSnapshot>()
   const taken = queue.tryDequeue()
@@ -82,7 +100,7 @@ it('infers the value from an annotated weight function', async () => {
   expectTypeOf(queue).toEqualTypeOf<Queue<{ cost: number }>>()
   expect(await queue.enqueue({ cost: 2 })).toEqual({ kind: 'accepted' })
   const refused = queue.tryEnqueue({ cost: 2 })
-  expectTypeOf(refused.kind).toEqualTypeOf<'accepted' | 'full'>()
+  expectTypeOf(refused.kind).toEqualTypeOf<'accepted' | 'discarded' | 'full'>()
   expect(refused.kind).toBe('full')
 })
 
@@ -90,7 +108,7 @@ it('gives a queue without a buffer the same types as any other', async () => {
   const queue = new Queue<string>({ capacity: { count: 0 }, waiters: { producers: 1 } })
   expectTypeOf(queue).toEqualTypeOf<Queue<string>>()
   const confirmed = queue.enqueue('a')
-  expectTypeOf(confirmed).toEqualTypeOf<Promise<AcceptedItem>>()
+  expectTypeOf(confirmed).toEqualTypeOf<Promise<AcceptedItem | DiscardedItem>>()
   expect(queue.tryDequeue()).toEqual({ kind: 'item', value: 'a' })
   expect(await confirmed).toEqual({ kind: 'accepted' })
 })
@@ -111,6 +129,33 @@ it('passes the value and reason to an inline discard handler', () => {
       expectTypeOf(reason).toEqualTypeOf<DiscardReason>()
     },
   })
+})
+
+it('passes typed entries to an inline overflow strategy', () => {
+  const queue = new Queue<string>({
+    capacity: { count: 1 },
+    overflow: ({ incoming, buffered }) => {
+      expectTypeOf(incoming).toEqualTypeOf<QueueEntry<string>>()
+      expectTypeOf(buffered).toEqualTypeOf<readonly QueueEntry<string>[]>()
+      if (incoming.value === 'optional') return { kind: 'discard' }
+      return { kind: 'evict', entries: buffered.filter(({ value }) => value !== incoming.value) }
+    },
+  })
+  queue.tryEnqueue('a')
+  expect(queue.tryEnqueue('b').kind).toBe('accepted')
+  expect(queue.tryEnqueue('optional').kind).toBe('discarded')
+})
+
+it('infers the value from an annotated overflow strategy', () => {
+  const overflow = ({ buffered }: QueueOverflow<number>): OverflowAction<number> => ({
+    kind: 'evict',
+    entries: buffered,
+  })
+  const queue = new Queue({ capacity: { count: 1 }, overflow })
+  expectTypeOf(queue).toEqualTypeOf<Queue<number>>()
+  queue.tryEnqueue(1)
+  queue.tryEnqueue(2)
+  expect(queue.tryDequeue()).toEqual({ kind: 'item', value: 2 })
 })
 
 it('gives a loop the value type, without awaiting queued promises', async () => {

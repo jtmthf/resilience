@@ -1,0 +1,269 @@
+import type { WaitOptions } from '@resiliencejs/sync'
+import { interruptionOf } from '@resiliencejs/sync/internal'
+import type { QueueCapacity } from './bounds.js'
+import type { Delivery } from './delivery.js'
+import type { Discards } from './discards.js'
+import type { Item, ItemBuffer } from './item-buffer.js'
+import {
+  ACCEPTED,
+  DISCARDED,
+  FULL,
+  type AcceptedItem,
+  type DiscardedItem,
+  type EnqueueResult,
+} from './results.js'
+import { closedError, type Weighed } from './waits.js'
+
+/** A value and what it counts towards `capacity.weight`. */
+export interface QueueEntry<T> {
+  readonly value: T
+  readonly weight: number
+}
+
+/** What a custom strategy decides about. Read it before the strategy returns. */
+export interface QueueOverflow<T> {
+  /** The value that would have to wait. Its producer still owns it. */
+  readonly incoming: QueueEntry<T>
+  /** What the queue holds, oldest first. */
+  readonly buffered: readonly QueueEntry<T>[]
+}
+
+/** What to do with the incoming value. */
+export type OverflowAction<T> =
+  /** Let its producer wait. `tryEnqueue()` returns `full` instead. */
+  | { readonly kind: 'wait' }
+  /** Leave the value with its producer. */
+  | { readonly kind: 'reject' }
+  /** Take the value and pass it to `onDiscard`. */
+  | { readonly kind: 'discard' }
+  /**
+   * Replace these entries of `buffered` with the value and pass theirs to
+   * `onDiscard`. There must be at least one, and enough to make room.
+   */
+  | { readonly kind: 'evict'; readonly entries: readonly QueueEntry<T>[] }
+
+/**
+ * What a full queue does with a value that would have to wait:
+ *
+ * - `wait` lets its producer wait
+ * - `reject` leaves the value with its producer
+ * - `discard-incoming` passes the value to `onDiscard`
+ * - `evict-oldest` passes as many of the oldest values to `onDiscard` as it takes to make room
+ *
+ * A function decides for each value. It has to return synchronously and cannot
+ * enqueue, dequeue, close or dispose. If it throws, or its action is invalid, the enqueue fails
+ * with that error and the queue stays as it was.
+ */
+export type OverflowStrategy<T> =
+  | 'wait'
+  | 'reject'
+  | 'discard-incoming'
+  | 'evict-oldest'
+  | ((overflow: QueueOverflow<T>) => OverflowAction<T>)
+
+/** @throws {TypeError} if the strategy is unknown or can never take effect. */
+export function strategyOf<T>(options: {
+  readonly capacity?: QueueCapacity | undefined
+  readonly overflow?: OverflowStrategy<T> | undefined
+}): OverflowStrategy<T> {
+  const { capacity, overflow } = options
+  if (overflow === undefined) return 'wait'
+  if (capacity === undefined) throw new TypeError('overflow has no effect without a capacity')
+  if (typeof overflow === 'function') return overflow
+  switch (overflow) {
+    case 'evict-oldest':
+      if (capacity.count !== 0) return overflow
+      throw new TypeError('A queue that holds no values has none to evict')
+    case 'wait':
+    case 'reject':
+    case 'discard-incoming':
+      return overflow
+    default:
+      throw new TypeError('Expected overflow to be a function or the name of a strategy')
+  }
+}
+
+/** Whether the strategy can make producers wait. */
+export const canWait = <T>(strategy: OverflowStrategy<T>): boolean =>
+  strategy === 'wait' || typeof strategy === 'function'
+
+/** A buffered value as a custom strategy sees it. Only the queue can tell which item it stands for. */
+class BufferedEntry<T> implements QueueEntry<T> {
+  readonly value: T
+  readonly weight: number
+  readonly #item: Item<T>
+
+  constructor(item: Item<T>) {
+    this.value = item.value
+    this.weight = item.weight
+    this.#item = item
+  }
+
+  static #isOwn<T>(entry: QueueEntry<T>): entry is BufferedEntry<T> {
+    return entry instanceof BufferedEntry
+  }
+
+  /** @throws {TypeError} if a strategy made the entry up. */
+  static itemOf<T>(entry: QueueEntry<T>): Item<T> {
+    if (BufferedEntry.#isOwn(entry)) return entry.#item
+    throw new TypeError('Only entries of the buffered values can be evicted')
+  }
+}
+
+/** Lists the buffered values only for strategies that look at them. */
+class OverflowView<T> implements QueueOverflow<T> {
+  readonly incoming: QueueEntry<T>
+  readonly #buffer: ItemBuffer<T>
+  #buffered: readonly QueueEntry<T>[] | undefined
+
+  constructor({ value, weight }: Weighed<T>, buffer: ItemBuffer<T>) {
+    // A copy, because the queue goes by the value and weight of the original.
+    this.incoming = { value, weight }
+    this.#buffer = buffer
+  }
+
+  get buffered(): readonly QueueEntry<T>[] {
+    this.#buffered ??= this.#buffer.toArray().map((item) => new BufferedEntry(item))
+    return this.#buffered
+  }
+}
+
+/** A valid action, with the items to evict in place of their entries. */
+type Decision<T> =
+  | Exclude<OverflowAction<T>, { readonly kind: 'evict' }>
+  | { readonly kind: 'evict'; readonly items: ReadonlySet<Item<T>> }
+
+const WAIT = { kind: 'wait' } as const
+const REJECT = { kind: 'reject' } as const
+const DISCARD = { kind: 'discard' } as const
+
+/** @throws {TypeError} if the action has the wrong shape. */
+function decisionOf<T>(action: OverflowAction<T>): Decision<T> {
+  switch (action.kind) {
+    case 'wait':
+      return WAIT
+    case 'reject':
+      return REJECT
+    case 'discard':
+      return DISCARD
+    case 'evict': {
+      const listed = Array.from(action.entries, (entry) => BufferedEntry.itemOf(entry))
+      const items = new Set(listed)
+      if (items.size === 0) throw new TypeError('An eviction needs at least one entry')
+      if (items.size === listed.length) return { kind: 'evict', items }
+      throw new TypeError('An entry can be evicted only once')
+    }
+    default:
+      throw new TypeError('Expected the overflow strategy to return an action')
+  }
+}
+
+interface OverflowParts<T> {
+  readonly buffer: ItemBuffer<T>
+  readonly discards: Discards<T>
+  readonly delivery: Delivery
+  readonly isClosed: () => boolean
+}
+
+/** Applies the strategy of one queue. Its queue publishes the change, runs the delivery and handles discards. */
+export class Overflow<T> {
+  /** Whether values that overflow always stay with their producer, so that the queue never changes. */
+  readonly passive: boolean
+  readonly #strategy: OverflowStrategy<T>
+  readonly #parts: OverflowParts<T>
+  #deciding = false
+
+  constructor(strategy: OverflowStrategy<T>, parts: OverflowParts<T>) {
+    this.passive = strategy === 'wait' || strategy === 'reject'
+    this.#strategy = strategy
+    this.#parts = parts
+  }
+
+  /** @throws {Error} if a custom strategy is deciding, which relies on a queue that stands still. */
+  refuseReentry(): void {
+    if (this.#deciding) {
+      throw new Error('The queue cannot be used while its overflow strategy decides')
+    }
+  }
+
+  /**
+   * Refuses, discards or accepts a value that would have to wait. Returns
+   * undefined if it has to. If this throws, nothing changed.
+   */
+  apply(offer: Weighed<T>, options: WaitOptions | undefined): EnqueueResult | undefined {
+    const strategy = this.#strategy
+    if (typeof strategy === 'function') {
+      const decision = this.#consult(strategy, offer)
+      // This can run listeners that use the queue, so the decision is only validated afterwards.
+      const interruption = interruptionOf(options)
+      if (interruption !== undefined) throw interruption.reason
+      if (this.#parts.isClosed()) throw closedError()
+      return this.#carryOut(decision, offer)
+    }
+    switch (strategy) {
+      case 'wait':
+        return undefined
+      case 'reject':
+        return FULL
+      case 'discard-incoming':
+        return this.#discard(offer)
+      case 'evict-oldest':
+        this.#evictOldest(offer.weight)
+        return this.#accept(offer)
+    }
+  }
+
+  #consult(
+    strategy: (overflow: QueueOverflow<T>) => OverflowAction<T>,
+    offer: Weighed<T>,
+  ): Decision<T> {
+    const { buffer, delivery } = this.#parts
+    const wasRunning = delivery.pause()
+    this.#deciding = true
+    try {
+      // Reading the action can run application code too.
+      return decisionOf(strategy(new OverflowView(offer, buffer)))
+    } finally {
+      this.#deciding = false
+      delivery.resume(wasRunning)
+    }
+  }
+
+  #carryOut(decision: Decision<T>, offer: Weighed<T>): EnqueueResult | undefined {
+    switch (decision.kind) {
+      case 'wait':
+        return undefined
+      case 'reject':
+        return FULL
+      case 'discard':
+        return this.#discard(offer)
+      case 'evict':
+        for (const item of this.#parts.buffer.victims(decision.items, offer.weight)) {
+          this.#evict(item)
+        }
+        return this.#accept(offer)
+    }
+  }
+
+  #accept({ value, weight }: Weighed<T>): AcceptedItem {
+    this.#parts.buffer.push(value, weight)
+    return ACCEPTED
+  }
+
+  #discard({ value }: Weighed<T>): DiscardedItem {
+    this.#parts.discards.add(value, 'overflow')
+    return DISCARDED
+  }
+
+  #evictOldest(weight: number): void {
+    const { buffer } = this.#parts
+    for (let item = buffer.first; item !== undefined && !buffer.fits(weight); item = buffer.first) {
+      this.#evict(item)
+    }
+  }
+
+  #evict(item: Item<T>): void {
+    this.#parts.buffer.delete(item)
+    this.#parts.discards.add(item.value, 'overflow')
+  }
+}

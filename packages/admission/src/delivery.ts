@@ -39,6 +39,18 @@ export class Delivery {
     }
   }
 
+  /** Takes no steps until {@link resume} receives what this returns. */
+  pause(): boolean {
+    const running = this.#running
+    this.#running = true
+    return running
+  }
+
+  /** Allows steps again. The caller has to run the loop afterwards. */
+  resume(wasRunning: boolean): void {
+    this.#running = wasRunning
+  }
+
   /** Whether anyone in line could serve a call. Nobody can during a delivery. */
   canMeet(line: Line<unknown>): boolean {
     return !this.#running && line.first !== undefined

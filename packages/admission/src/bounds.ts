@@ -1,8 +1,8 @@
 import { checkInteger } from '@resiliencejs/sync/internal'
 
 /**
- * The most that a queue holds. It refuses or delays a value that would exceed
- * either limit. A `count` of zero makes producers hand values straight to consumers.
+ * The most that a queue holds. Its `overflow` strategy handles a value that would
+ * exceed either limit. A `count` of zero makes producers hand values straight to consumers.
  */
 export type QueueCapacity =
   | {
@@ -19,7 +19,8 @@ export interface QueueWaiters {
    * Producers waiting for space or, if the queue holds nothing, for a consumer.
    * Each holds on to one value. Zero makes `enqueue()` fail instead of waiting.
    * Defaults to `capacity.count` and is required if that is zero or absent.
-   * Invalid without a capacity, because nobody waits then.
+   * Invalid without a capacity or with an `overflow` strategy other than waiting
+   * or a function, because nobody waits then.
    */
   readonly producers?: number | undefined
   /** Consumers and iterators waiting for a value. Not limited by default. */
@@ -48,11 +49,17 @@ function limitOf(
   return value
 }
 
-function producerLimitOf({ capacity, waiters }: QueueBoundOptions): number {
+function producerLimitOf({ capacity, waiters }: QueueBoundOptions, canWait: boolean): number {
   const producers = limitOf(waiters?.producers, { name: 'Waiting producers', min: 0 })
   if (capacity === undefined) {
     if (producers === undefined) return 0
     throw new TypeError('waiters.producers has no effect without a capacity')
+  }
+  if (!canWait) {
+    if (producers === undefined) return 0
+    throw new TypeError(
+      'waiters.producers has no effect with an overflow strategy that never waits',
+    )
   }
   if (producers !== undefined) return producers
   if (capacity.count === undefined) {
@@ -64,8 +71,12 @@ function producerLimitOf({ capacity, waiters }: QueueBoundOptions): number {
   return capacity.count
 }
 
-/** @throws {TypeError | RangeError} if a limit is invalid or missing. */
-export function boundsOf(options: QueueBoundOptions): QueueBounds {
+/**
+ * `canWait` tells whether the overflow strategy lets producers wait.
+ *
+ * @throws {TypeError | RangeError} if a limit is invalid or missing.
+ */
+export function boundsOf(options: QueueBoundOptions, canWait: boolean): QueueBounds {
   const { capacity, waiters } = options
   const count = limitOf(capacity?.count, { name: 'Capacity count', min: 0 })
   const weight = limitOf(capacity?.weight, { name: 'Capacity weight', min: 1 })
@@ -79,7 +90,14 @@ export function boundsOf(options: QueueBoundOptions): QueueBounds {
   return {
     count: count ?? Infinity,
     weight: weight ?? Infinity,
-    producers: producerLimitOf(options),
+    producers: producerLimitOf(options, canWait),
     consumers: consumers ?? Infinity,
   }
+}
+
+/** @throws {RangeError} if the weight of a value is invalid or could never fit. */
+export function checkedWeight(weight: number, bounds: QueueBounds): number {
+  const max = Math.min(bounds.weight, Number.MAX_SAFE_INTEGER)
+  checkInteger(weight, { name: 'Weight', min: 1, max })
+  return weight
 }
