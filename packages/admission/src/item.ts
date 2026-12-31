@@ -11,6 +11,7 @@ export class RankedItem<T> implements Item<T> {
   readonly weight: number
   /** Both are set before anything reads the metadata, which never changes. */
   arrival = 0
+  /** What the order's function returned, or how it ranks if priorities age. No comparator sees that. */
   priority = 0
   #metadata: ItemMetadata | undefined
   previous: Item<T> | undefined = undefined

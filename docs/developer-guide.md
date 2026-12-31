@@ -129,7 +129,8 @@ To pass each value to exactly one consumer instead, use a [Queue](../fixtures/co
 from `@resiliencejs/admission`. Give it a [capacity](../fixtures/compat/tests/bounded-queue-example.ts) to
 slow producers down when consumers fall behind, or an
 [overflow strategy](../fixtures/compat/tests/overflow-example.ts) to refuse or discard values instead. An
-[order](../fixtures/compat/tests/order-example.ts) lets urgent values leave first. With a [capacity of zero](../fixtures/compat/tests/rendezvous-example.ts),
+[order](../fixtures/compat/tests/order-example.ts) lets urgent values leave first. Priorities can
+[age](../fixtures/compat/tests/aging-example.ts), so that others get their turn. With a [capacity of zero](../fixtures/compat/tests/rendezvous-example.ts),
 it tells a producer once a consumer has taken the value.
 
 Prefer callback helpers. If you acquire a permit yourself, release it in `finally` or use

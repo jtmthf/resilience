@@ -108,7 +108,7 @@ function decide({ incoming, buffered }: QueueOverflow<number>): OverflowAction<n
 }
 
 interface Limits {
-  readonly overflow?: 'reject' | 'discard-incoming' | 'evict-oldest' | 'custom'
+  readonly overflow?: 'reject' | 'discard-incoming' | 'evict-oldest' | 'evict-lowest' | 'custom'
   readonly order?: 'priority' | 'comparator'
   readonly count: number
   readonly weight: number
@@ -269,6 +269,22 @@ class QueueRules {
         return left.length < count && total <= weight
       })
       if (!this.#place(value, buffer.slice(0, needed + 1))) return 'incomparable'
+    } else if (overflow === 'evict-lowest') {
+      const lower = buffer
+        .filter((other) => rank(other) < rank(value))
+        .toSorted((left, right) => rank(left) - rank(right) || right - left)
+      const makesRoom = (victims: readonly number[]) => {
+        const left = buffer.filter((other) => !victims.includes(other))
+        const total = left.reduce((sum, other) => sum + weigh(other), weigh(value))
+        return left.length < count && total <= weight
+      }
+      if (!makesRoom(lower)) return this.#discard(value)
+      const needed = lower.findIndex((_, index) => makesRoom(lower.slice(0, index + 1)))
+      const victims = lower.slice(0, needed + 1)
+      this.#place(
+        value,
+        buffer.filter((other) => victims.includes(other)),
+      )
     } else if (overflow === 'custom' && value % 4 !== 0) {
       if (value % 4 === 1) return this.#discard(value)
       const victims = value % 4 === 2 ? buffer.slice(-1) : buffer.slice(1)
@@ -459,6 +475,11 @@ describe('Queue properties', () => {
         waiters: { consumers: 2 },
         order: { priority: rank },
       },
+    ],
+    [
+      'a full prioritized (evict-lowest)',
+      { ...unbounded, count: 3, weight: 4, overflow: 'evict-lowest', order: 'priority' },
+      { capacity: { count: 3, weight: 4 }, overflow: 'evict-lowest', order: { priority: rank } },
     ],
     [
       'a sorted',

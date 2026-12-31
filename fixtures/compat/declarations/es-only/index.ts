@@ -483,6 +483,16 @@ const ordered = new Queue({
 })
 export const earliest: DequeueResult<{ readonly due: number; readonly urgent?: number }> =
   ordered.tryDequeue()
+const aging = new Queue({
+  capacity: { count: 1 },
+  order: { priority: (value: { readonly urgent?: number }) => value.urgent, ageByOneEvery: '1s' },
+  overflow: 'evict-lowest',
+})
+export const oldest: DequeueResult<{ readonly urgent?: number }> = aging.tryDequeue()
+export const ageless: Queue<number> = new Queue<number>({
+  // @ts-expect-error a comparator decides alone, so nothing can age
+  order: { compare: () => 0, ageByOneEvery: '1s' },
+})
 // @ts-expect-error the order decides what the queue holds
 ordered.tryEnqueue({ urgent: 1 })
 export const refusedWhenFull: boolean = QueueFullError.is(replaced)

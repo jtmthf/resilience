@@ -31,9 +31,10 @@ it('replaces as many optional entries as an urgent one needs', async () => {
 
 it('refuses, discards or evicts with the built-in strategies', async () => {
   const discarded: string[] = []
-  const queueWith = (overflow: 'reject' | 'discard-incoming' | 'evict-oldest') => {
+  const queueWith = (overflow: 'reject' | 'discard-incoming' | 'evict-oldest' | 'evict-lowest') => {
     const queue = new Queue<string>({
       capacity: { count: 1 },
+      order: { priority: (value) => (value === 'new' ? 1 : 0) },
       overflow,
       onDiscard: (value, reason) => discarded.push(`${value} ${reason}`),
     })
@@ -43,5 +44,10 @@ it('refuses, discards or evicts with the built-in strategies', async () => {
   await expect(queueWith('reject').enqueue('new')).rejects.toBeInstanceOf(QueueFullError)
   expect(await queueWith('discard-incoming').enqueue('new')).toEqual({ kind: 'discarded' })
   expect(await queueWith('evict-oldest').enqueue('new')).toEqual({ kind: 'accepted' })
-  expect(discarded).toEqual(['new overflow', 'old for evict-oldest overflow'])
+  expect(await queueWith('evict-lowest').enqueue('new')).toEqual({ kind: 'accepted' })
+  expect(discarded).toEqual([
+    'new overflow',
+    'old for evict-oldest overflow',
+    'old for evict-lowest overflow',
+  ])
 })

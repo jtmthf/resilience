@@ -4,6 +4,7 @@ import type { QueueCapacity } from './bounds.js'
 import type { Discards } from './discards.js'
 import type { ItemBuffer } from './item-buffer.js'
 import type { Item } from './item.js'
+import type { QueueOrder } from './order.js'
 import {
   ACCEPTED,
   DISCARDED,
@@ -50,6 +51,9 @@ export type OverflowAction<T> =
  * - `reject` leaves the value with its producer
  * - `discard-incoming` passes the value to `onDiscard`
  * - `evict-oldest` passes as many of the oldest values to `onDiscard` as it takes to make room
+ * - `evict-lowest` does so with the lowest priorities, the newest first among equal ones. It
+ *   discards the incoming value instead if that would take any whose priority is not lower.
+ *   It requires `order.priority` without a comparator.
  *
  * A function decides for each value. It has to return synchronously and cannot
  * enqueue, dequeue, close or dispose. If it throws, or its action is invalid, the enqueue fails
@@ -60,21 +64,28 @@ export type OverflowStrategy<T> =
   | 'reject'
   | 'discard-incoming'
   | 'evict-oldest'
+  | 'evict-lowest'
   | ((overflow: QueueOverflow<T>) => OverflowAction<T>)
 
 /** @throws {TypeError} if the strategy is unknown or can never take effect. */
 export function strategyOf<T>(options: {
   readonly capacity?: QueueCapacity | undefined
+  readonly order?: QueueOrder<T> | undefined
   readonly overflow?: OverflowStrategy<T> | undefined
 }): OverflowStrategy<T> {
-  const { capacity, overflow } = options
+  const { capacity, order, overflow } = options
   if (overflow === undefined) return 'wait'
   if (capacity === undefined) throw new TypeError('overflow has no effect without a capacity')
   if (typeof overflow === 'function') return overflow
   switch (overflow) {
     case 'evict-oldest':
-      if (capacity.count !== 0) return overflow
-      throw new TypeError('A queue that holds no values has none to evict')
+    case 'evict-lowest':
+      if (capacity.count === 0)
+        throw new TypeError('A queue that holds no values has none to evict')
+      if (overflow === 'evict-lowest' && (order?.priority === undefined || order.compare)) {
+        throw new TypeError('evict-lowest requires an order that uses only priorities')
+      }
+      return overflow
     case 'wait':
     case 'reject':
     case 'discard-incoming':
@@ -202,6 +213,8 @@ export class Overflow<T> {
         return this.#discard(offer)
       case 'evict-oldest':
         return this.#replace(offer)
+      case 'evict-lowest':
+        return this.#displace(offer)
     }
   }
 
@@ -239,6 +252,20 @@ export class Overflow<T> {
     const item = buffer.place(value, weight)
     if (victims === undefined) this.#evictOldest(weight)
     else for (const victim of victims) this.#evict(victim)
+    buffer.add(item)
+    return ACCEPTED
+  }
+
+  /** Accepts the value in place of lower priorities, or discards it if they do not make enough room. */
+  #displace(offer: Weighed<T>): EnqueueResult {
+    const { buffer } = this.#parts
+    const item = buffer.place(offer.value, offer.weight)
+    const victims = buffer.outranked(item)
+    if (victims === undefined) {
+      buffer.withdraw(item)
+      return this.#discard(offer)
+    }
+    for (const victim of victims) this.#evict(victim)
     buffer.add(item)
     return ACCEPTED
   }

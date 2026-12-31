@@ -3,7 +3,8 @@
 Pass values from producers to consumers with explicit ownership. Queues work without execution
 policies and behave the same on every supported host.
 
-Install with `npm install @resiliencejs/admission @resiliencejs/sync @resiliencejs/cancellation` and use
+Install with
+`npm install @resiliencejs/admission @resiliencejs/sync @resiliencejs/cancellation @resiliencejs/time` and use
 ESM imports.
 
 ## Queues
@@ -160,16 +161,25 @@ runs on every supported host.
 A value overflows if it would have to wait: it does not fit, or earlier producers still wait. `overflow` decides
 what happens to it.
 
-| `overflow`           | A value that overflows                                   | `tryEnqueue()` | `enqueue()`                     |
-| -------------------- | -------------------------------------------------------- | -------------- | ------------------------------- |
-| `'wait'` (default)   | Waits for space                                          | `full`         | Waits                           |
-| `'reject'`           | Stays with its producer                                  | `full`         | Rejects with a `QueueFullError` |
-| `'discard-incoming'` | Is passed to `onDiscard`                                 | `discarded`    | Resolves to `discarded`         |
-| `'evict-oldest'`     | Replaces as many of the oldest values as it takes to fit | `accepted`     | Resolves to `accepted`          |
-| A function           | Whichever of these the function chooses for it           | Any of these   | Any of these                    |
+| `overflow`           | A value that overflows                                                                    | `tryEnqueue()`            | `enqueue()`                     |
+| -------------------- | ----------------------------------------------------------------------------------------- | ------------------------- | ------------------------------- |
+| `'wait'` (default)   | Waits for space                                                                           | `full`                    | Waits                           |
+| `'reject'`           | Stays with its producer                                                                   | `full`                    | Rejects with a `QueueFullError` |
+| `'discard-incoming'` | Is passed to `onDiscard`                                                                  | `discarded`               | Resolves to `discarded`         |
+| `'evict-oldest'`     | Replaces as many of the oldest values as it takes to fit                                  | `accepted`                | Resolves to `accepted`          |
+| `'evict-lowest'`     | Replaces as many of the lowest priorities as it takes to fit, or is passed to `onDiscard` | `accepted` or `discarded` | Resolves to either              |
+| A function           | Whichever of these the function chooses for it                                            | Any of these              | Any of these                    |
 
 If `enqueue()` rejects, the producer still owns the value. If it resolves, even to `{ kind: 'discarded' }`, the
 queue took responsibility for it. Discarded values go to `onDiscard` with the reason `'overflow'`.
+
+`'evict-lowest'` needs an [`order`](#choosing-what-leaves-first) with a `priority` and no comparator.
+
+- It evicts only priorities lower than that of the incoming value, starting with the lowest and, among equal ones,
+  with the newest. If all of those together would not make enough room, it evicts nothing and discards the
+  incoming value.
+- If priorities [age](#letting-priorities-age), it goes by what they have grown to.
+- If the `priority` function fails, the enqueue fails and nothing is evicted or discarded.
 
 A function sees the `incoming` entry and the `buffered` ones, oldest first, each with its `value` and `weight`.
 It returns one of these actions:
@@ -243,12 +253,12 @@ runs on every supported host.
 - The function needs `waiters.producers` wherever waiting does. The other strategies never let a producer wait, so
   they refuse that option.
 - [Without a buffer](#handing-values-over-directly), a value overflows if no consumer waits. There is nothing to
-  evict, so `'evict-oldest'` is invalid.
+  evict, so `'evict-oldest'` and `'evict-lowest'` are invalid.
 
 A value that is being passed to a waiting consumer still takes up space. If it fills the queue, or the queue has no
 buffer, a value that an abort listener, clock or observer enqueues at that moment overflows, although another
 consumer may wait. `enqueue()` can then still wait its turn, but every other strategy applies at once, and
-`'evict-oldest'` can evict the value being passed on. Use `queueMicrotask()` to enqueue after the handoff instead.
+`'evict-oldest'` or `'evict-lowest'` can evict the value being passed on. Use `queueMicrotask()` to enqueue after the handoff instead.
 
 Do not enqueue a value again from `onDiscard` if that would evict another. Each eviction would cause the next.
 
@@ -310,10 +320,91 @@ runs on every supported host.
   `enqueue()` that is already being accepted without a wait comes too late.
 - Producers and consumers are still served in the order they started to wait. The order affects only values that
   the queue holds, so an urgent one waits its turn for space.
-- Values that keep being overtaken can stay forever. Nothing raises their rank over time.
+- Values that keep being overtaken can stay forever, unless their [priorities age](#letting-priorities-age).
 - `'evict-oldest'`, the `buffered` entries of an [overflow function](#choosing-what-overflows) and disposal still
   go by arrival.
 - [Without a buffer](#handing-values-over-directly) there is nothing to order, so `order` is invalid.
+
+### Letting priorities age
+
+Set `ageByOneEvery` to a duration to raise the priority of a value by one for each such duration that it has been
+in the queue. The priority rises continuously, not in steps.
+
+```ts
+import { Queue } from '@resiliencejs/admission'
+import type { WaitOptions } from '@resiliencejs/sync'
+import type { Clock } from '@resiliencejs/time'
+
+export interface Ticket {
+  readonly id: string
+  readonly severity: 'outage' | 'bug' | 'question'
+}
+
+export interface SupportDeskOptions {
+  readonly maxTickets: number
+  /** Receives each ticket that has to go elsewhere, because more pressing ones fill the desk. */
+  readonly refer: (ticket: Ticket) => void | Promise<void>
+  /** Measures how long tickets wait. Tests can control it. */
+  readonly time?: Pick<Clock, 'monotonicNow'> | undefined
+}
+
+const priorities = { outage: 4, bug: 1, question: 0 }
+
+/** Answers the most pressing tickets first, without making the others wait forever. */
+export class SupportDesk {
+  readonly #tickets: Queue<Ticket>
+
+  constructor({ maxTickets, refer, time }: SupportDeskOptions) {
+    this.#tickets = new Queue<Ticket>({
+      capacity: { count: maxTickets },
+      // After four hours, a question is as pressing as a new outage.
+      order: { priority: ({ severity }) => priorities[severity], ageByOneEvery: '1h' },
+      overflow: 'evict-lowest',
+      onDiscard: refer,
+      time,
+    })
+  }
+
+  /** Returns false if the desk is full of tickets that are at least as pressing. This one is then referred. */
+  open(ticket: Ticket): boolean {
+    return this.#tickets.tryEnqueue(ticket).kind === 'accepted'
+  }
+
+  /** Answers tickets until the desk is closed and none are left. */
+  async work(answer: (ticket: Ticket) => Promise<void>, options?: WaitOptions): Promise<void> {
+    for await (const ticket of this.#tickets.items(options)) await answer(ticket)
+  }
+
+  close(): void {
+    this.#tickets.close()
+  }
+}
+```
+
+The [tested example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/aging-example.ts)
+runs on every supported host.
+
+A value can be overtaken only by those that arrive before it has made up the difference in priority. With an
+interval of one hour, a priority of 0 is behind a priority of 4 for four hours and ahead of any that arrive later.
+Every value is therefore delivered eventually, as long as:
+
+- consumers keep taking values
+- `priority` never returns more than some fixed maximum. One that grows with time, such as a timestamp, can
+  outrun the aging
+- only finitely many values arrive in any period
+- the value is not evicted. `'evict-lowest'` can still evict an old one for others that rank higher
+
+How long that takes depends on how many values arrive in the meantime and how fast consumers are.
+
+- All priorities rise at the same rate, so the order of two values never changes while both wait. The queue reads
+  the clock once, when it accepts a value, and never to deliver or evict one.
+- Values that have become equal leave in the order they arrived. Priorities count to the nearest nanosecond of
+  waiting that they are worth, so a smaller difference is a tie.
+- A value ages from when the queue accepts it. The time that its producer waited for space does not count.
+- Pass `time` to use another monotonic clock, such as a virtual one in tests. It must never go back. If it fails,
+  the enqueue fails and the producer keeps the value.
+- A priority that is too large to convert to nanoseconds is refused with a `RangeError`.
+- Aging needs a `priority`. It is invalid with `compare`, which decides alone.
 
 ### Handing values over directly
 

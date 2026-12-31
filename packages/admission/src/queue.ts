@@ -90,7 +90,7 @@ export class Queue<T> {
    *
    * @throws {ClosedError} if the queue is closed.
    * @throws whatever a custom overflow strategy throws, or an error if its action is invalid.
-   * @throws whatever `order` throws, or an error if it returns something invalid.
+   * @throws whatever `order` or its clock throws, or an error if either returns something invalid.
    * @throws {RangeError} if the value weighs more than the queue can ever hold.
    */
   tryEnqueue(value: T): EnqueueResult {
@@ -106,7 +106,7 @@ export class Queue<T> {
    * - with a {@link ClosedError} if the queue is closed first
    * - with a {@link QueueFullError} if the overflow strategy rejects the value
    * - with the error of a custom overflow strategy that throws or returns an invalid action
-   * - with the error of an `order` function that throws or returns something invalid, even after a wait
+   * - with the error of an `order` function or its clock that throws or returns something invalid, even after a wait
    * - with a {@link WaiterLimitError} if too many producers already wait
    * - with a `RangeError` if the value weighs more than the queue can ever hold
    *

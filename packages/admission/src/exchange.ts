@@ -36,9 +36,13 @@ export class Exchange<T> {
 
   /** `canWait` tells whether the overflow strategy lets producers wait. */
   constructor(options: QueueOptions<T>, canWait: boolean) {
-    const { onDiscard, onEvent, order } = options
+    const { onDiscard, onEvent, order, time } = options
     this.bounds = boundsOf(options, canWait)
-    this.buffer = new ItemBuffer(this.bounds, order && new Ranking(order, this.standstill))
+    const { standstill } = this
+    this.buffer = new ItemBuffer(
+      this.bounds,
+      order && new Ranking(order, { standstill, clock: time }),
+    )
     this.waits = new Waits(this.bounds)
     this.diagnostics = new Diagnostics(onEvent, {
       buffer: this.buffer,

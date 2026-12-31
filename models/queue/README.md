@@ -242,7 +242,9 @@ Ranking runs application code, which can fail but cannot use the queue, so the m
 | `Fail`     | Ranking the value fails, which rejects the `enqueue()` of its producer. The loop goes on to the next one                           |
 | `Serve`    | As in `Fifo.tla`. Reading the clock of the consumer can add a value that ranks higher, so the implementation chooses it afterwards |
 
-A producer that is interrupted while its value is ranked keeps it. In the model, that is an `Interrupt` before the loop's turn. The model discards items by rank on disposal, while the implementation discards them by arrival. The combination with [overflow strategies](#overflow) is left to the property test, because an eviction also ranks the incoming value before it changes anything.
+A producer that is interrupted while its value is ranked keeps it. In the model, that is an `Interrupt` before the loop's turn. The model discards items by rank on disposal, while the implementation discards them by arrival. An eviction also ranks the incoming value before it changes anything. [`Displace.tla`](#displace) covers the one that goes by rank, and the property test covers the others.
+
+The ranks also cover [aging](../../packages/admission/src/aging.ts) priorities. All of them rise at the same rate, so the order of two items is fixed once the later one is accepted. The [aging tests](../../packages/admission/tests/aging.portable.test.ts) check that this agrees with computing each priority at the instant of a selection.
 
 ### Properties
 
@@ -273,3 +275,44 @@ Items have one of two ranks. One consumer waits.
 | [`newest-tie`](Order.newest-tie.cfg)       | Put an item behind those that rank the same           | `BestFirst`          |
 | [`accept-failed`](Order.accept-failed.cfg) | Leave an item that cannot be ranked with its producer | `ProducerOwnership`  |
 | [`fail-quietly`](Order.fail-quietly.cfg)   | Go on with the next producer after a failure          | `NoStrandedProducer` |
+
+## Displace
+
+[`Displace.tla`](Displace.tla) extends `Order.tla` with `'evict-lowest'`. An item that does not fit replaces items that rank lower. If those would not make enough room, it is discarded and nothing else changes. No producer waits with this strategy.
+
+| Action          | Implementation behavior                                                                                                                                      |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Displace`      | `enqueue()` or `tryEnqueue()` ranks a value that does not fit, then evicts from the end of the order or discards the value. No application code runs between |
+| `HandleDiscard` | `onDiscard` receives one value, whether or not the queue is still open                                                                                       |
+
+A value whose priority or clock fails changes nothing, so it needs no action. The [eviction tests](../../packages/admission/tests/evict-lowest.portable.test.ts) replay the counterexamples, and the [property test](../../packages/admission/tests/queue.property.portable.test.ts) runs the strategy with random operations.
+
+### Properties
+
+`Bounded`, `Conservation`, `NoStrandedConsumer`, `InterruptionWins`, `ArrivalOrder`, `IntakeEnds`, `Exhaustion`, `BestFirst`, `Progress` and `Completion` have the same meaning as in `Order.tla`.
+
+| Property         | Meaning                                                                                                          | Test                                                                |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `Atomic`         | The incoming item is lost alone, or takes the place of all that are lost in the same step                        | `evicts nothing if the lower priorities would not make enough room` |
+| `LowestLeave`    | Every victim ranks below the incoming item and would have left after all that stay                               | `replaces the lowest…`, `discards the incoming value if nothing…`   |
+| `NoNeedlessLoss` | The victims are no more than it takes, and the incoming item is lost only if all that rank lower free too little | `evicts as many as the weight takes…`, `agrees with a sort…`        |
+
+### Explored bounds
+
+The queue holds at most three items and four units of weight. Each item weighs one or two. One consumer waits.
+
+| Configuration                              | Items | Ranks | Checks                   | Distinct states | Depth |
+| ------------------------------------------ | ----: | ----: | ------------------------ | --------------: | ----: |
+| [`Displace.cfg`](Displace.cfg)             |     4 |     2 | Safety                   |          36,166 |    18 |
+| [`Displace.live.cfg`](Displace.live.cfg)   |     4 |     2 | `Progress`, `Completion` |          36,166 |    18 |
+| [`Displace.large.cfg`](Displace.large.cfg) |     5 |     3 | Safety                   |       1,662,608 |    21 |
+
+### Broken rules
+
+| Configuration                                     | Broken rule                                            | Violated property |
+| ------------------------------------------------- | ------------------------------------------------------ | ----------------- |
+| [`displace-tie`](Displace.displace-tie.cfg)       | Keep items that rank the same as the incoming one      | `LowestLeave`     |
+| [`displace-higher`](Displace.displace-higher.cfg) | Keep items that rank higher                            | `LowestLeave`     |
+| [`displace-more`](Displace.displace-more.cfg)     | Evict no more than it takes                            | `NoNeedlessLoss`  |
+| [`displace-partly`](Displace.displace-partly.cfg) | Evict nothing if the incoming item still would not fit | `Atomic`          |
+| [`lose-victims`](Displace.lose-victims.cfg)       | Pass every evicted item to discard handling            | `Conservation`    |
