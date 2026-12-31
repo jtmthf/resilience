@@ -4,7 +4,7 @@ export interface QueueSnapshot {
   readonly buffered: number
   /** What those values weigh together. Equal to their number if the queue does not weigh them. */
   readonly bufferedWeight: number
-  /** Callers of `enqueue()` whose value the queue has yet to accept. They still own it. */
+  /** Callers of `enqueue()` whose value neither the queue nor a consumer has accepted. They still own it. */
   readonly waitingProducers: number
   /** Callers of `dequeue()` and iterators that have yet to receive a value or stop waiting. */
   readonly waitingConsumers: number

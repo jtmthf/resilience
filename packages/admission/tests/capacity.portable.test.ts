@@ -131,7 +131,7 @@ describe('the capacity of a queue', () => {
 
 describe('the options that bound a queue', () => {
   it.each([
-    { capacity: { count: 0 } },
+    { capacity: { count: -1 } },
     { capacity: { count: 1.5 } },
     { capacity: { count: Infinity } },
     { capacity: { count: 1, weight: 0 } },

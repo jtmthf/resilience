@@ -464,6 +464,9 @@ const bounded = new Queue({
 })
 export const offered: EnqueueResult = bounded.tryEnqueue('a')
 export const refused: boolean = WaiterLimitError.is(offered)
+const rendezvous = new Queue<string>({ capacity: { count: 0 }, waiters: { producers: 1 } })
+export const confirmed: Promise<AcceptedItem> = rendezvous.enqueue('a', waitOptions)
+export const received: DequeueResult<string> = rendezvous.tryDequeue()
 // @ts-expect-error the weight function decides what the queue holds
 bounded.tryEnqueue(1)
 export const iterator: QueueIterator<string | undefined> = queue.items(waitOptions)

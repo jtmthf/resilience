@@ -353,6 +353,7 @@ const boundedQueue = new Queue<string>({
   capacity: { count: 16, weight: 64 },
   weight: (): number => 4,
 })
+const rendezvousQueue = new Queue<string>({ capacity: { count: 0 }, waiters: { producers: 1 } })
 const observedQueue = new Queue<string>({ onEvent: (): void => {} })
 
 async function valueOf(delivery: Promise<{ readonly value: string }>): Promise<string> {
@@ -400,6 +401,17 @@ const queueLibraries = (first: Side): Scenario['libraries'] => ({
   'resilience (signal)': passValue({ signal: liveSignal })[first],
   'resilience (scope)': passValue({ scope: liveScope })[first],
 })
+
+/** Hands over one value from a producer that already waits. */
+function handOver(options?: WaitOptions): Run {
+  return async (): Promise<string> => {
+    workCalls++
+    const accepted = rendezvousQueue.enqueue(VALUE, options)
+    const value = await valueOf(rendezvousQueue.dequeue(options))
+    await accepted
+    return value
+  }
+}
 
 const ITERATED = 1_000
 
@@ -2158,7 +2170,21 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
     expected: VALUE,
     calls: 1,
     concurrency: 1,
-    libraries: queueLibraries('consumer'),
+    libraries: {
+      ...queueLibraries('consumer'),
+      'resilience (rendezvous)': passValue(undefined, rendezvousQueue).consumer,
+    },
+  },
+  'queue-rendezvous': {
+    description: 'Wait for a consumer without a buffer, then dequeue the value.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      resilience: handOver(),
+      'resilience (signal)': handOver({ signal: liveSignal }),
+      'resilience (scope)': handOver({ scope: liveScope }),
+    },
   },
   latch: {
     description: 'Create a latch, start waiting for it and make the two reports that open it.',

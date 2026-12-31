@@ -285,7 +285,10 @@ The end of a queue's **Ownership** of an accepted item without a **Handoff**. Th
 The point when an accepted item ceases to be eligible for **Handoff** because its time in the queue has run out.
 
 **Queue capacity**:
-The most items a queue owns at once, by count, total **Weight** or both. Items that producers still wait to enqueue are not part of it.
+The most items a queue owns at once, by count, total **Weight** or both. Items that producers still wait to enqueue are not part of it. A queue with a capacity of zero owns nothing.
+
+**Rendezvous**:
+A **Handoff** directly from a producer to a consumer, for which either waits. Both succeed at the same moment.
 
 **Backpressure**:
 Feedback that lets producers slow or pause submission as a queue fills. Readiness to resume carries no reservation of capacity.
