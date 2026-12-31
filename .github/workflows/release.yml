@@ -41,6 +41,11 @@ jobs:
       - run: pnpm release:version
       - name: Push the release commit
         run: |
+          # Records with the bump none release nothing, and can stay.
+          if grep -lE ': *(patch|minor|major)$' .changeset/*.md; then
+            echo "::error::The change records above name packages that are never released. Correct them first"
+            exit 1
+          fi
           git add -A -- .changeset packages pnpm-lock.yaml
           if git diff --cached --quiet -- 'packages/*/CHANGELOG.md'; then
             echo "::error::No change records to release"
@@ -81,7 +86,7 @@ jobs:
           commit=$(git log -1 --first-parent --format=%H -- 'packages/*/CHANGELOG.md')
           git checkout "$commit"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
-          if compgen -G '.changeset/*.md' > /dev/null; then
+          if grep -lE ': *(patch|minor|major)$' .changeset/*.md; then
             echo "::error::Changes merged after the release pull request was last updated. Open and merge another one"
             exit 1
           fi
@@ -99,7 +104,7 @@ jobs:
       - run: |
           mkdir "$RUNNER_TEMP/packed"
           PACK_DESTINATION="$RUNNER_TEMP/packed" pnpm check
-      - name: Select released versions that are not on npm
+      - name: Select the packages to upload
         run: |
           mkdir "$RUNNER_TEMP/release"
           for package in time cancellation schedule execution policies sync admission core neverthrow; do
@@ -107,14 +112,11 @@ jobs:
             if [[ ! -f "packages/$package/CHANGELOG.md" ]]; then continue; fi
             version=$(jq -r '"\(.name)/\(.version)"' "packages/$package/package.json")
             status=$(curl -sS -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/$version")
-            case "$status" in
-              200) ;;
-              404)
-                cp "$RUNNER_TEMP/packed/"*"-$package-"*.tgz "$RUNNER_TEMP/release/"
-                echo "- $version" >> "$GITHUB_STEP_SUMMARY"
-                ;;
-              *) echo "::error::Unexpected registry status $status for $version"; exit 1 ;;
-            esac
+            # An earlier release can have left versions behind. One of this release can be on npm already with
+            # older code, because pnpm reuses a version until npm has it. The upload stops if they differ.
+            if [[ "$status" == 200 ]] && git diff --quiet HEAD^1 -- "packages/$package/CHANGELOG.md"; then continue; fi
+            cp "$RUNNER_TEMP/packed/"*"-$package-"*.tgz "$RUNNER_TEMP/release/"
+            echo "- $version" >> "$GITHUB_STEP_SUMMARY"
           done
           bash scripts/publish.sh "$RUNNER_TEMP/release" preview
       - uses: actions/upload-artifact@v7

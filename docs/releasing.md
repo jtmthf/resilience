@@ -8,7 +8,9 @@ Use **Actions → Release → Run workflow** on `main`, twice for each release:
    **pull-request** again first, because a release with pending change records is refused.
 2. Choose **stage** to submit the packages for approval on npm, as at launch. Reserve **publish** for
    later releases configured for direct trusted publishing. Both use the last merged release pull
-   request, even if `main` has moved on, and upload each version that npm doesn't have yet.
+   request, even if `main` has moved on, and also upload versions that earlier releases left behind.
+   Approve or reject every staged version before you run **pull-request** again. Until npm has a
+   version, pnpm gives the same one to the next release, and the upload stops if the two differ.
 
 Opening the pull request needs **Settings → Actions → General → Allow GitHub Actions to create and
 approve pull requests**.
@@ -64,7 +66,7 @@ configured for a package that exists on npm, so **stage** its first version with
   its pull request.
 - **stage** and **publish** check out the last commit on `main` that changed a package's changelog. So change
   changelogs only through a release. They run both verification suites, install the packed tarballs offline and
-  run an npm dry run for the versions that npm doesn't have.
+  run an npm dry run for the packages of that release and for older versions that npm doesn't have.
 - A separate job uploads the tested archives with public access and provenance, starting
   with dependencies and ending with their dependents. No installation or build runs with the npm secret.
 
@@ -90,6 +92,5 @@ Pending versions cannot be staged twice. Fix the cause and **re-run failed jobs*
 on the same Actions run. The upload job
 uses the saved archives. It skips an existing version only when its registry integrity
 matches the archive. A mismatch stops publication and needs investigation. Keep the
-artifact until all uploads are verified. A new run builds the same release commit again,
-without the versions already on npm. Workflow and script fixes on `main` reach the build only through
-another release pull request.
+artifact until all uploads are verified. A new run builds the same release commit again.
+Fixes on `main` reach it only through another release pull request, which needs a change record.
