@@ -37,7 +37,7 @@ export class Discards<T> {
   }
 
   /** Empties the buffer of a disposed queue. */
-  drain(buffer: ItemBuffer<T>): void {
+  addBuffered(buffer: ItemBuffer<T>): void {
     for (let item = buffer.first; item !== undefined; item = buffer.first) {
       buffer.delete(item)
       this.add(item.value, 'disposed')

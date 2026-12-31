@@ -1,6 +1,6 @@
 import type { WaitOptions } from '@resiliencejs/sync'
 import { interruptionOf, Waiter, type DisposalHook } from '@resiliencejs/sync/internal'
-import { boundsOf, checkWeight, type QueueBounds } from './bounds.js'
+import { boundsOf, checkedWeight, type QueueBounds } from './bounds.js'
 import { Delivery } from './delivery.js'
 import { Discards } from './discards.js'
 import { QueueFullError, type WaiterLimitError } from './errors.js'
@@ -135,7 +135,7 @@ export class Queue<T> {
     this.#overflow.refuseReentry()
     if (this.#state === 'disposed' || this.#exhausted) return
     this.#state = 'disposed'
-    this.#discards.drain(this.#buffer)
+    this.#discards.addBuffered(this.#buffer)
     // A delivery in progress would end the waits only after the values were handled.
     this.#delivery.run(() => this.#endCalls('queue.disposed'))
     this.#discards.handle()
@@ -160,7 +160,9 @@ export class Queue<T> {
     if (this.closed) throw closedError()
     // Nothing can change, so the offer below is not needed.
     if (this.#overflow.passive) return FULL
-    return this.#handleOverflow({ value, weight }) ?? FULL
+    const result = this.#handleOverflow({ value, weight })
+    if (result === undefined) this.#delivery.run()
+    return result ?? FULL
   }
 
   /**
@@ -193,9 +195,12 @@ export class Queue<T> {
       const offer = { value, weight }
       const result = this.#handleOverflow(offer, options)
       if (result === undefined) {
-        // Handling the discards of an earlier eviction can have closed the queue.
-        const refusal = this.#refuseProducer()
-        return refusal === undefined ? this.#waitForSpace(offer, options) : Promise.reject(refusal)
+        try {
+          if (this.#producers.full) return Promise.reject(this.#refuse(this.#producers))
+          return this.#waitForSpace(offer, options)
+        } finally {
+          this.#delivery.run()
+        }
       }
       if (result.kind !== 'full') return Promise.resolve(result)
       this.#publish('producer.refused')
@@ -302,9 +307,7 @@ export class Queue<T> {
   #weigh(value: T): number {
     const weigh = this.#weight
     if (weigh === undefined) return 1
-    const weight = weigh(value)
-    checkWeight(weight, this.#bounds)
-    return weight
+    return checkedWeight(weigh(value), this.#bounds)
   }
 
   /** Accepts the value if that needs no wait. */
@@ -317,17 +320,26 @@ export class Queue<T> {
     return true
   }
 
-  /** Handles a value that would have to wait. Returns undefined if it still has to. */
+  /**
+   * Handles a value that would have to wait. Returns undefined if it still has
+   * to. The caller then runs the delivery, but only once its producer waits.
+   * Code that the delivery runs can close the queue or interrupt the call, and
+   * only a wait ends for whichever comes first.
+   */
   #handleOverflow(offer: Weighed<T>, options?: WaitOptions): EnqueueResult | undefined {
     if (this.#overflow.passive) return this.#overflow.apply(offer, options)
     let result: EnqueueResult | undefined
     try {
       result = this.#overflow.apply(offer, options)
-      if (result === ACCEPTED) this.#publish('item.enqueued')
-    } finally {
-      // An eviction can free more space than the value takes, and a strategy can interrupt waits.
+    } catch (error) {
+      // A strategy can have interrupted waits before it failed.
       this.#delivery.run()
+      throw error
     }
+    if (result === undefined) return undefined
+    if (result === ACCEPTED) this.#publish('item.enqueued')
+    // An eviction can free more space than the value takes, and a strategy can interrupt waits.
+    this.#delivery.run()
     this.#discards.handle()
     return result
   }
@@ -347,12 +359,7 @@ export class Queue<T> {
     return line.limitError()
   }
 
-  /** Returns the reason why no further producer can wait, if there is one. */
-  #refuseProducer(): Error | undefined {
-    if (this.closed) return closedError()
-    return this.#producers.full ? this.#refuse(this.#producers) : undefined
-  }
-
+  /** Lets a producer join the line. The caller has to run the delivery afterwards. */
   #waitForSpace(offer: Weighed<T>, options: WaitOptions | undefined): Promise<AcceptedItem> {
     // An interruption during construction has no producer to withdraw yet.
     let producer: Producer<T> | undefined = undefined
@@ -365,16 +372,14 @@ export class Queue<T> {
     })
     if (waiter.ended) return waiter.promise
     // Following the sources reads the caller's clock, which can have used the queue meanwhile.
-    const refusal = this.#refuseProducer()
-    if (refusal !== undefined) {
-      waiter.reject(refusal)
+    if (this.closed || this.#producers.full) {
+      waiter.reject(this.closed ? closedError() : this.#refuse(this.#producers))
       waiter.release()
       return waiter.promise
     }
     producer = new Producer(waiter, offer)
     this.#producers.push(producer)
     this.#publish('producer.waiting')
-    this.#delivery.run()
     return waiter.promise
   }
 

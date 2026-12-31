@@ -629,26 +629,94 @@ describe('discard handling after an overflow', () => {
     },
   )
 
-  it('refuses a nested value for the closure it causes rather than for a lack of places', async () => {
+  describe('of a value enqueued while an eviction is reported', () => {
+    const aborted = new Error('aborted')
+
+    /** Evicts a value whose handler takes the steps, after a nested value was told to wait. */
+    function nest(producers: number, steps: readonly ('abort' | 'close' | 'dispose')[]) {
+      const controller = new AbortController()
+      const refusals: string[] = []
+      let nested: Promise<unknown> = Promise.resolve()
+      let evicting = false
+      const queue: Queue<string> = new Queue<string>({
+        capacity: { count: 1 },
+        waiters: { producers },
+        overflow: ({ incoming, buffered }) =>
+          incoming.value === 'nested' ? { kind: 'wait' } : { kind: 'evict', entries: buffered },
+        onDiscard: () => {
+          for (const step of steps) {
+            if (step === 'abort') controller.abort(aborted)
+            else queue[step]()
+          }
+        },
+        onEvent: ({ type }) => {
+          if (type === 'producer.refused') refusals.push(type)
+          if (type !== 'item.enqueued' || !evicting) return
+          evicting = false
+          nested = queue.enqueue('nested', { signal: controller.signal })
+          nested.catch(() => {})
+        },
+      })
+      queue.tryEnqueue('a')
+      evicting = true
+      expect(queue.tryEnqueue('b')).toEqual(accepted)
+      return { nested, queue, refusals }
+    }
+
+    it.each([
+      ['abort and close', ['abort', 'close']],
+      ['abort and dispose', ['abort', 'dispose']],
+      ['abort', ['abort']],
+    ] as const)('interrupts it if the handler does %s', async (_name, steps) => {
+      const { nested, queue, refusals } = nest(1, steps)
+      await expect(nested).rejects.toBe(aborted)
+      expect(refusals).toEqual([])
+      expect(queue.snapshot().waitingProducers).toBe(0)
+    })
+
+    it.each([
+      ['close and abort', ['close', 'abort']],
+      ['dispose and abort', ['dispose', 'abort']],
+      ['close', ['close']],
+    ] as const)('ends it as closed if the handler does %s', async (_name, steps) => {
+      const { nested, queue, refusals } = nest(1, steps)
+      await expect(nested).rejects.toBeInstanceOf(ClosedError)
+      expect(refusals).toEqual([])
+      expect(queue.snapshot().waitingProducers).toBe(0)
+    })
+
+    it.each([
+      ['abort and close', ['abort', 'close']],
+      ['close and abort', ['close', 'abort']],
+    ] as const)(
+      'refuses it before the handler does %s if nobody can wait',
+      async (_name, steps) => {
+        const { nested, refusals } = nest(0, steps)
+        await expect(nested).rejects.toBeInstanceOf(WaiterLimitError)
+        expect(refusals).toEqual(['producer.refused'])
+      },
+    )
+  })
+
+  it.each([
+    ['the built-in strategy', 'wait'],
+    ['a custom strategy', (): OverflowAction<string> => ({ kind: 'wait' })],
+  ] as const)('refuses a value while the line is full, with %s', async (_name, overflow) => {
     let nested: Promise<unknown> = Promise.resolve()
-    let evicting = false
     const queue: Queue<string> = new Queue<string>({
       capacity: { count: 1 },
-      waiters: { producers: 0 },
-      overflow: ({ incoming, buffered }) =>
-        incoming.value === 'nested' ? { kind: 'wait' } : { kind: 'evict', entries: buffered },
-      onDiscard: () => queue.close(),
+      waiters: { producers: 1 },
+      overflow,
       onEvent: ({ type }) => {
-        if (type === 'item.enqueued' && queue.snapshot().buffered === 1 && evicting) {
-          evicting = false
-          nested = queue.enqueue('nested')
-        }
+        // The waiting producer has yet to get the space that this frees.
+        if (type === 'item.dequeued') nested = queue.enqueue('c')
       },
     })
     queue.tryEnqueue('a')
-    evicting = true
-    expect(queue.tryEnqueue('b')).toEqual(accepted)
-    await expect(nested).rejects.toBeInstanceOf(ClosedError)
+    const waiting = queue.enqueue('b')
+    queue.tryDequeue()
+    await expect(nested).rejects.toBeInstanceOf(WaiterLimitError)
+    expect(await waiting).toEqual(accepted)
   })
 
   it('reports refused producers and discarded values to the observer', async () => {
