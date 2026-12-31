@@ -430,12 +430,14 @@ export class Queue<T> {
       waiter.release()
       return waiter.promise
     }
-    if (this.#consumers.full) {
-      waiter.reject(this.#refuse(this.#consumers))
+    const wait = new ReceiverWait(waiter, receiver)
+    if (this.#exhausted || this.#consumers.full) {
+      if (this.#exhausted) wait.end(this.#endCause)
+      else waiter.reject(this.#refuse(this.#consumers))
       waiter.release()
       return waiter.promise
     }
-    consumer = new ReceiverWait(waiter, receiver)
+    consumer = wait
     this.#consumers.push(consumer)
     consumer.siblings?.add(consumer)
     this.#publish('consumer.waiting')
@@ -452,15 +454,14 @@ export class Queue<T> {
 
   /**
    * Passes a value to a waiting consumer or accepts that of a waiting producer.
-   * Once the queue is closed, ends the waits that nothing can satisfy. Returns
-   * false if there is nothing to do.
+   * Returns false if there is nothing to do, as on a closed queue without values,
+   * where nobody waits.
    */
   #advance(): boolean {
     const item = this.#buffer.first
     const consumer = this.#consumers.first
     const producer = this.#producers.first
     if (consumer !== undefined && item !== undefined) this.#handOver(item, consumer)
-    else if (consumer !== undefined && this.closed) this.#endCalls()
     else if (producer !== undefined && this.#buffer.fits(producer.weight)) this.#accept(producer)
     // Only a queue without a buffer can have both and still not fit the value.
     else if (producer !== undefined && consumer !== undefined) this.#introduce(producer, consumer)
@@ -482,16 +483,14 @@ export class Queue<T> {
 
   /** Lets two waiting callers exchange a value, once both are sure to take part. */
   #introduce(producer: Producer<T>, consumer: Consumer<T>): void {
-    if (consumer.waiter.catchUp() || producer.waiter.catchUp()) return
-    // Catching up with the producer can end the other wait or close the queue.
-    if (consumer.waiter.ended || this.closed) return
+    // Catching up with the producer can end the other wait.
+    if (consumer.waiter.catchUp() || producer.waiter.catchUp() || consumer.waiter.ended) return
     this.#pass(producer.value, { producer, consumer })
   }
 
   #accept(producer: Producer<T>): void {
     const { waiter, value, weight } = producer
-    // Catching up reads the caller's clock, which can close the queue without ending the wait.
-    if (waiter.catchUp() || this.closed) return
+    if (waiter.catchUp()) return
     this.#removeWait(producer)
     this.#buffer.push(value, weight)
     waiter.resolve(() => ACCEPTED)
@@ -505,21 +504,20 @@ export class Queue<T> {
    * observers hear of the transition that caused it, because they could interrupt
    * them. Runs as part of a delivery, so that nothing is handed over meanwhile.
    */
-  #endCalls(cause?: QueueTransitionType): void {
-    for (const { waiter } of this.#waits()) waiter.catchUp()
+  #endCalls(cause: QueueTransitionType): void {
+    const waits = [...this.#producers.toArray(), ...this.#consumers.toArray()]
+    for (const { waiter } of waits) waiter.catchUp()
     this.#delivery.endSearch()
-    const ended = this.#waits(this.#exhausted)
-    const disposed = this.#state === 'disposed'
-    this.#settle(ended, disposed ? 'disposed' : 'closed')
+    const consumers = this.#exhausted ? this.#consumers.toArray() : []
+    const ended = [...this.#producers.toArray(), ...consumers]
+    this.#settle(ended, this.#endCause)
     // A listener that disposed the queue has already ended everything and reported that.
-    if (cause !== undefined && !(disposed && cause === 'queue.closed')) this.#publish(cause)
+    if (cause !== 'queue.closed' || this.#state !== 'disposed') this.#publish(cause)
     this.#report(ended, 'closed')
   }
 
-  /** Everyone who waits, or only the producers. */
-  #waits(withConsumers = true): Wait<T>[] {
-    const producers = this.#producers.toArray()
-    return withConsumers ? [...producers, ...this.#consumers.toArray()] : producers
+  get #endCause(): EndCause {
+    return this.#state === 'disposed' ? 'disposed' : 'closed'
   }
 
   /** Removes all the waits before observers run, because the queue cannot serve an ended one. */

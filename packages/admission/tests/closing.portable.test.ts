@@ -204,19 +204,26 @@ describe('closing a queue', () => {
   })
 
   it.each(['close', 'dispose'] as const)(
-    'does not strand a consumer whose clock calls %s() as it starts waiting',
+    'admits no consumer whose clock calls %s() as it starts waiting',
     async (end) => {
       let reads = 0
       let endAt = Infinity
       // Try every read of the clock that a dequeue makes.
       for (let read = 1; ; read++) {
-        const queue = new Queue<string>()
+        const events: string[] = []
+        const controller = new AbortController()
+        const queue = new Queue<string>({
+          onEvent({ type }) {
+            events.push(type)
+            if (type === 'consumer.waiting' && queue.closed) controller.abort('too late')
+          },
+        })
         const { scope } = lateScope(() => {
           if (++reads === endAt) queue[end]()
         })
         reads = 0
         endAt = read
-        const delivery = queue.dequeue({ scope })
+        const delivery = queue.dequeue({ scope, signal: controller.signal })
         if (reads < read) {
           queue.close()
           await expect(delivery).rejects.toBeInstanceOf(ClosedError)
@@ -224,6 +231,7 @@ describe('closing a queue', () => {
           return
         }
         await expect(delivery).rejects.toBeInstanceOf(ClosedError)
+        expect(events).toEqual([end === 'close' ? 'queue.closed' : 'queue.disposed'])
         expect(queue.snapshot()).toEqual({
           buffered: 0,
           bufferedWeight: 0,

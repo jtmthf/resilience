@@ -281,22 +281,22 @@ const queue = new Queue<Mail>({
 })
 ```
 
-| Event                  | When                                                                                          |
-| ---------------------- | --------------------------------------------------------------------------------------------- |
-| `item.enqueued`        | The queue, or a consumer directly, accepted a value                                           |
-| `item.dequeued`        | A consumer received a value. If it was the last of a closed queue, the other waits have ended |
-| `item.discarded`       | Disposal gave up a value, before `onDiscard` receives it                                      |
-| `producer.waiting`     | An `enqueue()` found no space or consumer and started to wait                                 |
-| `producer.interrupted` | An interruption or a failing clock ended the wait of a producer                               |
-| `producer.closed`      | Closure or disposal ended the wait of a producer                                              |
-| `producer.refused`     | An `enqueue()` would have waited, but too many producers already did                          |
-| `consumer.waiting`     | A `dequeue()` or iterator found no value and started to wait                                  |
-| `consumer.interrupted` | An interruption, a failing clock or leaving an iterator ended a wait                          |
-| `consumer.closed`      | Closure or disposal ended a wait                                                              |
-| `consumer.refused`     | A consumer would have waited, but too many already did                                        |
-| `queue.closed`         | `close()` took effect and ended the waits that no value can reach                             |
-| `queue.disposed`       | `dispose()` took effect, whether or not the queue was closed                                  |
-| `discard.failed`       | `onDiscard` threw or rejected with `error`                                                    |
+| Event                  | When                                                                                                                          |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `item.enqueued`        | The queue, or a consumer directly, accepted a value                                                                           |
+| `item.dequeued`        | A consumer received a value. If it was the last of a closed queue, the other waits have ended                                 |
+| `item.discarded`       | Disposal gave up a value, before `onDiscard` receives it                                                                      |
+| `producer.waiting`     | An `enqueue()` found no space or consumer and started to wait                                                                 |
+| `producer.interrupted` | An interruption or a failing clock ended the wait of a producer                                                               |
+| `producer.closed`      | Closure or disposal ended the wait of a producer                                                                              |
+| `producer.refused`     | An `enqueue()` would have waited, but too many producers already did                                                          |
+| `consumer.waiting`     | A `dequeue()` or iterator found no value and started to wait                                                                  |
+| `consumer.interrupted` | An interruption, a failing clock or leaving an iterator ended a wait                                                          |
+| `consumer.closed`      | Closure or disposal ended a wait                                                                                              |
+| `consumer.refused`     | A consumer would have waited, but too many already did                                                                        |
+| `queue.closed`         | `close()` took effect and ended the waits that no value can reach. Not sent if a deadline's listener disposed the queue first |
+| `queue.disposed`       | `dispose()` took effect, whether or not the queue was closed                                                                  |
+| `discard.failed`       | `onDiscard` threw or rejected with `error`                                                                                    |
 
 Each event carries the state that the transition left, but not the value. A value for a waiting
 consumer is reported as enqueued and then dequeued. That of a waiting producer is reported as enqueued
