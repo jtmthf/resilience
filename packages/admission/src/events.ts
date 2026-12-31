@@ -1,21 +1,35 @@
-/** Counts taken at one moment. They do not follow later changes. */
+/** The state at one moment. It does not follow later changes. */
 export interface QueueSnapshot {
   /** Values that the queue owns. */
   readonly buffered: number
-  /** Callers of `dequeue()` that have yet to receive a value or be interrupted. */
+  /** Callers of `dequeue()` and iterators that have yet to receive a value or stop waiting. */
   readonly waitingConsumers: number
+  /** Whether the queue refuses new values. Those still buffered can be dequeued. */
+  readonly closed: boolean
 }
 
-export type QueueEventType =
+export type QueueTransitionType =
   | 'item.enqueued'
   | 'item.dequeued'
+  | 'item.discarded'
   | 'consumer.waiting'
   | 'consumer.interrupted'
+  | 'consumer.closed'
+  | 'queue.closed'
+  | 'queue.disposed'
 
-/** One transition, with the counts it left. It never carries the value. */
-export interface QueueEvent extends QueueSnapshot {
-  readonly type: QueueEventType
+/** One transition, with the state it left. It never carries the value. */
+export interface QueueTransition extends QueueSnapshot {
+  readonly type: QueueTransitionType
 }
+
+/** `onDiscard` threw or its promise rejected. The value is still discarded. */
+export interface DiscardFailure extends QueueSnapshot {
+  readonly type: 'discard.failed'
+  readonly error: unknown
+}
+
+export type QueueEvent = QueueTransition | DiscardFailure
 
 export type QueueEventHandler = (event: QueueEvent) => void
 

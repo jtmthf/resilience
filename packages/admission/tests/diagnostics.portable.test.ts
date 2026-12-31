@@ -8,19 +8,19 @@ describe('a snapshot of a queue', () => {
     const empty = queue.snapshot()
     queue.tryEnqueue('a')
     queue.tryEnqueue('b')
-    expect(queue.snapshot()).toEqual({ buffered: 2, waitingConsumers: 0 })
+    expect(queue.snapshot()).toEqual({ buffered: 2, waitingConsumers: 0, closed: false })
     queue.tryDequeue()
     await queue.dequeue()
 
     const controller = new AbortController()
     const interrupted = queue.dequeue({ signal: controller.signal })
     const served = queue.dequeue()
-    expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 2 })
+    expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 2, closed: false })
     controller.abort('stopped')
-    expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 1 })
+    expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 1, closed: false })
     queue.tryEnqueue('c')
-    expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 0 })
-    expect(empty).toEqual({ buffered: 0, waitingConsumers: 0 })
+    expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 0, closed: false })
+    expect(empty).toEqual({ buffered: 0, waitingConsumers: 0, closed: false })
     await expect(interrupted).rejects.toBe('stopped')
     expect(await served).toEqual({ kind: 'item', value: 'c' })
   })
@@ -43,15 +43,44 @@ describe('queue events', () => {
     // A caller interrupted before it starts never waits.
     await expect(queue.dequeue({ signal: controller.signal })).rejects.toBe('stopped')
     expect(events).toEqual([
-      { type: 'item.enqueued', buffered: 1, waitingConsumers: 0 },
-      { type: 'item.dequeued', buffered: 0, waitingConsumers: 0 },
-      { type: 'consumer.waiting', buffered: 0, waitingConsumers: 1 },
-      { type: 'consumer.waiting', buffered: 0, waitingConsumers: 2 },
-      { type: 'consumer.interrupted', buffered: 0, waitingConsumers: 1 },
-      { type: 'item.enqueued', buffered: 1, waitingConsumers: 1 },
-      { type: 'item.dequeued', buffered: 0, waitingConsumers: 0 },
+      { type: 'item.enqueued', buffered: 1, waitingConsumers: 0, closed: false },
+      { type: 'item.dequeued', buffered: 0, waitingConsumers: 0, closed: false },
+      { type: 'consumer.waiting', buffered: 0, waitingConsumers: 1, closed: false },
+      { type: 'consumer.waiting', buffered: 0, waitingConsumers: 2, closed: false },
+      { type: 'consumer.interrupted', buffered: 0, waitingConsumers: 1, closed: false },
+      { type: 'item.enqueued', buffered: 1, waitingConsumers: 1, closed: false },
+      { type: 'item.dequeued', buffered: 0, waitingConsumers: 0, closed: false },
     ])
     expect(events.every((event) => Object.isFrozen(event))).toBe(true)
+  })
+
+  it('report closure and then the values and waits that follow it', async () => {
+    const events: QueueEvent[] = []
+    const queue = new Queue<string>({ onEvent: (event) => events.push(event) })
+    queue.tryEnqueue('a')
+    queue.close()
+    queue.close()
+    queue.tryDequeue()
+    queue.dispose()
+    expect(events.slice(1)).toEqual([
+      { type: 'queue.closed', buffered: 1, waitingConsumers: 0, closed: true },
+      { type: 'item.dequeued', buffered: 0, waitingConsumers: 0, closed: true },
+    ])
+
+    events.length = 0
+    const waited = new Queue<string>({ onEvent: (event) => events.push(event) })
+    const waits = [waited.dequeue().catch(() => {}), waited.items().next()]
+    const left = waited.items()
+    void left.next()
+    void left.return()
+    waited.close()
+    await Promise.all(waits)
+    expect(events.slice(3)).toEqual([
+      { type: 'consumer.interrupted', buffered: 0, waitingConsumers: 2, closed: false },
+      { type: 'queue.closed', buffered: 0, waitingConsumers: 2, closed: true },
+      { type: 'consumer.closed', buffered: 0, waitingConsumers: 0, closed: true },
+      { type: 'consumer.closed', buffered: 0, waitingConsumers: 0, closed: true },
+    ])
   })
 
   it('report a late deadline between the enqueue that found it and the delivery', async () => {
@@ -92,7 +121,7 @@ describe('queue events', () => {
     expect(await served).toEqual({ kind: 'item', value: 'a' })
     expect(await queue.enqueue('b')).toEqual({ kind: 'accepted' })
     expect(queue.tryDequeue()).toEqual({ kind: 'item', value: 'b' })
-    expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 0 })
+    expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 0, closed: false })
     expect(calls).toBe(7)
   })
 
@@ -132,7 +161,7 @@ describe('queue events', () => {
       },
     })
     expect(await queue.dequeue()).toEqual({ kind: 'item', value: 'a' })
-    expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 0 })
+    expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 0, closed: false })
   })
 
   it('keep the value for the next consumer when the observer interrupts the first', async () => {
@@ -157,6 +186,7 @@ describe('queue events', () => {
     expect(new Queue({ onEvent: undefined }).snapshot()).toEqual({
       buffered: 0,
       waitingConsumers: 0,
+      closed: false,
     })
   })
 })

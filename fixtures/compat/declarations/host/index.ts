@@ -31,6 +31,15 @@ export async function dequeueWithSignal(signal: AbortSignal): Promise<string> {
   return (await queue.dequeue({ signal })).value
 }
 
+export async function drainWithUsing(signal: AbortSignal): Promise<number> {
+  using queue = new Queue<number>()
+  queue.tryEnqueue(1)
+  queue.close()
+  let sum = 0
+  for await (const value of queue.items({ signal })) sum += value
+  return sum
+}
+
 export async function closeFlightsWithUsing(): Promise<number> {
   await using flights = new Singleflight<string, number>()
   const closed: boolean = flights.closed

@@ -35,7 +35,7 @@ it.each(['producer', 'consumer'])(
       for (let index = 0; index < count; index++) wait()
     }
     expect(await countRetained(references)).toBeLessThanOrEqual(2)
-    expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 0 })
+    expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 0, closed: false })
   },
 )
 
@@ -67,5 +67,44 @@ it('releases interrupted waits while the queue and signal live on', async () => 
   for (const controller of controllers) controller.abort()
   expect(await countRetained(references)).toBeLessThanOrEqual(2)
   expect(controllers.every(({ signal }) => signal.aborted)).toBe(true)
-  expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 0 })
+  expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 0, closed: false })
 })
+
+it('releases discarded values and iterators that were left while the queue lives on', async () => {
+  const queue = new Queue<object>()
+  const values: WeakRef<object>[] = []
+  const iterators: WeakRef<object>[] = []
+  for (let index = 0; index < 500; index++) {
+    const iterator = queue.items()
+    void iterator.next()
+    void iterator.return()
+    iterators.push(new WeakRef(iterator))
+  }
+  for (let index = 0; index < 500; index++) {
+    const value = { index }
+    values.push(new WeakRef(value))
+    queue.tryEnqueue(value)
+  }
+  expect(await countRetained(values)).toBe(500)
+  queue.dispose()
+  expect(await countRetained(values)).toBeLessThanOrEqual(2)
+  expect(await countRetained(iterators)).toBeLessThanOrEqual(2)
+  expect(queue.snapshot()).toEqual({ buffered: 0, waitingConsumers: 0, closed: true })
+})
+
+it.each(['close', 'dispose'] as const)(
+  'releases waits that %s() ended while their signal lives on',
+  async (end) => {
+    const queue = new Queue<object>()
+    const { signal } = new AbortController()
+    const references = Array.from({ length: 500 }, () => {
+      const delivery = queue.dequeue({ signal })
+      delivery.catch(() => {})
+      return new WeakRef(delivery)
+    })
+    expect(await countRetained(references)).toBe(500)
+    queue[end]()
+    expect(await countRetained(references)).toBeLessThanOrEqual(2)
+    expect(signal.aborted).toBe(false)
+  },
+)

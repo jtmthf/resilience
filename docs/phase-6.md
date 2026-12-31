@@ -57,6 +57,10 @@ strategies. Make every discard observable and let the application recover the it
 Closing stops enqueues and allows buffered items to drain. Disposal ends pending waits and sends remaining items
 through the discard mechanism. Both operations are idempotent.
 
+Enqueuing on a closed queue fails with a `ClosedError`, so that a producer cannot overlook that it kept the
+value. An immediate dequeue reports `closed` once nothing is left. Discard handling is a callback, and `onEvent`
+reports its failures.
+
 Custom overflow strategies receive a read-only view of the incoming item and buffered entries. They can wait,
 reject, discard the incoming item or nominate one or more buffered entries for eviction. Validate the entire set
 against count and weight limits before removing anything. Commit all evictions and insertion together.
@@ -67,7 +71,7 @@ For positive count capacity, default the waiting producer limit to that capacity
 Weight-only and rendezvous queues require an explicit producer limit to enable blocking producers.
 
 Async iteration repeatedly dequeues until graceful closure and exhaustion. Leaving a loop ends only that consumer's
-participation. Offer a cancellable iterator too.
+participation. Offer a cancellable iterator too. A loop fails if its queue is disposed, because values were lost.
 
 ## Priority and fairness (51–52)
 
