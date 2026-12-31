@@ -43,6 +43,7 @@
   },
   "peerDependencies": {
     "@resiliencejs/cancellation": "workspace:^",
-    "@resiliencejs/sync": "workspace:^"
+    "@resiliencejs/sync": "workspace:^",
+    "@resiliencejs/time": "workspace:^"
   }
 }

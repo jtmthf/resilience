@@ -273,7 +273,7 @@ How competing eligible requests share opportunities to use capacity over time.
 The rule for which buffered item leaves next: arrival, priority or a comparator. Items that rank the same leave in arrival order. It does not affect the order in which producers and consumers wait.
 
 **Priority aging**:
-An increase in a request's effective priority as it waits.
+An increase in the effective priority of a request or buffered item as it waits.
 
 **Overflow strategy**:
 The rule for handling an incoming item that would have to wait for space in the queue.

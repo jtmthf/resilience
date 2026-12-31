@@ -1,3 +1,4 @@
+import type { DurationInput } from '@resiliencejs/time'
 import type { QueueCapacity } from './bounds.js'
 
 /** What a queue knows about a value that it orders. Immutable. */
@@ -27,15 +28,23 @@ export type QueuePriority<T> = (value: T) => number | undefined
 /**
  * Which value leaves next. Those that rank the same leave in the order they arrived.
  *
- * The functions run when the queue accepts a value, never when one leaves. They
+ * The functions run when the queue is about to accept a value, never when one leaves. They
  * have to answer synchronously and cannot enqueue, dequeue, close or dispose. If
  * one throws or returns something invalid, that enqueue fails and the queue stays
  * as it was.
  */
 export type QueueOrder<T> =
   | {
-      /** Values with larger numbers leave first. Called once for each accepted value. */
+      /**
+       * Values with larger numbers leave first. Called once for each value that the queue
+       * accepts, or considers and discards with the `evict-lowest` strategy.
+       */
       readonly priority: QueuePriority<T>
+      /**
+       * Raises the priority of a value by one for each such duration that it has
+       * been in the queue, continuously rather than in steps. Priorities are fixed by default.
+       */
+      readonly ageByOneEvery?: DurationInput | undefined
       readonly compare?: undefined
     }
   | {
@@ -46,6 +55,8 @@ export type QueueOrder<T> =
       readonly compare: QueueComparator<T>
       /** Passed to `compare` as metadata. */
       readonly priority?: QueuePriority<T> | undefined
+      /** Only priorities can age. A comparator ranks two values for good. */
+      readonly ageByOneEvery?: undefined
     }
 
 /** @throws {TypeError} if the order is incomplete or can never take effect. */
@@ -65,6 +76,11 @@ export function checkOrder<T>(options: {
   }
   if (order.priority === undefined && order.compare === undefined) {
     throw new TypeError('Expected order to have a priority or compare function')
+  }
+  // Untyped callers can set both.
+  const { compare, ageByOneEvery }: { compare?: unknown; ageByOneEvery?: unknown } = order
+  if (compare !== undefined && ageByOneEvery !== undefined) {
+    throw new TypeError('order.ageByOneEvery has no effect with order.compare')
   }
   if (capacity?.count === 0) {
     throw new TypeError('order has no effect on a queue that holds no values')

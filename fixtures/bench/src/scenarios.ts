@@ -359,6 +359,13 @@ const customEvictingQueue = new Queue<string>({
   capacity: { count: 1 },
   overflow: ({ buffered }): OverflowAction<string> => ({ kind: 'evict', entries: buffered }),
 })
+let urgency = 0
+/** Every value displaces the one before. */
+const displacingQueue = new Queue<string>({
+  capacity: { count: 1 },
+  order: { priority: (): number => ++urgency },
+  overflow: 'evict-lowest',
+})
 const observedQueue = new Queue<string>({ onEvent: (): void => {} })
 
 async function valueOf(delivery: Promise<{ readonly value: string }>): Promise<string> {
@@ -2293,6 +2300,7 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
     concurrency: 1,
     libraries: {
       resilience: replaceValue(evictingQueue),
+      'resilience (lowest)': replaceValue(displacingQueue),
       'resilience (custom)': replaceValue(customEvictingQueue),
     },
   },
@@ -2304,6 +2312,7 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
     libraries: {
       'resilience (fifo)': (): Promise<string> => drainRanked(),
       'resilience (priority)': (): Promise<string> => drainRanked({ priority }),
+      'resilience (aging)': (): Promise<string> => drainRanked({ priority, ageByOneEvery: '1s' }),
       'resilience (comparator)': (): Promise<string> =>
         drainRanked({ compare: (left, right) => priority(right) - priority(left) }),
     },

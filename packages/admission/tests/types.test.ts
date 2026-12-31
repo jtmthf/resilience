@@ -1,5 +1,7 @@
 import { expect, expectTypeOf, it } from 'vitest'
 import type { WaitOptions } from '@resiliencejs/sync'
+import { Duration } from '@resiliencejs/time'
+import { createVirtualClock } from '@resiliencejs/time/testing'
 import {
   Queue,
   type AcceptedItem,
@@ -146,6 +148,28 @@ it('infers the value from an annotated priority or comparator', () => {
   expectTypeOf(sorted).toEqualTypeOf<Queue<number>>()
   for (const value of [2, 1]) sorted.tryEnqueue(value)
   expect(sorted.tryDequeue()).toEqual({ kind: 'item', value: 1 })
+})
+
+it('lets only priorities age, for a duration or its text', () => {
+  const aging = new Queue({
+    order: { priority: (job: { rank?: number }) => job.rank, ageByOneEvery: '1s' },
+    time: createVirtualClock(),
+  })
+  expectTypeOf(aging).toEqualTypeOf<Queue<{ rank?: number }>>()
+  new Queue<string>({
+    order: {
+      priority: (value) => {
+        expectTypeOf(value).toEqualTypeOf<string>()
+        return value.length
+      },
+      ageByOneEvery: Duration.seconds(1),
+    },
+  })
+  const compare = (left: number, right: number) => left - right
+  // @ts-expect-error a comparator decides alone
+  expect(() => new Queue<number>({ order: { compare, ageByOneEvery: '1s' } })).toThrow(TypeError)
+  // @ts-expect-error there is no priority to raise
+  expect(() => new Queue<number>({ order: { ageByOneEvery: '1s' } })).toThrow(TypeError)
 })
 
 it('passes the values and their metadata to an inline comparator', () => {

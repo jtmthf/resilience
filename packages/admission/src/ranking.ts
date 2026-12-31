@@ -1,3 +1,5 @@
+import type { Clock } from '@resiliencejs/time'
+import { Aging } from './aging.js'
 import { RankedItem } from './item.js'
 import type { QueueComparator, QueueOrder, QueuePriority } from './order.js'
 import type { Standstill } from './standstill.js'
@@ -18,6 +20,12 @@ function firstIndex<Entry>(entries: readonly Entry[], holds: (entry: Entry) => b
   return low
 }
 
+interface Arrived {
+  readonly arrival: number
+}
+
+const byArrival = (left: Arrived, right: Arrived): number => left.arrival - right.arrival
+
 /** @throws {TypeError | RangeError} if the priority is not a finite number. */
 function checkedPriority(priority: number | undefined): number {
   if (priority === undefined) return 0
@@ -34,15 +42,24 @@ function checkedPriority(priority: number | undefined): number {
 export class Ranking<T> {
   readonly #priority: QueuePriority<T> | undefined
   readonly #compare: QueueComparator<T> | undefined
+  readonly #aging: Aging | undefined
   readonly #standstill: Standstill
   /** None is empty. */
   readonly #runs: RankedItem<T>[][] = []
   #arrivals = 0
 
-  constructor({ priority, compare }: QueueOrder<T>, standstill: Standstill) {
+  /** `clock` measures how long values wait, if their priorities age. */
+  constructor(
+    { priority, compare, ageByOneEvery }: QueueOrder<T>,
+    parts: {
+      readonly standstill: Standstill
+      readonly clock: Pick<Clock, 'monotonicNow'> | undefined
+    },
+  ) {
     this.#priority = priority
     this.#compare = compare
-    this.#standstill = standstill
+    this.#aging = ageByOneEvery === undefined ? undefined : new Aging(ageByOneEvery, parts.clock)
+    this.#standstill = parts.standstill
   }
 
   get first(): RankedItem<T> | undefined {
@@ -52,7 +69,8 @@ export class Ranking<T> {
   /**
    * Places a value behind those that rank the same.
    *
-   * @throws whatever the order throws, or an error if it returns something invalid. Nothing changed then.
+   * @throws whatever the order or its clock throws, or an error if either returns something invalid.
+   * Nothing changed then.
    */
   place(value: T, weight: number): RankedItem<T> {
     const prioritize = this.#priority
@@ -60,7 +78,10 @@ export class Ranking<T> {
     try {
       const item = new RankedItem(value, weight)
       item.arrival = this.#arrivals
-      if (prioritize !== undefined) item.priority = checkedPriority(prioritize(value))
+      if (prioritize !== undefined) {
+        const priority = checkedPriority(prioritize(value))
+        item.rank = this.#aging === undefined ? priority : this.#aging.rank(priority)
+      }
       this.#insert(item)
       this.#arrivals++
       return item
@@ -75,6 +96,26 @@ export class Ranking<T> {
     item.run = undefined
     run.splice(run.indexOf(item), 1)
     if (run.length === 0) this.#runs.splice(this.#runs.indexOf(run), 1)
+  }
+
+  /**
+   * The values that would leave last, as many as it takes to free `excess`, but at
+   * least one. Oldest first. Undefined if those behind `item` do not free enough.
+   */
+  lastBehind(item: RankedItem<T>, excess: number): RankedItem<T>[] | undefined {
+    const last: RankedItem<T>[] = []
+    let freed = 0
+    for (let position = this.#runs.length - 1; position >= 0; position--) {
+      const run = this.#runs[position] ?? []
+      for (let index = run.length - 1; index >= 0; index--) {
+        const other = run[index]
+        if (other === undefined || other === item) return undefined
+        last.push(other)
+        freed += other.weight
+        if (freed >= excess) return last.sort(byArrival)
+      }
+    }
+    return undefined
   }
 
   /** Finishes every comparison before it changes anything. */
@@ -100,7 +141,7 @@ export class Ranking<T> {
 
   #isAhead(item: RankedItem<T>, other: RankedItem<T>): boolean {
     const compare = this.#compare
-    if (compare === undefined) return item.priority > other.priority
+    if (compare === undefined) return item.rank > other.rank
     const result: unknown = compare(item.value, other.value, item.metadata, other.metadata)
     if (typeof result === 'number' && !Number.isNaN(result)) return result < 0
     throw new TypeError('Expected order.compare to return a number')
