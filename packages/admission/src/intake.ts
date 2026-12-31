@@ -43,9 +43,7 @@ export class Intake<T> {
     const { delivery, standstill } = this.#exchange
     standstill.refuseReentry()
     const weight = this.#weigh(value)
-    if (this.#accept(this.#place(value, weight)) || this.#offerDirectly(value) === 'accepted') {
-      return ACCEPTED
-    }
+    if (this.#offer(value, weight) || this.#offerDirectly(value) === 'accepted') return ACCEPTED
     // Looking for a consumer can have run listeners that closed the queue.
     if (this.#exchange.closed) throw closedError()
     // Nothing can change, so the offer below is not needed.
@@ -94,14 +92,33 @@ export class Intake<T> {
     return checkedWeight(weigh(value), this.#exchange.bounds)
   }
 
-  /** Places the value if that needs no wait. If placing it throws, nothing changed. */
+  /** Accepts a synchronous offer if it fits and no producer is ahead. */
+  #offer(value: T, weight: number): boolean {
+    const { buffer, delivery, diagnostics, waits } = this.#exchange
+    const { refusal } = this.#exchange
+    if (refusal !== undefined) throw refusal.reason
+    if (waits.producers.first !== undefined || !buffer.fits(weight)) return false
+    const item = buffer.scheduled
+      ? this.#placeScheduled(value, weight)
+      : buffer.place(value, weight)
+    buffer.add(item)
+    diagnostics.publish('item.enqueued')
+    delivery.run()
+    return true
+  }
+
+  /** Stages an offer for an enqueue that can still be interrupted before acceptance. */
   #place(value: T, weight: number): Item<T> | undefined {
     const { buffer, waits } = this.#exchange
     const { refusal } = this.#exchange
     if (refusal !== undefined) throw refusal.reason
     if (waits.producers.first !== undefined || !buffer.fits(weight)) return undefined
+    return buffer.scheduled ? this.#placeScheduled(value, weight) : buffer.place(value, weight)
+  }
+
+  #placeScheduled(value: T, weight: number): Item<T> {
     try {
-      return buffer.place(value, weight)
+      return this.#exchange.buffer.place(value, weight)
     } catch (error) {
       this.#exchange.delivery.run()
       throw error
