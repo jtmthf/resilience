@@ -629,6 +629,28 @@ describe('discard handling after an overflow', () => {
     },
   )
 
+  it('refuses a nested value for the closure it causes rather than for a lack of places', async () => {
+    let nested: Promise<unknown> = Promise.resolve()
+    let evicting = false
+    const queue: Queue<string> = new Queue<string>({
+      capacity: { count: 1 },
+      waiters: { producers: 0 },
+      overflow: ({ incoming, buffered }) =>
+        incoming.value === 'nested' ? { kind: 'wait' } : { kind: 'evict', entries: buffered },
+      onDiscard: () => queue.close(),
+      onEvent: ({ type }) => {
+        if (type === 'item.enqueued' && queue.snapshot().buffered === 1 && evicting) {
+          evicting = false
+          nested = queue.enqueue('nested')
+        }
+      },
+    })
+    queue.tryEnqueue('a')
+    evicting = true
+    expect(queue.tryEnqueue('b')).toEqual(accepted)
+    await expect(nested).rejects.toBeInstanceOf(ClosedError)
+  })
+
   it('reports refused producers and discarded values to the observer', async () => {
     const types: string[] = []
     for (const overflow of ['reject', 'discard-incoming'] as const) {

@@ -94,3 +94,9 @@ export function boundsOf(options: QueueBoundOptions, canWait: boolean): QueueBou
     consumers: consumers ?? Infinity,
   }
 }
+
+/** @throws {RangeError} if the weight of a value is invalid or could never fit. */
+export function checkWeight(weight: number, bounds: QueueBounds): void {
+  const max = Math.min(bounds.weight, Number.MAX_SAFE_INTEGER)
+  checkInteger(weight, { name: 'Weight', min: 1, max })
+}

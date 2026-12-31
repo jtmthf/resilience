@@ -160,14 +160,14 @@ export class Iteration<T> implements Receiver<T, IteratorResult<T, undefined>> {
 }
 
 interface IterationCalls<T> {
-  next(): Promise<IteratorResult<T, undefined>>
+  readonly next: () => Promise<IteratorResult<T, undefined>>
   /** Ends the pending requests of an iterator that was left. */
   leave(waits: readonly Consumer<T>[]): void
 }
 
 export function iteratorOf<T>(iteration: Iteration<T>, calls: IterationCalls<T>): QueueIterator<T> {
   return {
-    next: () => calls.next(),
+    next: calls.next,
     return: (): Promise<typeof DONE> => {
       iteration.left = DONE
       calls.leave([...iteration.waiting])

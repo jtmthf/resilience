@@ -1,11 +1,6 @@
 import type { WaitOptions } from '@resiliencejs/sync'
-import {
-  checkInteger,
-  interruptionOf,
-  Waiter,
-  type DisposalHook,
-} from '@resiliencejs/sync/internal'
-import { boundsOf, type QueueBounds } from './bounds.js'
+import { interruptionOf, Waiter, type DisposalHook } from '@resiliencejs/sync/internal'
+import { boundsOf, checkWeight, type QueueBounds } from './bounds.js'
 import { Delivery } from './delivery.js'
 import { Discards } from './discards.js'
 import { QueueFullError, type WaiterLimitError } from './errors.js'
@@ -140,7 +135,7 @@ export class Queue<T> {
     this.#overflow.refuseReentry()
     if (this.#state === 'disposed' || this.#exhausted) return
     this.#state = 'disposed'
-    this.#discards.addAll(this.#buffer)
+    this.#discards.drain(this.#buffer)
     // A delivery in progress would end the waits only after the values were handled.
     this.#delivery.run(() => this.#endCalls('queue.disposed'))
     this.#discards.handle()
@@ -198,8 +193,9 @@ export class Queue<T> {
       const offer = { value, weight }
       const result = this.#handleOverflow(offer, options)
       if (result === undefined) {
-        if (this.#producers.full) return Promise.reject(this.#refuse(this.#producers))
-        return this.#waitForSpace(offer, options)
+        // Handling the discards of an earlier eviction can have closed the queue.
+        const refusal = this.#refuseProducer()
+        return refusal === undefined ? this.#waitForSpace(offer, options) : Promise.reject(refusal)
       }
       if (result.kind !== 'full') return Promise.resolve(result)
       this.#publish('producer.refused')
@@ -307,8 +303,7 @@ export class Queue<T> {
     const weigh = this.#weight
     if (weigh === undefined) return 1
     const weight = weigh(value)
-    const max = Math.min(this.#bounds.weight, Number.MAX_SAFE_INTEGER)
-    checkInteger(weight, { name: 'Weight', min: 1, max })
+    checkWeight(weight, this.#bounds)
     return weight
   }
 
@@ -352,6 +347,12 @@ export class Queue<T> {
     return line.limitError()
   }
 
+  /** Returns the reason why no further producer can wait, if there is one. */
+  #refuseProducer(): Error | undefined {
+    if (this.closed) return closedError()
+    return this.#producers.full ? this.#refuse(this.#producers) : undefined
+  }
+
   #waitForSpace(offer: Weighed<T>, options: WaitOptions | undefined): Promise<AcceptedItem> {
     // An interruption during construction has no producer to withdraw yet.
     let producer: Producer<T> | undefined = undefined
@@ -364,8 +365,9 @@ export class Queue<T> {
     })
     if (waiter.ended) return waiter.promise
     // Following the sources reads the caller's clock, which can have used the queue meanwhile.
-    if (this.closed || this.#producers.full) {
-      waiter.reject(this.closed ? closedError() : this.#refuse(this.#producers))
+    const refusal = this.#refuseProducer()
+    if (refusal !== undefined) {
+      waiter.reject(refusal)
       waiter.release()
       return waiter.promise
     }
