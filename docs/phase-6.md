@@ -142,9 +142,10 @@ ahead of it decides for itself. No call is to blame for a decision after a hando
 then ends every wait with the error, including those of producers, and refuses later calls. Closing still
 takes effect. The items stay until the queue is disposed, which can recover them.
 
-A decision stands while consumers wait, until the queue changes or the wake-up is due. The queue keeps at most one
-timer, and none once nobody waits. A call whose decision needs a timer starts it before it changes anything, so that a
-time source which fails has a call to blame as well. An item accepted for a waiting consumer arrives at the instant of the decision, so
+A decision stands while consumers wait, until the queue changes or the wake-up is due. Only the current decision
+can wake the queue. A call starts a replacement timer before committing, so the earlier wake-up stays in effect if
+starting its replacement fails. The queue cancels superseded timers and cancels its current timer when nobody
+waits. An item accepted for a waiting consumer arrives at the instant of the decision, so
 one reading of the clock serves both. The scheduler learns whether the queue is closed, because one that waits
 for more items would otherwise hold back the last ones forever. Interruption is checked again after the
 decision. That can run listeners that use the queue, but the selected item is still delivered unless it left.

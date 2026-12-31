@@ -374,7 +374,7 @@ The queue holds at most two items and time has three instants. One of the caller
 | [`close-quietly`](Schedule.close-quietly.cfg) | Decide again when the queue closes                                    | `NoStrandedConsumer` |
 | [`keep-timer`](Schedule.keep-timer.cfg)       | Cancel the timer when the last consumer leaves                        | `NoIdleTimer`        |
 | [`assume-held`](Schedule.assume-held.cfg)     | Check that the selected item is still there after listeners could run | `Conservation`       |
-| [`take-oldest`](Schedule.take-oldest.cfg)     | Hand over the item that was selected                                  | `NeverEarly`         |
+| [`take-oldest`](Schedule.take-oldest.cfg)     | Skip older entries that are still unready                             | `NeverEarly`         |
 | [`fail-quietly`](Schedule.fail-quietly.cfg)   | End every wait when the scheduler fails for good                      | `FailureEndsWaits`   |
 | [`fail-lossy`](Schedule.fail-lossy.cfg)       | Keep the items then                                                   | `FailureKeepsItems`  |
 | [`fail-others`](Schedule.fail-others.cfg)     | Fail only the enqueue whose item the scheduler failed for             | `OnlyAutonomous`     |

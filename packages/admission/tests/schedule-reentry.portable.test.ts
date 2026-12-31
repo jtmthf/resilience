@@ -127,6 +127,88 @@ describe('a time source that fails', () => {
     expect(discarded).toEqual(['a', 'b'])
   })
 
+  it('refuses queue changes while cancelling the previous wake-up', async () => {
+    const { queue, timers } = brokenTimers({
+      capacity: { count: 1 },
+      overflow: ({ buffered }) => ({ kind: 'evict', entries: buffered }),
+    })
+    const reentry: unknown[] = []
+    timers.schedule = () => ({
+      cancel() {
+        try {
+          queue.tryEnqueue({ name: 'intruder' })
+        } catch (error) {
+          reentry.push(error)
+        }
+      },
+    })
+    const delivery = queue.dequeue()
+    queue.tryEnqueue({ name: 'a', after: 1 })
+    queue.tryEnqueue({ name: 'b', after: 0 })
+    expect(await delivery).toMatchObject({ value: { name: 'b' } })
+    expect(reentry).toEqual([new Error('The queue cannot be used while its scheduler decides')])
+    expect(queue.snapshot()).toMatchObject({ buffered: 0, waitingConsumers: 0 })
+  })
+
+  it('does not need a timer if the scheduler interrupted the only consumer', async () => {
+    const controller = new AbortController()
+    const { queue } = brokenTimers({
+      order: {
+        schedule(view) {
+          controller.abort('stopped')
+          return whenReady(view)
+        },
+      },
+    })
+    const delivery = queue.dequeue({ signal: controller.signal })
+    expect(queue.tryEnqueue({ name: 'a', after: 1 })).toEqual(accepted)
+    await expect(delivery).rejects.toBe('stopped')
+    expect(queue.snapshot()).toMatchObject({ buffered: 1, waitingConsumers: 0, failed: false })
+  })
+
+  it('keeps an interrupted enqueue from replacing an owned item', async () => {
+    const controller = new AbortController()
+    const discarded: string[] = []
+    const { queue, current } = changingQueue({
+      capacity: { count: 1 },
+      overflow: 'evict-oldest',
+      onDiscard: ({ name }) => discarded.push(name),
+    })
+    queue.tryEnqueue({ name: 'a', after: 1 })
+    const delivery = queue.dequeue()
+    current.schedule = (view) => {
+      controller.abort('stopped')
+      return whenReady(view)
+    }
+    await expect(
+      queue.enqueue({ name: 'b', after: 2 }, { signal: controller.signal }),
+    ).rejects.toBe('stopped')
+    expect(discarded).toEqual([])
+    queue.dispose()
+    await expect(delivery).rejects.toMatchObject({ code: 'ERR_CLOSED' })
+    expect(discarded).toEqual(['a'])
+  })
+
+  it('makes space available when cancelling an idle timer interrupts the head producer', async () => {
+    const head = new AbortController()
+    const consumer = new AbortController()
+    const { queue, timers } = brokenTimers({
+      capacity: { weight: 10 },
+      weight: ({ after = 1 }) => after,
+      waiters: { producers: 2 },
+    })
+    timers.schedule = () => ({ cancel: () => head.abort('head stopped') })
+    queue.tryEnqueue({ name: 'a', after: 5 })
+    const heavy = queue.enqueue({ name: 'heavy', after: 10 }, { signal: head.signal })
+    const light = queue.enqueue({ name: 'light', after: 4 })
+    const delivery = queue.dequeue({ signal: consumer.signal })
+    consumer.abort('consumer stopped')
+    await expect(heavy).rejects.toBe('head stopped')
+    await expect(delivery).rejects.toBe('consumer stopped')
+    expect(queue.snapshot()).toMatchObject({ buffered: 2, waitingProducers: 0 })
+    expect(await light).toEqual(accepted)
+  })
+
   it('can interrupt the last consumer while it starts a timer, which is then cancelled', async () => {
     const { queue, timers } = brokenTimers()
     let cancelled = 0

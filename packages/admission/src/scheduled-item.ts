@@ -12,6 +12,10 @@ export class WakeUp {
     this.#delay = delay
   }
 
+  get started(): boolean {
+    return this.#timer !== undefined
+  }
+
   /** @throws whatever the time source throws. There is no timer then. */
   start(time: Timer, onWake: (wakeUp: WakeUp) => void): void {
     this.#timer ??= time.schedule(this.#delay, () => onWake(this))

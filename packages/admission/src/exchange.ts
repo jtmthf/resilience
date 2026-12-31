@@ -116,8 +116,16 @@ export class Exchange<T> {
   /** Ends the waits of a consumer that left. */
   leave(waits: readonly Consumer<T>[]): void {
     this.waits.end(waits, 'left')
-    this.buffer.forgetIdleChoice()
+    this.forgetIdleChoice()
     this.#report(waits, 'interrupted')
+  }
+
+  /** Cancels an idle wake-up and resumes delivery if cancellation unblocked a producer. */
+  forgetIdleChoice(): void {
+    const producer = this.waits.producers.first
+    this.buffer.forgetIdleChoice()
+    const next = this.waits.producers.first
+    if (next !== undefined && next !== producer) this.delivery.run()
   }
 
   /** Moves a value straight to its consumer. A side that made an immediate call has no wait to end. */
@@ -154,7 +162,8 @@ export class Exchange<T> {
     } else {
       // The scheduler can have interrupted the last consumer.
       this.buffer.forgetIdleChoice()
-      return false
+      const next = this.waits.producers.first
+      return next !== undefined && next !== producer
     }
     return true
   }
@@ -192,9 +201,9 @@ export class Exchange<T> {
     if (waiter.catchUp()) return
     const item = selected ?? this.buffer.next
     if (item === undefined || !this.buffer.holds(item)) return
-    this.buffer.delete(item)
     this.waits.delete(consumer)
     consumer.give(item.value)
+    this.buffer.delete(item)
     if (this.exhausted) this.#endCalls('item.dequeued')
     else this.diagnostics.publish('item.dequeued')
     waiter.release()
@@ -224,8 +233,8 @@ export class Exchange<T> {
       return
     }
     this.waits.delete(producer)
-    this.buffer.add(item)
     waiter.resolve(() => ACCEPTED)
+    this.buffer.add(item)
     this.diagnostics.publish('item.enqueued')
     waiter.release()
   }

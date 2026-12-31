@@ -68,11 +68,7 @@ export class ItemBuffer<T> {
   place(value: T, weight: number): Item<T> {
     if (this.#scheduler !== undefined) {
       const item = this.#scheduler.receive(value, weight)
-      if (this.#scheduler.awaited) {
-        const items = this.#scheduledItems()
-        items.push(item)
-        this.#scheduler.anticipate(items)
-      }
+      if (this.#scheduler.awaited) this.#scheduler.anticipate(this.#scheduledItems(), item)
       return item
     }
     if (this.#ranking !== undefined) return this.#ranking.place(value, weight)
@@ -84,12 +80,18 @@ export class ItemBuffer<T> {
    * many of the oldest as it takes. The caller has to delete those before it adds the item.
    */
   placeInstead({ value, weight }: Weighed<T>, victims?: readonly Item<T>[]): Item<T> {
-    if (this.#scheduler?.awaited !== true) return this.place(value, weight)
+    if (this.#scheduler === undefined) return this.place(value, weight)
     const item = this.#scheduler.receive(value, weight)
-    const items = this.#scheduledItems(victims ?? this.#oldest(weight))
-    items.push(item)
-    this.#scheduler.anticipate(items)
+    if (this.#scheduler.awaited) {
+      this.#scheduler.anticipate(this.#scheduledItems(victims ?? this.#oldest(weight)), item)
+    }
     return item
+  }
+
+  checkInterruption(item: Item<T>, options: WaitOptions | undefined): void {
+    if (options !== undefined && this.#scheduler !== undefined && isScheduled(item)) {
+      this.#scheduler.checkInterruption(item, options)
+    }
   }
 
   add(item: Item<T>): void {
@@ -121,9 +123,9 @@ export class ItemBuffer<T> {
    *
    * @throws whatever choosing the value throws.
    */
-  prepare(): boolean {
+  prepare(joining = false): boolean {
     if (this.first === undefined) return false
-    return this.#scheduler?.prepare(this.#scheduledItems) ?? true
+    return this.#scheduler?.prepare(this.#scheduledItems, joining) ?? true
   }
 
   /** Makes the scheduler decide again, because the queue closed. */
@@ -192,7 +194,7 @@ export class ItemBuffer<T> {
     return this.#ranking.lastBehind(item, this.#weight + item.weight - this.#limits.weight)
   }
 
-  delete(item: Item<T>): void {
+  delete(item: Item<T>, replacing = false): void {
     this.withdraw(item)
     this.#items.delete(item)
     this.#count--
@@ -200,7 +202,7 @@ export class ItemBuffer<T> {
     this.#weight = this.#count === 0 ? 0 : this.#weight - item.weight
     if (this.#scheduler === undefined || !isScheduled(item)) return
     item.held = false
-    this.#scheduler.forget()
+    if (!replacing) this.#scheduler.forget()
   }
 
   /** The items as the scheduler sees them, oldest first, without those that are leaving. */
@@ -229,3 +231,4 @@ export class ItemBuffer<T> {
     return oldest
   }
 }
+import type { WaitOptions } from '@resiliencejs/sync'

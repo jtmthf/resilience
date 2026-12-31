@@ -104,10 +104,12 @@ export class Outlet<T> {
   /** Asks the scheduler, which can interrupt a producer that kept others waiting. */
   #select(): Item<T> | undefined {
     const { buffer, delivery, waits } = this.#exchange
+    const producer = waits.producers.first
     try {
       return buffer.select()
     } finally {
-      if (waits.producers.first !== undefined) delivery.run()
+      const next = waits.producers.first
+      if (next !== undefined && next !== producer) delivery.run()
     }
   }
 
@@ -117,9 +119,9 @@ export class Outlet<T> {
   }
 
   #withdraw(consumer: Consumer<T>): void {
-    const { buffer, diagnostics, waits } = this.#exchange
+    const { diagnostics, waits } = this.#exchange
     waits.delete(consumer)
-    buffer.forgetIdleChoice()
+    this.#exchange.forgetIdleChoice()
     diagnostics.publish('consumer.interrupted')
   }
 
@@ -131,7 +133,7 @@ export class Outlet<T> {
     const { buffer, delivery, waits } = this.#exchange
     const { waiter } = consumer
     try {
-      if (waits.consumers.first === undefined) buffer.prepare()
+      if (waits.consumers.first === undefined) buffer.prepare(true)
     } catch (error) {
       waiter.reject(error)
     }

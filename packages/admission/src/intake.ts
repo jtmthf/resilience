@@ -3,6 +3,7 @@ import { interruptionOf, Waiter } from '@resiliencejs/sync/internal'
 import { checkedWeight } from './bounds.js'
 import { QueueFullError } from './errors.js'
 import type { Exchange } from './exchange.js'
+import type { Item } from './item.js'
 import type { QueueOptions } from './options.js'
 import { Overflow, type OverflowStrategy } from './overflow.js'
 import {
@@ -42,7 +43,9 @@ export class Intake<T> {
     const { delivery, standstill } = this.#exchange
     standstill.refuseReentry()
     const weight = this.#weigh(value)
-    if (this.#offer(value, weight) || this.#offerDirectly(value) === 'accepted') return ACCEPTED
+    if (this.#accept(this.#place(value, weight)) || this.#offerDirectly(value) === 'accepted') {
+      return ACCEPTED
+    }
     // Looking for a consumer can have run listeners that closed the queue.
     if (this.#exchange.closed) throw closedError()
     // Nothing can change, so the offer below is not needed.
@@ -59,7 +62,7 @@ export class Intake<T> {
       const weight = this.#weigh(value)
       const interruption = interruptionOf(options)
       if (interruption !== undefined) return Promise.reject(interruption.reason)
-      if (this.#offer(value, weight)) return Promise.resolve(ACCEPTED)
+      if (this.#accept(this.#place(value, weight), options)) return Promise.resolve(ACCEPTED)
       const offered = this.#offerDirectly(value, options)
       if (offered === 'accepted') return Promise.resolve(ACCEPTED)
       if (offered !== undefined) return Promise.reject(offered.reason)
@@ -91,13 +94,20 @@ export class Intake<T> {
     return checkedWeight(weigh(value), this.#exchange.bounds)
   }
 
-  /** Accepts the value if that needs no wait. If placing it throws, nothing changed. */
-  #offer(value: T, weight: number): boolean {
-    const { buffer, delivery, diagnostics, waits } = this.#exchange
+  /** Places the value if that needs no wait. If placing it throws, nothing changed. */
+  #place(value: T, weight: number): Item<T> | undefined {
+    const { buffer, waits } = this.#exchange
     const { refusal } = this.#exchange
     if (refusal !== undefined) throw refusal.reason
-    if (waits.producers.first !== undefined || !buffer.fits(weight)) return false
-    buffer.add(buffer.place(value, weight))
+    if (waits.producers.first !== undefined || !buffer.fits(weight)) return undefined
+    return buffer.place(value, weight)
+  }
+
+  #accept(item: Item<T> | undefined, options?: WaitOptions): boolean {
+    if (item === undefined) return false
+    const { buffer, delivery, diagnostics } = this.#exchange
+    buffer.checkInterruption(item, options)
+    buffer.add(item)
     diagnostics.publish('item.enqueued')
     delivery.run()
     return true
