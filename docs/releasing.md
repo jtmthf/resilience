@@ -10,7 +10,7 @@ Use **Actions → Release → Run workflow** on `main`, twice for each release:
    later releases configured for direct trusted publishing. Both use the last merged release pull
    request, even if `main` has moved on, and also upload versions that earlier releases left behind.
    Approve or reject every staged version before you run **pull-request** again. Until npm has a
-   version, pnpm gives the same one to the next release, and the upload stops if the two differ.
+   version, pnpm gives the same one to the next release, and the run stops before uploading anything if the two differ.
 
 Opening the pull request needs **Settings → Actions → General → Allow GitHub Actions to create and
 approve pull requests**.
