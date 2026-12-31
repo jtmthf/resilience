@@ -3,21 +3,28 @@
   "globalDependencies": ["tsconfig.base.json", ".node-version"],
   "tasks": {
     "build": {
+      "outputLogs": "errors-only",
       "dependsOn": ["^build"],
       "outputs": ["dist/**"],
       "inputs": ["$TURBO_DEFAULT$", "!tests/**", "!**/*.md"]
     },
     "typecheck": {
+      "outputLogs": "errors-only",
       "dependsOn": ["^build"]
     },
     "test": {
+      "outputLogs": "errors-only",
       "dependsOn": ["^build"]
     },
     "lint": {
+      "outputLogs": "errors-only",
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/.oxlintrc.json"]
     },
-    "//#format:check": { "inputs": ["$TURBO_DEFAULT$", "!.agents/**", "!.claude/**"] },
+    "//#format:check": {
+      "outputLogs": "errors-only",
+      "inputs": ["$TURBO_DEFAULT$", "!.agents/**", "!.claude/**"]
+    },
     "bench": {
       "dependsOn": ["^build"],
       "cache": false
@@ -27,10 +34,12 @@
       "cache": false
     },
     "portable:vitest": {
+      "outputLogs": "errors-only",
       "dependsOn": ["^build"],
       "cache": false
     },
     "portable:native": {
+      "outputLogs": "errors-only",
       "dependsOn": ["^build"],
       "cache": false
     }

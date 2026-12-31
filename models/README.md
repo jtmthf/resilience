@@ -16,23 +16,32 @@ Each directory holds a bounded [TLA+](https://lamport.azurewebsites.net/tla/tla.
 
 ## Checking the models
 
-Install [mise](https://mise.jdx.dev). It downloads the Java and TLC versions pinned in [`mise.toml`](../mise.toml) on first use. Run from the workspace root.
+Install [mise](https://mise.jdx.dev) and run from the workspace root. The first run installs [TLX](https://github.com/tlaplus-x/tlx) at the version and checksum pinned in [`mise.toml`](../mise.toml). We pin binaries for Apple silicon and Linux with glibc on x64 and arm64.
 
 ```sh
 pnpm check:models
 ```
 
-This takes a few minutes. [CI](../.github/workflows/models.yml) runs it when the models, `@resiliencejs/admission` or `@resiliencejs/sync` change. Name a configuration to see TLC's full output, including any counterexample.
+This runs every configuration, including `*.large.cfg`, just as [CI](../.github/workflows/models.yml) does. Four single-worker checks run at a time. The large checks then run one at a time with all available cores. Name one or more configurations to see the full output, including any counterexample.
 
 ```sh
 pnpm check:models models/semaphore/Permit.lose-grant.cfg
 ```
 
-Files named `*.large.cfg` explore more states. They run only when named.
+### Verifying a result with TLC
+
+Use TLC as the reference checker to investigate a disagreement or check a model on a platform without a pinned TLX binary. Mise installs the pinned Java and TLC versions on first use.
+
+```sh
+pnpm check:models:tlc
+pnpm check:models:tlc models/semaphore/Permit.large.cfg
+```
+
+The TLC command skips large configurations unless you name them. Compare the verdict and the property that failed first. TLX can reduce the state space, and parallel searches can report different depths. See the [large-model benchmark](../docs/research/large-model-benchmarks.md) for the comparison that led us to use TLX in CI.
 
 ## Adding a model
 
 1. Write `<Module>.tla` in a directory for the protocol. Treat each action as one synchronous turn and state the fairness assumptions beside the specification.
 2. Add `<Module>.cfg` and variants named `<Module>.<case>.cfg`. The part before the first dot selects the module.
-3. Break each critical rule in its own configuration. Start that file with `\* Expect: violation` and check only the property that must fail. The command fails if TLC finds no violation.
+3. Break each critical rule in its own configuration. Start that file with `\* Expect: violation` and check only the property that must fail. The command fails if the checker finds no violation.
 4. In the directory's README, record the bounds and map each transition to the implementation and its tests.

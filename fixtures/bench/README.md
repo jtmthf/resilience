@@ -58,6 +58,17 @@ an estimate from a separate run with a larger young generation.
   other execution scenarios avoid.
 - Results from different machines or Node.js versions are not comparable.
 
+## Comparing allocation
+
+```sh
+pnpm bench --allocation queue-handoff queue-full
+```
+
+This measures only allocation, three times for each row. Most rows take a few seconds, and those with 1,000 callers
+up to a minute. It doesn't need an idle machine: most scenarios stay within 2% while other work runs. Those with
+timers, such as `timeout`, can vary by half, so compare their lowest values and repeat them. Run it on the base
+revision and on the change, but not beside tests in the same checkout, because it rebuilds the packages they import.
+
 ## Comparing revisions
 
 The [Phase 4 baseline](baseline.md) records `retry`, `timeout`, `fallback`, `pipeline` and `recovery`, and
