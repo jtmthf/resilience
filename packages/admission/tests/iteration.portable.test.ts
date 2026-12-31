@@ -195,6 +195,7 @@ describe('leaving an iterator', () => {
         waitingProducers: 0,
         waitingConsumers: 0,
         closed: false,
+        failed: false,
       })
     }
   })

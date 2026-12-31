@@ -88,6 +88,7 @@ describe('discard handling', () => {
       waitingProducers: 0,
       waitingConsumers: 0,
       closed: true,
+      failed: false,
     }
     expect(seen).toEqual([
       ['a', after, { kind: 'closed' }],
@@ -118,6 +119,7 @@ describe('discard handling', () => {
       waitingProducers: 0,
       waitingConsumers: 0,
       closed: true,
+      failed: false,
     }
     const committed = [
       { type: 'queue.disposed', ...counts },

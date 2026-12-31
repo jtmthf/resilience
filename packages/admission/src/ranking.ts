@@ -1,7 +1,7 @@
 import type { Clock } from '@resiliencejs/time'
 import { Aging } from './aging.js'
 import { RankedItem } from './item.js'
-import type { QueueComparator, QueueOrder, QueuePriority } from './order.js'
+import type { QueueComparator, QueuePriority, RankedOrder } from './order.js'
 import type { Standstill } from './standstill.js'
 
 /** Long enough that there are few runs, and short enough that changing one is cheap. */
@@ -50,7 +50,7 @@ export class Ranking<T> {
 
   /** `clock` measures how long values wait, if their priorities age. */
   constructor(
-    { priority, compare, ageByOneEvery }: QueueOrder<T>,
+    { priority, compare, ageByOneEvery }: RankedOrder<T>,
     parts: {
       readonly standstill: Standstill
       readonly clock: Pick<Clock, 'monotonicNow'> | undefined

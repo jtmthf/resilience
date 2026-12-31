@@ -1,7 +1,10 @@
 import { LinkedQueue } from '@resiliencejs/sync/internal'
 import type { QueueBounds } from './bounds.js'
 import { isRanked, type Item } from './item.js'
-import type { Ranking } from './ranking.js'
+import { Ranking } from './ranking.js'
+import { isScheduled, type ScheduledItem } from './scheduled-item.js'
+import { Scheduler } from './scheduler.js'
+import type { Weighed } from './waits.js'
 
 /** The values that a queue owns, oldest first, which of them leaves next and what they add up to. */
 export class ItemBuffer<T> {
@@ -9,12 +12,18 @@ export class ItemBuffer<T> {
   readonly #limits: Pick<QueueBounds, 'count' | 'weight'>
   /** Undefined if values leave in the order they arrived. */
   readonly #ranking: Ranking<T> | undefined
+  /** Set if a custom scheduler selects the values that leave. */
+  readonly #scheduler: Scheduler<T> | undefined
   #count = 0
   #weight = 0
 
-  constructor(limits: Pick<QueueBounds, 'count' | 'weight'>, ranking: Ranking<T> | undefined) {
+  constructor(
+    limits: Pick<QueueBounds, 'count' | 'weight'>,
+    order: Ranking<T> | Scheduler<T> | undefined,
+  ) {
     this.#limits = limits
-    this.#ranking = ranking
+    this.#ranking = order instanceof Ranking ? order : undefined
+    this.#scheduler = order instanceof Scheduler ? order : undefined
   }
 
   /** The oldest value. */
@@ -22,8 +31,19 @@ export class ItemBuffer<T> {
     return this.#items.first
   }
 
-  /** The value to deliver next. */
+  /** Whether a custom scheduler decides, which can hold values back. */
+  get scheduled(): boolean {
+    return this.#scheduler !== undefined
+  }
+
+  /** Why the scheduler failed, if it did when no call could be told. */
+  get failure(): { readonly reason: unknown } | undefined {
+    return this.#scheduler?.failure
+  }
+
+  /** The value to deliver next. With a scheduler, there is one only while its choice stands. */
   get next(): Item<T> | undefined {
+    if (this.#scheduler !== undefined) return this.#scheduler.selected
     return this.#ranking === undefined ? this.#items.first : this.#ranking.first
   }
 
@@ -43,17 +63,73 @@ export class ItemBuffer<T> {
    * Finds the place of a value among the others. The caller then has to
    * {@link add} or {@link withdraw} the item before anything else happens.
    *
-   * @throws whatever ranking it throws. Nothing changed then.
+   * @throws whatever ranking it or a scheduler that has to choose throws. Nothing changed then.
    */
   place(value: T, weight: number): Item<T> {
+    if (this.#scheduler !== undefined) {
+      const item = this.#scheduler.receive(value, weight)
+      if (this.#scheduler.awaited) this.#scheduler.anticipate([...this.#scheduledItems(), item])
+      return item
+    }
     if (this.#ranking !== undefined) return this.#ranking.place(value, weight)
     return { value, weight, previous: undefined, next: undefined }
+  }
+
+  /**
+   * Like {@link place}, for a value that needs the space of others: the `victims`, or as
+   * many of the oldest as it takes. The caller has to delete those before it adds the item.
+   */
+  placeInstead({ value, weight }: Weighed<T>, victims?: readonly Item<T>[]): Item<T> {
+    if (this.#scheduler?.awaited !== true) return this.place(value, weight)
+    const item = this.#scheduler.receive(value, weight)
+    const staying = this.#scheduledItems(victims ?? this.#oldest(weight))
+    this.#scheduler.anticipate([...staying, item])
+    return item
   }
 
   add(item: Item<T>): void {
     this.#items.push(item)
     this.#count++
     this.#weight += item.weight
+    if (this.#scheduler === undefined || !isScheduled(item)) return
+    item.held = true
+    this.#scheduler.added(item)
+  }
+
+  /** Whether the item is still here, after application code ran. */
+  holds(item: Item<T>): boolean {
+    return !isScheduled(item) || item.held
+  }
+
+  /**
+   * Asks the scheduler, if there is one, for the value to deliver now.
+   *
+   * @throws whatever choosing it throws.
+   */
+  select(): Item<T> | undefined {
+    if (this.#scheduler === undefined) return this.next
+    return this.first === undefined ? undefined : this.#scheduler.select(this.#scheduledItems())
+  }
+
+  /**
+   * Returns whether there is a value to deliver to a consumer that waits. If a scheduler
+   * holds back all of them, it is asked again after a change or at the time it chose.
+   *
+   * @throws whatever choosing the value throws.
+   */
+  prepare(): boolean {
+    if (this.first === undefined) return false
+    return this.#scheduler?.prepare(this.#scheduledItems) ?? true
+  }
+
+  /** Drops the choice of the scheduler, because closing changed the queue or nobody waits for it. */
+  forgetChoice(): void {
+    this.#scheduler?.forget()
+  }
+
+  /** Marks the scheduler as failed. The values stay. */
+  failScheduler(reason: unknown): void {
+    this.#scheduler?.fail(reason)
   }
 
   withdraw(item: Item<T>): void {
@@ -112,5 +188,34 @@ export class ItemBuffer<T> {
     this.#count--
     // Without a weight limit, the total can exceed what a number holds exactly.
     this.#weight = this.#count === 0 ? 0 : this.#weight - item.weight
+    if (this.#scheduler === undefined || !isScheduled(item)) return
+    item.held = false
+    this.#scheduler.forget()
+  }
+
+  /** The items as the scheduler sees them, oldest first, without those that are leaving. */
+  readonly #scheduledItems = (leaving?: readonly Item<T>[]): ScheduledItem<T>[] => {
+    const without = leaving && new Set(leaving)
+    const items: ScheduledItem<T>[] = []
+    for (let item = this.first; item !== undefined; item = item.next) {
+      if (isScheduled(item) && without?.has(item) !== true) items.push(item)
+    }
+    return items
+  }
+
+  /** As many of the oldest items as have to leave to make room for `weight`. */
+  #oldest(weight: number): Item<T>[] {
+    const oldest: Item<T>[] = []
+    let left = this.#weight
+    let item = this.first
+    while (
+      item !== undefined &&
+      (this.#count - oldest.length >= this.#limits.count || left + weight > this.#limits.weight)
+    ) {
+      oldest.push(item)
+      left -= item.weight
+      item = item.next
+    }
+    return oldest
   }
 }

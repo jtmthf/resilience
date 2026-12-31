@@ -1,6 +1,6 @@
 import type { Delivery } from './delivery.js'
 
-type Decider = 'order' | 'overflow strategy'
+type Decider = 'order' | 'overflow strategy' | 'scheduler'
 
 /** Keeps one queue as it is while application code decides something about its values. */
 export class Standstill {

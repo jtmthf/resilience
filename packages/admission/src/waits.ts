@@ -49,7 +49,7 @@ export class Producer<T> implements Weighed<T>, Linked<Producer<T>> {
 /** One wait for a value, whatever kind of result its caller expects. */
 export interface Consumer<T> extends Linked<Consumer<T>> {
   readonly side: 'consumer'
-  readonly waiter: Pick<Waiter, 'ended' | 'catchUp' | 'release'>
+  readonly waiter: Pick<Waiter, 'ended' | 'catchUp' | 'reject' | 'release'>
   /** The caller's waits, which include this one. */
   readonly siblings: Set<Consumer<T>> | undefined
   give(value: T): void

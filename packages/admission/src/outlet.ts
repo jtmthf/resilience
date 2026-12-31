@@ -85,8 +85,15 @@ export class Outlet<T> {
       search.caller = receiver
       return delivery.meet(waits.producers, search) ?? search.interruption
     }
-    const item = buffer.next
+    const item = buffer.select()
     if (item === undefined) return undefined
+    if (buffer.scheduled) {
+      // The scheduler can have interrupted the call. Finding out can run listeners that use the queue.
+      const interruption = interruptionOf(options)
+      if (interruption !== undefined) return interruption
+      const overtaken = waits.consumers.length > 0 || !buffer.holds(item)
+      if (overtaken || receiver?.left !== undefined) return undefined
+    }
     buffer.delete(item)
     diagnostics.publish('item.dequeued')
     if (waits.producers.first !== undefined) delivery.run()
@@ -99,16 +106,34 @@ export class Outlet<T> {
   }
 
   #withdraw(consumer: Consumer<T>): void {
-    const { diagnostics, waits } = this.#exchange
+    const { buffer, diagnostics, waits } = this.#exchange
     waits.delete(consumer)
+    if (waits.consumers.first === undefined) buffer.forgetChoice()
     diagnostics.publish('consumer.interrupted')
+  }
+
+  /**
+   * Lets the scheduler choose for a consumer that is about to join the line, so that a
+   * failure is its own. Returns whether it can still join.
+   */
+  #prepare(waiter: Pick<Waiter, 'ended' | 'reject' | 'release'>): boolean {
+    const { buffer, waits } = this.#exchange
+    try {
+      if (waits.consumers.first === undefined) buffer.prepare()
+    } catch (error) {
+      waiter.reject(error)
+      waiter.release()
+    }
+    // The scheduler can have interrupted the call too.
+    if (waiter.ended && waits.consumers.first === undefined) buffer.forgetChoice()
+    return !waiter.ended
   }
 
   #waitForValue<Result>(
     options: WaitOptions | undefined,
     receiver: Receiver<T, Result>,
   ): Promise<Result> {
-    const { delivery, diagnostics, waits } = this.#exchange
+    const { buffer, delivery, diagnostics, waits } = this.#exchange
     // An interruption during construction has no consumer to withdraw yet.
     let consumer: Consumer<T> | undefined = undefined
     const waiter = new Waiter<Result>(options, () => {
@@ -129,6 +154,7 @@ export class Outlet<T> {
       waiter.release()
       return waiter.promise
     }
+    if (buffer.scheduled && !this.#prepare(waiter)) return waiter.promise
     consumer = wait
     waits.consumers.push(consumer)
     consumer.siblings?.add(consumer)

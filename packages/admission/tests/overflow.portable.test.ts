@@ -198,6 +198,7 @@ describe('a custom overflow strategy', () => {
       waitingProducers: 0,
       waitingConsumers: 0,
       closed: false,
+      failed: false,
     }
     expect(events).toEqual([
       { type: 'item.enqueued', ...state },

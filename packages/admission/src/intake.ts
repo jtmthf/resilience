@@ -34,7 +34,7 @@ export class Intake<T> {
       buffer: exchange.buffer,
       discards: exchange.discards,
       standstill: exchange.standstill,
-      isClosed: (): boolean => exchange.closed,
+      refusal: (): Interruption | undefined => exchange.refusal,
     })
   }
 
@@ -91,10 +91,11 @@ export class Intake<T> {
     return checkedWeight(weigh(value), this.#exchange.bounds)
   }
 
-  /** Accepts the value if that needs no wait. If ranking it throws, nothing changed. */
+  /** Accepts the value if that needs no wait. If placing it throws, nothing changed. */
   #offer(value: T, weight: number): boolean {
     const { buffer, delivery, diagnostics, waits } = this.#exchange
-    if (this.#exchange.closed) throw closedError()
+    const { refusal } = this.#exchange
+    if (refusal !== undefined) throw refusal.reason
     if (waits.producers.first !== undefined || !buffer.fits(weight)) return false
     buffer.add(buffer.place(value, weight))
     diagnostics.publish('item.enqueued')
@@ -158,8 +159,9 @@ export class Intake<T> {
     })
     if (waiter.ended) return waiter.promise
     // Following the sources reads the caller's clock, which can have used the queue meanwhile.
-    if (this.#exchange.closed || waits.producers.full) {
-      waiter.reject(this.#exchange.closed ? closedError() : this.#exchange.refuse(waits.producers))
+    const { refusal } = this.#exchange
+    if (refusal !== undefined || waits.producers.full) {
+      waiter.reject(refusal === undefined ? this.#exchange.refuse(waits.producers) : refusal.reason)
       waiter.release()
       return waiter.promise
     }

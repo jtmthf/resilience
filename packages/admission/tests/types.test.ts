@@ -1,6 +1,6 @@
 import { expect, expectTypeOf, it } from 'vitest'
 import type { WaitOptions } from '@resiliencejs/sync'
-import { Duration } from '@resiliencejs/time'
+import { Duration, type MonotonicInstant } from '@resiliencejs/time'
 import { createVirtualClock } from '@resiliencejs/time/testing'
 import {
   Queue,
@@ -16,7 +16,9 @@ import {
   type QueueEvent,
   type QueueIterator,
   type QueueOverflow,
+  type QueueScheduler,
   type QueueSnapshot,
+  type ScheduledEntry,
 } from '../src/index.js'
 
 export function rejectedUsage(queue: Queue<string>, controller: AbortController): void {
@@ -69,6 +71,19 @@ export function rejectedUsage(queue: Queue<string>, controller: AbortController)
         // @ts-expect-error metadata is read-only
         metadata.arrival = 0
         return 0
+      },
+    },
+  })
+  // @ts-expect-error a scheduler decides synchronously
+  new Queue<string>({ order: { schedule: () => Promise.resolve({ kind: 'wait' }) } })
+  // @ts-expect-error a selection names its entry
+  new Queue<string>({ order: { schedule: () => ({ kind: 'select' }) } })
+  new Queue<string>({
+    order: {
+      schedule: ({ eligible }) => {
+        // @ts-expect-error the view is read-only
+        eligible.length = 0
+        return { kind: 'wait' }
       },
     },
   })
@@ -172,6 +187,34 @@ it('lets only priorities age, for a duration or its text', () => {
   expect(() => new Queue<number>({ order: { ageByOneEvery: '1s' } })).toThrow(TypeError)
 })
 
+it('passes typed entries to an inline scheduler', () => {
+  const queue = new Queue<string>({
+    order: {
+      schedule: ({ eligible, now, closed }) => {
+        expectTypeOf(eligible).toEqualTypeOf<readonly ScheduledEntry<string>[]>()
+        expectTypeOf(now).toEqualTypeOf<MonotonicInstant>()
+        expectTypeOf(closed).toEqualTypeOf<boolean>()
+        const entry = eligible.find(({ value }) => value !== 'optional')
+        return entry === undefined ? { kind: 'wait' } : { kind: 'select', entry }
+      },
+    },
+    time: createVirtualClock(),
+  })
+  for (const value of ['optional', 'a']) queue.tryEnqueue(value)
+  expect(queue.tryDequeue()).toEqual({ kind: 'item', value: 'a' })
+})
+
+it('infers the value from an annotated scheduler', () => {
+  const schedule: QueueScheduler<number> = ({ now }) => ({
+    kind: 'wake',
+    at: now.add(Duration.seconds(1)),
+  })
+  const queue = new Queue({ order: { schedule } })
+  expectTypeOf(queue).toEqualTypeOf<Queue<number>>()
+  // @ts-expect-error a scheduler decides alone
+  expect(() => new Queue<number>({ order: { schedule, priority: () => 0 } })).toThrow(TypeError)
+})
+
 it('passes the values and their metadata to an inline comparator', () => {
   const queue = new Queue<string>({
     order: {
@@ -239,12 +282,15 @@ it('gives a loop the value type, without awaiting queued promises', async () => 
   }
 })
 
-it('has an error only on the event of a failed discard', () => {
+it('has an error only on the events of a failed discard or scheduler', () => {
   new Queue<string>({
     onEvent: (event) => {
-      if (event.type === 'discard.failed') expectTypeOf(event.error).toEqualTypeOf<unknown>()
-      // @ts-expect-error other events carry no error
-      else expectTypeOf(event.error)
+      if (event.type === 'discard.failed' || event.type === 'scheduler.failed') {
+        expectTypeOf(event.error).toEqualTypeOf<unknown>()
+      } else {
+        // @ts-expect-error other events carry no error
+        expectTypeOf(event.error)
+      }
     },
   })
 })

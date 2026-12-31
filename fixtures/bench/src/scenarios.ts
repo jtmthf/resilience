@@ -28,7 +28,12 @@ import {
   type DestructionFailure,
   type WaitOptions,
 } from '@resiliencejs/sync'
-import { Queue, type OverflowAction, type QueueOrder } from '@resiliencejs/admission'
+import {
+  Queue,
+  type OverflowAction,
+  type QueueOrder,
+  type ScheduleDecision,
+} from '@resiliencejs/admission'
 import { Mutex as AsyncMutex, Semaphore as AsyncMutexSemaphore } from 'async-mutex'
 import asyncRetry from 'async-retry'
 import { Sema } from 'async-sema'
@@ -365,6 +370,13 @@ const displacingQueue = new Queue<string>({
   capacity: { count: 1 },
   order: { priority: (): number => ++urgency },
   overflow: 'evict-lowest',
+})
+/** Every value is selected at once. */
+const scheduledQueue = new Queue<string>({
+  order: {
+    schedule: ({ eligible: [entry] }): ScheduleDecision<string> =>
+      entry === undefined ? { kind: 'wait' } : { kind: 'select', entry },
+  },
 })
 const observedQueue = new Queue<string>({ onEvent: (): void => {} })
 
@@ -2315,6 +2327,15 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
       'resilience (aging)': (): Promise<string> => drainRanked({ priority, ageByOneEvery: '1s' }),
       'resilience (comparator)': (): Promise<string> =>
         drainRanked({ compare: (left, right) => priority(right) - priority(left) }),
+    },
+  },
+  'queue-scheduled': {
+    description: 'Wait for a value, then enqueue it, with a custom scheduler.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      resilience: passValue(undefined, scheduledQueue).consumer,
     },
   },
   'queue-iterate': {

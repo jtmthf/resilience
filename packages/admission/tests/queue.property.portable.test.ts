@@ -587,6 +587,7 @@ describe('Queue properties', () => {
             waitingProducers: rules.pending('producer').length,
             waitingConsumers: rules.pending('consumer').length,
             closed: rules.phase !== 'open',
+            failed: false,
           })
           expect(snapshot.buffered).toBeLessThanOrEqual(limits.count)
           expect(snapshot.bufferedWeight).toBeLessThanOrEqual(limits.weight)

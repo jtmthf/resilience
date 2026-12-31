@@ -14,7 +14,7 @@ import {
   type EnqueueResult,
 } from './results.js'
 import type { Standstill } from './standstill.js'
-import { closedError, type Weighed } from './waits.js'
+import type { Weighed } from './waits.js'
 
 /** A value and what it counts towards `capacity.weight`. */
 export interface QueueEntry<T> {
@@ -174,7 +174,8 @@ interface OverflowParts<T> {
   readonly buffer: ItemBuffer<T>
   readonly discards: Discards<T>
   readonly standstill: Standstill
-  readonly isClosed: () => boolean
+  /** Why the queue takes no more values. */
+  readonly refusal: () => { readonly reason: unknown } | undefined
 }
 
 /** Applies the strategy of one queue. Its queue publishes the change, runs the delivery and handles discards. */
@@ -199,9 +200,8 @@ export class Overflow<T> {
     if (typeof strategy === 'function') {
       const decision = this.#consult(strategy, offer)
       // This can run listeners that use the queue, so the decision is only validated afterwards.
-      const interruption = interruptionOf(options)
-      if (interruption !== undefined) throw interruption.reason
-      if (this.#parts.isClosed()) throw closedError()
+      const refusal = interruptionOf(options) ?? this.#parts.refusal()
+      if (refusal !== undefined) throw refusal.reason
       return this.#carryOut(decision, offer)
     }
     switch (strategy) {
@@ -246,11 +246,11 @@ export class Overflow<T> {
   }
 
   /** Accepts the value in place of the victims, or of as many of the oldest values as it takes. */
-  #replace({ value, weight }: Weighed<T>, victims?: readonly Item<T>[]): AcceptedItem {
+  #replace(offer: Weighed<T>, victims?: readonly Item<T>[]): AcceptedItem {
     const { buffer } = this.#parts
-    // Ranking it can fail, so it comes before any change.
-    const item = buffer.place(value, weight)
-    if (victims === undefined) this.#evictOldest(weight)
+    // Ranking it or choosing what leaves next can fail, so it comes before any change.
+    const item = buffer.placeInstead(offer, victims)
+    if (victims === undefined) this.#evictOldest(offer.weight)
     else for (const victim of victims) this.#evict(victim)
     buffer.add(item)
     return ACCEPTED

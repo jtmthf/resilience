@@ -270,7 +270,13 @@ A group of requests that share a **Bulkhead**'s limits for one application-defin
 How competing eligible requests share opportunities to use capacity over time.
 
 **Queue order**:
-The rule for which buffered item leaves next: arrival, priority or a comparator. Items that rank the same leave in arrival order. It does not affect the order in which producers and consumers wait.
+The rule for which buffered item leaves next: arrival, priority, a comparator or a **Queue scheduler**. Items that rank the same leave in arrival order. It does not affect the order in which producers and consumers wait.
+
+**Queue scheduler**:
+Application code that decides which buffered item goes to a waiting consumer, if any. It can hold every item back until the queue changes or until a **Wake-up**.
+
+**Wake-up**:
+The future instant at which a **Queue scheduler** asked to decide again.
 
 **Priority aging**:
 An increase in the effective priority of a request or buffered item as it waits.
