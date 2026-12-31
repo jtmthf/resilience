@@ -22,14 +22,16 @@ jobs:
     if: inputs.mode == 'pull-request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
-      actions: write
       contents: write
       pull-requests: write
     env:
       BRANCH: release/next
       GH_TOKEN: ${{ github.token }}
     steps:
+      # A rerun would otherwise prepare the older commit it started from.
       - uses: actions/checkout@v7
+        with:
+          ref: main
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -57,13 +59,11 @@ jobs:
               git diff -U0 HEAD^ -- "$changelog" | sed -n '/^+++/d; s/^+//p' | sed '/^##* *[@0-9]/d'
             done
           } | head -c 60000 > "$RUNNER_TEMP/body.md"
-          if [[ -n "$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[].number')" ]]; then
+          if [[ -n "$(gh pr list --head "$BRANCH" --base main --state open --json isCrossRepository --jq '.[] | select(.isCrossRepository | not)')" ]]; then
             gh pr edit "$BRANCH" --body-file "$RUNNER_TEMP/body.md"
           else
             gh pr create --head "$BRANCH" --base main --title 'Release public packages' --body-file "$RUNNER_TEMP/body.md"
           fi
-      # Pushes and pull requests made with this token start no workflows, but a dispatch does.
-      - run: gh workflow run ci.yml --ref "$BRANCH"
 
   prepare:
     if: inputs.mode != 'pull-request' && github.ref == 'refs/heads/main'
@@ -79,10 +79,12 @@ jobs:
         id: release
         run: |
           commit=$(git log -1 --first-parent --format=%H -- 'packages/*/CHANGELOG.md')
-          test -n "$commit" || { echo "::error::Merge a release pull request first"; exit 1; }
           git checkout "$commit"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
-          git diff HEAD^1 -- 'packages/*/CHANGELOG.md' >> "$GITHUB_STEP_SUMMARY"
+          if compgen -G '.changeset/*.md' > /dev/null; then
+            echo "::error::Changes merged after the release pull request was last updated. Open and merge another one"
+            exit 1
+          fi
       - uses: pnpm/action-setup@v6
       - uses: jdx/mise-action@v5
         with:
@@ -97,13 +99,22 @@ jobs:
       - run: |
           mkdir "$RUNNER_TEMP/packed"
           PACK_DESTINATION="$RUNNER_TEMP/packed" pnpm check
-      - name: Select packages with generated changelog entries
+      - name: Select released versions that are not on npm
         run: |
           mkdir "$RUNNER_TEMP/release"
           for package in time cancellation schedule execution policies sync admission core neverthrow; do
-            if ! git diff --quiet HEAD^1 -- "packages/$package/CHANGELOG.md"; then
-              cp "$RUNNER_TEMP/packed/"*"-$package-"*.tgz "$RUNNER_TEMP/release/"
-            fi
+            # A package without a changelog has yet to be in a release.
+            if [[ ! -f "packages/$package/CHANGELOG.md" ]]; then continue; fi
+            version=$(jq -r '"\(.name)/\(.version)"' "packages/$package/package.json")
+            status=$(curl -sS -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/$version")
+            case "$status" in
+              200) ;;
+              404)
+                cp "$RUNNER_TEMP/packed/"*"-$package-"*.tgz "$RUNNER_TEMP/release/"
+                echo "- $version" >> "$GITHUB_STEP_SUMMARY"
+                ;;
+              *) echo "::error::Unexpected registry status $status for $version"; exit 1 ;;
+            esac
           done
           bash scripts/publish.sh "$RUNNER_TEMP/release" preview
       - uses: actions/upload-artifact@v7

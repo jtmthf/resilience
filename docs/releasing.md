@@ -2,11 +2,16 @@
 
 Use **Actions → Release → Run workflow** on `main`, twice for each release:
 
-1. Choose **pull-request** to open a pull request with the new versions and changelogs. Run it
-   again to include changes merged since. Review the pull request and merge it once CI passes.
+1. Choose **pull-request** to open a pull request with the new versions and changelogs. Select
+   **Approve workflows to run** in its merge box to start CI, which GitHub asks for each time a workflow
+   updates a pull request. Merge it once CI passes. If other changes merged in the meantime, run
+   **pull-request** again first, because a release with pending change records is refused.
 2. Choose **stage** to submit the packages for approval on npm, as at launch. Reserve **publish** for
-   later releases configured for direct trusted publishing. Both release the last merged release
-   pull request, even if `main` has moved on.
+   later releases configured for direct trusted publishing. Both use the last merged release pull
+   request, even if `main` has moved on, and upload each version that npm doesn't have yet.
+
+Opening the pull request needs **Settings → Actions → General → Allow GitHub Actions to create and
+approve pull requests**.
 
 Merging or pushing alone never publishes.
 
@@ -15,10 +20,9 @@ Merging or pushing alone never publishes.
 1. Sign in to npm, enable two-factor authentication and confirm publishing rights to
    [@resiliencejs](https://www.npmjs.com/org/resiliencejs) with the account that will create the token.
 2. Create a GitHub Actions environment named `npm`. Restrict deployments to `main`
-   and configure reviewers if desired. Environment approval gates the npm upload. Under
-   **Settings → Actions → General**, allow GitHub Actions to create pull requests.
+   and configure reviewers if desired. Environment approval gates the npm upload.
 3. Run **pull-request**. Expect a changelog for each package with a pending record. Merge the
-   pull request once CI passes. If CI doesn't start on it, close and reopen it.
+   pull request once CI passes.
 4. Create a short-lived [granular npm token](https://docs.npmjs.com/creating-and-viewing-access-tokens/).
    Under **Packages and scopes**, select **Read and write (stage only)** and limit it
    to `@resiliencejs`. Leave **Bypass 2FA** unchecked and **Organizations** at **No access**.
@@ -57,10 +61,10 @@ configured for a package that exists on npm, so **stage** its first version with
   `CHANGELOG.md` files and refreshes the ledger and lockfile. Run it locally only in a
   clean disposable checkout. pnpm consults the registry when planning version bumps.
 - **pull-request** commits the result to `release/next`, replacing what was there, and opens or updates
-  its pull request. It then starts CI itself, because GitHub starts none for a workflow's own pushes.
+  its pull request.
 - **stage** and **publish** check out the last commit on `main` that changed a package's changelog. So change
   changelogs only through a release. They run both verification suites, install the packed tarballs offline and
-  run an npm dry run for the packages whose changelogs changed.
+  run an npm dry run for the versions that npm doesn't have.
 - A separate job uploads the tested archives with public access and provenance, starting
   with dependencies and ending with their dependents. No installation or build runs with the npm secret.
 
@@ -87,4 +91,5 @@ on the same Actions run. The upload job
 uses the saved archives. It skips an existing version only when its registry integrity
 matches the archive. A mismatch stops publication and needs investigation. Keep the
 artifact until all uploads are verified. A new run builds the same release commit again,
-and stops if its archives differ from those already on npm.
+without the versions already on npm. Workflow and script fixes on `main` reach the build only through
+another release pull request.

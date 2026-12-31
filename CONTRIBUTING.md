@@ -87,4 +87,4 @@ pnpm check:compat
 
 ## Releases
 
-[Record a change](docs/releasing.md#record-a-change) for the automated release workflow. The [release guide](docs/releasing.md) covers npm setup, previews and recovery.
+[Record a change](docs/releasing.md#record-a-change) for the automated release workflow. The [release guide](docs/releasing.md) covers npm setup, release pull requests and recovery.
