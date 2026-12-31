@@ -7,7 +7,7 @@ const files = globSync('{packages/*,fixtures/compat}/tests/*.portable.test.ts', 
   (file) => './' + file,
 )
 if (files.length === 0) throw new Error('No portable tests found')
-execFileSync('bun', ['test', ...files], { cwd, stdio: 'inherit' })
+execFileSync('bun', ['test', '--only-failures', ...files], { cwd, stdio: 'inherit' })
 // Jest expect detects CI through environment variables. Give it only PATH.
 execFileSync(
   'deno',

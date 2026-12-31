@@ -1,7 +1,8 @@
-// Compares the libraries in every scenario, or in those named as arguments.
+// Compares the libraries in every scenario, or in those named as arguments. --allocation skips the timing.
 import { execFileSync } from 'node:child_process'
 import { cpus, release } from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
 import { scenarios } from './scenarios.ts'
 
 const ROUNDS = 3
@@ -41,14 +42,18 @@ function shuffled<T>(items: readonly T[]): T[] {
     .map(({ item }) => item)
 }
 
-function microseconds(nanoseconds: number): string {
-  return (nanoseconds / 1_000).toFixed(3)
+function thousands(value: number): string {
+  return (value / 1_000).toFixed(3)
 }
 
 const revision = execFileSync('git', ['describe', '--always', '--abbrev=40', '--dirty'], {
   encoding: 'utf8',
 }).trim()
-const requested = process.argv.slice(2).filter((argument) => argument !== '--')
+const { values: options, positionals: requested } = parseArgs({
+  args: process.argv.slice(2).filter((argument) => argument !== '--'),
+  options: { allocation: { type: 'boolean', default: false } },
+  allowPositionals: true,
+})
 const unknown = requested.filter((name) => !Object.hasOwn(scenarios, name))
 if (unknown.length > 0) {
   throw new Error(
@@ -59,12 +64,12 @@ const selected = Object.entries(scenarios).filter(
   ([name]) => requested.length === 0 || requested.includes(name),
 )
 const cases = selected.flatMap(([scenario, { libraries }]) =>
-  Object.keys(libraries).map((library) => ({ scenario, library, times: new Array<number>() })),
+  Object.keys(libraries).map((library) => ({ scenario, library, samples: new Array<number>() })),
 )
 
 for (let round = 0; round < ROUNDS; round++) {
-  for (const { times, ...measured } of shuffled(cases)) {
-    times.push(measureCase(measured, { heap: false }))
+  for (const { samples, ...measured } of shuffled(cases)) {
+    samples.push(measureCase(measured, { heap: options.allocation }))
   }
 }
 
@@ -77,19 +82,23 @@ for (const [name, { description, expected, calls, concurrency }] of selected) {
   console.log(
     `Checked a native promise resolving to \`${expected}\` after ${calls} work call${calls === 1 ? '' : 's'}. Concurrency ${concurrency}.\n`,
   )
-  console.log('| Library | µs/op | Range | KB/op |\n| --- | ---: | ---: | ---: |')
+  console.log(
+    options.allocation
+      ? '| Library | KB/op | Range |\n| --- | ---: | ---: |'
+      : '| Library | µs/op | Range | KB/op |\n| --- | ---: | ---: | ---: |',
+  )
   const rows = cases
     .filter(({ scenario }) => scenario === name)
-    .map(({ times, ...measured }) => {
-      const [fastest = NaN, median = NaN, slowest = NaN] = times.toSorted((a, b) => a - b)
-      const bytes = measureCase(measured, { heap: true })
-      return { ...measured, fastest, median, slowest, bytes }
+    .map(({ samples, ...measured }) => {
+      const [lowest = NaN, median = NaN, highest = NaN] = samples.toSorted((a, b) => a - b)
+      return { ...measured, lowest, median, highest }
     })
     .toSorted((left, right) => left.median - right.median)
-  for (const { library, fastest, median, slowest, bytes } of rows) {
-    const range = `${microseconds(fastest)}–${microseconds(slowest)}`
+  for (const { lowest, median, highest, ...measured } of rows) {
+    // Nanoseconds become microseconds, and bytes kilobytes.
+    const row = `| ${measured.library} | ${thousands(median)} | ${thousands(lowest)}–${thousands(highest)} |`
     console.log(
-      `| ${library} | ${microseconds(median)} | ${range} | ${(bytes / 1_000).toFixed(3)} |`,
+      options.allocation ? row : `${row} ${thousands(measureCase(measured, { heap: true }))} |`,
     )
   }
 }
