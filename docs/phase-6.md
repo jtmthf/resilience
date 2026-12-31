@@ -72,8 +72,8 @@ and use what is left. `enqueue` fulfills whenever the queue took responsibility 
 `discarded`, and rejects whenever the producer keeps it, so refusal is a `QueueFullError`. An immediate enqueue
 reports refusal as `full`. Victims that make too little room fail with a `RangeError` and any other invalid action
 with a `TypeError`. A strategy cannot enqueue, dequeue, close or
-dispose, but can still interrupt waits. An enqueue made synchronously during a delivery cannot wait for the space
-that follows, so its strategy applies at once.
+dispose, but can still interrupt waits. An enqueue made synchronously during a delivery can wait for the space
+that follows, but any other strategy applies at once.
 
 Serve waiting producers and waiting consumers in FIFO order independently of buffered item ordering.
 For positive count capacity, default the waiting producer limit to that capacity and allow an override.

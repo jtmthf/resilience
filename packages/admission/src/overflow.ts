@@ -133,15 +133,19 @@ type Decision<T> =
   | Exclude<OverflowAction<T>, { readonly kind: 'evict' }>
   | { readonly kind: 'evict'; readonly items: ReadonlySet<Item<T>> }
 
+const WAIT = { kind: 'wait' } as const
+const REJECT = { kind: 'reject' } as const
+const DISCARD = { kind: 'discard' } as const
+
 /** @throws {TypeError} if the action has the wrong shape. */
 function decisionOf<T>(action: OverflowAction<T>): Decision<T> {
   switch (action.kind) {
     case 'wait':
-      return { kind: 'wait' }
+      return WAIT
     case 'reject':
-      return { kind: 'reject' }
+      return REJECT
     case 'discard':
-      return { kind: 'discard' }
+      return DISCARD
     case 'evict': {
       const listed = Array.from(action.entries, (entry) => BufferedEntry.itemOf(entry))
       const items = new Set(listed)

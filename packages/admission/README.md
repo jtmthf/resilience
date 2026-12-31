@@ -245,9 +245,10 @@ runs on every supported host.
 - [Without a buffer](#handing-values-over-directly), a value overflows if no consumer waits. There is nothing to
   evict, so `'evict-oldest'` is invalid.
 
-While the queue passes a value on, it counts as full to abort listeners, clocks and observers that enqueue
-another, even if a consumer waits. The strategy then applies at once, and `'evict-oldest'` can evict the value being
-passed on. Enqueue from a later microtask instead, such as with `queueMicrotask()`.
+A value that is being passed to a waiting consumer still takes up space. If it fills the queue, or the queue has no
+buffer, a value that an abort listener, clock or observer enqueues at that moment overflows, although another
+consumer may wait. `enqueue()` can then still wait its turn, but every other strategy applies at once, and
+`'evict-oldest'` can evict the value being passed on. Use `queueMicrotask()` to enqueue after the handoff instead.
 
 Do not enqueue a value again from `onDiscard` if that would evict another. Each eviction would cause the next.
 

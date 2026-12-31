@@ -169,6 +169,7 @@ export class Queue<T> {
     if (this.#offer(value, weight) || this.#offerDirectly(value)) return ACCEPTED
     // Looking for a consumer can have run listeners that closed the queue.
     if (this.closed) throw closedError()
+    // Nothing can change, so the offer below is not needed.
     if (this.#overflow.passive) return FULL
     return this.#handleOverflow({ value, weight }) ?? FULL
   }
