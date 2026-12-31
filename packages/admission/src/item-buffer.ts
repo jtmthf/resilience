@@ -57,11 +57,6 @@ export class ItemBuffer<T> {
     return this.#weight
   }
 
-  /** See {@link Scheduler.charges}. */
-  get charges(): number {
-    return this.#scheduler?.charges ?? 0
-  }
-
   /** The number of groups that have values. Zero if the order is not fair. */
   get groups(): number {
     if (this.#scheduler !== undefined) return this.#scheduler.groups
@@ -116,9 +111,9 @@ export class ItemBuffer<T> {
     this.#scheduler.added(item)
   }
 
-  /** Whether a scheduled item is still here after application code ran. Others are taken before any does. */
-  holds(item: Item<T>): boolean {
-    return !isScheduled(item) || item.held
+  /** Whether a scheduled item can still be delivered after application code ran. Others are taken before any does. */
+  stands(item: Item<T>): boolean {
+    return this.#scheduler === undefined || !isScheduled(item) || this.#scheduler.stands(item)
   }
 
   /**

@@ -580,7 +580,7 @@ The [tested example](https://github.com/jtmthf/resilience/blob/main/fixtures/com
 runs on every supported host.
 
 - `fairBy(value)` returns the group. Groups are told apart like the keys of a `Map`, so return a string or a number, or
-  the same object each time.
+  the same object each time. A promise is refused with a `TypeError`.
 - `share(value)` returns the weight that a turn is worth, a positive safe integer, or `undefined` for 1. The queue asks
   for the first value of a group that has no others, and keeps the answer until the group has none left. Let it depend
   only on the group.

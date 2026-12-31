@@ -37,6 +37,8 @@ class Rounds {
   #arrived: Job[] = []
   #ring: Turn[] = []
   #inTurn = false
+  /** Whether any group was held back with part of its turn left. */
+  lostTurn = false
 
   constructor({ holds, capacity }: { holds: boolean; capacity: number }) {
     this.#holds = holds
@@ -72,7 +74,10 @@ class Rounds {
         return next
       }
       // What is left of a turn is lost if the group was held back in it.
-      if (next === undefined && this.#inTurn) turn.credit = 0
+      if (next === undefined && this.#inTurn) {
+        if (turn.credit > 0) this.lostTurn = true
+        turn.credit = 0
+      }
       this.#ring = [...this.#ring.slice(1), turn]
       this.#inTurn = false
     }
@@ -131,11 +136,14 @@ it.each<[string, FairOrder<Job>]>([
         }
         expect(queue.snapshot().activeGroups).toBe(rounds.groups)
       }
+      if (rounds.lostTurn) reached.add('lost turn')
     }),
     { numRuns: 500 },
   )
   expect([...reached].toSorted()).toEqual(
-    order.schedule === undefined ? ['eviction', 'heavy'] : ['eviction', 'heavy', 'held back'],
+    order.schedule === undefined
+      ? ['eviction', 'heavy']
+      : ['eviction', 'heavy', 'held back', 'lost turn'],
   )
 })
 

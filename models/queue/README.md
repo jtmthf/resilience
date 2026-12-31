@@ -383,7 +383,7 @@ The queue holds at most two items and time has three instants. One of the caller
 
 [`Fair.tla`](Fair.tla) models the turns that groups take in a queue with `order.fairBy`. It stands alone, because waits, closure and capacity are the same as in `Fifo.tla` and `Schedule.tla`. Its groups have shares of 1 and 2.
 
-The queue chooses the next item before it is certain that the consumer will receive it. Listeners can meanwhile add or evict items, or end the wait. The model therefore separates choosing from delivering. Any arrival, eviction or change of the scheduler can come between the two. If a call made meanwhile receives an item, the implementation gives up the earlier choice, which the model covers as `Abandon` followed by another choice.
+The queue chooses the next item before it is certain that the consumer will receive it. Listeners can meanwhile add or evict items, or end the wait. The model therefore separates choosing from delivering. Any arrival, eviction or change of the scheduler can come between the two. If a call made meanwhile receives an item, the implementation chooses again, which the model covers as `Abandon` followed by another choice.
 
 | Action            | Implementation behavior                                                                                                              |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |

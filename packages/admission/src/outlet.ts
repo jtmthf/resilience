@@ -86,22 +86,33 @@ export class Outlet<T> {
       search.caller = receiver
       return delivery.meet(waits.producers, search) ?? search.interruption
     }
-    const item = buffer.scheduled ? this.#select() : buffer.next
-    if (item === undefined) return undefined
-    if (buffer.scheduled) {
-      // The scheduler can have interrupted the call. Finding out can run listeners that use the queue.
-      const { charges } = buffer
-      const interruption = interruptionOf(options)
-      if (interruption !== undefined) return interruption
-      // Once another call took a value, a different group can be next.
-      const outdated = buffer.charges !== charges
-      const overtaken = outdated || waits.consumers.length > 0 || !buffer.holds(item)
-      if (overtaken || receiver?.left !== undefined) return undefined
-    }
+    const item = buffer.scheduled ? this.#choose(receiver, options) : buffer.next
+    if (item === undefined || 'reason' in item) return item
     buffer.deliver(item)
     diagnostics.publish('item.dequeued')
     if (waits.producers.first !== undefined) delivery.run()
     return item
+  }
+
+  /**
+   * Lets the scheduler choose until its choice stands, or returns what interrupted the call.
+   * Undefined if there is nothing to deliver, the call left or others are ahead of it now.
+   */
+  #choose(
+    receiver: Receiver<T, unknown> | undefined,
+    options: WaitOptions | undefined,
+  ): Item<T> | Interruption | undefined {
+    const { buffer, waits } = this.#exchange
+    for (;;) {
+      const item = this.#select()
+      if (item === undefined) return undefined
+      // The scheduler can have interrupted the call. Finding out can run listeners that use the queue.
+      const interruption = interruptionOf(options)
+      if (interruption !== undefined) return interruption
+      if (waits.consumers.length > 0 || receiver?.left !== undefined) return undefined
+      // Other calls can have taken the value, or one that ended the turn of its group.
+      if (buffer.stands(item)) return item
+    }
   }
 
   /** Asks the scheduler, which can interrupt a producer that kept others waiting. */

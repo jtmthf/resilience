@@ -204,7 +204,7 @@ export class Exchange<T> {
     const selected = this.buffer.scheduled ? this.buffer.next : undefined
     if (waiter.catchUp()) return
     const item = selected ?? this.buffer.next
-    if (item === undefined || !this.buffer.holds(item)) return
+    if (item === undefined || !this.buffer.stands(item)) return
     this.waits.delete(consumer)
     consumer.give(item.value)
     this.buffer.deliver(item)

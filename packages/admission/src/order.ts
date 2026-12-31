@@ -85,7 +85,8 @@ export interface ScheduledOrder<T> {
 /** Shares what leaves the queue between groups of values, by weight. */
 export interface FairGroups<T> {
   /**
-   * Returns the group of a value, which can be anything that works as the key of a `Map`.
+   * Returns the group of a value, which can be anything that works as the key of a `Map`
+   * except a promise.
    * The groups that have values in the queue take turns to deliver them, by weighted
    * deficit round robin. Called once for each value that the queue is about to accept.
    */

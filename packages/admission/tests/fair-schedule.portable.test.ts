@@ -103,34 +103,72 @@ describe('a scheduler in a fair queue', () => {
     expect(take(queue, 8)).toBe('a a a b b b a a')
   })
 
-  it('charges no turn that a nested call already ended', async () => {
-    const preferred = { current: 'a3' }
-    const queue: Queue<Job> = fairQueue({
-      fairBy: byGroup,
-      share: () => 2,
-      schedule: ({ eligible }) => {
-        const entry = eligible.find(({ value }) => value.name === preferred.current) ?? eligible[0]
-        return entry === undefined ? { kind: 'wait' } : { kind: 'select', entry }
-      },
-    })
-    add(queue, 'a1 a2 a3 a4 b1 b2 b3')
-    preferred.current = 'a1'
-    expect(take(queue, 1)).toBe('a1')
-    preferred.current = 'a3'
+  it.each([undefined, 0])(
+    'charges no turn that a nested call ended, with %s waiters',
+    async (consumers) => {
+      const preferred = { current: 'a3' }
+      const queue: Queue<Job> = fairQueue(
+        {
+          fairBy: byGroup,
+          share: () => 2,
+          schedule: ({ eligible }) => {
+            const entry =
+              eligible.find(({ value }) => value.name === preferred.current) ?? eligible[0]
+            return entry === undefined ? { kind: 'wait' } : { kind: 'select', entry }
+          },
+        },
+        { waiters: { consumers } },
+      )
+      add(queue, 'a1 a2 a3 a4 b1 b2 b3')
+      preferred.current = 'a1'
+      expect(take(queue, 1)).toBe('a1')
+      preferred.current = 'a3'
+      const nested: string[] = []
+      const reads = { left: 0 }
+      const { scope } = lateScope(() => {
+        if (--reads.left !== 0) return
+        preferred.current = 'a2'
+        nested.push(take(queue, 1))
+      })
+      // The second reading comes after the scheduler selected a value for the call.
+      reads.left = 2
+      const { value } = await queue.dequeue({ scope })
+      // The turn of a was worth two values.
+      expect(nested).toEqual(['a2'])
+      expect(value.group).toBe('b')
+      expect(take(queue)).toBe('b2 a3 a4 b3')
+    },
+  )
+
+  it('charges no turn that an observer ended while the call was choosing', async () => {
+    const controller = new AbortController()
     const nested: string[] = []
-    const reads = { left: 0 }
-    const { scope } = lateScope(() => {
-      if (--reads.left !== 0) return
-      preferred.current = 'a2'
-      nested.push(take(queue, 1))
-    })
-    // The second reading comes after the scheduler selected a value for the call.
-    reads.left = 2
-    const { value } = await queue.dequeue({ scope })
-    // The turn of a was worth two values.
-    expect(nested).toEqual(['a2'])
-    expect(value.group).toBe('b')
-    expect(take(queue)).toBe('b2 a3 a4 b3')
+    const queue: Queue<Job> = fairQueue(
+      {
+        fairBy: byGroup,
+        share: () => 2,
+        schedule: ({ eligible: [entry] }) => {
+          // The producer whose value is too heavy leaves, which lets the next one in.
+          controller.abort()
+          return entry === undefined ? { kind: 'wait' } : { kind: 'select', entry }
+        },
+      },
+      {
+        capacity: { weight: 9 },
+        waiters: { producers: 2 },
+        onEvent: ({ type, buffered }) => {
+          if (type === 'item.enqueued' && buffered === 9) nested.push(take(queue, 1))
+        },
+      },
+    )
+    add(queue, 'a1 a2 a3 a4 b1 b2 b3 b4')
+    const heavy = queue.enqueue(job('c1', { weight: 9 }), { signal: controller.signal })
+    const light = queue.enqueue(job('b5'))
+    const outer = take(queue, 1)
+    await expect(heavy).rejects.toBe(controller.signal.reason)
+    await light
+    expect([...nested, outer]).toEqual(['a1', 'a2'])
+    expect(take(queue)).toBe('b1 b2 a3 a4 b3 b4 b5')
   })
 
   it('saves up for a heavy value that it selected', () => {

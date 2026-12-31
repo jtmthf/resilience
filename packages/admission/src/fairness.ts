@@ -28,7 +28,9 @@ export interface Award<Contents> {
   readonly group: Group<Contents>
   /** How many turns of the group begin before it can pay for its value. Zero while its turn goes on. */
   readonly turns: number
-  /** The groups that could deliver. All could if this is undefined. */
+  /** How many values were charged before the award. */
+  readonly charges: number
+  /** The groups that could deliver. Undefined if all could, or if no turn begins. */
   readonly candidates?: ReadonlySet<Group<Contents>> | undefined
 }
 
@@ -46,6 +48,7 @@ export class Fairness<T, Contents> {
   /** In the order of their turns. The first has the current turn or, if that has not begun, the next. */
   readonly #ring = new LinkedQueue<Group<Contents>>()
   #inTurn = false
+  #charges = 0
 
   /** `contents` creates what a new group holds. */
   constructor({ fairBy, share }: FairGroups<T>, contents: () => Contents) {
@@ -62,7 +65,7 @@ export class Fairness<T, Contents> {
   /**
    * Counts a value towards its group, until {@link leave}. A new group takes its turn after all others.
    *
-   * @throws whatever `fairBy` or `share` throws, or an error if the share is invalid. Nothing changed then.
+   * @throws whatever `fairBy` or `share` throws, or an error if the group is a promise or the share is invalid. Nothing changed then.
    */
   join(value: T): Group<Contents> {
     const fairBy = this.#fairBy
@@ -103,7 +106,7 @@ export class Fairness<T, Contents> {
     if (this.#inTurn) {
       weightOfFirst = weigh(first)
       if (weightOfFirst !== undefined && weightOfFirst <= first.credit) {
-        return { group: first, turns: 0 }
+        return { group: first, turns: 0, charges: this.#charges }
       }
       group = first.next
     }
@@ -122,17 +125,23 @@ export class Fairness<T, Contents> {
       best = first
       fewest = turnsUntil(first, weightOfFirst)
     }
-    return best && { group: best, turns: fewest }
+    return best && { group: best, turns: fewest, charges: this.#charges }
+  }
+
+  /** Whether no value was charged since the award. Afterwards, another group can be next. */
+  isCurrent({ charges }: Award<Contents>): boolean {
+    return charges === this.#charges
   }
 
   /**
    * Begins the turns of an award and charges its group for the value that it delivers.
-   * The group still has to have that value. Others can have come and gone since the award,
-   * but not delivered any.
+   * The award has to be {@link isCurrent | current} and the group still has to have that
+   * value. Others can have come and gone since.
    */
   charge(award: Award<Contents>, weight: number): void {
     if (award.turns > 0) this.#advance(award)
     award.group.credit -= weight
+    this.#charges++
   }
 
   /** Lets every candidate have as many turns as the winner, but those behind it one fewer. */
