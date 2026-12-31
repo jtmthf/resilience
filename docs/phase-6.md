@@ -97,7 +97,7 @@ Allow priority and aging within each group. Defer deeper scheduling hierarchies.
 Reset unused deficit when a group goes idle. Continuously backlogged groups can accumulate enough credit
 for their heaviest eligible request.
 
-Comparators take two values and optional immutable scheduling metadata such as arrival times, weights and
+Comparators take two values and optional immutable scheduling metadata such as arrival numbers, weights and
 priorities. A negative result places the first value earlier, a positive result places it later and zero preserves
 arrival order. Require consistent ordering. Built-in linear aging requires numeric priority. Reject incompatible
 options at construction. A custom scheduling strategy can use elapsed time to implement its own aging.
@@ -113,8 +113,8 @@ A queue without a buffer refuses an order.
 `ageByOneEvery` sets the time in which a priority rises by one. Every priority rises at the same rate, so the order
 of two buffered items never changes. The queue therefore reads the clock once, as it accepts an item, and gets the
 order that comparing all priorities at the single instant of each selection would give. A clock that fails also has an
-enqueue to blame. Ranks count nanoseconds of waiting to keep ties exact. An item ages from its acceptance.
-Comparators cannot age, so their metadata still has no times.
+enqueue to blame. Ranks count nanoseconds of waiting to keep ties exact, up to the safe integers. An item ages from its acceptance.
+Comparators cannot age, so their metadata still has no times. Those are left to custom scheduling strategies.
 
 Evicting the lowest priorities never costs an item that ranks as high as the incoming one, by its aged priority. If
 the lower ones together free too little, the incoming item is discarded and nothing is evicted. The

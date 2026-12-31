@@ -11,8 +11,8 @@ export class RankedItem<T> implements Item<T> {
   readonly weight: number
   /** Both are set before anything reads the metadata, which never changes. */
   arrival = 0
-  /** What the order's function returned, or how it ranks if priorities age. No comparator sees that. */
-  priority = 0
+  /** The priority or, only without a comparator, what it is worth if priorities age. */
+  rank = 0
   #metadata: ItemMetadata | undefined
   previous: Item<T> | undefined = undefined
   next: Item<T> | undefined = undefined
@@ -29,7 +29,7 @@ export class RankedItem<T> implements Item<T> {
     this.#metadata ??= Object.freeze({
       arrival: this.arrival,
       weight: this.weight,
-      priority: this.priority,
+      priority: this.rank,
     })
     return this.#metadata
   }

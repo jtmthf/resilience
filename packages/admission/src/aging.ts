@@ -38,7 +38,9 @@ export class Aging {
 
   /**
    * Ranks a value accepted now. The unit is a nanosecond of waiting, which keeps
-   * ties exact where fractions of a priority would round differently.
+   * ties exact where fractions of a priority would round differently. Beyond the
+   * safe integers, 104 days, a rank is rounded to 16 digits rather than paid for
+   * with a bigint for each value.
    *
    * @throws {RangeError} if the priority is too large to convert.
    * @throws whatever the clock throws, or an error if it cannot be compared with its first reading.

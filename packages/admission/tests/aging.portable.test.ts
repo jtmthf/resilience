@@ -1,4 +1,4 @@
-import { Duration, MonotonicInstant, type DurationInput } from '@resiliencejs/time'
+import { Duration, type DurationInput } from '@resiliencejs/time'
 import { createVirtualClock } from '@resiliencejs/time/testing'
 import { array, assert, constantFrom, nat, property, record } from 'fast-check'
 import { describe, expect, it } from '@fixture/test-runner'
@@ -236,7 +236,7 @@ describe('the ageByOneEvery option', () => {
   it.each<[string, unknown, new () => Error]>([
     ['zero', Duration.zero, RangeError],
     ['a number', 1_000, TypeError],
-    ['an instant', MonotonicInstant, TypeError],
+    ['an instant', createVirtualClock().monotonicNow(), TypeError],
     ['null', null, TypeError],
   ])('refuses %s', (...[, ageByOneEvery, error]) => {
     const order = { priority, ageByOneEvery: ageByOneEvery as Duration }

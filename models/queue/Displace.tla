@@ -7,6 +7,10 @@
 \* order of two items is known once the later one is accepted.
 EXTENDS Order
 
+VARIABLE offer  \* What the item weighs that did not fit in this step, or 0. Kept only for NoNeedlessLoss.
+
+dvars == <<rvars, offer>>
+
 RECURSIVE Total(_)
 Total(S) == IF S = {} THEN 0 ELSE LET n == CHOOSE m \in S : TRUE IN weight[n] + Total(S \ {n})
 
@@ -35,7 +39,8 @@ Displace(w) ==
   /\ ~Fits(w)
   /\ sent < MaxItems
   /\ sent' = sent + 1
-  /\ IF \E k \in 1..Len(buffer) : Suffices(k, w)
+  /\ offer' = w
+  /\ IF Bug # "displaceNever" /\ \E k \in 1..Len(buffer) : Suffices(k, w)
      THEN LET fewest == CHOOSE k \in 1..Len(buffer) :
                           Suffices(k, w) /\ \A j \in 1..(k - 1) : ~Suffices(j, w)
               S == Last(IF Bug = "displaceMore" THEN Len(buffer) ELSE fewest) IN
@@ -58,15 +63,18 @@ HandleDiscard ==
   /\ discards' = Tail(discards)
   /\ UNCHANGED <<supply, producers, need, consumers, st, got, overdue, delivering, taken, phase>>
 
-DNext == /\ \/ \E t \in Tasks : Dequeue(t) \/ Join(t) \/ Resume(t) \/ Expire(t) \/ Interrupt(t)
-            \/ \E w \in Weights : REnqueue(w) \/ Displace(w)
-            \/ Close \/ Dispose \/ HandleDiscard \/ RDeliver
-         /\ UNCHANGED rank
+Same == offer' = 0 /\ UNCHANGED rank
 
-DFairness == /\ WF_rvars(RDeliver /\ UNCHANGED rank) /\ WF_rvars(HandleDiscard /\ UNCHANGED rank)
-             /\ \A t \in Tasks : WF_rvars(Resume(t) /\ UNCHANGED rank) /\ WF_rvars(Join(t) /\ UNCHANGED rank)
+DNext == \/ /\ \/ \E t \in Tasks : Dequeue(t) \/ Join(t) \/ Resume(t) \/ Expire(t) \/ Interrupt(t)
+               \/ \E w \in Weights : REnqueue(w)
+               \/ Close \/ Dispose \/ HandleDiscard \/ RDeliver
+            /\ Same
+         \/ \E w \in Weights : Displace(w) /\ UNCHANGED rank
 
-DSpec == RInit /\ [][DNext]_rvars /\ DFairness
+DFairness == /\ WF_dvars(RDeliver /\ Same) /\ WF_dvars(HandleDiscard /\ Same)
+             /\ \A t \in Tasks : WF_dvars(Resume(t) /\ Same) /\ WF_dvars(Join(t) /\ Same)
+
+DSpec == RInit /\ offer = 0 /\ [][DNext]_dvars /\ DFairness
 
 -----------------------------------------------------------------------------
 \* TypeOK, Bounded, Conservation, NoStrandedConsumer, InterruptionWins, ArrivalOrder, BestFirst, Progress
@@ -92,7 +100,7 @@ LowestLeave ==
 NoNeedlessLoss ==
   [][Overflowed =>
        IF Newest \in Lost
-       THEN \E w \in Weights : ~MakesRoom({m \in Range(buffer) : rank[m] < rank[Newest]}, w)
+       THEN ~MakesRoom({m \in Range(buffer) : rank[m] < rank[Newest]}, offer')
        ELSE \E n \in Lost : /\ \A m \in Lost : rank[m] < rank[n] \/ (rank[m] = rank[n] /\ m >= n)
-                            /\ ~MakesRoom(Lost \ {n}, weight'[Newest])]_rvars
+                            /\ ~MakesRoom(Lost \ {n}, offer')]_rvars
 =============================================================================

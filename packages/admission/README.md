@@ -260,7 +260,8 @@ buffer, a value that an abort listener, clock or observer enqueues at that momen
 consumer may wait. `enqueue()` can then still wait its turn, but every other strategy applies at once, and
 `'evict-oldest'` or `'evict-lowest'` can evict the value being passed on. Use `queueMicrotask()` to enqueue after the handoff instead.
 
-Do not enqueue a value again from `onDiscard` if that would evict another. Each eviction would cause the next.
+Do not enqueue a value again from `onDiscard` if that would evict another or discard it again. Each discard would
+cause the next.
 
 ### Choosing what leaves first
 
@@ -397,9 +398,10 @@ Every value is therefore delivered eventually, as long as:
 How long that takes depends on how many values arrive in the meantime and how fast consumers are.
 
 - All priorities rise at the same rate, so the order of two values never changes while both wait. The queue reads
-  the clock once, when it accepts a value, and never to deliver or evict one.
+  the clock once for each value, when it is about to accept it, and never to deliver one.
 - Values that have become equal leave in the order they arrived. Priorities count to the nearest nanosecond of
-  waiting that they are worth, so a smaller difference is a tie.
+  waiting that they are worth, so a smaller difference is a tie. Priorities worth more than 104 days are rounded to
+  about 16 digits, so prefer small ones to timestamps.
 - A value ages from when the queue accepts it. The time that its producer waited for space does not count.
 - Pass `time` to use another monotonic clock, such as a virtual one in tests. It must never go back. If it fails,
   the enqueue fails and the producer keeps the value.

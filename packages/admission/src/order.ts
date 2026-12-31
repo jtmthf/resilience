@@ -28,14 +28,17 @@ export type QueuePriority<T> = (value: T) => number | undefined
 /**
  * Which value leaves next. Those that rank the same leave in the order they arrived.
  *
- * The functions run when the queue accepts a value, never when one leaves. They
+ * The functions run when the queue is about to accept a value, never when one leaves. They
  * have to answer synchronously and cannot enqueue, dequeue, close or dispose. If
  * one throws or returns something invalid, that enqueue fails and the queue stays
  * as it was.
  */
 export type QueueOrder<T> =
   | {
-      /** Values with larger numbers leave first. Called once for each accepted value. */
+      /**
+       * Values with larger numbers leave first. Called once for each value that the queue
+       * accepts, or considers and discards with the `evict-lowest` strategy.
+       */
       readonly priority: QueuePriority<T>
       /**
        * Raises the priority of a value by one for each such duration that it has

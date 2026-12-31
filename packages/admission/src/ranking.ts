@@ -20,6 +20,12 @@ function firstIndex<Entry>(entries: readonly Entry[], holds: (entry: Entry) => b
   return low
 }
 
+interface Arrived {
+  readonly arrival: number
+}
+
+const byArrival = (left: Arrived, right: Arrived): number => left.arrival - right.arrival
+
 /** @throws {TypeError | RangeError} if the priority is not a finite number. */
 function checkedPriority(priority: number | undefined): number {
   if (priority === undefined) return 0
@@ -74,7 +80,7 @@ export class Ranking<T> {
       item.arrival = this.#arrivals
       if (prioritize !== undefined) {
         const priority = checkedPriority(prioritize(value))
-        item.priority = this.#aging === undefined ? priority : this.#aging.rank(priority)
+        item.rank = this.#aging === undefined ? priority : this.#aging.rank(priority)
       }
       this.#insert(item)
       this.#arrivals++
@@ -106,7 +112,7 @@ export class Ranking<T> {
         if (other === undefined || other === item) return undefined
         last.push(other)
         freed += other.weight
-        if (freed >= excess) return last.sort((left, right) => left.arrival - right.arrival)
+        if (freed >= excess) return last.sort(byArrival)
       }
     }
     return undefined
@@ -135,7 +141,7 @@ export class Ranking<T> {
 
   #isAhead(item: RankedItem<T>, other: RankedItem<T>): boolean {
     const compare = this.#compare
-    if (compare === undefined) return item.priority > other.priority
+    if (compare === undefined) return item.rank > other.rank
     const result: unknown = compare(item.value, other.value, item.metadata, other.metadata)
     if (typeof result === 'number' && !Number.isNaN(result)) return result < 0
     throw new TypeError('Expected order.compare to return a number')

@@ -94,10 +94,14 @@ export class ItemBuffer<T> {
   /**
    * The values to evict for one that was placed but not added: as many of the
    * lowest-ranked as make room for it, oldest first. Undefined if that would take
-   * any that rank as high, or if the values are not ranked.
+   * any that rank as high.
+   *
+   * @throws {TypeError} if the values are not ranked.
    */
   outranked(item: Item<T>): Item<T>[] | undefined {
-    if (this.#ranking === undefined || !isRanked(item)) return undefined
+    if (this.#ranking === undefined || !isRanked(item)) {
+      throw new TypeError('Only ranked values can outrank others')
+    }
     // Removing any item makes room for another by count.
     return this.#ranking.lastBehind(item, this.#weight + item.weight - this.#limits.weight)
   }

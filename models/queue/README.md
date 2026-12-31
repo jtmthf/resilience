@@ -303,16 +303,17 @@ The queue holds at most three items and four units of weight. Each item weighs o
 
 | Configuration                              | Items | Ranks | Checks                   | Distinct states | Depth |
 | ------------------------------------------ | ----: | ----: | ------------------------ | --------------: | ----: |
-| [`Displace.cfg`](Displace.cfg)             |     4 |     2 | Safety                   |          36,166 |    18 |
-| [`Displace.live.cfg`](Displace.live.cfg)   |     4 |     2 | `Progress`, `Completion` |          36,166 |    18 |
-| [`Displace.large.cfg`](Displace.large.cfg) |     5 |     3 | Safety                   |       1,662,608 |    21 |
+| [`Displace.cfg`](Displace.cfg)             |     4 |     2 | Safety                   |          37,994 |    18 |
+| [`Displace.live.cfg`](Displace.live.cfg)   |     4 |     2 | `Progress`, `Completion` |          37,994 |    18 |
+| [`Displace.large.cfg`](Displace.large.cfg) |     5 |     3 | Safety                   |       1,766,855 |    21 |
 
 ### Broken rules
 
-| Configuration                                     | Broken rule                                            | Violated property |
-| ------------------------------------------------- | ------------------------------------------------------ | ----------------- |
-| [`displace-tie`](Displace.displace-tie.cfg)       | Keep items that rank the same as the incoming one      | `LowestLeave`     |
-| [`displace-higher`](Displace.displace-higher.cfg) | Keep items that rank higher                            | `LowestLeave`     |
-| [`displace-more`](Displace.displace-more.cfg)     | Evict no more than it takes                            | `NoNeedlessLoss`  |
-| [`displace-partly`](Displace.displace-partly.cfg) | Evict nothing if the incoming item still would not fit | `Atomic`          |
-| [`lose-victims`](Displace.lose-victims.cfg)       | Pass every evicted item to discard handling            | `Conservation`    |
+| Configuration                                     | Broken rule                                                | Violated property |
+| ------------------------------------------------- | ---------------------------------------------------------- | ----------------- |
+| [`displace-tie`](Displace.displace-tie.cfg)       | Keep items that rank the same as the incoming one          | `LowestLeave`     |
+| [`displace-higher`](Displace.displace-higher.cfg) | Keep items that rank higher                                | `LowestLeave`     |
+| [`displace-more`](Displace.displace-more.cfg)     | Evict no more than it takes                                | `NoNeedlessLoss`  |
+| [`displace-never`](Displace.displace-never.cfg)   | Accept the incoming item if evicting lower ones makes room | `NoNeedlessLoss`  |
+| [`displace-partly`](Displace.displace-partly.cfg) | Evict nothing if the incoming item still would not fit     | `Atomic`          |
+| [`lose-victims`](Displace.lose-victims.cfg)       | Pass every evicted item to discard handling                | `Conservation`    |
