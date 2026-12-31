@@ -21,7 +21,8 @@ import {
 
 /**
  * What one queue holds and who waits on it. Moves values between them, one step
- * at a time, until the queue closes. The two sides of the queue share it.
+ * at a time, and ends the waits that a closed queue cannot satisfy. The two
+ * sides of the queue share it.
  */
 export class Exchange<T> {
   readonly bounds: QueueBounds
@@ -87,6 +88,12 @@ export class Exchange<T> {
   refuse(line: WaitingLine<Producer<T>> | WaitingLine<Consumer<T>>): WaiterLimitError {
     this.diagnostics.publish(`${line.side}.refused`)
     return line.limitError()
+  }
+
+  /** Ends the waits of a consumer that left. */
+  leave(waits: readonly Consumer<T>[]): void {
+    this.waits.end(waits, 'left')
+    this.#report(waits, 'interrupted')
   }
 
   /** Moves a value straight to its consumer. A side that made an immediate call has no wait to end. */
@@ -190,10 +197,10 @@ export class Exchange<T> {
     this.waits.end(ended, this.endCause)
     // A listener that disposed the queue has already ended everything and reported that.
     if (cause !== 'queue.closed' || this.#state !== 'disposed') this.diagnostics.publish(cause)
-    this.report(ended, 'closed')
+    this.#report(ended, 'closed')
   }
 
-  report(waits: readonly Wait<T>[], transition: 'closed' | 'interrupted'): void {
+  #report(waits: readonly Wait<T>[], transition: 'closed' | 'interrupted'): void {
     for (const { side, waiter } of waits) {
       this.diagnostics.publish(`${side}.${transition}`)
       waiter.release()

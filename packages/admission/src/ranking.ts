@@ -58,8 +58,9 @@ export class Ranking<T> {
     const prioritize = this.#priority
     const wasRunning = this.#standstill.begin('order')
     try {
-      const priority = prioritize === undefined ? 0 : checkedPriority(prioritize(value))
-      const item = new RankedItem(value, { arrival: this.#arrivals, weight, priority })
+      const item = new RankedItem(value, weight)
+      item.arrival = this.#arrivals
+      if (prioritize !== undefined) item.priority = checkedPriority(prioritize(value))
       this.#insert(item)
       this.#arrivals++
       return item

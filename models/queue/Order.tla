@@ -1,5 +1,5 @@
 ------------------------------- MODULE Order -------------------------------
-\* Consumer order for the queue in Fifo.tla. Items leave by rank, and by arrival if their ranks are equal.
+\* Queue order for Fifo.tla. Items leave by rank, and by arrival if their ranks are equal.
 \* The rank of an item is found by comparing it with buffered ones as it is accepted. Comparing is
 \* application code that can fail, but cannot use the queue, so ranking and accepting are one action.
 \* A failure while an enqueue starts changes nothing. One while the loop accepts the item of a waiting producer
@@ -32,10 +32,9 @@ REnqueue(w) == /\ phase = "open"
                /\ delivering' = TRUE
                /\ UNCHANGED <<producers, need, consumers, st, got, overdue, taken, ending>>
 
-\* A comparison fails, so the producer is told and the loop goes on to the next one.
-\* Without anything to compare with, no comparison takes place.
-Fail(p) == /\ buffer # <<>>
-           /\ producers' = Without(producers, p)
+\* Ranking the item fails, so the producer is told and the loop goes on to the next one.
+\* A priority can fail even if there is nothing to compare the item with.
+Fail(p) == /\ producers' = Without(producers, p)
            /\ need' = [need EXCEPT ![p] = 0]
            /\ st' = [st EXCEPT ![p] = "refused"]
            /\ IF Bug = "acceptFailed" THEN RAccept(need[p]) ELSE UNCHANGED supply

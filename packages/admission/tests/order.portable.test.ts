@@ -296,6 +296,42 @@ describe('an ordered queue with producers that wait', () => {
     expect(discards).toEqual([])
   })
 
+  it('tells a producer whose priority fails once the queue has nothing to compare it with', async () => {
+    const queue = new Queue<number>({
+      capacity: { count: 1 },
+      waiters: { producers: 2 },
+      order: {
+        priority: (value) => {
+          if (value === 13) throw failure
+          return value
+        },
+      },
+    })
+    queue.tryEnqueue(1)
+    const waiting = [queue.enqueue(13), queue.enqueue(2)]
+    const outcomes = Promise.allSettled(waiting)
+    expect(drain(queue)).toEqual([1, 2])
+    expect(await outcomes).toEqual([
+      { status: 'rejected', reason: failure },
+      { status: 'fulfilled', value: accepted },
+    ])
+  })
+
+  it('accepts a value whose enqueue is interrupted only while it is ranked without a wait', async () => {
+    const controller = new AbortController()
+    const queue = new Queue<number>({
+      order: {
+        priority: (value) => {
+          controller.abort('stopped')
+          return value
+        },
+      },
+    })
+    expect(await queue.enqueue(1, { signal: controller.signal })).toEqual(accepted)
+    await expect(queue.enqueue(2, { signal: controller.signal })).rejects.toBe('stopped')
+    expect(drain(queue)).toEqual([1])
+  })
+
   it('keeps the value of a producer that comparing it interrupts', async () => {
     const controller = new AbortController()
     let fail = false

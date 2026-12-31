@@ -67,10 +67,7 @@ export class Outlet<T> {
     const iteration = new Iteration<T>()
     return iteratorOf(iteration, {
       next: () => this.receive(options, iteration),
-      leave: (waits) => {
-        this.#exchange.waits.end(waits, 'left')
-        this.#exchange.report(waits, 'interrupted')
-      },
+      leave: (waits) => this.#exchange.leave(waits),
     })
   }
 

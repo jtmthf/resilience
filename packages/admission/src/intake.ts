@@ -78,7 +78,8 @@ export class Intake<T> {
       diagnostics.publish('producer.refused')
       return Promise.reject(new QueueFullError())
     } catch (error) {
-      // The queue is closed, the weight or sources are invalid or the clock behind the scope's deadline failed.
+      // The queue is closed or deciding, the weight or sources are invalid, or the clock behind the
+      // scope's deadline, the order or the overflow strategy failed.
       return Promise.reject(error)
     }
   }

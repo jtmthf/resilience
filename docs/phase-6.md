@@ -104,7 +104,9 @@ options at construction. A custom scheduling strategy can use elapsed time to im
 
 A queue ranks a value when it accepts it, and never compares to deliver, evict or discard one. A priority or
 comparison that fails therefore always has an enqueue to blame, which fails without changing the queue. This also
-holds for a producer that waited. Only its own call fails, not the one that made space. The metadata counts arrivals
+holds for a producer that waited. Only its own call fails, not the one that made space. Interruption is checked before
+ranking and not again if the enqueue needs no wait, because reading its sources can run listeners that change the
+queue. If ranking interrupts that enqueue, the interruption counts as later and the value is accepted. The metadata counts arrivals
 instead of giving their time, so that ordering needs no clock. Arrival times come with aging, which reads one.
 A queue without a buffer refuses an order.
 

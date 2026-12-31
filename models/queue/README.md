@@ -262,7 +262,7 @@ Items have one of two ranks. One consumer waits.
 | Configuration                        | Producers | Items | Capacity (count, weight) | Checks                   | Distinct states | Depth |
 | ------------------------------------ | --------: | ----: | ------------------------ | ------------------------ | --------------: | ----: |
 | [`Order.cfg`](Order.cfg)             |         1 |     4 | 3, 4                     | Safety                   |          91,662 |    21 |
-| [`Order.live.cfg`](Order.live.cfg)   |         1 |     3 | 2, 3                     | `Progress`, `Completion` |          20,982 |    18 |
+| [`Order.live.cfg`](Order.live.cfg)   |         1 |     3 | 2, 3                     | `Progress`, `Completion` |          21,142 |    18 |
 | [`Order.large.cfg`](Order.large.cfg) |         2 |     4 | 3, 4                     | Safety                   |         796,976 |    25 |
 
 ### Broken rules
