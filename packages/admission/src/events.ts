@@ -24,13 +24,16 @@ export type QueueTransitionType =
   | 'item.enqueued'
   | 'item.dequeued'
   | 'item.discarded'
+  | 'item.expired'
   | 'producer.waiting'
   | 'producer.interrupted'
+  | 'producer.expired'
   | 'producer.closed'
   | 'producer.failed'
   | 'producer.refused'
   | 'consumer.waiting'
   | 'consumer.interrupted'
+  | 'consumer.expired'
   | 'consumer.closed'
   | 'consumer.failed'
   | 'consumer.refused'
@@ -54,7 +57,16 @@ export interface SchedulerFailure extends QueueSnapshot {
   readonly error: unknown
 }
 
-export type QueueEvent = QueueTransition | DiscardFailure | SchedulerFailure
+/**
+ * The time source failed when it was time to remove expired values. They stay until the next
+ * call that needs their space or would receive one, but are never delivered.
+ */
+export interface ExpirationFailure extends QueueSnapshot {
+  readonly type: 'expiration.failed'
+  readonly error: unknown
+}
+
+export type QueueEvent = QueueTransition | DiscardFailure | SchedulerFailure | ExpirationFailure
 
 export type QueueEventHandler = (event: QueueEvent) => void
 

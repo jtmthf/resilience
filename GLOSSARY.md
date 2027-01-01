@@ -303,7 +303,13 @@ The transfer of **Ownership** of an item to a consumer, directly from a producer
 The end of a queue's **Ownership** of an item without a **Handoff**, also if the queue took the item only to discard it. The application receives the item once and can recover it. After a rejection, the producer keeps the item instead.
 
 **Item expiration**:
-The point when an accepted item ceases to be eligible for **Handoff** because its time in the queue has run out.
+The point when an accepted item ceases to be eligible for **Handoff** because its time in the queue has run out. The queue then **Discards** it, at the latest when somebody needs its space or would receive it.
+
+**Item lifetime**:
+How long an item may stay in the queue, measured from when the queue accepts it. Waiting for space does not count. An absolute deadline can end it sooner.
+
+**Maximum wait**:
+The longest that one caller is willing to wait, measured from its call. It ends the wait with a reason of its own, unlike an **Interruption**, and says nothing about the lifetime of an item.
 
 **Queue capacity**:
 The most items a queue owns at once, by count, total **Weight** or both. Items that producers still wait to enqueue are not part of it. A queue with a capacity of zero owns nothing.

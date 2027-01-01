@@ -1,8 +1,9 @@
-import type { WaitOptions } from '@resiliencejs/sync'
 import type { DisposalHook } from '@resiliencejs/sync/internal'
 import type { QueueSnapshot } from './events.js'
 import { Exchange } from './exchange.js'
 import { Intake } from './intake.js'
+import type { EnqueueOptions, TryEnqueueOptions } from './lifetime.js'
+import type { QueueWaitOptions } from './max-wait.js'
 import { checkCallbacks, type QueueOptions } from './options.js'
 import { checkOrder } from './order.js'
 import { Outlet } from './outlet.js'
@@ -25,6 +26,8 @@ import { DEQUEUE, type QueueIterator } from './waits.js'
  *
  * With a `capacity.count` of zero, the queue never owns a value. Producers hand
  * theirs straight to consumers, and either side waits for the other.
+ *
+ * Values can expire, and are then discarded. See {@link EnqueueOptions}.
  *
  * {@link close} lets consumers finish the buffered values. {@link dispose}
  * discards them, also at the end of a `using` block.
@@ -88,14 +91,17 @@ export class Queue<T> {
    * `overflow` strategy can then make room for it or report it as `discarded`.
    * Otherwise the result is `full`. The caller keeps the value then, and if this throws.
    *
+   * A value whose `item` limits have run out already is `discarded` as well, whether or not it fits.
+   *
    * @throws {ClosedError} if the queue is closed.
    * @throws whatever a custom overflow strategy throws, or an error if its action is invalid.
    * @throws whatever `order` or its clock throws, or an error if either returns something invalid.
    * @throws the error of an `order.schedule` that failed earlier, see {@link QueueSnapshot.failed}.
    * @throws {RangeError} if the value weighs more than the queue can ever hold.
+   * @throws {TypeError | RangeError} if a limit is invalid, and whatever the time source throws for one.
    */
-  tryEnqueue(value: T): EnqueueResult {
-    return this.#intake.tryEnqueue(value)
+  tryEnqueue(value: T, options?: TryEnqueueOptions): EnqueueResult {
+    return this.#intake.tryEnqueue(value, options)
   }
 
   /**
@@ -104,18 +110,20 @@ export class Queue<T> {
    * The caller keeps the value if this rejects:
    *
    * - with the original reason if the wait is interrupted first, or was before it started
+   * - with a {@link WaitExpiredError} if `maxWait` passes first, or is zero and the value would have to wait
    * - with a {@link ClosedError} if the queue is closed first
    * - with a {@link QueueFullError} if the overflow strategy rejects the value
    * - with the error of a custom overflow strategy that throws or returns an invalid action
    * - with the error of an `order` function or its clock that throws or returns something invalid, even after a wait
    * - with a {@link WaiterLimitError} if too many producers already wait
    * - with a `RangeError` if the value weighs more than the queue can ever hold
+   * - with an error if a limit is invalid or the time source fails for one
    *
    * If it fulfills as `discarded`, the overflow strategy passed the value to
-   * `onDiscard`. The queue, or the consumer that took it, owns the value once the
+   * `onDiscard`, or its `item` limits had run out before the queue could accept it. The queue, or the consumer that took it, owns the value once the
    * promise fulfills, even if an interruption follows before the caller resumes.
    */
-  enqueue(value: T, options?: WaitOptions): Promise<AcceptedItem | DiscardedItem> {
+  enqueue(value: T, options?: EnqueueOptions): Promise<AcceptedItem | DiscardedItem> {
     return this.#intake.enqueue(value, options)
   }
 
@@ -135,6 +143,7 @@ export class Queue<T> {
    * Fulfills with the next value once this caller's turn comes. Rejects with
    * the original reason if the wait is interrupted first, or was before it
    * started, and the value stays available to other consumers. Rejects with a
+   * {@link WaitExpiredError} if `maxWait` passes first, or is zero and there is no value now. Rejects with a
    * {@link ClosedError} once the queue is closed and has no values left, and
    * with a {@link WaiterLimitError} if too many consumers already wait. If `order.schedule`
    * or its clock fails, rejects with that error.
@@ -142,7 +151,7 @@ export class Queue<T> {
    * The caller owns the value once the promise fulfills, even if an
    * interruption follows before it resumes.
    */
-  dequeue(options?: WaitOptions): Promise<DequeuedItem<T>> {
+  dequeue(options?: QueueWaitOptions): Promise<DequeuedItem<T>> {
     return this.#outlet.receive<DequeuedItem<T>>(options, DEQUEUE)
   }
 
@@ -157,10 +166,12 @@ export class Queue<T> {
    * if a wait is interrupted, and a {@link ClosedError} if the queue is disposed
    * before it was closed and had delivered every value.
    *
+   * A `maxWait` bounds each turn. The loop throws a {@link WaitExpiredError} if one takes longer.
+   *
    * Leaving the loop does not affect the queue or its other consumers. The loop
    * owns the value of the turn it leaves.
    */
-  items(options?: WaitOptions): QueueIterator<T> {
+  items(options?: QueueWaitOptions): QueueIterator<T> {
     return this.#outlet.items(options)
   }
 }

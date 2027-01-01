@@ -12,13 +12,18 @@ interface Line<W> {
  */
 export class Delivery {
   readonly #advance: () => boolean
+  readonly #afterwards: () => void
   #running = false
   /** The call that looks for a peer. Others cannot start to look during a delivery. */
   #search: Pick<Search<never>, 'close'> | undefined
 
-  /** `advance` takes one step, or returns false if there is none to take. */
-  constructor(advance: () => boolean) {
+  /**
+   * `advance` takes one step, or returns false if there is none to take. `afterwards` does
+   * what the steps left for when they are done.
+   */
+  constructor(advance: () => boolean, afterwards: () => void) {
     this.#advance = advance
+    this.#afterwards = afterwards
   }
 
   /**
@@ -37,6 +42,7 @@ export class Delivery {
     } finally {
       this.#running = false
     }
+    this.#afterwards()
   }
 
   /** Takes no steps until {@link resume} receives what this returns. */

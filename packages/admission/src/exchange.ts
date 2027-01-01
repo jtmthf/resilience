@@ -2,15 +2,17 @@ import { boundsOf, type QueueBounds } from './bounds.js'
 import { Delivery } from './delivery.js'
 import { Diagnostics } from './diagnostics.js'
 import { Discards } from './discards.js'
-import type { WaiterLimitError } from './errors.js'
+import { WaitExpiredError, type WaiterLimitError } from './errors.js'
 import type { QueueTransitionType } from './events.js'
+import { Expirations } from './expirations.js'
 import { FairRanking } from './fair-ranking.js'
 import { ItemBuffer, type ItemOrder } from './item-buffer.js'
 import type { Item } from './item.js'
 import type { QueueOptions } from './options.js'
 import { isFair, type QueueOrder } from './order.js'
+import type { QueueTime } from './queue-time.js'
 import { Ranking } from './ranking.js'
-import { ACCEPTED } from './results.js'
+import { ACCEPTED, DISCARDED } from './results.js'
 import { Scheduler } from './scheduler.js'
 import type { Interruption } from './search.js'
 import { Standstill } from './standstill.js'
@@ -20,6 +22,7 @@ import {
   type Consumer,
   type EndCause,
   type Producer,
+  type Side,
   type Wait,
   type WaitingLine,
 } from './waits.js'
@@ -35,16 +38,32 @@ export class Exchange<T> {
   readonly waits: Waits<T>
   readonly diagnostics: Diagnostics
   readonly discards: Discards<T>
-  readonly delivery: Delivery = new Delivery(() => this.#advance())
+  readonly time: QueueTime | undefined
+  readonly expirations: Expirations<T>
+  readonly delivery: Delivery = new Delivery(
+    () => this.#advance(),
+    // Values can expire during a delivery. Handling them runs application code.
+    () => this.discards.handle(),
+  )
   readonly standstill: Standstill = new Standstill(this.delivery)
   #state: 'open' | 'closed' | 'disposed' = 'open'
 
   /** `canWait` tells whether the overflow strategy lets producers wait. */
   constructor(options: QueueOptions<T>, canWait: boolean) {
     const { onDiscard, onEvent, order, time } = options
+    this.time = time
     this.bounds = boundsOf(options, canWait)
     this.waits = new Waits(this.bounds)
-    this.buffer = new ItemBuffer(this.bounds, order && this.#arrange(order, time))
+    this.expirations = new Expirations({
+      standstill: this.standstill,
+      time,
+      onDue: (): void => this.sweep(),
+      onFailure: (error): void => this.diagnostics.expirationFailed(error),
+    })
+    this.buffer = new ItemBuffer(this.bounds, {
+      order: order && this.#arrange(order, time),
+      expirations: this.expirations,
+    })
     this.diagnostics = new Diagnostics(onEvent, {
       buffer: this.buffer,
       waits: this.waits,
@@ -105,16 +124,70 @@ export class Exchange<T> {
     this.standstill.refuseReentry()
     if (this.#state === 'disposed' || this.exhausted) return
     this.#state = 'disposed'
-    this.discards.addBuffered(this.buffer)
     // A delivery in progress would end the waits only after the values were handled.
-    this.delivery.run(() => this.#endCalls('queue.disposed'))
+    this.delivery.run(() => {
+      try {
+        // These had expired before, even if the timer is late.
+        this.#takeExpired()
+      } catch {
+        // Without a working clock, they count as disposed.
+      }
+      this.discards.addBuffered(this.buffer)
+      this.#endCalls('queue.disposed')
+    })
     this.discards.handle()
+  }
+
+  /**
+   * Takes out the values that have expired and returns whether there were any. They have to be
+   * handled afterwards, and waiting producers can use their space. Runs as part of a delivery
+   * unless no consumer waits.
+   *
+   * @throws whatever the clock throws. Nothing changed then, except that it can have interrupted waits.
+   */
+  expire(): boolean {
+    if (!this.#takeExpired()) return false
+    if (this.exhausted && this.waits.consumers.first !== undefined) this.#endCalls()
+    return true
+  }
+
+  #takeExpired(): boolean {
+    const { buffer, discards, expirations } = this
+    if (!expirations.any) return false
+    const now = expirations.now()
+    const first = expirations.dueAt(now)
+    for (let item = first; item !== undefined; item = expirations.dueAt(now)) {
+      buffer.delete(item)
+      discards.add(item.value, 'expired')
+    }
+    return first !== undefined
+  }
+
+  /**
+   * Takes out the values that have expired, and lets waiting producers use their space.
+   *
+   * @throws whatever the clock throws.
+   */
+  sweep(): void {
+    try {
+      this.delivery.run(() => void this.expire())
+    } catch (error) {
+      // The clock can have interrupted a producer that kept others waiting.
+      this.delivery.run()
+      throw error
+    }
   }
 
   /** Reports a caller that would exceed the limit and returns the reason to reject it with. */
   refuse(line: WaitingLine<Producer<T>> | WaitingLine<Consumer<T>>): WaiterLimitError {
     this.diagnostics.publish(`${line.side}.refused`)
     return line.limitError()
+  }
+
+  /** Reports a caller that must not wait but would have to, and returns the reason to reject it with. */
+  expireAtOnce({ side }: { readonly side: Side }): WaitExpiredError {
+    this.diagnostics.publish(`${side}.expired`)
+    return new WaitExpiredError()
   }
 
   /** Ends the waits of a consumer that left. */
@@ -203,6 +276,7 @@ export class Exchange<T> {
     // selected still goes to this consumer, unless it left.
     const selected = this.buffer.scheduled ? this.buffer.next : undefined
     if (waiter.catchUp()) return
+    if ((selected ?? this.buffer.next)?.expiry !== undefined && !this.#recheck(consumer)) return
     const item = selected ?? this.buffer.next
     if (item === undefined || !this.buffer.stands(item)) return
     this.waits.delete(consumer)
@@ -213,6 +287,17 @@ export class Exchange<T> {
     waiter.release()
   }
 
+  /** Takes out expired values just before a handoff. Returns whether the consumer still waits. */
+  #recheck(consumer: Consumer<T>): boolean {
+    try {
+      this.expire()
+    } catch (error) {
+      // Nobody can tell whether the value has expired.
+      this.#fail(consumer, error)
+    }
+    return !consumer.waiter.ended
+  }
+
   /** Lets two waiting callers exchange a value, once both are sure to take part. */
   #introduce(producer: Producer<T>, consumer: Consumer<T>): void {
     // Catching up with the producer can end the other wait.
@@ -221,11 +306,15 @@ export class Exchange<T> {
   }
 
   #accept(producer: Producer<T>): void {
-    const { waiter, value, weight } = producer
+    const { waiter, value, weight, lifetime } = producer
     // Catching up reads the caller's clock, which can take the space without ending the wait.
     if (waiter.catchUp() || !this.buffer.fits(weight)) return
     let item: Item<T>
     try {
+      if (lifetime !== undefined && this.expirations.isOver(lifetime)) {
+        this.#discardLate(producer)
+        return
+      }
       item = this.buffer.place(value, weight)
     } catch (error) {
       this.#fail(producer, error)
@@ -240,6 +329,14 @@ export class Exchange<T> {
         this.standstill.end(previous)
       }
     }
+    if (lifetime !== undefined && !waiter.ended) {
+      try {
+        this.buffer.startLifetime(item, lifetime)
+      } catch (error) {
+        this.#fail(producer, error)
+        return
+      }
+    }
     if (waiter.ended) {
       this.buffer.withdraw(item)
       return
@@ -251,13 +348,26 @@ export class Exchange<T> {
     waiter.release()
   }
 
-  /** Ends the wait of a producer whose value could not be placed. The call that made space did nothing wrong. */
-  #fail(producer: Producer<T>, error: unknown): void {
-    const { waiter } = producer
+  /** Takes the value of a producer whose turn came only once the value had expired. */
+  #discardLate(producer: Producer<T>): void {
+    const { waiter, value } = producer
     if (waiter.ended) return
     this.waits.delete(producer)
+    waiter.resolve(() => DISCARDED)
+    this.discards.add(value, 'expired')
+    waiter.release()
+  }
+
+  /**
+   * Ends a wait whose turn came but failed: the value of a producer could not be placed, or the
+   * clock could not tell whether that for a consumer has expired. No other call did anything wrong.
+   */
+  #fail(wait: Wait<T>, error: unknown): void {
+    const { side, waiter } = wait
+    if (waiter.ended) return
+    this.waits.delete(wait)
     waiter.reject(error)
-    this.diagnostics.publish('producer.failed')
+    this.diagnostics.publish(`${side}.failed`)
     waiter.release()
   }
 
@@ -265,9 +375,10 @@ export class Exchange<T> {
    * Ends the calls that a closed queue cannot satisfy. Deadlines that had passed
    * come first, with whatever their listeners do. Then all the calls end before
    * observers hear of the transition that caused it, because they could interrupt
-   * them. Runs as part of a delivery, so that nothing is handed over meanwhile.
+   * them. Runs as part of a delivery, so that nothing is handed over meanwhile. Without
+   * a cause, values have expired, which is reported as they are handled.
    */
-  #endCalls(cause: QueueTransitionType): void {
+  #endCalls(cause?: QueueTransitionType): void {
     for (const { waiter } of this.waits.toArray()) waiter.catchUp()
     this.delivery.endSearch()
     const consumers = this.exhausted ? this.waits.consumers.toArray() : []
@@ -275,7 +386,8 @@ export class Exchange<T> {
     // They all leave before observers run, because the queue cannot serve an ended one.
     this.waits.end(ended, this.endCause)
     // A listener that disposed the queue has already ended everything and reported that.
-    if (cause !== 'queue.closed' || this.#state !== 'disposed') this.diagnostics.publish(cause)
+    const isReported = cause === 'queue.closed' && this.#state === 'disposed'
+    if (cause !== undefined && !isReported) this.diagnostics.publish(cause)
     this.#report(ended, 'closed')
   }
 

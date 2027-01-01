@@ -1,8 +1,10 @@
 import type { WaitOptions } from '@resiliencejs/sync'
 import { LinkedQueue } from '@resiliencejs/sync/internal'
 import type { QueueBounds } from './bounds.js'
+import type { Expirations } from './expirations.js'
 import { FairRanking } from './fair-ranking.js'
 import { isRanked, type Item } from './item.js'
+import type { Lifetime } from './lifetime.js'
 import { Ranking } from './ranking.js'
 import { isScheduled, type ScheduledItem } from './scheduled-item.js'
 import { Scheduler } from './scheduler.js'
@@ -10,6 +12,11 @@ import type { Weighed } from './waits.js'
 
 /** Decides which value leaves next. */
 export type ItemOrder<T> = Ranking<T> | FairRanking<T> | Scheduler<T>
+
+interface BufferParts<T> {
+  readonly order: ItemOrder<T> | undefined
+  readonly expirations: Expirations<T>
+}
 
 /** The values that a queue owns, oldest first, which of them leaves next and what they add up to. */
 export class ItemBuffer<T> {
@@ -19,11 +26,16 @@ export class ItemBuffer<T> {
   readonly #ranking: Ranking<T> | FairRanking<T> | undefined
   /** Set if a custom scheduler selects the values that leave. */
   readonly #scheduler: Scheduler<T> | undefined
+  readonly #expirations: Expirations<T>
   #count = 0
   #weight = 0
 
-  constructor(limits: Pick<QueueBounds, 'count' | 'weight'>, order: ItemOrder<T> | undefined) {
+  constructor(
+    limits: Pick<QueueBounds, 'count' | 'weight'>,
+    { order, expirations }: BufferParts<T>,
+  ) {
     this.#limits = limits
+    this.#expirations = expirations
     this.#scheduler = order instanceof Scheduler ? order : undefined
     this.#ranking = order instanceof Scheduler ? undefined : order
   }
@@ -80,7 +92,7 @@ export class ItemBuffer<T> {
       return item
     }
     if (this.#ranking !== undefined) return this.#ranking.place(value, weight)
-    return { value, weight, previous: undefined, next: undefined }
+    return { value, weight, previous: undefined, next: undefined, expiry: undefined }
   }
 
   /**
@@ -99,6 +111,20 @@ export class ItemBuffer<T> {
   checkInterruption(item: Item<T>, options: WaitOptions | undefined): void {
     if (options !== undefined && this.#scheduler !== undefined && isScheduled(item)) {
       this.#scheduler.checkInterruption(item, options)
+    }
+  }
+
+  /**
+   * Starts the lifetime of an item that was placed, as the last step before {@link add}.
+   *
+   * @throws whatever the time source throws. The item is withdrawn then.
+   */
+  startLifetime(item: Item<T>, lifetime: Lifetime): void {
+    try {
+      this.#expirations.start(item, lifetime)
+    } catch (error) {
+      this.withdraw(item)
+      throw error
     }
   }
 
@@ -152,6 +178,7 @@ export class ItemBuffer<T> {
   }
 
   withdraw(item: Item<T>): void {
+    if (item.expiry !== undefined) this.#expirations.forget(item)
     if (this.#ranking !== undefined && isRanked(item)) this.#ranking.delete(item)
     else if (this.#scheduler !== undefined && isScheduled(item)) this.#scheduler.withdrawn(item)
   }

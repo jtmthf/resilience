@@ -2,6 +2,7 @@ import type { WaitOptions } from '@resiliencejs/sync'
 import { interruptionOf, Waiter } from '@resiliencejs/sync/internal'
 import type { Exchange } from './exchange.js'
 import type { Item } from './item.js'
+import { followedBy, NO_WAIT, type FollowedOptions, type QueueWaitOptions } from './max-wait.js'
 import { CLOSED, EMPTY, type DequeueResult } from './results.js'
 import { Search, type Interruption } from './search.js'
 import {
@@ -33,13 +34,14 @@ export class Outlet<T> {
   }
 
   receive<Result>(
-    options: WaitOptions | undefined,
+    options: QueueWaitOptions | undefined,
     receiver: Receiver<T, Result>,
   ): Promise<Result> {
     const { standstill, waits } = this.#exchange
     try {
       standstill.refuseReentry()
       if (receiver.left !== undefined) return Promise.resolve(receiver.left)
+      const followed = followedBy(options, this.#exchange.time)
       const interruption = interruptionOf(options)
       // Reading the sources can run listeners that make the caller leave.
       if (receiver.left !== undefined) return Promise.resolve(receiver.left)
@@ -52,8 +54,11 @@ export class Outlet<T> {
       if (receiver.left !== undefined) return Promise.resolve(receiver.left)
       if (taken !== undefined) return Promise.reject(taken.reason)
       if (!this.#exchange.exhausted) {
+        if (followed === NO_WAIT) {
+          return Promise.reject(this.#exchange.expireAtOnce(waits.consumers))
+        }
         if (waits.consumers.full) return Promise.reject(this.#exchange.refuse(waits.consumers))
-        return this.#waitForValue(options, receiver)
+        return this.#waitForValue(followed, receiver)
       }
       const { exhausted } = receiver
       return exhausted === undefined || this.#exchange.endCause === 'disposed'
@@ -64,7 +69,7 @@ export class Outlet<T> {
     }
   }
 
-  items(options?: WaitOptions): QueueIterator<T> {
+  items(options?: QueueWaitOptions): QueueIterator<T> {
     const iteration = new Iteration<T>()
     return iteratorOf(iteration, {
       next: () => this.receive(options, iteration),
@@ -86,7 +91,8 @@ export class Outlet<T> {
       search.caller = receiver
       return delivery.meet(waits.producers, search) ?? search.interruption
     }
-    const item = buffer.scheduled ? this.#choose(receiver, options) : buffer.next
+    const isPlain = !buffer.scheduled && buffer.next?.expiry === undefined
+    const item = isPlain ? buffer.next : this.#choose(receiver, options)
     if (item === undefined || 'reason' in item) return item
     buffer.deliver(item)
     diagnostics.publish('item.dequeued')
@@ -95,24 +101,47 @@ export class Outlet<T> {
   }
 
   /**
-   * Lets the scheduler choose until its choice stands, or returns what interrupted the call.
+   * Finds the next value, by the scheduler if there is one, until it stands and has not expired.
+   * Returns what interrupted the call if anything did.
    * Undefined if there is nothing to deliver, the call left or others are ahead of it now.
    */
   #choose(
     receiver: Receiver<T, unknown> | undefined,
     options: WaitOptions | undefined,
   ): Item<T> | Interruption | undefined {
-    const { buffer, waits } = this.#exchange
+    const { buffer, delivery, waits } = this.#exchange
     for (;;) {
-      const item = this.#select()
-      if (item === undefined) return undefined
-      // The scheduler can have interrupted the call. Finding out can run listeners that use the queue.
-      const interruption = interruptionOf(options)
-      if (interruption !== undefined) return interruption
-      if (waits.consumers.length > 0 || receiver?.left !== undefined) return undefined
-      // Other calls can have taken the value, or one that ended the turn of its group.
-      if (buffer.stands(item)) return item
+      const item = buffer.scheduled ? this.#select() : buffer.next
+      if (item !== undefined) {
+        // The scheduler can have interrupted the call. Finding out can run listeners that use the queue.
+        const interruption = interruptionOf(options)
+        if (interruption !== undefined) return interruption
+        if (waits.consumers.length > 0 || receiver?.left !== undefined) return undefined
+        // Other calls can have taken the value, or one that ended the turn of its group.
+        if (buffer.scheduled ? !buffer.stands(item) : item !== buffer.next) continue
+        if (item.expiry === undefined) return item
+      }
+      // Nothing but the clock runs between this last look and the handoff.
+      const producer = waits.producers.first
+      if (this.#expire()) continue
+      // The clock can have interrupted a producer that kept others waiting.
+      const next = waits.producers.first
+      if (item === undefined && next !== undefined && next !== producer) delivery.run()
+      return item
     }
+  }
+
+  /** Takes out expired values and lets waiting producers use their space. Returns whether there were any. */
+  #expire(): boolean {
+    const { delivery } = this.#exchange
+    try {
+      if (!this.#exchange.expire()) return false
+    } catch (error) {
+      delivery.run()
+      throw error
+    }
+    delivery.run()
+    return true
   }
 
   /** Asks the scheduler, which can interrupt a producer that kept others waiting. */
@@ -132,11 +161,11 @@ export class Outlet<T> {
     this.#exchange.pass(producer.value, { producer })
   }
 
-  #withdraw(consumer: Consumer<T>): void {
+  #withdraw(consumer: Consumer<T>, expired = false): void {
     const { diagnostics, waits } = this.#exchange
     waits.delete(consumer)
     this.#exchange.forgetIdleChoice()
-    diagnostics.publish('consumer.interrupted')
+    diagnostics.publish(expired ? 'consumer.expired' : 'consumer.interrupted')
   }
 
   /**
@@ -162,16 +191,19 @@ export class Outlet<T> {
   }
 
   #waitForValue<Result>(
-    options: WaitOptions | undefined,
+    options: FollowedOptions | undefined,
     receiver: Receiver<T, Result>,
   ): Promise<Result> {
     const { buffer, delivery, diagnostics, waits } = this.#exchange
     // An interruption during construction has no consumer to withdraw yet.
     let consumer: Consumer<T> | undefined = undefined
     const waiter = new Waiter<Result>(options, () => {
-      if (consumer !== undefined) this.#withdraw(consumer)
+      if (consumer !== undefined) this.#withdraw(consumer, options?.limit?.expired)
     })
-    if (waiter.ended) return waiter.promise
+    if (waiter.ended) {
+      if (options?.limit?.expired === true) diagnostics.publish('consumer.expired')
+      return waiter.promise
+    }
     // Following the sources reads the caller's clock, which can have used the queue meanwhile.
     const { left } = receiver
     if (left !== undefined) {

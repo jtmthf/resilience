@@ -4,17 +4,25 @@ import { checkedWeight } from './bounds.js'
 import { QueueFullError } from './errors.js'
 import type { Exchange } from './exchange.js'
 import type { Item } from './item.js'
+import {
+  lifetimeOf,
+  type EnqueueOptions,
+  type Lifetime,
+  type TryEnqueueOptions,
+} from './lifetime.js'
+import { followedBy, NO_WAIT, type FollowedOptions } from './max-wait.js'
 import type { QueueOptions } from './options.js'
 import { Overflow, type OverflowStrategy } from './overflow.js'
 import {
   ACCEPTED,
+  DISCARDED,
   FULL,
   type AcceptedItem,
   type DiscardedItem,
   type EnqueueResult,
 } from './results.js'
 import { Search, type Interruption } from './search.js'
-import { closedError, Producer, type Consumer, type Weighed } from './waits.js'
+import { closedError, Producer, type Consumer, type Offer } from './waits.js'
 
 /** The side of a queue that producers use. */
 export class Intake<T> {
@@ -39,38 +47,61 @@ export class Intake<T> {
     })
   }
 
-  tryEnqueue(value: T): EnqueueResult {
+  tryEnqueue(value: T, options?: TryEnqueueOptions): EnqueueResult {
     const { delivery, standstill } = this.#exchange
     standstill.refuseReentry()
+    const lifetime = this.#lifetimeOf(options)
     const weight = this.#weigh(value)
-    if (this.#offer(value, weight) || this.#offerDirectly(value) === 'accepted') return ACCEPTED
+    this.#makeRoom(weight)
+    if (lifetime !== undefined && this.#isOver(lifetime)) return this.#discardExpired(value)
+    const item = this.#place(value, weight)
+    if (item !== undefined) {
+      if (lifetime !== undefined) this.#startLifetime(item, lifetime)
+      this.#accept(item)
+      return ACCEPTED
+    }
+    if (this.#offerDirectly(value) === 'accepted') return ACCEPTED
     // Looking for a consumer can have run listeners that closed the queue.
     if (this.#exchange.closed) throw closedError()
     // Nothing can change, so the offer below is not needed.
     if (this.#overflow.passive) return FULL
-    const result = this.#handleOverflow({ value, weight })
+    const result = this.#handleOverflow({ value, weight, lifetime })
     if (result === undefined) delivery.run()
     return result ?? FULL
   }
 
-  enqueue(value: T, options?: WaitOptions): Promise<AcceptedItem | DiscardedItem> {
+  enqueue(value: T, options?: EnqueueOptions): Promise<AcceptedItem | DiscardedItem> {
     const { delivery, diagnostics, standstill, waits } = this.#exchange
     try {
       standstill.refuseReentry()
+      const followed = followedBy(options, this.#exchange.time)
+      const lifetime = this.#lifetimeOf(options)
       const weight = this.#weigh(value)
+      this.#makeRoom(weight)
+      const isOver = lifetime !== undefined && this.#isOver(lifetime)
       const interruption = interruptionOf(options)
       if (interruption !== undefined) return Promise.reject(interruption.reason)
-      if (this.#accept(this.#place(value, weight), options)) return Promise.resolve(ACCEPTED)
+      if (isOver) return Promise.resolve(this.#discardExpired(value))
+      const item = this.#place(value, weight)
+      if (item !== undefined) {
+        if (options !== undefined) this.#checkInterruption(item, options)
+        if (lifetime !== undefined) this.#startLifetime(item, lifetime)
+        this.#accept(item)
+        return Promise.resolve(ACCEPTED)
+      }
       const offered = this.#offerDirectly(value, options)
       if (offered === 'accepted') return Promise.resolve(ACCEPTED)
       if (offered !== undefined) return Promise.reject(offered.reason)
       if (this.#exchange.closed) return Promise.reject(closedError())
-      const offer = { value, weight }
+      const offer = { value, weight, lifetime }
       const result = this.#handleOverflow(offer, options)
       if (result === undefined) {
         try {
+          if (followed === NO_WAIT) {
+            return Promise.reject(this.#exchange.expireAtOnce(waits.producers))
+          }
           if (waits.producers.full) return Promise.reject(this.#exchange.refuse(waits.producers))
-          return this.#waitForSpace(offer, options)
+          return this.#waitForSpace(offer, followed)
         } finally {
           delivery.run()
         }
@@ -79,10 +110,43 @@ export class Intake<T> {
       diagnostics.publish('producer.refused')
       return Promise.reject(new QueueFullError())
     } catch (error) {
-      // The queue is closed or deciding, the weight or sources are invalid, or the clock behind the
-      // scope's deadline, the order or the overflow strategy failed.
+      // The queue is closed or deciding, the weight, limits or sources are invalid, or the clock behind
+      // the scope's deadline, the time source, the order or the overflow strategy failed.
       return Promise.reject(error)
     }
+  }
+
+  /** @throws {TypeError | RangeError} if the limits are invalid or can never take effect. */
+  #lifetimeOf(options: TryEnqueueOptions | undefined): Lifetime | undefined {
+    const lifetime = lifetimeOf(options)
+    if (lifetime === undefined || !this.#exchange.direct) return lifetime
+    throw new TypeError('item has no effect on a queue that holds no values')
+  }
+
+  /** Takes out expired values if this one would overflow. Producers that already wait use the space first. */
+  #makeRoom(weight: number): void {
+    const { buffer, expirations, waits } = this.#exchange
+    if (!expirations.any) return
+    if (waits.producers.first !== undefined || !buffer.fits(weight)) this.#exchange.sweep()
+  }
+
+  #isOver(lifetime: Lifetime): boolean {
+    const { delivery, expirations } = this.#exchange
+    try {
+      return expirations.isOver(lifetime)
+    } finally {
+      // The clock can have interrupted a producer that kept others waiting.
+      delivery.run()
+    }
+  }
+
+  /** Takes a value only to discard it, because it has already expired. */
+  #discardExpired(value: T): DiscardedItem {
+    const { discards, refusal } = this.#exchange
+    if (refusal !== undefined) throw refusal.reason
+    discards.add(value, 'expired')
+    discards.handle()
+    return DISCARDED
   }
 
   /** @throws {RangeError} if the weight is invalid or could never fit. */
@@ -92,25 +156,9 @@ export class Intake<T> {
     return checkedWeight(weigh(value), this.#exchange.bounds)
   }
 
-  /** Accepts a synchronous offer if it fits and no producer is ahead. */
-  #offer(value: T, weight: number): boolean {
-    const { buffer, delivery, diagnostics, waits } = this.#exchange
-    const { refusal } = this.#exchange
-    if (refusal !== undefined) throw refusal.reason
-    if (waits.producers.first !== undefined || !buffer.fits(weight)) return false
-    const item = buffer.scheduled
-      ? this.#placeScheduled(value, weight)
-      : buffer.place(value, weight)
-    buffer.add(item)
-    diagnostics.publish('item.enqueued')
-    delivery.run()
-    return true
-  }
-
-  /** Stages an offer for an enqueue that can still be interrupted before acceptance. */
+  /** Places a value that fits if no producer is ahead. The caller has to accept it. */
   #place(value: T, weight: number): Item<T> | undefined {
-    const { buffer, waits } = this.#exchange
-    const { refusal } = this.#exchange
+    const { buffer, refusal, waits } = this.#exchange
     if (refusal !== undefined) throw refusal.reason
     if (waits.producers.first !== undefined || !buffer.fits(weight)) return undefined
     return buffer.scheduled ? this.#placeScheduled(value, weight) : buffer.place(value, weight)
@@ -125,19 +173,29 @@ export class Intake<T> {
     }
   }
 
-  #accept(item: Item<T> | undefined, options?: WaitOptions): boolean {
-    if (item === undefined) return false
-    const { buffer, delivery, diagnostics } = this.#exchange
+  #checkInterruption(item: Item<T>, options: WaitOptions): void {
     try {
-      buffer.checkInterruption(item, options)
+      this.#exchange.buffer.checkInterruption(item, options)
     } catch (error) {
-      delivery.run()
+      this.#exchange.delivery.run()
       throw error
     }
+  }
+
+  #startLifetime(item: Item<T>, lifetime: Lifetime): void {
+    try {
+      this.#exchange.buffer.startLifetime(item, lifetime)
+    } catch (error) {
+      this.#exchange.delivery.run()
+      throw error
+    }
+  }
+
+  #accept(item: Item<T>): void {
+    const { buffer, delivery, diagnostics } = this.#exchange
     buffer.add(item)
     diagnostics.publish('item.enqueued')
     delivery.run()
-    return true
   }
 
   /**
@@ -146,7 +204,7 @@ export class Intake<T> {
    * Code that the delivery runs can close the queue or interrupt the call, and
    * only a wait ends for whichever comes first.
    */
-  #handleOverflow(offer: Weighed<T>, options?: WaitOptions): EnqueueResult | undefined {
+  #handleOverflow(offer: Offer<T>, options?: WaitOptions): EnqueueResult | undefined {
     const { delivery, diagnostics, discards } = this.#exchange
     if (this.#overflow.passive) return this.#overflow.apply(offer, options)
     let result: EnqueueResult | undefined
@@ -178,23 +236,29 @@ export class Intake<T> {
     return consumer === undefined ? search.interruption : 'accepted'
   }
 
-  #withdraw(producer: Producer<T>): void {
+  #withdraw(producer: Producer<T>, expired = false): void {
     const { delivery, diagnostics, waits } = this.#exchange
     waits.delete(producer)
-    diagnostics.publish('producer.interrupted')
+    diagnostics.publish(expired ? 'producer.expired' : 'producer.interrupted')
     // The value of the next producer can be lighter.
     delivery.run()
   }
 
   /** Lets a producer join the line. The caller has to run the delivery afterwards. */
-  #waitForSpace(offer: Weighed<T>, options: WaitOptions | undefined): Promise<AcceptedItem> {
+  #waitForSpace(
+    offer: Offer<T>,
+    options: FollowedOptions | undefined,
+  ): Promise<AcceptedItem | DiscardedItem> {
     const { diagnostics, waits } = this.#exchange
     // An interruption during construction has no producer to withdraw yet.
     let producer: Producer<T> | undefined = undefined
-    const waiter = new Waiter<AcceptedItem>(options, () => {
-      if (producer !== undefined) this.#withdraw(producer)
+    const waiter = new Waiter<AcceptedItem | DiscardedItem>(options, () => {
+      if (producer !== undefined) this.#withdraw(producer, options?.limit?.expired)
     })
-    if (waiter.ended) return waiter.promise
+    if (waiter.ended) {
+      if (options?.limit?.expired === true) diagnostics.publish('producer.expired')
+      return waiter.promise
+    }
     // Following the sources reads the caller's clock, which can have used the queue meanwhile.
     const { refusal } = this.#exchange
     if (refusal !== undefined || waits.producers.full) {

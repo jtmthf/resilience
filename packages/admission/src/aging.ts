@@ -1,5 +1,6 @@
-import { Duration, type Clock, type DurationInput } from '@resiliencejs/time'
+import type { Clock, DurationInput } from '@resiliencejs/time'
 import { systemMonotonicNanoseconds } from '@resiliencejs/time/internal'
+import { durationFrom } from './queue-time.js'
 
 /** Returns how many nanoseconds a clock has advanced. */
 function stopwatchOf(clock: Pick<Clock, 'monotonicNow'> | undefined): () => number {
@@ -11,11 +12,7 @@ function stopwatchOf(clock: Pick<Clock, 'monotonicNow'> | undefined): () => numb
 
 /** @throws {TypeError | RangeError} if the interval is not a duration or is zero. */
 function intervalOf(input: DurationInput): number {
-  const interval = typeof input === 'string' ? Duration.parse(input) : input
-  if (!(interval instanceof Duration)) {
-    throw new TypeError('Expected order.ageByOneEvery to be a Duration or string')
-  }
-  const nanoseconds = Number(interval.nanoseconds)
+  const nanoseconds = Number(durationFrom(input, 'order.ageByOneEvery').nanoseconds)
   if (nanoseconds === 0) throw new RangeError('order.ageByOneEvery must be longer than zero')
   return nanoseconds
 }

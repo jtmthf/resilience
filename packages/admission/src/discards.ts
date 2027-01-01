@@ -1,8 +1,8 @@
 import { LinkedQueue, type Linked } from '@resiliencejs/sync/internal'
 import type { ItemBuffer } from './item-buffer.js'
 
-/** Why the queue gave up a value: it was disposed, or full when another value arrived. */
-export type DiscardReason = 'disposed' | 'overflow'
+/** Why the queue gave up a value: it was disposed, full when another value arrived, or held the value for too long. */
+export type DiscardReason = 'disposed' | 'overflow' | 'expired'
 
 export type DiscardHandler<T> = (value: T, reason: DiscardReason) => unknown
 
@@ -12,7 +12,7 @@ interface Discard<T> extends Linked<Discard<T>> {
 }
 
 export interface DiscardObserver {
-  discarded(): void
+  discarded(reason: DiscardReason): void
   failed(error: unknown): void
 }
 
@@ -51,7 +51,7 @@ export class Discards<T> {
   handle(): void {
     for (let next = this.#pending.first; next !== undefined; next = this.#pending.first) {
       this.#pending.delete(next)
-      this.#observer?.discarded()
+      this.#observer?.discarded(next.reason)
       this.#pass(next)
     }
   }

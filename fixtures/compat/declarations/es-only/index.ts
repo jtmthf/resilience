@@ -3,10 +3,12 @@ import {
   Queue,
   QueueFullError,
   WaiterLimitError,
+  WaitExpiredError,
   type AcceptedItem,
   type DequeuedItem,
   type DequeueResult,
   type DiscardedItem,
+  type EnqueueOptions,
   type EnqueueResult,
   type QueueCapacity,
   type QueueEvent,
@@ -456,6 +458,11 @@ const queue = new Queue<string | undefined>({
 })
 export const enqueued: Promise<AcceptedItem | DiscardedItem> = queue.enqueue('a', waitOptions)
 export const dequeued: Promise<DequeuedItem<string | undefined>> = queue.dequeue(waitOptions)
+const limits: EnqueueOptions = { ...waitOptions, maxWait: '1s', item: { lifetime: '1m' } }
+export const expiring: Promise<AcceptedItem | DiscardedItem> = queue.enqueue('a', limits)
+export const waitExpired: boolean = WaitExpiredError.is(expiring)
+// @ts-expect-error a deadline is an instant
+queue.tryEnqueue('a', { item: { deadline: '1m' } })
 export const takenNow: DequeueResult<string | undefined> = queue.tryDequeue()
 // @ts-expect-error check for an item before reading its value
 export const uncheckedValue: string | undefined = takenNow.value
