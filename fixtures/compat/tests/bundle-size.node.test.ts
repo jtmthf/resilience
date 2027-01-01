@@ -77,7 +77,10 @@ async function kilobytesOf({
   return gzipSync(output[0].code).length / 1024
 }
 
-it.each(entryPoints)('keeps each import from %s small', async (entryPoint) => {
+// Bundling competes with the other hosts for the processor in `pnpm check:compat`.
+const timeout = 60_000
+
+it.each(entryPoints)('keeps each import from %s small', { timeout }, async (entryPoint) => {
   const names = Object.keys((await import(entryPoint)) as object)
   const sizes = await Promise.all(
     names.map(async (name) => ({

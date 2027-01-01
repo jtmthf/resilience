@@ -21,6 +21,7 @@
     "lint": "oxlint ."
   },
   "devDependencies": {
+    "@fixture/tsdown-config": "workspace:*",
     "tsdown": "catalog:",
     "typescript": "catalog:"
   }

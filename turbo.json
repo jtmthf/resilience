@@ -6,12 +6,7 @@
       "outputLogs": "errors-only",
       "dependsOn": ["^build"],
       "outputs": ["dist/**"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/scripts/tsdown-config.ts",
-        "!tests/**",
-        "!**/*.md"
-      ]
+      "inputs": ["$TURBO_DEFAULT$", "!tests/**", "!**/*.md"]
     },
     "typecheck": {
       "outputLogs": "errors-only",

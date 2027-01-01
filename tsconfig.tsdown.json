@@ -7,7 +7,7 @@
     "isolatedDeclarations": false
   },
   "include": [
-    "scripts/tsdown-config.ts",
+    "fixtures/tsdown-config/index.ts",
     "packages/*/tsdown.config.ts",
     "fixtures/*/tsdown.config.ts"
   ]

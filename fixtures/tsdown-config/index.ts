@@ -45,7 +45,8 @@ export function packageConfig({ entry, imports }: PackageBuildOptions): PackageB
     format: ['esm'],
     dts: true,
     hash: false,
-    // Bundlers drop whole modules more reliably than statements within one.
+    // Classes with static blocks and frozen classes run code on import, so bundlers keep them.
+    // They still drop a whole module that nothing uses, because of `sideEffects: false`.
     unbundle: true,
     clean: true,
     outDir: 'dist',
