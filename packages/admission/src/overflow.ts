@@ -208,7 +208,28 @@ export class Overflow<T> {
   apply(offer: Offer<T>, options: WaitOptions | undefined): EnqueueResult | undefined {
     const strategy = this.#strategy
     if (typeof strategy === 'function') {
-      return this.#carryOut(this.#consult(strategy, offer), { offer, options })
+      const decision = this.#consult(strategy, offer)
+      const isOver = this.#isOverdue(decision, offer)
+      // This can run listeners that use the queue, so the decision is only validated afterwards.
+      const refusal = interruptionOf(options) ?? this.#parts.refusal()
+      if (refusal !== undefined) throw refusal.reason
+      switch (decision.kind) {
+        case 'wait':
+          return undefined
+        case 'reject':
+          return FULL
+        case 'discard':
+          return this.#discard(offer)
+        case 'evict': {
+          const { buffer } = this.#parts
+          const victims = buffer.victims(decision.items, offer.weight)
+          if (isOver) return this.#discard(offer, 'expired')
+          const item = buffer.placeInstead(offer, victims)
+          buffer.checkInterruption(item, options)
+          buffer.startLifetime(item, offer.lifetime)
+          return this.#replace(item, victims)
+        }
+      }
     }
     switch (strategy) {
       case 'wait':
@@ -229,36 +250,9 @@ export class Overflow<T> {
     }
   }
 
-  /** Does what a custom strategy decided. */
-  #carryOut(
-    decision: Decision<T>,
-    { offer, options }: { readonly offer: Offer<T>; readonly options: WaitOptions | undefined },
-  ): EnqueueResult | undefined {
-    const { buffer, expirations, refusal } = this.#parts
-    // The deadline of the value can have passed while the strategy decided. Nothing makes room for an expired value.
-    const isOver =
-      decision.kind === 'evict' &&
-      offer.lifetime !== undefined &&
-      expirations.isOver(offer.lifetime)
-    // This can run listeners that use the queue, so the decision is only validated afterwards.
-    const refused = interruptionOf(options) ?? refusal()
-    if (refused !== undefined) throw refused.reason
-    switch (decision.kind) {
-      case 'wait':
-        return undefined
-      case 'reject':
-        return FULL
-      case 'discard':
-        return this.#discard(offer)
-      case 'evict': {
-        if (isOver) return this.#discard(offer, 'expired')
-        const victims = buffer.victims(decision.items, offer.weight)
-        const item = buffer.placeInstead(offer, victims)
-        buffer.checkInterruption(item, options)
-        buffer.startLifetime(item, offer.lifetime)
-        return this.#replace(item, victims)
-      }
-    }
+  /** Whether the value expired while the strategy decided. Nothing is evicted for it then. */
+  #isOverdue({ kind }: Decision<T>, { lifetime }: Offer<T>): boolean {
+    return kind === 'evict' && lifetime !== undefined && this.#parts.expirations.isOver(lifetime)
   }
 
   #consult(

@@ -1,6 +1,5 @@
 import { ClosedError } from '@resiliencejs/sync'
 import { Duration, MonotonicInstant } from '@resiliencejs/time'
-import { createVirtualClock } from '@resiliencejs/time/testing'
 import { describe, expect, it } from '@fixture/test-runner'
 import { Queue, type QueueOptions, type SchedulerView } from '../src/index.js'
 import { expiringQueue } from './expiring-queue.js'
@@ -331,6 +330,22 @@ it('evicts nothing for a value whose deadline passes while the overflow strategy
   expect(queue.tryDequeue()).toEqual(item('a'))
 })
 
+it('refuses an invalid eviction even for a value whose deadline passed meanwhile', () => {
+  const { clock, queue, discards } = expiringQueue({
+    capacity: { count: 2, weight: 3 },
+    weight: Number,
+    overflow: ({ buffered }) => {
+      clock.advanceBy(seconds(1))
+      return { kind: 'evict', entries: buffered.slice(0, 1) }
+    },
+  })
+  queue.tryEnqueue('1')
+  queue.tryEnqueue('2')
+  const deadline = clock.monotonicNow().add(seconds(1))
+  expect(() => queue.tryEnqueue('3', { item: { deadline } })).toThrow(RangeError)
+  expect(discards).toEqual([])
+})
+
 it('rejects a call that is aborted while an overdue value is removed with that reason', async () => {
   const controller = new AbortController()
   const { clock, queue } = expiringQueue(
@@ -413,29 +428,26 @@ describe('expiration with a scheduler', () => {
   it.each([true, false])(
     'wakes a consumer that joins while an overdue value is removed, if the call may wait: %s',
     async (mayWait) => {
-      let late = true
       let joined: Promise<unknown> | undefined
-      const clock = createVirtualClock({ monotonic: Duration.hours(1) })
-      const at = clock.monotonicNow().add(seconds(10))
-      const queue = new Queue<string>({
-        time: {
-          monotonicNow: () => clock.monotonicNow(),
-          schedule: (...timer) => (late ? { cancel() {} } : clock.schedule(...timer)),
-        },
-        order: {
-          schedule: ({ eligible: [entry], now }) => {
-            if (entry === undefined) return { kind: 'wait' }
-            return MonotonicInstant.compare(now, at) < 0
-              ? { kind: 'wake', at }
-              : { kind: 'select', entry }
+      const { clock, time, queue } = expiringQueue(
+        {
+          order: {
+            schedule: ({ eligible: [entry], now }) => {
+              if (entry === undefined) return { kind: 'wait' }
+              return MonotonicInstant.compare(now, at) < 0
+                ? { kind: 'wake', at }
+                : { kind: 'select', entry }
+            },
+          },
+          onDiscard: () => {
+            joined ??= queue.dequeue()
           },
         },
-        onDiscard: () => {
-          joined ??= queue.dequeue()
-        },
-      })
+        { late: true },
+      )
+      const at = clock.monotonicNow().add(seconds(10))
       queue.tryEnqueue('a', lasting(1))
-      late = false
+      time.schedule = (...timer) => clock.schedule(...timer)
       queue.tryEnqueue('b')
       clock.advanceBy(seconds(2))
       const call = mayWait
@@ -445,6 +457,31 @@ describe('expiration with a scheduler', () => {
       expect(await joined).toEqual(item('b'))
       queue.close()
       expect(await call).toBe(mayWait ? 'closed' : 'expired')
+    },
+  )
+
+  it.each(['scheduler', 'clock'])(
+    'rejects a call that must not wait with the reason if the %s aborts it',
+    async (source) => {
+      const controller = new AbortController()
+      const { clock, time, queue, types } = expiringQueue({
+        order: {
+          schedule: () => {
+            if (source === 'scheduler') controller.abort('stopped')
+            return { kind: 'wait' }
+          },
+        },
+      })
+      queue.tryEnqueue('a', lasting(1))
+      let reads = 0
+      time.monotonicNow = () => {
+        // The scheduler needs the first reading.
+        if (source === 'clock' && ++reads === 2) controller.abort('stopped')
+        return clock.monotonicNow()
+      }
+      const { signal } = controller
+      await expect(queue.dequeue({ signal, maxWait: Duration.zero })).rejects.toBe('stopped')
+      expect(types()).toEqual(['item.enqueued'])
     },
   )
 

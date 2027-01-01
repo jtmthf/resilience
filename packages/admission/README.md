@@ -781,7 +781,7 @@ For a value:
   that is over.
 - The queue removes an expired value even if nobody uses it, and lets a waiting producer use the space. Timers can be
   late, but no consumer receives a value after it has expired, and no new call is kept out by one. Producers that
-  already wait get the space from the timer or the next call, whichever is first.
+  already wait get the space from the timer, or from the next call that needs space or would receive an expired value.
 - A value that has expired before the queue could accept it is discarded at once. It evicts nothing, and both calls
   report `{ kind: 'discarded' }`.
 - Once `close()` was called, values still expire. If the last one does, the remaining waits end as if it had been delivered.

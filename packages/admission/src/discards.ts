@@ -1,7 +1,7 @@
 import { LinkedQueue, type Linked } from '@resiliencejs/sync/internal'
 import type { ItemBuffer } from './item-buffer.js'
 
-/** Why the queue gave up a value: it was disposed, full when another value arrived, or held the value for too long. */
+/** Why the queue gave up a value: it was disposed, full when another value arrived, or the value had expired. */
 export type DiscardReason = 'disposed' | 'overflow' | 'expired'
 
 export type DiscardHandler<T> = (value: T, reason: DiscardReason) => unknown

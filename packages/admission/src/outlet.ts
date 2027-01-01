@@ -54,9 +54,7 @@ export class Outlet<T> {
       if (receiver.left !== undefined) return Promise.resolve(receiver.left)
       if (taken !== undefined) return Promise.reject(taken.reason)
       if (!this.#exchange.exhausted) {
-        if (followed === NO_WAIT) {
-          return Promise.reject(this.#exchange.expireAtOnce(waits.consumers))
-        }
+        if (followed === NO_WAIT) return this.#endAtOnce(options, receiver)
         if (waits.consumers.full) return Promise.reject(this.#exchange.refuse(waits.consumers))
         return this.#waitForValue(followed, receiver)
       }
@@ -115,7 +113,7 @@ export class Outlet<T> {
       if (item !== undefined) {
         // The scheduler can have interrupted the call.
         const obstacle = this.#obstacle(receiver, options)
-        if (obstacle !== undefined) return obstacle === 'behind' ? undefined : obstacle
+        if (obstacle !== undefined) return obstacle === 'yield' ? undefined : obstacle
         // Other calls can have taken the value, or one that ended the turn of its group.
         if (buffer.scheduled ? !buffer.stands(item) : item !== buffer.next) continue
         if (item.expiry === undefined) return item
@@ -125,8 +123,24 @@ export class Outlet<T> {
       // Listeners and discard handling can have used the queue. A consumer that joined relies on
       // the choice of the scheduler, so only a call that nobody is ahead of may ask for another.
       const obstacle = this.#obstacle(receiver, options)
-      if (obstacle !== undefined) return obstacle === 'behind' ? undefined : obstacle
+      if (obstacle !== undefined) return obstacle === 'yield' ? undefined : obstacle
     }
+  }
+
+  /** Ends a call that found nothing and must not wait. */
+  #endAtOnce<Result>(
+    options: WaitOptions | undefined,
+    receiver: Receiver<T, Result>,
+  ): Promise<Result> {
+    // The scheduler or clock can have interrupted the call, which listeners can make the caller leave.
+    const interruption = interruptionOf(options)
+    if (receiver.left !== undefined) return Promise.resolve(receiver.left)
+    const { waits } = this.#exchange
+    return Promise.reject(
+      interruption === undefined
+        ? this.#exchange.expireAtOnce(waits.consumers)
+        : interruption.reason,
+    )
   }
 
   /**
@@ -136,11 +150,11 @@ export class Outlet<T> {
   #obstacle(
     receiver: Receiver<T, unknown> | undefined,
     options: WaitOptions | undefined,
-  ): Interruption | 'behind' | undefined {
+  ): Interruption | 'yield' | undefined {
     const interruption = interruptionOf(options)
     if (interruption !== undefined) return interruption
     const { length } = this.#exchange.waits.consumers
-    return length > 0 || receiver?.left !== undefined ? 'behind' : undefined
+    return length > 0 || receiver?.left !== undefined ? 'yield' : undefined
   }
 
   /**
