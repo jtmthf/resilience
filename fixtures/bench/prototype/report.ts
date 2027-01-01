@@ -5,6 +5,8 @@ const rows: Sample[] = readFileSync(process.argv[2] ?? 'samples.jsonl', 'utf8')
   .trim()
   .split('\n')
   .map((line) => JSON.parse(line))
+const composition = rows.some((row) => row[0] === 'PX')
+const candidate = composition ? 'X' : 'B'
 const scenarios = new Set(rows.map((row) => row[1]))
 function stats(values: number[]) {
   assert.equal(values.length, 3)
@@ -19,19 +21,25 @@ function change(values: number[], base: number[]) {
   const { median } = stats(values.map((v, i) => v / (base[i] ?? NaN)))
   return ((median - 1) * 100).toFixed(1) + '%'
 }
-console.log('# Prototype measurements\n')
+console.log(composition ? '# Composition measurements\n' : '# Prototype measurements\n')
+if (composition)
+  console.log(
+    'X runs the extensible policy interpreter with safety checks. A runs the fixed policy order. Core is the existing Promise SDK.\n',
+  )
 console.log(
-  'P runs a Promise, E runs Effect. Time and estimated bytes per operation show median (minimum–maximum). The last two columns compare B to A within each adapter using the median of paired ratios. Contended time is elapsed batch time divided by 16.\n',
+  `P runs a Promise, E runs Effect. Time and estimated bytes per operation show median (minimum–maximum). The last two columns compare ${candidate} to A within each adapter using the median of paired ratios. Contended time is elapsed batch time divided by 16.\n`,
 )
-console.log('| Workload | Path | µs/op | Bytes/op | B vs A time | B vs A bytes |')
+console.log(
+  `| Workload | Path | µs/op | Bytes/op | ${candidate} vs A time | ${candidate} vs A bytes |`,
+)
 console.log('| --- | --- | ---: | ---: | ---: | ---: |')
 for (const scenario of scenarios) {
-  for (const name of ['core', 'PA', 'PB', 'PC', 'EA', 'EB', 'EC']) {
+  for (const name of new Set(rows.map((row) => row[0]))) {
     const sample = (id: string) => rows.filter((row) => row[0] === id && row[1] === scenario)
     const data = sample(name)
-    const base = sample(name.replace('B', 'A'))
+    const base = sample(name.replace(candidate, 'A'))
     const compare = (index: 2 | 3) =>
-      name.endsWith('B')
+      name.endsWith(candidate)
         ? change(
             data.map((row) => row[index]),
             base.map((row) => row[index]),

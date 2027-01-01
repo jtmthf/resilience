@@ -11,11 +11,20 @@ import {
 import { Effect, Exit, Cause } from 'effect'
 import { measure } from 'mitata'
 import { promiseRun, effectRun } from './adapters.ts'
+import { composedEffect, composedPromise } from './composed-adapters.ts'
+import { bound, retry as portableRetry, type Outcome, type Policy } from './composition.ts'
 import { single, nested } from './kernel.ts'
 const [, , name, scenario] = process.argv
 if (!name || !scenario) throw Error('expected adapter and scenario')
 const variant = name.slice(-1)
-if (variant !== 'A' && variant !== 'B' && variant !== 'C' && name !== 'core') throw Error(name)
+if (
+  variant !== 'A' &&
+  variant !== 'B' &&
+  variant !== 'C' &&
+  name !== 'core' &&
+  !['PX', 'EX'].includes(name)
+)
+  throw Error(name)
 const plan = scenario === 'single' ? single : nested
 const options = {
   variant: variant === 'A' || variant === 'B' ? variant : ('C' as const),
@@ -36,8 +45,24 @@ const native = Effect.suspend(() => {
   calls++
   return calls % count === 0 ? Effect.succeed(42) : Effect.fail(failure)
 })
+const layers: Policy<number, unknown>[] = [portableRetry({ calls: 3 })]
+if (scenario !== 'single') {
+  layers.unshift(bound('deadline', 5000))
+  layers.push(bound('timeout', 1000))
+}
+const cross = { semantics, layers }
+function unwrap(result: Outcome<number, unknown>) {
+  if (result.kind === 'success') return result.value
+  throw Error('unexpected ' + result.kind)
+}
+const composed = Effect.map(
+  composedEffect<number, unknown, never>(cross, () => native),
+  unwrap,
+)
 const program = effectRun(options, native)
 function run() {
+  if (name === 'PX') return composedPromise(cross, work).outcome.then(unwrap)
+  if (name === 'EX') return Effect.runPromise(composed)
   if (name === 'core') return policy.execute(work, { semantics })
   if (name?.startsWith('E')) return Effect.runPromise(program)
   return promiseRun(options, work)
@@ -60,6 +85,7 @@ function hanging(signal: AbortSignal) {
   })
 }
 async function cancel() {
+  if (name === 'EX' || name === 'PX') throw Error('use explore.ts for interruption')
   const controller = new AbortController()
   const signal = controller.signal
   if (name?.startsWith('E')) {
