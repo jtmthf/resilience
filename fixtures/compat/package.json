@@ -27,6 +27,7 @@
     "@types/node": "catalog:",
     "@vitest/browser-playwright": "catalog:",
     "playwright": "catalog:",
+    "rolldown": "catalog:",
     "typescript": "catalog:",
     "typescript-min": "catalog:",
     "vitest": "catalog:"

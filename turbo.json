@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/turbo/schema.json",
-  "globalDependencies": ["tsconfig.base.json", ".node-version"],
+  "globalDependencies": ["tsconfig.base.json", ".node-version", "scripts/tsdown-config.ts"],
   "tasks": {
     "build": {
       "outputLogs": "errors-only",

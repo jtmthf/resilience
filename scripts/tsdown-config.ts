@@ -11,6 +11,7 @@ interface PackageBuildConfig {
   format: 'esm'[]
   dts: true
   hash: false
+  unbundle: true
   clean: true
   outDir: 'dist'
   platform: 'neutral'
@@ -44,6 +45,8 @@ export function packageConfig({ entry, imports }: PackageBuildOptions): PackageB
     format: ['esm'],
     dts: true,
     hash: false,
+    // Bundlers drop whole modules more reliably than statements within one.
+    unbundle: true,
     clean: true,
     outDir: 'dist',
     platform: 'neutral',
