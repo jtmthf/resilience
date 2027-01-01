@@ -54,7 +54,9 @@ export class Outlet<T> {
       if (receiver.left !== undefined) return Promise.resolve(receiver.left)
       if (taken !== undefined) return Promise.reject(taken.reason)
       if (!this.#exchange.exhausted) {
-        if (followed === NO_WAIT) return this.#endAtOnce(options, receiver)
+        if (followed === NO_WAIT) {
+          return Promise.reject(this.#exchange.expireAtOnce(waits.consumers))
+        }
         if (waits.consumers.full) return Promise.reject(this.#exchange.refuse(waits.consumers))
         return this.#waitForValue(followed, receiver)
       }
@@ -119,28 +121,15 @@ export class Outlet<T> {
         if (item.expiry === undefined) return item
       }
       // Nothing but the clock runs between this last look and the handoff.
-      if (!this.#expire(item !== undefined)) return item
-      // Listeners and discard handling can have used the queue. A consumer that joined relies on
-      // the choice of the scheduler, so only a call that nobody is ahead of may ask for another.
+      const expired = this.#expire(item !== undefined)
+      if (!expired && item !== undefined) return item
+      // The scheduler or clock can have interrupted the call. Listeners and discard handling can
+      // have used the queue. A consumer that joined relies on the choice of the scheduler, so only
+      // a call that nobody is ahead of may ask for another.
       const obstacle = this.#obstacle(receiver, options)
       if (obstacle !== undefined) return obstacle === 'yield' ? undefined : obstacle
+      if (!expired) return undefined
     }
-  }
-
-  /** Ends a call that found nothing and must not wait. */
-  #endAtOnce<Result>(
-    options: WaitOptions | undefined,
-    receiver: Receiver<T, Result>,
-  ): Promise<Result> {
-    // The scheduler or clock can have interrupted the call, which listeners can make the caller leave.
-    const interruption = interruptionOf(options)
-    if (receiver.left !== undefined) return Promise.resolve(receiver.left)
-    const { waits } = this.#exchange
-    return Promise.reject(
-      interruption === undefined
-        ? this.#exchange.expireAtOnce(waits.consumers)
-        : interruption.reason,
-    )
   }
 
   /**

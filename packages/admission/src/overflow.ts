@@ -209,7 +209,7 @@ export class Overflow<T> {
     const strategy = this.#strategy
     if (typeof strategy === 'function') {
       const decision = this.#consult(strategy, offer)
-      const isOver = this.#isOverdue(decision, offer)
+      const expired = this.#expiredMeanwhile(decision, offer)
       // This can run listeners that use the queue, so the decision is only validated afterwards.
       const refusal = interruptionOf(options) ?? this.#parts.refusal()
       if (refusal !== undefined) throw refusal.reason
@@ -223,7 +223,8 @@ export class Overflow<T> {
         case 'evict': {
           const { buffer } = this.#parts
           const victims = buffer.victims(decision.items, offer.weight)
-          if (isOver) return this.#discard(offer, 'expired')
+          // Only now, because an invalid eviction is a mistake either way.
+          if (expired) return this.#discard(offer, 'expired')
           const item = buffer.placeInstead(offer, victims)
           buffer.checkInterruption(item, options)
           buffer.startLifetime(item, offer.lifetime)
@@ -251,7 +252,7 @@ export class Overflow<T> {
   }
 
   /** Whether the value expired while the strategy decided. Nothing is evicted for it then. */
-  #isOverdue({ kind }: Decision<T>, { lifetime }: Offer<T>): boolean {
+  #expiredMeanwhile({ kind }: Decision<T>, { lifetime }: Offer<T>): boolean {
     return kind === 'evict' && lifetime !== undefined && this.#parts.expirations.isOver(lifetime)
   }
 

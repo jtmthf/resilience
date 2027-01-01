@@ -1,7 +1,7 @@
 import { ClosedError } from '@resiliencejs/sync'
 import { Duration, MonotonicInstant } from '@resiliencejs/time'
 import { describe, expect, it } from '@fixture/test-runner'
-import { Queue, type QueueOptions, type SchedulerView } from '../src/index.js'
+import { Queue, WaitExpiredError, type QueueOptions, type SchedulerView } from '../src/index.js'
 import { expiringQueue } from './expiring-queue.js'
 import { lateScope } from './late-clock.js'
 
@@ -484,6 +484,38 @@ describe('expiration with a scheduler', () => {
       expect(types()).toEqual(['item.enqueued'])
     },
   )
+
+  it('rejects a call that may not join the line with the reason if the scheduler aborts it', async () => {
+    const controller = new AbortController()
+    const { queue, types } = expiringQueue({
+      waiters: { consumers: 0 },
+      order: {
+        schedule: () => {
+          controller.abort('stopped')
+          return { kind: 'wait' }
+        },
+      },
+    })
+    queue.tryEnqueue('a')
+    await expect(queue.dequeue(controller)).rejects.toBe('stopped')
+    expect(types()).toEqual(['item.enqueued'])
+  })
+
+  it('ends a call that must not wait if the clock behind its scope disposes the queue', async () => {
+    const { queue } = expiringQueue({ order: { schedule: () => ({ kind: 'wait' }) } })
+    queue.tryEnqueue('a')
+    let last = Infinity
+    let reads = 0
+    const { scope } = lateScope(() => {
+      if (++reads === last) queue.dispose()
+    })
+    const now = { scope, maxWait: Duration.zero }
+    reads = 0
+    await expect(queue.dequeue(now)).rejects.toThrow(WaitExpiredError)
+    last = reads
+    reads = 0
+    await expect(queue.dequeue(now)).rejects.toThrow(ClosedError)
+  })
 
   it('admits the next producer if the last look at the clock interrupts a heavier one', async () => {
     const { clock, time, queue } = expiringQueue({
