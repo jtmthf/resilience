@@ -45,4 +45,4 @@ A hot path is anything that runs for each call, attempt, item or waiter. Write i
 
 ## Behavior tests go in portable tests
 
-Follow [choosing a test](docs/compatibility.md#choosing-a-test). `fixtures/compat` covers built declarations, the host capability probes, the deterministic execution scenario and the `@resiliencejs/core` examples. Packaging is checked by tsdown, publint and knip during builds and `pnpm check`. A new export needs portable tests and joins `fixtures/compat` only when it affects what it covers.
+Follow [choosing a test](docs/compatibility.md#choosing-a-test). `fixtures/compat` covers built declarations, the host capability probes, the deterministic execution scenario, the `@resiliencejs/core` examples and [bundle size](fixtures/compat/tests/bundle-size.node.test.ts). Packaging is checked by tsdown, publint and knip during builds and `pnpm check`. A new export needs portable tests and a bundle size limit. Otherwise it joins `fixtures/compat` only when it affects what it covers.

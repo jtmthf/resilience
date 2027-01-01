@@ -1,12 +1,17 @@
 {
   "$schema": "./node_modules/turbo/schema.json",
-  "globalDependencies": ["tsconfig.base.json", ".node-version", "scripts/tsdown-config.ts"],
+  "globalDependencies": ["tsconfig.base.json", ".node-version"],
   "tasks": {
     "build": {
       "outputLogs": "errors-only",
       "dependsOn": ["^build"],
       "outputs": ["dist/**"],
-      "inputs": ["$TURBO_DEFAULT$", "!tests/**", "!**/*.md"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/tsdown-config.ts",
+        "!tests/**",
+        "!**/*.md"
+      ]
     },
     "typecheck": {
       "outputLogs": "errors-only",

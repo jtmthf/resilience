@@ -1,6 +1,9 @@
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { rolldown } from 'rolldown'
 import { expect, it } from 'vitest'
+import manifest from '../package.json' with { type: 'json' }
 
 // The most that importing one name may add to an application, in gzipped kB. Raise a limit only
 // for code that the name needs. If many grow together, tree shaking has probably stopped working.
@@ -15,8 +18,10 @@ const limits: readonly (readonly [kilobytes: number, names: string])[] = [
   [1, 'ClosedError BrokenBarrierError LeaseReleasedError Deferred Lease systemRandom'],
   [1, 'QueueFullError WaiterLimitError WaitExpiredError'],
   [1, 'ResultError TimedOutError ExhaustedError UnsafeToRepeatError'],
+  [1, 'createRecordingObserver createScriptedRandom createSeededRandom ExecutionLimitError'],
   [3, 'Duration fullJitter equalJitter proportionalJitter decorrelatedJitter'],
   [4, 'Deadline MonotonicInstant WallClockInstant createMonotonicTimeline'],
+  [4.5, 'systemClock systemSleeper systemTimeSource systemTimer createVirtualClock'],
   [5.5, 'createSchedule jittered fixed immediate fibonacci linear exponential decorrelated'],
   [5.5, 'aggregateErrors'],
   [6, 'createCancellationScope withCancellationScope'],
@@ -35,19 +40,26 @@ const limitOf = new Map(
   limits.flatMap(([kilobytes, names]) => names.split(' ').map((name) => [name, kilobytes])),
 )
 
-const packages = {
-  time: import('@resiliencejs/time'),
-  cancellation: import('@resiliencejs/cancellation'),
-  schedule: import('@resiliencejs/schedule'),
-  execution: import('@resiliencejs/execution'),
-  policies: import('@resiliencejs/policies'),
-  sync: import('@resiliencejs/sync'),
-  admission: import('@resiliencejs/admission'),
-  core: import('@resiliencejs/core'),
-  neverthrow: import('@resiliencejs/neverthrow'),
-}
+// Every published entry point except internals, which applications do not import.
+const require = createRequire(import.meta.url)
+const entryPoints = Object.keys(manifest.dependencies)
+  .filter((name) => name.startsWith('@resiliencejs/'))
+  .flatMap((name) => {
+    const { exports } = require(join('../node_modules', name, 'package.json')) as {
+      readonly exports: Readonly<Record<string, unknown>>
+    }
+    return Object.keys(exports)
+      .filter((path) => path !== './internal')
+      .map((path) => name + path.slice(1))
+  })
 
-async function kilobytesOf(name: string, packageName: string): Promise<number> {
+async function kilobytesOf({
+  name,
+  entryPoint,
+}: {
+  readonly name: string
+  readonly entryPoint: string
+}): Promise<number> {
   const bundle = await rolldown({
     input: 'entry',
     cwd: import.meta.dirname,
@@ -56,8 +68,7 @@ async function kilobytesOf(name: string, packageName: string): Promise<number> {
       {
         name: 'entry',
         resolveId: (id) => (id === 'entry' ? '\0entry' : undefined),
-        load: (id) =>
-          id === '\0entry' ? `export { ${name} } from '@resiliencejs/${packageName}'` : undefined,
+        load: (id) => (id === '\0entry' ? `export { ${name} } from '${entryPoint}'` : undefined),
       },
     ],
   })
@@ -66,17 +77,24 @@ async function kilobytesOf(name: string, packageName: string): Promise<number> {
   return gzipSync(output[0].code).length / 1024
 }
 
-it.each(Object.entries(packages))('keeps each %s import small', async (packageName, exports) => {
-  const names = Object.keys(await exports)
+it.each(entryPoints)('keeps each import from %s small', async (entryPoint) => {
+  const names = Object.keys((await import(entryPoint)) as object)
   const sizes = await Promise.all(
     names.map(async (name) => ({
       name,
-      kilobytes: await kilobytesOf(name, packageName),
-      limit: limitOf.get(name),
+      kilobytes: await kilobytesOf({ name, entryPoint }),
+      limit: limitOf.get(name) ?? 0,
     })),
   )
   expect(sizes).not.toEqual([])
-  expect(sizes.filter(({ kilobytes, limit }) => limit === undefined || kilobytes > limit)).toEqual(
-    [],
+  expect(sizes.filter(({ kilobytes, limit }) => kilobytes > limit)).toEqual([])
+})
+
+it('limits each export once and nothing else', async () => {
+  const modules = await Promise.all(
+    entryPoints.map(async (entryPoint) => (await import(entryPoint)) as object),
   )
+  const exported = new Set(modules.flatMap((module) => Object.keys(module)))
+  const limited = limits.flatMap(([, names]) => names.split(' '))
+  expect(limited.toSorted()).toEqual([...exported].toSorted())
 })

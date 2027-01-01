@@ -6,7 +6,6 @@
 '@resiliencejs/policies': patch
 '@resiliencejs/sync': patch
 '@resiliencejs/admission': patch
-'@resiliencejs/core': patch
 '@resiliencejs/neverthrow': patch
 ---
 
