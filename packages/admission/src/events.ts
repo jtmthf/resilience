@@ -8,6 +8,8 @@ export interface QueueSnapshot {
   readonly waitingProducers: number
   /** Callers of `dequeue()` and iterators that have yet to receive a value or stop waiting. */
   readonly waitingConsumers: number
+  /** Groups that have values in the queue. Zero without `order.fairBy`. */
+  readonly activeGroups: number
   /** Whether the queue refuses new values. Those still buffered can be dequeued. */
   readonly closed: boolean
   /**

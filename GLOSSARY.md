@@ -270,7 +270,16 @@ A group of requests that share a **Bulkhead**'s limits for one application-defin
 How competing eligible requests share opportunities to use capacity over time.
 
 **Queue order**:
-The rule for which buffered item leaves next: arrival, priority, a comparator or a **Queue scheduler**. Items that rank the same leave in arrival order. It does not affect the order in which producers and consumers wait.
+The rule for which buffered item leaves next: arrival, priority, a comparator or a **Queue scheduler**, either among all items or within each **Fair group**. Items that rank the same leave in arrival order. It does not affect the order in which producers and consumers wait.
+
+**Fair group**:
+Buffered items that share one application-defined key. The groups that have items take turns to deliver them.
+
+**Share**:
+The **Weight** that each turn of a **Fair group** is worth. It sets how much the group delivers in proportion to others.
+
+**Credit**:
+The **Weight** that a **Fair group** can still deliver in its turn, or has saved for later ones. A group without items has none.
 
 **Queue scheduler**:
 Application code that decides which buffered item goes to a waiting consumer, if any. It can hold every item back until the queue changes or until a **Wake-up**.

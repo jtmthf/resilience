@@ -198,6 +198,7 @@ describe('a scheduler that fails when no call asked', () => {
       waitingConsumers: 0,
       closed: false,
       failed: true,
+      activeGroups: 0,
     })
     expect(clock.pendingTimerCount).toBe(0)
   })

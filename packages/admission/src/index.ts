@@ -12,6 +12,9 @@ export type {
 } from './events.js'
 export type { OverflowAction, OverflowStrategy, QueueEntry, QueueOverflow } from './overflow.js'
 export type {
+  ArrivalOrder,
+  FairGroups,
+  FairOrder,
   ItemMetadata,
   QueueComparator,
   QueueOrder,

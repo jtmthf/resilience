@@ -97,6 +97,19 @@ Allow priority and aging within each group. Defer deeper scheduling hierarchies.
 Reset unused deficit when a group goes idle. Continuously backlogged groups can accumulate enough credit
 for their heaviest eligible request.
 
+`fairBy` names the group of an item and `share` the weight that a turn of the group is worth. Both take the item, so
+that the key needs no type parameter on `Queue`. The rest of the order applies within each group, including
+`order.schedule`. The queue asks it about one group at a time and passes over groups that it holds back, which
+gain no credit and lose what is left of a turn that had begun. Otherwise a group that is held back again and again
+would save up more than its heaviest item needs. Without the rest, the items of a group leave by arrival.
+
+Rounds in which no group can afford its next item are skipped at once, so weights can be much larger than shares.
+Turns and credit change only when an item is delivered. Choosing one changes nothing, because the consumer can still turn
+out to be interrupted. A group is forgotten with its last item, and joins behind the others when it returns.
+Evicting the lowest priorities refuses `fairBy`, because priorities of different groups are not comparable.
+Groups share deliveries and not the capacity of the queue, which bulkheads partition. Snapshots and events count the
+groups that have items.
+
 Comparators take two values and optional immutable scheduling metadata such as arrival numbers, weights and
 priorities. A negative result places the first value earlier, a positive result places it later and zero preserves
 arrival order. Require consistent ordering. Built-in linear aging requires numeric priority. Reject incompatible
@@ -134,7 +147,7 @@ If autonomous scheduling fails with no initiating caller to receive the error, m
 failed, fail its pending requests with the underlying error and expose the failure through diagnostics.
 Preserve existing ownership.
 
-`order.schedule` replaces the other orders and decides alone. A queue asks it only when a consumer could receive an
+`order.schedule` replaces the other ways to rank items and decides alone, or within one group. A queue asks it only when a consumer could receive an
 item. Unlike a priority or comparator, it therefore runs as items leave, so the queue decides early enough to blame
 the right call. An enqueue for a waiting consumer decides about the items that the queue would then hold, before it
 evicts or accepts any. If that fails, only that enqueue does, also for a producer that waited. A dequeue with nobody
@@ -148,7 +161,8 @@ starting its replacement fails. The queue cancels superseded timers and cancels 
 waits. An item accepted for a waiting consumer arrives at the instant of the decision, so
 one reading of the clock serves both. The scheduler learns whether the queue is closed, because one that waits
 for more items would otherwise hold back the last ones forever. Interruption is checked again after the
-decision. That can run listeners that use the queue, but the selected item is still delivered unless it left.
+decision. That can run listeners that use the queue, but the selected item is still delivered unless it left. With
+`fairBy`, the queue also decides again if a call that they made received an item, because that charged a group.
 
 ## Queue deadlines (53)
 

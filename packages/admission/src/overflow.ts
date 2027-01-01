@@ -53,7 +53,7 @@ export type OverflowAction<T> =
  * - `evict-oldest` passes as many of the oldest values to `onDiscard` as it takes to make room
  * - `evict-lowest` does so with the lowest priorities, the newest first among equal ones. It
  *   discards the incoming value instead if that would take any whose priority is not lower.
- *   It requires `order.priority` without a comparator.
+ *   It requires `order.priority` without a comparator or groups.
  *
  * A function decides for each value. It has to return synchronously and cannot
  * enqueue, dequeue, close or dispose. If it throws, or its action is invalid, the enqueue fails
@@ -66,6 +66,16 @@ export type OverflowStrategy<T> =
   | 'evict-oldest'
   | 'evict-lowest'
   | ((overflow: QueueOverflow<T>) => OverflowAction<T>)
+
+/** @throws {TypeError} if the order gives no priorities that tell which of two values ranks lower. */
+function checkComparable<T>(order: QueueOrder<T> | undefined): void {
+  if (order?.fairBy !== undefined) {
+    throw new TypeError('evict-lowest cannot compare the priorities of different groups')
+  }
+  if (order?.priority === undefined || order.compare !== undefined) {
+    throw new TypeError('evict-lowest requires an order that uses only priorities')
+  }
+}
 
 /** @throws {TypeError} if the strategy is unknown or can never take effect. */
 export function strategyOf<T>(options: {
@@ -82,9 +92,7 @@ export function strategyOf<T>(options: {
     case 'evict-lowest':
       if (capacity.count === 0)
         throw new TypeError('A queue that holds no values has none to evict')
-      if (overflow === 'evict-lowest' && (order?.priority === undefined || order.compare)) {
-        throw new TypeError('evict-lowest requires an order that uses only priorities')
-      }
+      if (overflow === 'evict-lowest') checkComparable(order)
       return overflow
     case 'wait':
     case 'reject':

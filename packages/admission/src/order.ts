@@ -76,14 +76,56 @@ export interface ScheduledOrder<T> {
    * wait comes too late.
    */
   readonly schedule: QueueScheduler<T>
-  /** The scheduler decides alone. */
+  /** The scheduler decides alone, or with `fairBy` alone among the values of one group. */
   readonly priority?: undefined
   readonly compare?: undefined
   readonly ageByOneEvery?: undefined
 }
 
+/** Shares what leaves the queue between groups of values, by weight. */
+export interface FairGroups<T> {
+  /**
+   * Returns the group of a value, which can be anything that works as the key of a `Map`
+   * except a promise.
+   * The groups that have values in the queue take turns to deliver them, by weighted
+   * deficit round robin. Called once for each value that the queue is about to accept.
+   */
+  readonly fairBy: (value: T) => unknown
+  /**
+   * The weight that each turn of the group is worth, a positive safe integer. A group
+   * with a share of 2 delivers twice the weight of one with a share of 1 while both have
+   * values. Called with the first value of a group that has no others in the queue, and
+   * then valid until it has none again. Every group has a share of 1 by default.
+   */
+  readonly share?: ((value: T) => number | undefined) | undefined
+}
+
+/** Serves the values of each group in the order they arrived. */
+export interface ArrivalOrder {
+  readonly priority?: undefined
+  readonly compare?: undefined
+  readonly ageByOneEvery?: undefined
+  readonly schedule?: undefined
+}
+
+/** Shares deliveries between groups. The other options choose among the values of one group. */
+export type FairOrder<T> = FairGroups<T> & (ArrivalOrder | RankedOrder<T> | ScheduledOrder<T>)
+
 /** Which value leaves next. */
-export type QueueOrder<T> = RankedOrder<T> | ScheduledOrder<T>
+export type QueueOrder<T> =
+  | ((RankedOrder<T> | ScheduledOrder<T>) & {
+      readonly fairBy?: undefined
+      readonly share?: undefined
+    })
+  | FairOrder<T>
+
+/** What ranks values. */
+export type RankingOptions<T> = Pick<
+  ArrivalOrder | RankedOrder<T>,
+  'priority' | 'compare' | 'ageByOneEvery'
+>
+
+export const isFair = <T>(order: QueueOrder<T>): order is FairOrder<T> => order.fairBy !== undefined
 
 /** @throws {TypeError} if the parts of the order are missing or exclude each other. */
 function checkCombination({
@@ -91,14 +133,21 @@ function checkCombination({
   compare,
   schedule,
   ageByOneEvery,
+  fairBy,
+  share,
   // Untyped callers can combine any of them.
-}: Partial<Record<keyof RankedOrder<unknown>, unknown>>): void {
+}: Partial<Record<keyof QueueOrder<unknown>, unknown>>): void {
+  if (share !== undefined && fairBy === undefined) {
+    throw new TypeError('order.share has no effect without order.fairBy')
+  }
   if (schedule !== undefined) {
     if ((priority ?? compare ?? ageByOneEvery) === undefined) return
-    throw new TypeError('order.schedule decides alone')
+    throw new TypeError('order.schedule excludes other ways to rank values')
   }
   if (priority === undefined && compare === undefined) {
-    throw new TypeError('Expected order to have a priority, compare or schedule function')
+    if (ageByOneEvery !== undefined) throw new TypeError('order.ageByOneEvery needs order.priority')
+    if (fairBy !== undefined) return
+    throw new TypeError('Expected order to have a priority, compare, schedule or fairBy function')
   }
   if (compare !== undefined && ageByOneEvery !== undefined) {
     throw new TypeError('order.ageByOneEvery has no effect with order.compare')
@@ -116,6 +165,8 @@ export function checkOrder<T>(options: {
     priority: order.priority,
     compare: order.compare,
     schedule: order.schedule,
+    fairBy: order.fairBy,
+    share: order.share,
   })) {
     if (callback !== undefined && typeof callback !== 'function') {
       throw new TypeError(`Expected order.${name} to be a function`)

@@ -1,15 +1,16 @@
 import type { Duration, Timer, TimerHandle } from '@resiliencejs/time'
+import type { Award, Group } from './fairness.js'
 import type { Item } from './item.js'
 import type { ScheduledEntry } from './schedule.js'
 
 /** A valid decision to decide again after a delay. Owns the timer once one is needed. */
 export class WakeUp {
   readonly kind = 'wake'
-  readonly #delay: Duration
+  readonly delay: Duration
   #timer: TimerHandle | 'fired' | undefined
 
   constructor(delay: Duration) {
-    this.#delay = delay
+    this.delay = delay
   }
 
   get started(): boolean {
@@ -22,7 +23,7 @@ export class WakeUp {
 
   /** @throws whatever the time source throws. There is no timer then. */
   start(time: Timer, onWake: (wakeUp: WakeUp) => void): void {
-    const timer = time.schedule(this.#delay, () => {
+    const timer = time.schedule(this.delay, () => {
       this.#timer = 'fired'
       onWake(this)
     })
@@ -43,7 +44,7 @@ export class WakeUp {
 
 /** A valid decision, with the item in place of its entry. */
 export type Choice<T> =
-  | { readonly kind: 'select'; readonly item: ScheduledItem<T> }
+  | { readonly kind: 'select'; readonly item: ScheduledItem<T>; readonly award?: Award<undefined> }
   | WakeUp
   | { readonly kind: 'wait' }
 
@@ -53,13 +54,18 @@ export class ScheduledItem<T> implements Item<T> {
   readonly entry: ScheduledEntry<T>
   /** What the scheduler chose for the queue with this item, until the queue adds it. */
   choice: Choice<T> | undefined
+  /** Undefined if the order is not fair. */
+  readonly group: Group<undefined> | undefined
+  /** How its group came to deliver it, by the latest choice that stood. */
+  award: Award<undefined> | undefined
   /** Whether the queue owns the value. */
   held = false
   previous: Item<T> | undefined = undefined
   next: Item<T> | undefined = undefined
 
-  constructor(entry: ScheduledEntry<T>) {
+  constructor(entry: ScheduledEntry<T>, group: Group<undefined> | undefined) {
     this.entry = Object.freeze(entry)
+    this.group = group
   }
 
   get value(): T {

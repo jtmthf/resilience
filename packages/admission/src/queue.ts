@@ -18,7 +18,7 @@ import { DEQUEUE, type QueueIterator } from './waits.js'
 
 /**
  * Hands values from producers to consumers, each to exactly one. Values leave in
- * the order they were enqueued, unless `order` ranks them, and consumers are
+ * the order they were enqueued, unless `order` chooses another, and consumers are
  * served in the order they arrived. A `capacity` bounds what the queue holds.
  * Producers then wait for space in the order they arrived, even if a later value
  * would fit sooner, unless `overflow` chooses another strategy.

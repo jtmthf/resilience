@@ -215,6 +215,34 @@ it('infers the value from an annotated scheduler', () => {
   expect(() => new Queue<number>({ order: { schedule, priority: () => 0 } })).toThrow(TypeError)
 })
 
+it('infers the value from an annotated group, and passes it to the rest of a fair order', () => {
+  const annotated = new Queue({ order: { fairBy: (job: { tenant: string }) => job.tenant } })
+  expectTypeOf(annotated).toEqualTypeOf<Queue<{ tenant: string }>>()
+  const queue = new Queue<string>({
+    order: {
+      fairBy: (value) => {
+        expectTypeOf(value).toEqualTypeOf<string>()
+        return value.length
+      },
+      share: (value) => {
+        expectTypeOf(value).toEqualTypeOf<string>()
+        return value.length
+      },
+      priority: (value) => {
+        expectTypeOf(value).toEqualTypeOf<string>()
+        return 0
+      },
+      ageByOneEvery: '1s',
+    },
+  })
+  queue.tryEnqueue('a')
+  expectTypeOf(queue.snapshot().activeGroups).toEqualTypeOf<number>()
+  expect(queue.snapshot().activeGroups).toBe(1)
+  const share = () => 1
+  // @ts-expect-error only groups have a share
+  expect(() => new Queue<number>({ order: { share, priority: () => 0 } })).toThrow(TypeError)
+})
+
 it('passes the values and their metadata to an inline comparator', () => {
   const queue = new Queue<string>({
     order: {

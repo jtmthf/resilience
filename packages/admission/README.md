@@ -507,6 +507,120 @@ the same error, and so do those to enqueue until the queue is closed. The queue 
   both. If reading it fails, that counts as a failure of the function.
 - `schedule` is invalid with `priority`, `compare` or `ageByOneEvery`, with `'evict-lowest'` and
   [without a buffer](#handing-values-over-directly).
+- With [`fairBy`](#sharing-between-groups), the function chooses among the values of one group at a time.
+
+### Sharing between groups
+
+Set `fairBy` to stop one tenant, user or kind of work from filling every delivery. The groups that have values in the
+queue take turns, and `share` sets how much each may deliver in its turn, by weight.
+
+```ts
+import { Queue } from '@resiliencejs/admission'
+import type { WaitOptions } from '@resiliencejs/sync'
+
+export interface Generation {
+  readonly tenant: string
+  readonly prompt: string
+  /** The most tokens that it can take. */
+  readonly tokens: number
+  readonly interactive: boolean
+}
+
+export interface GenerationBacklogOptions {
+  /** Limits what waits here, in tokens. */
+  readonly maxTokens: number
+  /** Tenants that receive three times the tokens of others. */
+  readonly premium: ReadonlySet<string>
+}
+
+/** Shares a model between tenants by tokens, so that nobody can keep it busy alone. */
+export class GenerationBacklog {
+  readonly #generations: Queue<Generation>
+
+  constructor({ maxTokens, premium }: GenerationBacklogOptions) {
+    this.#generations = new Queue<Generation>({
+      capacity: { weight: maxTokens },
+      weight: ({ tokens }) => tokens,
+      overflow: 'reject',
+      order: {
+        fairBy: ({ tenant }) => tenant,
+        // A turn is worth 3,000 or 1,000 tokens.
+        share: ({ tenant }) => (premium.has(tenant) ? 3_000 : 1_000),
+        // Only among the generations of one tenant.
+        priority: ({ interactive }) => (interactive ? 1 : 0),
+      },
+    })
+  }
+
+  /** How many tenants have generations waiting. */
+  get tenants(): number {
+    return this.#generations.snapshot().activeGroups
+  }
+
+  /** Returns false if too much is waiting already. */
+  request(generation: Generation): boolean {
+    return this.#generations.tryEnqueue(generation).kind === 'accepted'
+  }
+
+  /** Generates one after another until the backlog is closed and empty. */
+  async work(
+    generate: (generation: Generation) => Promise<void>,
+    options?: WaitOptions,
+  ): Promise<void> {
+    for await (const generation of this.#generations.items(options)) await generate(generation)
+  }
+
+  close(): void {
+    this.#generations.close()
+  }
+}
+```
+
+The [tested example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/fair-example.ts)
+runs on every supported host.
+
+- `fairBy(value)` returns the group. Groups are told apart like the keys of a `Map`, so return a string or a number, or
+  the same object each time. A promise is refused with a `TypeError`.
+- `share(value)` returns the weight that a turn is worth, a positive safe integer, or `undefined` for 1. The queue asks
+  for the first value of a group that has no others, and keeps the answer until the group has none left. Let it depend
+  only on the group.
+- Add `priority`, `ageByOneEvery`, `compare` or `schedule` to choose among the values of one group. They never affect
+  other groups. Without any, those values leave in the order they arrived.
+
+This is weighted deficit round robin. Each turn adds the share of the group to its credit, and the group delivers values
+for as long as the credit covers their weight. What is left is saved for its later turns, so even a value that weighs
+more than many turns are worth is delivered in the end. A group without values loses its credit, and the queue forgets
+it. A group that returns takes its turn after the others.
+
+While two groups both have values to deliver, the weight that each delivers divided by its share differs by at most one
+turn plus, for each of them, its heaviest value divided by its share. This holds over any period, however many values
+either has. To keep it small:
+
+- Choose shares about as large as typical values are heavy. Shares of 1 and 2 do the same as 1,000 and 2,000 in the long
+  run, but large shares deliver many light values of one group in a row, and small ones make the queue look at every
+  group to deliver a heavy value.
+- Fairness is measured in weight, not in the time that consumers take. Weigh values by what they cost if that differs.
+
+A group waits at most for the turns of the others, so its next value is delivered eventually, as long as:
+
+- consumers keep taking values
+- the number of groups, their shares and the weights are limited
+- the value is not evicted. `'evict-oldest'` goes by arrival in all groups
+- the rest of the order does not hold it back. Within a group, priorities can let one value wait forever unless they
+  [age](#letting-priorities-age)
+
+The queue shares deliveries, not its space. Producers wait in the order they arrived, so a group that fills a bounded
+queue delays those of others. Limit what each group can add if that matters, or evict from the largest group with an
+[overflow function](#choosing-what-overflows).
+
+- A `schedule` function is asked about one group at a time, in the order of their turns, until it is clear which can
+  deliver next. Every call for one decision has the same `now`. A group whose values are all held back is passed over. It
+  saves no credit meanwhile, and loses what is left of its turn if that had begun. If all groups are held back, the earliest wake-up counts.
+- Only deliveries count towards the share of a group, not evictions, discards or consumers that are interrupted.
+- `fairBy` and `share` run when the queue accepts a value, and are subject to the same rules as `priority`. If one fails,
+  only that enqueue does.
+- `fairBy` is invalid with `'evict-lowest'`, because the priorities of different groups cannot be compared, and
+  [without a buffer](#handing-values-over-directly).
 
 ### Handing values over directly
 
@@ -624,7 +738,8 @@ passed on. Without `onEvent`, the failure is ignored. Without `onDiscard`, the v
 ### Observing a queue
 
 `snapshot()` returns the state at that moment: how many values are `buffered`, their `bufferedWeight`, how
-many `waitingProducers` and `waitingConsumers` there are, whether the queue is `closed` and whether its
+many `waitingProducers` and `waitingConsumers` there are, how many `activeGroups` have values if the queue
+[shares between groups](#sharing-between-groups), whether the queue is `closed` and whether its
 [scheduler](#scheduling-by-your-own-rules) has `failed`. Read `queue.closed` for closure alone.
 
 Pass `onEvent` to follow each transition. Without it, the queue creates no events.
