@@ -133,7 +133,8 @@ export class Queue<T> {
    * consumers still wait, and `closed` once the queue is closed and has none left. Also
    * reports `empty` if `order.schedule` selects none.
    *
-   * @throws whatever `order.schedule` or its clock throws, or an error if its decision is invalid.
+   * @throws whatever `order.schedule` or its clock throws, or an error if its decision is invalid. Also
+   * what `time` throws when asked whether a value has expired.
    */
   tryDequeue(): DequeueResult<T> {
     return this.#outlet.tryDequeue()
@@ -146,7 +147,8 @@ export class Queue<T> {
    * {@link WaitExpiredError} if `maxWait` passes first, or is zero and there is no value now. Rejects with a
    * {@link ClosedError} once the queue is closed and has no values left, and
    * with a {@link WaiterLimitError} if too many consumers already wait. If `order.schedule`
-   * or its clock fails, rejects with that error.
+   * or its clock fails, or `time` when asked whether a value has expired, rejects with that error.
+   * An invalid `maxWait` rejects as well.
    *
    * The caller owns the value once the promise fulfills, even if an
    * interruption follows before it resumes.

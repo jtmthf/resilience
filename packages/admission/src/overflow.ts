@@ -1,7 +1,8 @@
 import type { WaitOptions } from '@resiliencejs/sync'
 import { interruptionOf } from '@resiliencejs/sync/internal'
 import type { QueueCapacity } from './bounds.js'
-import type { Discards } from './discards.js'
+import type { DiscardReason, Discards } from './discards.js'
+import type { Expirations } from './expirations.js'
 import type { ItemBuffer } from './item-buffer.js'
 import type { Item } from './item.js'
 import type { QueueOrder } from './order.js'
@@ -181,6 +182,7 @@ function decisionOf<T>(action: OverflowAction<T>): Decision<T> {
 interface OverflowParts<T> {
   readonly buffer: ItemBuffer<T>
   readonly discards: Discards<T>
+  readonly expirations: Expirations<T>
   readonly standstill: Standstill
   /** Why the queue takes no more values. */
   readonly refusal: () => { readonly reason: unknown } | undefined
@@ -206,26 +208,7 @@ export class Overflow<T> {
   apply(offer: Offer<T>, options: WaitOptions | undefined): EnqueueResult | undefined {
     const strategy = this.#strategy
     if (typeof strategy === 'function') {
-      const decision = this.#consult(strategy, offer)
-      // This can run listeners that use the queue, so the decision is only validated afterwards.
-      const refusal = interruptionOf(options) ?? this.#parts.refusal()
-      if (refusal !== undefined) throw refusal.reason
-      switch (decision.kind) {
-        case 'wait':
-          return undefined
-        case 'reject':
-          return FULL
-        case 'discard':
-          return this.#discard(offer)
-        case 'evict': {
-          const { buffer } = this.#parts
-          const victims = buffer.victims(decision.items, offer.weight)
-          const item = buffer.placeInstead(offer, victims)
-          buffer.checkInterruption(item, options)
-          if (offer.lifetime !== undefined) buffer.startLifetime(item, offer.lifetime)
-          return this.#replace(item, victims)
-        }
-      }
+      return this.#carryOut(this.#consult(strategy, offer), { offer, options })
     }
     switch (strategy) {
       case 'wait':
@@ -238,11 +221,43 @@ export class Overflow<T> {
         const { buffer } = this.#parts
         const item = buffer.placeInstead(offer)
         buffer.checkInterruption(item, options)
-        if (offer.lifetime !== undefined) buffer.startLifetime(item, offer.lifetime)
+        buffer.startLifetime(item, offer.lifetime)
         return this.#replace(item)
       }
       case 'evict-lowest':
         return this.#displace(offer)
+    }
+  }
+
+  /** Does what a custom strategy decided. */
+  #carryOut(
+    decision: Decision<T>,
+    { offer, options }: { readonly offer: Offer<T>; readonly options: WaitOptions | undefined },
+  ): EnqueueResult | undefined {
+    const { buffer, expirations, refusal } = this.#parts
+    // The deadline of the value can have passed while the strategy decided. Nothing makes room for an expired value.
+    const isOver =
+      decision.kind === 'evict' &&
+      offer.lifetime !== undefined &&
+      expirations.isOver(offer.lifetime)
+    // This can run listeners that use the queue, so the decision is only validated afterwards.
+    const refused = interruptionOf(options) ?? refusal()
+    if (refused !== undefined) throw refused.reason
+    switch (decision.kind) {
+      case 'wait':
+        return undefined
+      case 'reject':
+        return FULL
+      case 'discard':
+        return this.#discard(offer)
+      case 'evict': {
+        if (isOver) return this.#discard(offer, 'expired')
+        const victims = buffer.victims(decision.items, offer.weight)
+        const item = buffer.placeInstead(offer, victims)
+        buffer.checkInterruption(item, options)
+        buffer.startLifetime(item, offer.lifetime)
+        return this.#replace(item, victims)
+      }
     }
   }
 
@@ -278,14 +293,14 @@ export class Overflow<T> {
       buffer.withdraw(item)
       return this.#discard(offer)
     }
-    if (offer.lifetime !== undefined) buffer.startLifetime(item, offer.lifetime)
+    buffer.startLifetime(item, offer.lifetime)
     for (const victim of victims) this.#evict(victim)
     buffer.add(item)
     return ACCEPTED
   }
 
-  #discard({ value }: Offer<T>): DiscardedItem {
-    this.#parts.discards.add(value, 'overflow')
+  #discard({ value }: Offer<T>, reason: DiscardReason = 'overflow'): DiscardedItem {
+    this.#parts.discards.add(value, reason)
     return DISCARDED
   }
 

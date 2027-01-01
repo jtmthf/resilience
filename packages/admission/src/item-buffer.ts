@@ -115,11 +115,12 @@ export class ItemBuffer<T> {
   }
 
   /**
-   * Starts the lifetime of an item that was placed, as the last step before {@link add}.
+   * Starts the lifetime of an item that was placed, if it has one, as the last step before {@link add}.
    *
    * @throws whatever the time source throws. The item is withdrawn then.
    */
-  startLifetime(item: Item<T>, lifetime: Lifetime): void {
+  startLifetime(item: Item<T>, lifetime: Lifetime | undefined): void {
+    if (lifetime === undefined) return
     try {
       this.#expirations.start(item, lifetime)
     } catch (error) {

@@ -1,9 +1,10 @@
 import { ClosedError } from '@resiliencejs/sync'
-import { Duration, type MonotonicInstant } from '@resiliencejs/time'
+import { Duration, MonotonicInstant } from '@resiliencejs/time'
+import { createVirtualClock } from '@resiliencejs/time/testing'
 import { describe, expect, it } from '@fixture/test-runner'
 import { Queue, type QueueOptions, type SchedulerView } from '../src/index.js'
-import { lateScope } from './late-clock.js'
 import { expiringQueue } from './expiring-queue.js'
+import { lateScope } from './late-clock.js'
 
 const accepted = { kind: 'accepted' }
 const discarded = { kind: 'discarded' }
@@ -315,6 +316,33 @@ describe('expiration with an order', () => {
   })
 })
 
+it('evicts nothing for a value whose deadline passes while the overflow strategy decides', () => {
+  const { clock, queue, discards } = expiringQueue({
+    capacity: { count: 1 },
+    overflow: ({ buffered }) => {
+      clock.advanceBy(seconds(1))
+      return { kind: 'evict', entries: buffered }
+    },
+  })
+  queue.tryEnqueue('a')
+  const deadline = clock.monotonicNow().add(seconds(1))
+  expect(queue.tryEnqueue('b', { item: { deadline } })).toEqual({ kind: 'discarded' })
+  expect(discards).toEqual(['b expired'])
+  expect(queue.tryDequeue()).toEqual(item('a'))
+})
+
+it('rejects a call that is aborted while an overdue value is removed with that reason', async () => {
+  const controller = new AbortController()
+  const { clock, queue } = expiringQueue(
+    { onDiscard: () => controller.abort('stopped') },
+    { late: true },
+  )
+  queue.tryEnqueue('a', lasting(1))
+  clock.advanceBy(seconds(1))
+  const { signal } = controller
+  await expect(queue.dequeue({ signal, maxWait: Duration.zero })).rejects.toBe('stopped')
+})
+
 describe('expiration with a scheduler', () => {
   const selectFirst = ({ eligible: [entry] }: SchedulerView<string>) =>
     entry === undefined ? ({ kind: 'wait' } as const) : ({ kind: 'select', entry } as const)
@@ -380,6 +408,67 @@ describe('expiration with a scheduler', () => {
     expect(await loop).toEqual({ done: true, value: undefined })
     expect(types().slice(-3)).toEqual(['consumer.closed', 'consumer.closed', 'item.expired'])
     expect(clock.pendingTimerCount).toBe(0)
+  })
+
+  it.each([true, false])(
+    'wakes a consumer that joins while an overdue value is removed, if the call may wait: %s',
+    async (mayWait) => {
+      let late = true
+      let joined: Promise<unknown> | undefined
+      const clock = createVirtualClock({ monotonic: Duration.hours(1) })
+      const at = clock.monotonicNow().add(seconds(10))
+      const queue = new Queue<string>({
+        time: {
+          monotonicNow: () => clock.monotonicNow(),
+          schedule: (...timer) => (late ? { cancel() {} } : clock.schedule(...timer)),
+        },
+        order: {
+          schedule: ({ eligible: [entry], now }) => {
+            if (entry === undefined) return { kind: 'wait' }
+            return MonotonicInstant.compare(now, at) < 0
+              ? { kind: 'wake', at }
+              : { kind: 'select', entry }
+          },
+        },
+        onDiscard: () => {
+          joined ??= queue.dequeue()
+        },
+      })
+      queue.tryEnqueue('a', lasting(1))
+      late = false
+      queue.tryEnqueue('b')
+      clock.advanceBy(seconds(2))
+      const call = mayWait
+        ? queue.dequeue().catch(() => 'closed')
+        : queue.dequeue({ maxWait: Duration.zero }).catch(() => 'expired')
+      clock.advanceBy(seconds(8))
+      expect(await joined).toEqual(item('b'))
+      queue.close()
+      expect(await call).toBe(mayWait ? 'closed' : 'expired')
+    },
+  )
+
+  it('admits the next producer if the last look at the clock interrupts a heavier one', async () => {
+    const { clock, time, queue } = expiringQueue({
+      capacity: { weight: 3 },
+      weight: Number,
+      waiters: { producers: 2 },
+      order: { schedule: () => ({ kind: 'wait' }) },
+    })
+    queue.tryEnqueue('1', lasting(5))
+    const controller = new AbortController()
+    const heavy = queue.enqueue('3', controller).catch((error: unknown) => error)
+    const light = queue.enqueue('2')
+    let reads = 0
+    time.monotonicNow = () => {
+      // The scheduler needs the first reading.
+      if (++reads === 2) controller.abort('stopped')
+      return clock.monotonicNow()
+    }
+    expect(queue.tryDequeue()).toEqual(empty)
+    expect(queue.snapshot()).toMatchObject({ buffered: 2, waitingProducers: 0 })
+    expect(await heavy).toBe('stopped')
+    expect(await light).toEqual(accepted)
   })
 
   it('never delivers a selected value that expires while the scheduler decides', async () => {

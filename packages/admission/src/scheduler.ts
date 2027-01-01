@@ -25,14 +25,19 @@ interface SchedulerParts {
 const earlier = (wakeUp: WakeUp, other: WakeUp | undefined): WakeUp =>
   other === undefined || Duration.compare(wakeUp.delay, other.delay) < 0 ? wakeUp : other
 
+const isLiveAt = <T>({ expiry }: ScheduledItem<T>, now: MonotonicInstant): boolean =>
+  expiry === undefined || MonotonicInstant.compare(expiry.at, now) > 0
+
 /** The items that have not expired, even if the queue has yet to take the others out. */
 function liveAt<T>(
   items: readonly ScheduledItem<T>[],
   now: MonotonicInstant,
 ): readonly ScheduledItem<T>[] {
-  const isLive = ({ expiry }: ScheduledItem<T>): boolean =>
-    expiry === undefined || MonotonicInstant.compare(expiry.at, now) > 0
-  return items.every(isLive) ? items : items.filter(isLive)
+  // Most decisions find none that has expired, and then create nothing.
+  for (const item of items) {
+    if (!isLiveAt(item, now)) return items.filter((each) => isLiveAt(each, now))
+  }
+  return items
 }
 
 /**

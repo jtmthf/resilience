@@ -58,8 +58,9 @@ export interface SchedulerFailure extends QueueSnapshot {
 }
 
 /**
- * The time source failed when it was time to remove expired values. They stay until the next
- * call that needs their space or would receive one, but are never delivered.
+ * The time source failed on the timer for expired values, so there is no timer now. Values that
+ * are left stay until a call needs their space or would receive one, or until a later value
+ * that can expire starts a timer. Expired ones are never delivered.
  */
 export interface ExpirationFailure extends QueueSnapshot {
   readonly type: 'expiration.failed'

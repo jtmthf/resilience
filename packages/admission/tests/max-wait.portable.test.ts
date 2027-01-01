@@ -1,9 +1,10 @@
 import { createCancellationScope, DeadlineExceededError } from '@resiliencejs/cancellation'
 import { ClosedError } from '@resiliencejs/sync'
-import { Deadline, Duration, type Clock, type Timer } from '@resiliencejs/time'
+import { Deadline, Duration } from '@resiliencejs/time'
 import { createVirtualClock } from '@resiliencejs/time/testing'
 import { describe, expect, it } from '@fixture/test-runner'
 import { Queue, WaitExpiredError, type QueueEvent, type QueueOptions } from '../src/index.js'
+import { expiringQueue } from './expiring-queue.js'
 
 const accepted = { kind: 'accepted' }
 const seconds = (count: number) => Duration.seconds(count)
@@ -15,13 +16,11 @@ const reasonOf = (wait: Promise<unknown>) =>
 
 /** A queue on a virtual clock. Its timers never fire if they are `late`. */
 function timedQueue(options: QueueOptions<string> = {}, { late = false } = {}) {
-  const clock = createVirtualClock({ monotonic: Duration.hours(1) })
-  const time: Pick<Clock, 'monotonicNow'> & Timer = {
-    monotonicNow: () => clock.monotonicNow(),
-    schedule: (...timer) => (late ? { cancel() {} } : clock.schedule(...timer)),
-  }
   const events: QueueEvent['type'][] = []
-  const queue = new Queue<string>({ time, onEvent: ({ type }) => events.push(type), ...options })
+  const { clock, time, queue } = expiringQueue(
+    { onEvent: ({ type }) => events.push(type), ...options },
+    { late },
+  )
   return { clock, time, queue, events }
 }
 

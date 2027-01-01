@@ -42,6 +42,7 @@ export class Intake<T> {
     this.#overflow = new Overflow(options.strategy, {
       buffer: exchange.buffer,
       discards: exchange.discards,
+      expirations: exchange.expirations,
       standstill: exchange.standstill,
       refusal: (): Interruption | undefined => exchange.refusal,
     })

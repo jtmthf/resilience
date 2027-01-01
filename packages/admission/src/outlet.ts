@@ -109,39 +109,58 @@ export class Outlet<T> {
     receiver: Receiver<T, unknown> | undefined,
     options: WaitOptions | undefined,
   ): Item<T> | Interruption | undefined {
-    const { buffer, delivery, waits } = this.#exchange
+    const { buffer } = this.#exchange
     for (;;) {
       const item = buffer.scheduled ? this.#select() : buffer.next
       if (item !== undefined) {
-        // The scheduler can have interrupted the call. Finding out can run listeners that use the queue.
-        const interruption = interruptionOf(options)
-        if (interruption !== undefined) return interruption
-        if (waits.consumers.length > 0 || receiver?.left !== undefined) return undefined
+        // The scheduler can have interrupted the call.
+        const obstacle = this.#obstacle(receiver, options)
+        if (obstacle !== undefined) return obstacle === 'behind' ? undefined : obstacle
         // Other calls can have taken the value, or one that ended the turn of its group.
         if (buffer.scheduled ? !buffer.stands(item) : item !== buffer.next) continue
         if (item.expiry === undefined) return item
       }
       // Nothing but the clock runs between this last look and the handoff.
-      const producer = waits.producers.first
-      if (this.#expire()) continue
-      // The clock can have interrupted a producer that kept others waiting.
-      const next = waits.producers.first
-      if (item === undefined && next !== undefined && next !== producer) delivery.run()
-      return item
+      if (!this.#expire(item !== undefined)) return item
+      // Listeners and discard handling can have used the queue. A consumer that joined relies on
+      // the choice of the scheduler, so only a call that nobody is ahead of may ask for another.
+      const obstacle = this.#obstacle(receiver, options)
+      if (obstacle !== undefined) return obstacle === 'behind' ? undefined : obstacle
     }
   }
 
-  /** Takes out expired values and lets waiting producers use their space. Returns whether there were any. */
-  #expire(): boolean {
-    const { delivery } = this.#exchange
+  /**
+   * What keeps a call from taking a value after application code ran: an interruption, or that it
+   * left or others are ahead of it. Finding out can run listeners that use the queue.
+   */
+  #obstacle(
+    receiver: Receiver<T, unknown> | undefined,
+    options: WaitOptions | undefined,
+  ): Interruption | 'behind' | undefined {
+    const interruption = interruptionOf(options)
+    if (interruption !== undefined) return interruption
+    const { length } = this.#exchange.waits.consumers
+    return length > 0 || receiver?.left !== undefined ? 'behind' : undefined
+  }
+
+  /**
+   * Takes out expired values and lets waiting producers use their space. Returns whether there were any.
+   * If not, and the call has `found` a value, nothing else runs before it takes that.
+   */
+  #expire(found: boolean): boolean {
+    const { delivery, waits } = this.#exchange
+    const producer = waits.producers.first
+    let expired = false
     try {
-      if (!this.#exchange.expire()) return false
+      expired = this.#exchange.expire()
     } catch (error) {
       delivery.run()
       throw error
     }
-    delivery.run()
-    return true
+    // The clock can have interrupted a producer that kept others waiting.
+    const next = waits.producers.first
+    if (expired || (!found && next !== undefined && next !== producer)) delivery.run()
+    return expired
   }
 
   /** Asks the scheduler, which can interrupt a producer that kept others waiting. */

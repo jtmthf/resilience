@@ -17,8 +17,9 @@ interface ExpirationParts {
 }
 
 /**
- * Which values of a queue expire, and when. One timer covers all of them. It is never later than
- * the first to expire, but can be earlier after that one has left.
+ * Which values of a queue expire, and when. One timer covers all of them. It is never due later
+ * than the first to expire, but can be earlier after that one has left. There is none after the
+ * time source failed on the timer, until another value starts one.
  */
 export class Expirations<T> {
   readonly #parts: ExpirationParts

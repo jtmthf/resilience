@@ -772,15 +772,16 @@ For a wait:
 - If `enqueue()` rejects, the producer keeps the value.
 - If `maxWait` and the deadline of the scope are equally early, the deadline ends the wait. One that has passed already
   rules out even an immediate success.
-- To share one absolute limit between several calls, give them the same `scope`. It has to use the clock of the queue
-  if a call also has a `maxWait`, or the wait fails with a `RangeError`.
+- To share one absolute limit between several calls, give them the same `scope`. Its deadline has to use the clock of
+  the queue if a call also has a `maxWait`, or the wait fails with a `RangeError`.
 
 For a value:
 
 - Limits are set with `enqueue()` or `tryEnqueue()`. They do not end the wait of a producer, and the lifetime starts only once
   that is over.
 - The queue removes an expired value even if nobody uses it, and lets a waiting producer use the space. Timers can be
-  late, but no consumer receives a value after it has expired, and no producer is kept out by one.
+  late, but no consumer receives a value after it has expired, and no new call is kept out by one. Producers that
+  already wait get the space from the timer or the next call, whichever is first.
 - A value that has expired before the queue could accept it is discarded at once. It evicts nothing, and both calls
   report `{ kind: 'discarded' }`.
 - Once `close()` was called, values still expire. If the last one does, the remaining waits end as if it had been delivered.
@@ -792,7 +793,8 @@ For a value:
 Limits go by `time`, which then needs `schedule` as well as `monotonicNow`. If it fails during a call, that call does
 too, and the queue keeps its values. If it fails to tell whether a value for a waiting consumer has expired, that
 consumer's `dequeue()` rejects with the error. If it fails on a timer, `onEvent` receives `expiration.failed`. The
-values stay until a call needs their space or would receive one. The time source cannot use the queue while it is asked.
+values then stay until a call needs their space or would receive one, or another value that can expire starts a timer.
+The timer keeps a Node.js process running as long as a value can expire. The time source cannot use the queue while it is asked.
 
 ### Iterating
 

@@ -1,6 +1,6 @@
 import type { Duration, Timer, TimerHandle } from '@resiliencejs/time'
 
-/** A request to look again after a delay. Owns the timer once one is needed. */
+/** A time to look at the queue again, for a scheduler or an expiration. Owns the timer once one is needed. */
 export class WakeUp {
   readonly kind = 'wake'
   readonly delay: Duration
@@ -24,7 +24,7 @@ export class WakeUp {
       this.#timer = 'fired'
       onWake(this)
     })
-    if (this.fired) throw new RangeError('Expected a wake-up on a later timer turn')
+    if (this.fired) throw new RangeError('Expected the time source to run timers on a later turn')
     this.#timer = timer
   }
 

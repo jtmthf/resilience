@@ -140,8 +140,12 @@ export class Waiter<T = void> {
     this.#limit = limit
     let reason: unknown
     try {
-      const { deadline, time } = limit ?? {}
-      const scope = createCancellationScope({ parent, signal, deadline, time })
+      const scope = createCancellationScope({
+        parent,
+        signal,
+        deadline: limit?.deadline,
+        time: limit?.time,
+      })
       this.#interruption = scope
       if (whenCancelled(scope, () => this.#interrupt(scope))) return
       reason = this.#reasonOf(scope)

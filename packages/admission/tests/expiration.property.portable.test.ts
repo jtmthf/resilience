@@ -1,4 +1,4 @@
-import { array, assert, constantFrom, nat, property, record } from 'fast-check'
+import { array, assert, constantFrom, nat, oneof, property, record } from 'fast-check'
 import { ClosedError } from '@resiliencejs/sync'
 import { Duration } from '@resiliencejs/time'
 import { expect, it } from '@fixture/test-runner'
@@ -29,6 +29,8 @@ class Rules {
   readonly calls: Call[] = []
   buffer: { readonly value: Value; readonly end: number }[] = []
   readonly discards: string[] = []
+  /** The rules about which outcome comes first that decided a call. */
+  readonly precedence = new Set<string>()
   now = 0
   closed = false
   readonly #capacity: number
@@ -93,6 +95,12 @@ class Rules {
     const isOver = deadline <= this.now || lifetime === 0
     const mustWait = this.pending('producer').length > 0 || this.buffer.length >= this.#capacity
     const call: Call = { outcome: 'pending', until: this.now + maxWait, value }
+    // Closure refuses even a value that has expired, and a value that has expired needs no space,
+    // so a call that must not wait succeeds with it.
+    if (this.closed && isOver) this.precedence.add('closed before expired')
+    if (!this.closed && isOver && mustWait && maxWait === 0) {
+      this.precedence.add('expired before no wait')
+    }
     if (this.closed) call.outcome = 'closed'
     else if (isOver || !mustWait) call.outcome = this.#accept({ value })
     else if (maxWait === 0) call.outcome = 'expired'
@@ -104,7 +112,9 @@ class Rules {
     this.settle()
     const call: Call = { outcome: 'pending', until: this.now + maxWait }
     if (this.pending('consumer').length === 0) call.outcome = this.#take() ?? 'pending'
+    // The end of the queue is the better news for a call that must not wait.
     if (call.outcome === 'pending' && this.closed && this.buffer.length === 0) {
+      if (maxWait === 0) this.precedence.add('ended before no wait')
       call.outcome = 'closed'
     } else if (call.outcome === 'pending' && maxWait === 0) call.outcome = 'expired'
     this.calls.push(call)
@@ -132,19 +142,15 @@ class Rules {
   }
 }
 
-const limit = constantFrom(undefined, undefined, 0, 1, 2, 3)
+const limit = constantFrom(undefined, undefined, 0, 0, 1, 2, 3)
 
 const action = record({
-  type: constantFrom(
-    'enqueue',
-    'enqueue',
-    'enqueue',
-    'dequeue',
-    'dequeue',
-    'tick',
-    'tick',
-    'abort',
-    'close',
+  // Closing is rare, because little can happen afterwards.
+  type: oneof(
+    { weight: 8, arbitrary: constantFrom('enqueue') },
+    { weight: 4, arbitrary: constantFrom('dequeue', 'tick') },
+    { weight: 2, arbitrary: constantFrom('abort') },
+    { weight: 1, arbitrary: constantFrom('close') },
   ),
   lifetime: limit,
   deadline: limit,
@@ -178,6 +184,7 @@ const orders: [string, QueueOptions<string>['order']][] = [
 
 it.each(orders)('a queue by %s expires values and waits as its rules do', async (name, order) => {
   const reached = new Set<string>()
+  const precedence = new Set<string>()
   await assert(
     property(actionLists, async (actions) => {
       const { clock, queue, discards, types } = expiringQueue({
@@ -229,7 +236,7 @@ it.each(orders)('a queue by %s expires values and waits as its rules do', async 
           waitingProducers: rules.pending('producer').length,
           waitingConsumers: rules.pending('consumer').length,
         })
-        expect(discards.toSorted()).toEqual(rules.discards.toSorted())
+        expect(discards).toEqual(rules.discards)
         const waits = rules.calls.filter(
           ({ outcome, until }) => outcome === 'pending' && until < Infinity,
         )
@@ -242,6 +249,7 @@ it.each(orders)('a queue by %s expires values and waits as its rules do', async 
       for (const call of rules.calls) if (call.outcome === 'pending') call.outcome = 'closed'
       const outcomes = await Promise.all(settled)
       expect(outcomes).toEqual(rules.calls.map(({ outcome }) => outcome))
+      for (const rule of rules.precedence) precedence.add(rule)
       for (const outcome of outcomes) reached.add(outcome.split(' ')[0] ?? '')
       expect(clock.pendingTimerCount).toBe(0)
       const everything = [...outcomes, ...discards].map((each) => each.match(/\d+/)?.[0])
@@ -253,6 +261,11 @@ it.each(orders)('a queue by %s expires values and waits as its rules do', async 
   expect([...reached].toSorted()).toEqual(
     ['accepted', 'closed', 'discarded', 'expired', 'interrupted', 'item'].toSorted(),
   )
+  expect([...precedence].toSorted()).toEqual([
+    'closed before expired',
+    'ended before no wait',
+    'expired before no wait',
+  ])
 })
 
 it('no value is delivered late or lost if timers never fire', async () => {

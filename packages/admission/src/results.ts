@@ -3,7 +3,10 @@ export interface AcceptedItem {
   readonly kind: 'accepted'
 }
 
-/** The queue was full and passed the value to `onDiscard`. The caller no longer owns it. */
+/**
+ * The queue was full, or the value had expired. The queue passed it to `onDiscard`, which also
+ * receives the reason. The caller no longer owns it.
+ */
 export interface DiscardedItem {
   readonly kind: 'discarded'
 }

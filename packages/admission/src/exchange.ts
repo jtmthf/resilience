@@ -151,6 +151,11 @@ export class Exchange<T> {
     return true
   }
 
+  /** In a field, so that a call creates no closure. */
+  readonly #expireFirst = (): void => {
+    this.expire()
+  }
+
   #takeExpired(): boolean {
     const { buffer, discards, expirations } = this
     if (!expirations.any) return false
@@ -170,7 +175,7 @@ export class Exchange<T> {
    */
   sweep(): void {
     try {
-      this.delivery.run(() => void this.expire())
+      this.delivery.run(this.#expireFirst)
     } catch (error) {
       // The clock can have interrupted a producer that kept others waiting.
       this.delivery.run()
