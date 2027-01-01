@@ -1,5 +1,6 @@
 import { createCancellationScope, type CancellationScope } from '@resiliencejs/cancellation'
 import { whenCancelled } from '@resiliencejs/cancellation/internal'
+import type { Clock, Deadline, Timer } from '@resiliencejs/time'
 import type { NativeSignal } from './host-types.js'
 
 /**
@@ -13,6 +14,20 @@ export interface WaitOptions {
   readonly signal?: NativeSignal | undefined
   /** Interrupts the wait when it is cancelled or disposed, or its deadline expires. */
   readonly scope?: CancellationScope | undefined
+}
+
+/** A limit of one wait alone, which ends it with a reason of its own. */
+export interface WaitLimit {
+  /** On the timeline of the scope's deadline, if that has one. Of equal deadlines, the scope's comes first. */
+  readonly deadline: Deadline
+  readonly time: Pick<Clock, 'monotonicNow'> & Timer
+  /** Creates the reason. Called only if the limit is what ended the wait. */
+  expire(): unknown
+}
+
+/** What can end a wait that its primitive has not ended. */
+export interface LimitedWaitOptions extends WaitOptions {
+  readonly limit?: WaitLimit | undefined
 }
 
 /**
@@ -55,21 +70,24 @@ export class Waiter<T = void> {
   readonly #resolve: (value: T | PromiseLike<T>) => void
   readonly #reject: (reason: unknown) => void
   readonly #onInterrupted: (reason: unknown) => void
-  /** A child scope, so that the earliest of the signal, the scope and its deadline wins. */
+  /** A child scope, so that the earliest of the signal, the scope, its deadline and the limit wins. */
   #interruption: CancellationScope | undefined
+  #limit: WaitLimit | undefined
   #ended = false
 
   /**
    * `onInterrupted` lets the primitive forget the waiter. It runs before the
    * constructor returns if the wait is over as it starts.
    */
-  constructor(options: WaitOptions | undefined, onInterrupted: (reason: unknown) => void) {
+  constructor(options: LimitedWaitOptions | undefined, onInterrupted: (reason: unknown) => void) {
     const { promise, resolve, reject } = Promise.withResolvers<T>()
     this.promise = promise
     this.#resolve = resolve
     this.#reject = reject
     this.#onInterrupted = onInterrupted
-    if (options?.signal !== undefined || options?.scope !== undefined) this.#follow(options)
+    if (options === undefined) return
+    const { signal, scope, limit } = options
+    if (signal !== undefined || scope !== undefined || limit !== undefined) this.#follow(options)
   }
 
   /** Whether the wait is over, including one interrupted as it started. */
@@ -118,13 +136,19 @@ export class Waiter<T = void> {
     }
   }
 
-  #follow({ signal, scope: parent }: WaitOptions): void {
+  #follow({ signal, scope: parent, limit }: LimitedWaitOptions): void {
+    this.#limit = limit
     let reason: unknown
     try {
-      const scope = createCancellationScope({ parent, signal })
+      const scope = createCancellationScope({
+        parent,
+        signal,
+        deadline: limit?.deadline,
+        time: limit?.time,
+      })
       this.#interruption = scope
       if (whenCancelled(scope, () => this.#interrupt(scope))) return
-      reason = scope.cancellation?.reason
+      reason = this.#reasonOf(scope)
     } catch (error) {
       // The parent can expire and be disposed by its listeners while this scope is created.
       const cancellation = parent?.cancellation
@@ -135,7 +159,18 @@ export class Waiter<T = void> {
 
   #interrupt(scope: CancellationScope): void {
     // Releasing the waiter also cancels its scope. Reading the reason would then create an unused error.
-    if (!this.#ended) this.#withdraw(scope.cancellation?.reason)
+    if (!this.#ended) this.#withdraw(this.#reasonOf(scope))
+  }
+
+  #reasonOf(scope: CancellationScope): unknown {
+    const cancellation = scope.cancellation
+    const limit = this.#limit
+    // The scope has the deadline of the limit only if no inherited one is as early.
+    const isLimit =
+      limit !== undefined &&
+      cancellation?.source === 'deadline' &&
+      scope.deadline === limit.deadline
+    return isLimit ? limit.expire() : cancellation?.reason
   }
 
   #withdraw(reason: unknown): void {

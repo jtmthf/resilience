@@ -2,6 +2,8 @@
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { createCancellationScope } from '@resiliencejs/cancellation'
+import { createVirtualClock } from '@resiliencejs/time/testing'
+import { Duration } from '@resiliencejs/time'
 import { expect, it } from 'vitest'
 import { Queue, type QueueScheduler } from '../src/index.js'
 
@@ -177,4 +179,40 @@ it('releases waits of accepted producers while their signal and scope live on', 
   expect(await countRetained(waits)).toBeLessThanOrEqual(2)
   // Keep the sources reachable until the count is taken.
   expect([signal.aborted, scope.signal.aborted]).toEqual([false, false])
+})
+
+it.each(['expired', 'delivered'] as const)(
+  'releases %s values that had a lifetime while the queue lives on',
+  async (how) => {
+    const clock = createVirtualClock()
+    const queue = new Queue<object>({ time: clock })
+    const values = Array.from({ length: 500 }, (_, index) => {
+      const value = { index }
+      queue.tryEnqueue(value, { item: { lifetime: Duration.seconds(1 + (index % 7)) } })
+      return new WeakRef(value)
+    })
+    // Keeps the timer pending, which must not hold on to the others.
+    queue.tryEnqueue({}, { item: { lifetime: '1h' } })
+    expect(await countRetained(values)).toBe(500)
+    if (how === 'expired') clock.advanceBy(Duration.seconds(7))
+    else for (const _ of values) queue.tryDequeue()
+    expect(await countRetained(values)).toBeLessThanOrEqual(2)
+    expect(queue.snapshot()).toMatchObject({ buffered: 1 })
+    expect(clock.pendingTimerCount).toBe(1)
+  },
+)
+
+it('releases waits that their maxWait ended while the queue and signal live on', async () => {
+  const clock = createVirtualClock()
+  const queue = new Queue<object>({ time: clock })
+  const { signal } = new AbortController()
+  const waits = Array.from({ length: 500 }, () => {
+    const delivery = queue.dequeue({ signal, maxWait: '1s' })
+    delivery.catch(() => {})
+    return new WeakRef(delivery)
+  })
+  expect(await countRetained(waits)).toBe(500)
+  clock.advanceBy(Duration.seconds(1))
+  expect(await countRetained(waits)).toBeLessThanOrEqual(2)
+  expect(signal.aborted).toBe(false)
 })

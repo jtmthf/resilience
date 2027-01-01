@@ -32,6 +32,7 @@ import {
   Queue,
   type OverflowAction,
   type QueueOrder,
+  type QueueWaitOptions,
   type ScheduleDecision,
 } from '@resiliencejs/admission'
 import { Mutex as AsyncMutex, Semaphore as AsyncMutexSemaphore } from 'async-mutex'
@@ -385,7 +386,7 @@ async function valueOf(delivery: Promise<{ readonly value: string }>): Promise<s
 }
 
 /** Passes one value through a queue, starting with either side. */
-function passValue(options?: WaitOptions, queue = resilienceQueue): Record<Side, Run> {
+function passValue(options?: QueueWaitOptions, queue = resilienceQueue): Record<Side, Run> {
   return {
     producer: (): Promise<string> => {
       workCalls++
@@ -492,6 +493,18 @@ const priority = ({ rank }: Ranked): number => rank
 function drainRanked(order?: QueueOrder<Ranked>): Promise<string> {
   const queue = new Queue<Ranked>({ order })
   for (const each of rankedValues) queue.tryEnqueue(each)
+  let last = ''
+  for (let next = queue.tryDequeue(); next.kind === 'item'; next = queue.tryDequeue()) {
+    workCalls++
+    last = next.value.value
+  }
+  return Promise.resolve(last)
+}
+
+/** Enqueues values that expire, and takes each of them in time. */
+function drainExpiring(lifetimeOf: (each: Ranked) => string): Promise<string> {
+  const queue = new Queue<Ranked>()
+  for (const each of rankedValues) queue.tryEnqueue(each, { item: { lifetime: lifetimeOf(each) } })
   let last = ''
   for (let next = queue.tryDequeue(); next.kind === 'item'; next = queue.tryDequeue()) {
     workCalls++
@@ -2340,6 +2353,27 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
         drainRanked({ fairBy: priority, share: (each) => 1 + (priority(each) % 3) }),
       'resilience (priority)': (): Promise<string> =>
         drainRanked({ fairBy: ({ value }) => value, priority }),
+    },
+  },
+  'queue-expiring': {
+    description: 'Fill a queue with 1,000 values that expire, then take them.',
+    expected: VALUE,
+    calls: ITERATED,
+    concurrency: ITERATED,
+    libraries: {
+      resilience: (): Promise<string> => drainExpiring(() => '1m'),
+      'resilience (mixed)': (): Promise<string> =>
+        drainExpiring((each) => `${10 - priority(each)}m`),
+    },
+  },
+  'queue-max-wait': {
+    description: 'Wait for a value for at most a minute, then enqueue it.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      resilience: passValue({ maxWait: '1m' }).consumer,
+      'resilience (scope)': passValue({ maxWait: '1m', scope: liveScope }).consumer,
     },
   },
   'queue-scheduled': {

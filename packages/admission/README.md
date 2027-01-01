@@ -686,6 +686,116 @@ runs on every supported host.
 
 Without a capacity, a queue is the opposite. It accepts every value and never makes a producer wait.
 
+### Limiting time
+
+Producers, values and consumers each have a limit of their own. `maxWait` ends a wait, and `item` sets when a value
+that the queue has accepted expires.
+
+```ts
+import { Queue, WaitExpiredError, type QueueOptions } from '@resiliencejs/admission'
+import type { WaitOptions } from '@resiliencejs/sync'
+import type { MonotonicInstant } from '@resiliencejs/time'
+
+export interface Ride {
+  readonly passenger: string
+  /** When the passenger gives up, on the clock of the dispatcher. */
+  readonly needed?: MonotonicInstant | undefined
+}
+
+export interface RideDispatcherOptions {
+  readonly maxRides: number
+  /** Receives each ride that no driver took in time. */
+  readonly apologize: (ride: Ride) => void | Promise<void>
+  /** Tests can control the time. */
+  readonly time?: QueueOptions<Ride>['time']
+}
+
+/** Offers rides to drivers, but never one that the passenger has given up on. */
+export class RideDispatcher {
+  readonly #rides: Queue<Ride>
+
+  constructor({ maxRides, apologize, time }: RideDispatcherOptions) {
+    this.#rides = new Queue<Ride>({
+      capacity: { count: maxRides },
+      onDiscard: (ride, reason) => (reason === 'expired' ? apologize(ride) : undefined),
+      time,
+    })
+  }
+
+  /**
+   * Waits up to two seconds for a place. Returns false if there was none, and the passenger can
+   * try elsewhere. A ride that has a place is offered for five minutes, or until it is needed.
+   */
+  async request(ride: Ride, options?: WaitOptions): Promise<boolean> {
+    try {
+      await this.#rides.enqueue(ride, {
+        ...options,
+        maxWait: '2s',
+        item: { lifetime: '5m', deadline: ride.needed },
+      })
+      return true
+    } catch (error) {
+      if (WaitExpiredError.is(error)) return false
+      throw error
+    }
+  }
+
+  /** Gives a driver the next ride, or undefined if none comes up within a minute. */
+  async next(options?: WaitOptions): Promise<Ride | undefined> {
+    try {
+      const { value } = await this.#rides.dequeue({ ...options, maxWait: '1m' })
+      return value
+    } catch (error) {
+      if (WaitExpiredError.is(error)) return undefined
+      throw error
+    }
+  }
+}
+```
+
+The [tested example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/expiration-example.ts)
+runs on every supported host.
+
+| Limit                       | Applies to                                                        | Counted from                         | Afterwards                                           |
+| --------------------------- | ----------------------------------------------------------------- | ------------------------------------ | ---------------------------------------------------- |
+| `maxWait`                   | One `enqueue()` or `dequeue()`, or each turn of an `items()` loop | The call                             | The call rejects with a `WaitExpiredError`           |
+| The deadline of the `scope` | The same                                                          | It is absolute                       | The call rejects with a `DeadlineExceededError`      |
+| `item.lifetime`             | A value in the queue                                              | When the queue accepts it            | `onDiscard` receives it, with the reason `'expired'` |
+| `item.deadline`             | The same                                                          | It is an absolute `MonotonicInstant` | The same                                             |
+
+Durations are text such as `'2s'` or a `Duration`. The earliest limit applies.
+
+For a wait:
+
+- With a `maxWait` of zero, a call succeeds only if it can do so at once. It never counts as a waiting caller, so it is
+  not refused with a `WaiterLimitError`.
+- If `enqueue()` rejects, the producer keeps the value.
+- If `maxWait` and the deadline of the scope are equally early, the deadline ends the wait. One that has passed already
+  rules out even an immediate success.
+- To share one absolute limit between several calls, give them the same `scope`. Its deadline has to use the clock of
+  the queue if a call also has a `maxWait`, or the wait fails with a `RangeError`.
+
+For a value:
+
+- Limits are set with `enqueue()` or `tryEnqueue()`. They do not end the wait of a producer, and the lifetime starts only once
+  that is over.
+- The queue removes an expired value even if nobody uses it, and lets a waiting producer use the space. Timers can be
+  late, but no consumer receives a value after it has expired, and no new call is kept out by one. Producers that
+  already wait get the space from the timer, or from the next call that needs space or would receive an expired value.
+- A value that has expired before the queue could accept it is discarded at once. It evicts nothing, and both calls
+  report `{ kind: 'discarded' }`.
+- Once `close()` was called, values still expire. If the last one does, the remaining waits end as if it had been delivered.
+- A [scheduler](#scheduling-by-your-own-rules) does not see expired values. It is asked again when one that it holds
+  back expires.
+- `item` is invalid [without a buffer](#handing-values-over-directly), where values never stay. Use `maxWait` there.
+- `snapshot()` reads no clock, so it can count a value for as long as the timer is late.
+
+Limits go by `time`, which then needs `schedule` as well as `monotonicNow`. If it fails during a call, that call does
+too, and the queue keeps its values. If it fails to tell whether a value for a waiting consumer has expired, that
+consumer's `dequeue()` rejects with the error. If it fails on a timer, `onEvent` receives `expiration.failed`. The
+values then stay until a call needs their space or would receive one, or another value that can expire starts a timer.
+The timer keeps a Node.js process running as long as a value can expire. The time source cannot use the queue while it is asked.
+
 ### Iterating
 
 `for await (const value of queue)` dequeues a value for each turn. Use `queue.items(options)` for a
@@ -714,8 +824,9 @@ is never passed to `onDiscard`.
 Repeated calls have no effect. You can dispose a closed queue to stop waiting for its consumers, which
 does nothing if no values are left.
 
-`onDiscard(value, reason)` receives each discarded value once, oldest first, and owns it from then on.
-The reason is `'disposed'`, or `'overflow'` if the queue [was full](#choosing-what-overflows). On disposal, the
+`onDiscard(value, reason)` receives each discarded value once, oldest first or in the order they expired, and owns it from then on.
+The reason is `'disposed'`, `'overflow'` if the queue [was full](#choosing-what-overflows), or `'expired'` if the value
+[ran out of time](#limiting-time), which can also be found on disposal. On disposal, the
 handler runs after the queue has let go of every value and ended every wait. After an overflow, it runs once the
 incoming value has taken its place. `dispose()` does not wait for a promise that it returns. If the handler throws or its promise
 rejects, `onEvent` receives a `discard.failed` event with the `error`, and the other values are still
@@ -755,19 +866,23 @@ const queue = new Queue<Mail>({
 | `item.enqueued`        | The queue, or a consumer directly, accepted a value                                                                           |
 | `item.dequeued`        | A consumer received a value. If it was the last of a closed queue, the other waits have ended                                 |
 | `item.discarded`       | Disposal or an overflow gave up a value, before `onDiscard` receives it                                                       |
+| `item.expired`         | A value ran out of time, before `onDiscard` receives it. Sent instead of `item.discarded`                                     |
 | `producer.waiting`     | An `enqueue()` found no space or consumer and started to wait                                                                 |
 | `producer.interrupted` | An interruption or a failing clock ended the wait of a producer                                                               |
+| `producer.expired`     | `maxWait` ended the wait of a producer, or was zero when it would have had to wait                                            |
 | `producer.closed`      | Closure or disposal ended the wait of a producer                                                                              |
-| `producer.failed`      | The order or scheduler failed for a waiting producer, whose `enqueue()` rejects with the error                                |
+| `producer.failed`      | The order, scheduler or time source failed for a waiting producer, whose `enqueue()` rejects with the error                   |
 | `producer.refused`     | An `enqueue()` was refused, because the overflow strategy rejected it or too many producers already waited                    |
 | `consumer.waiting`     | A `dequeue()` or iterator found no value and started to wait                                                                  |
 | `consumer.interrupted` | An interruption, a failing clock or leaving an iterator ended a wait                                                          |
+| `consumer.expired`     | `maxWait` ended the wait of a consumer, or was zero when it would have had to wait                                            |
 | `consumer.closed`      | Closure or disposal ended a wait                                                                                              |
 | `consumer.refused`     | A consumer would have waited, but too many already did                                                                        |
-| `consumer.failed`      | The scheduler failed for good, which ended a wait                                                                             |
+| `consumer.failed`      | The scheduler failed for good or the time source for a value that can expire, which ended a wait                              |
 | `scheduler.failed`     | `order.schedule` failed with `error` when no call could be told, and ended every wait                                         |
 | `queue.closed`         | `close()` took effect and ended the waits that no value can reach. Not sent if a deadline's listener disposed the queue first |
 | `queue.disposed`       | `dispose()` took effect, whether or not the queue was closed                                                                  |
+| `expiration.failed`    | The time source failed with `error` when it was time to remove expired values                                                 |
 | `discard.failed`       | `onDiscard` threw or rejected with `error`                                                                                    |
 
 Each event carries the state that the transition left, but not the value. A value for a waiting

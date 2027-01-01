@@ -285,7 +285,7 @@ The **Weight** that a **Fair group** can still deliver in its turn, or has saved
 Application code that decides which buffered item goes to a waiting consumer, if any. It can hold every item back until the queue changes or until a **Wake-up**.
 
 **Wake-up**:
-The future instant at which a **Queue scheduler** asked to decide again.
+The future instant at which a queue looks at its items again, because a **Queue scheduler** asked to decide then or an item expires.
 
 **Priority aging**:
 An increase in the effective priority of a request or buffered item as it waits.
@@ -303,7 +303,13 @@ The transfer of **Ownership** of an item to a consumer, directly from a producer
 The end of a queue's **Ownership** of an item without a **Handoff**, also if the queue took the item only to discard it. The application receives the item once and can recover it. After a rejection, the producer keeps the item instead.
 
 **Item expiration**:
-The point when an accepted item ceases to be eligible for **Handoff** because its time in the queue has run out.
+The point when an item ceases to be eligible for **Handoff** because its time has run out. The queue then **Discards** it, at the latest when somebody needs its space or would receive it. An item that expires before the queue could accept it is discarded instead of accepted.
+
+**Item lifetime**:
+How long an item may stay in the queue, measured from when the queue accepts it. Waiting for space does not count. An absolute deadline can end it sooner.
+
+**Maximum wait**:
+The longest that one caller is willing to wait, measured from its call. It ends the wait with a reason of its own, unlike an **Interruption**, and says nothing about the lifetime of an item.
 
 **Queue capacity**:
 The most items a queue owns at once, by count, total **Weight** or both. Items that producers still wait to enqueue are not part of it. A queue with a capacity of zero owns nothing.

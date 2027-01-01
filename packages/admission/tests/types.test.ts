@@ -4,12 +4,15 @@ import { Duration, type MonotonicInstant } from '@resiliencejs/time'
 import { createVirtualClock } from '@resiliencejs/time/testing'
 import {
   Queue,
+  WaitExpiredError,
   type AcceptedItem,
   type DequeuedItem,
   type DequeueResult,
   type DiscardedItem,
   type DiscardReason,
+  type EnqueueOptions,
   type EnqueueResult,
+  type ItemLimits,
   type ItemMetadata,
   type OverflowAction,
   type QueueEntry,
@@ -310,10 +313,14 @@ it('gives a loop the value type, without awaiting queued promises', async () => 
   }
 })
 
-it('has an error only on the events of a failed discard or scheduler', () => {
+it('has an error only on the events of a failed discard, scheduler or expiration', () => {
   new Queue<string>({
     onEvent: (event) => {
-      if (event.type === 'discard.failed' || event.type === 'scheduler.failed') {
+      if (
+        event.type === 'discard.failed' ||
+        event.type === 'scheduler.failed' ||
+        event.type === 'expiration.failed'
+      ) {
         expectTypeOf(event.error).toEqualTypeOf<unknown>()
       } else {
         // @ts-expect-error other events carry no error
@@ -321,4 +328,23 @@ it('has an error only on the events of a failed discard or scheduler', () => {
       }
     },
   })
+})
+
+it('takes limits on a wait wherever it can wait, and limits on a value wherever it is offered', async () => {
+  const time = createVirtualClock()
+  const queue = new Queue<string>({ time })
+  const item: ItemLimits = { lifetime: '1s', deadline: time.monotonicNow().add(Duration.hours(1)) }
+  const options: EnqueueOptions = { maxWait: Duration.zero, item }
+  expect(queue.tryEnqueue('a', { item })).toEqual({ kind: 'accepted' })
+  expect(await queue.enqueue('b', options)).toEqual({ kind: 'accepted' })
+  expect(await queue.dequeue({ maxWait: '1s' })).toEqual({ kind: 'item', value: 'a' })
+  expect(await queue.items({ maxWait: '1s' }).next()).toEqual({ done: false, value: 'b' })
+  // @ts-expect-error an immediate call never waits
+  expect(queue.tryEnqueue('c', { maxWait: '1s' })).toEqual({ kind: 'accepted' })
+  // @ts-expect-error only producers limit values
+  expect(await queue.dequeue({ item })).toEqual({ kind: 'item', value: 'c' })
+  // @ts-expect-error a number has no unit
+  await expect(queue.dequeue({ maxWait: 5 })).rejects.toThrow(TypeError)
+  const reason: unknown = new WaitExpiredError()
+  if (WaitExpiredError.is(reason)) expectTypeOf(reason).toEqualTypeOf<WaitExpiredError>()
 })

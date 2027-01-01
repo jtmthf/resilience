@@ -2,12 +2,19 @@ import { ClosedError } from '@resiliencejs/sync'
 import { LinkedQueue, type Linked, type Waiter } from '@resiliencejs/sync/internal'
 import type { QueueBounds } from './bounds.js'
 import { WaiterLimitError } from './errors.js'
-import type { AcceptedItem, DequeuedItem } from './results.js'
+import type { Lifetime } from './lifetime.js'
+import type { AcceptedItem, DequeuedItem, DiscardedItem } from './results.js'
 
 /** A value and what it counts towards the capacity. */
 export interface Weighed<T> {
   readonly value: T
   readonly weight: number
+}
+
+/** A value that a producer offers. */
+export interface Offer<T> extends Weighed<T> {
+  /** Undefined if the value never expires. */
+  readonly lifetime: Lifetime | undefined
 }
 
 /** How one kind of caller sees what the queue does. */
@@ -27,18 +34,20 @@ export type Side = 'producer' | 'consumer'
 export type EndCause = 'closed' | 'disposed' | 'left'
 
 /** One wait for space. The producer owns the value until the queue accepts it. */
-export class Producer<T> implements Weighed<T>, Linked<Producer<T>> {
+export class Producer<T> implements Offer<T>, Linked<Producer<T>> {
   readonly side = 'producer'
-  readonly waiter: Waiter<AcceptedItem>
+  readonly waiter: Waiter<AcceptedItem | DiscardedItem>
   readonly value: T
   readonly weight: number
+  readonly lifetime: Lifetime | undefined
   previous: Producer<T> | undefined = undefined
   next: Producer<T> | undefined = undefined
 
-  constructor(waiter: Waiter<AcceptedItem>, { value, weight }: Weighed<T>) {
+  constructor(waiter: Waiter<AcceptedItem | DiscardedItem>, { value, weight, lifetime }: Offer<T>) {
     this.waiter = waiter
     this.value = value
     this.weight = weight
+    this.lifetime = lifetime
   }
 
   end(): void {

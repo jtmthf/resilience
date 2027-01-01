@@ -1,4 +1,4 @@
-import type { DiscardObserver } from './discards.js'
+import type { DiscardObserver, DiscardReason } from './discards.js'
 import {
   QueueEvents,
   type QueueEventHandler,
@@ -64,12 +64,16 @@ export class Diagnostics implements DiscardObserver {
     })
   }
 
-  discarded(): void {
-    this.publish('item.discarded')
+  discarded(reason: DiscardReason): void {
+    this.publish(reason === 'expired' ? 'item.expired' : 'item.discarded')
   }
 
   schedulerFailed(error: unknown): void {
     this.#events?.publish({ type: 'scheduler.failed', error, ...this.snapshot() })
+  }
+
+  expirationFailed(error: unknown): void {
+    this.#events?.publish({ type: 'expiration.failed', error, ...this.snapshot() })
   }
 
   failed(error: unknown): void {

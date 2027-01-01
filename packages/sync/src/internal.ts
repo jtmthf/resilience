@@ -5,4 +5,4 @@
 export { checkInteger } from './check-integer.js'
 export type { DisposalHook } from './host-types.js'
 export { LinkedQueue, type Linked } from './linked-queue.js'
-export { interruptionOf, Waiter } from './waiter.js'
+export { interruptionOf, Waiter, type WaitLimit } from './waiter.js'

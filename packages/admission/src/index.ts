@@ -1,8 +1,9 @@
 export type { QueueCapacity, QueueWaiters } from './bounds.js'
 export type { DiscardReason } from './discards.js'
-export { QueueFullError, WaiterLimitError } from './errors.js'
+export { QueueFullError, WaiterLimitError, WaitExpiredError } from './errors.js'
 export type {
   DiscardFailure,
+  ExpirationFailure,
   QueueEvent,
   QueueEventHandler,
   QueueSnapshot,
@@ -10,6 +11,8 @@ export type {
   QueueTransitionType,
   SchedulerFailure,
 } from './events.js'
+export type { EnqueueOptions, ItemLimits, TryEnqueueOptions } from './lifetime.js'
+export type { QueueWaitOptions } from './max-wait.js'
 export type { OverflowAction, OverflowStrategy, QueueEntry, QueueOverflow } from './overflow.js'
 export type {
   ArrivalOrder,

@@ -434,3 +434,65 @@ Items weigh one or three, but only one in `Fair.paced.cfg`. There a turn is wort
 | [`count-items`](Fair.count-items.cfg)     | Charge the weight of an item, not one for each                        | `FairShare`            |
 | [`ignore-share`](Fair.ignore-share.cfg)   | Make a turn worth the share of the group                              | `FairShare`            |
 | [`charge-choice`](Fair.charge-choice.cfg) | Charge a group only once its item is delivered                        | `OnlyDeliveriesCharge` |
+
+## Expire
+
+[`Expire.tla`](Expire.tla) models a queue whose items expire. It stands alone, because weights, overflow strategies, limits on waiting callers and decisions that stand are in the models above. It adds one timer for all items, which can fire late, and a check of the time before each handoff. A `maxWait` ends a wait as an overdue deadline does in `Fifo.tla`, so it needs no model of its own.
+
+Each item lasts for zero, one or two instants from when the queue accepts it, or forever. An absolute deadline only shortens that. The model lets a scheduler hold back some items for good, because otherwise nobody waits while the queue holds any. Consumers can then wait on a closed queue whose last item expires.
+
+| Action         | Implementation behavior                                                                                                                                                      |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TryEnqueue`   | `enqueue()` or `tryEnqueue()`. A full queue first takes out what has expired. `Expirations.start()` begins the lifetime and starts an earlier timer before the item is added |
+| `WaitForSpace` | `enqueue()` starts to wait, because taking out expired items made too little room                                                                                            |
+| `Dequeue`      | `dequeue()` with nobody ahead of it takes out expired items and then the next one, or joins the line                                                                         |
+| `Interrupt`    | A wait ends, also by its `maxWait`                                                                                                                                           |
+| `Close`        | `close()`. Items that are left still expire                                                                                                                                  |
+| `Dispose`      | `dispose()` first takes out expired items, so that they keep their own reason                                                                                                |
+| `Tick`, `Fire` | Time passes. The timer fires when it is due or later, takes out every expired item, starts a timer for the next one and runs the loop                                        |
+| `Choose`       | The loop finds the item for the first consumer, which then catches up with its deadline. That can take time                                                                  |
+| `HandOver`     | `Exchange.expire()` reads the clock again. The item goes to the consumer unless it has expired or either has left                                                            |
+| `Admit`        | The loop accepts the value of the oldest producer, whose lifetime starts only now, or discards it if that has run out                                                        |
+| `Handle`       | `Discards.handle()` passes an item to `onDiscard` once the change is complete                                                                                                |
+
+`HandOver` checks the consumer and the item in one action. The implementation reads the clock of the consumer first and that of the queue last. A `maxWait` or deadline that passes in between counts as later than the handoff. The model leaves out a time source that fails, which [`expiration-failure.portable.test.ts`](../../packages/admission/tests/expiration-failure.portable.test.ts) covers.
+
+### Properties
+
+[`expiration.property.portable.test.ts`](../../packages/admission/tests/expiration.property.portable.test.ts) compares the implementation with the same promises after every action, for each kind of order. The tests named here replay the counterexamples.
+
+| Property             | Meaning                                                                                         | Tests                                                                                        |
+| -------------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `Conservation`       | Each item is in the queue, with one consumer or discarded once                                  | `no value is delivered late or lost if timers never fire`                                    |
+| `NeverLate`          | No consumer receives an expired item, however late the timer is                                 | `an expired value is never delivered`, `a value that expires while its consumer is checked…` |
+| `RightReason`        | The reason is `expired` exactly if the time of the item had run out                             | `disposal tells expired values from others`                                                  |
+| `FullLife`           | A lifetime starts when the queue accepts the item                                               | `makes room for waiting producers, whose lifetimes only then start`                          |
+| `TimerCovers`        | There is a timer no later than the next expiration                                              | `expires in order of time…`                                                                  |
+| `NoIdleTimer`        | There is no timer without an item that expires                                                  | `can be delivered until then…`                                                               |
+| `NoStrandedConsumer` | No consumer waits at rest for an item it could have, or on a closed queue without items         | `ends the waits on a closed queue when the last value expires`                               |
+| `NoStrandedProducer` | A producer waits at rest only while the queue is full                                           | `makes room for waiting producers…`                                                          |
+| `Reclaimed`          | An item that expires reaches a consumer or discard handling, if time passes and due timers fire | `leaves an idle queue when its time has run out`                                             |
+
+### Explored bounds
+
+One consumer and one waiting producer use the queue, and time has three instants.
+
+| Configuration                          | Items | Capacity | Checks      | Distinct states | Depth |
+| -------------------------------------- | ----: | -------: | ----------- | --------------: | ----: |
+| [`Expire.cfg`](Expire.cfg)             |     2 |        1 | Safety      |         413,344 |    18 |
+| [`Expire.live.cfg`](Expire.live.cfg)   |     2 |        2 | `Reclaimed` |         278,249 |    17 |
+| [`Expire.large.cfg`](Expire.large.cfg) |     3 |        2 | Safety      |       9,454,692 |    22 |
+
+### Broken rules
+
+| Configuration                                   | Broken rule                                                | Violated property    |
+| ----------------------------------------------- | ---------------------------------------------------------- | -------------------- |
+| [`skip-recheck`](Expire.skip-recheck.cfg)       | Check the time again before the handoff                    | `NeverLate`          |
+| [`keep-later`](Expire.keep-later.cfg)           | Replace the timer for an item that expires earlier         | `TimerCovers`        |
+| [`fire-once`](Expire.fire-once.cfg)             | Start the next timer when one fires                        | `TimerCovers`        |
+| [`keep-timer`](Expire.keep-timer.cfg)           | Cancel the timer with the last item that expires           | `NoIdleTimer`        |
+| [`expire-quietly`](Expire.expire-quietly.cfg)   | Run the loop after an expiration, for waiting producers    | `NoStrandedProducer` |
+| [`strand-closed`](Expire.strand-closed.cfg)     | The same, for consumers of a closed queue                  | `NoStrandedConsumer` |
+| [`lose-expired`](Expire.lose-expired.cfg)       | Pass expired items to discard handling                     | `Conservation`       |
+| [`start-early`](Expire.start-early.cfg)         | Start the lifetime at acceptance, not when the wait begins | `FullLife`           |
+| [`dispose-expired`](Expire.dispose-expired.cfg) | Take out expired items before disposal discards the others | `RightReason`        |

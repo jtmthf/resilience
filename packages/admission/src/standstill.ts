@@ -1,6 +1,6 @@
 import type { Delivery } from './delivery.js'
 
-type Decider = 'order' | 'overflow strategy' | 'scheduler'
+type Decider = 'order' | 'overflow strategy' | 'scheduler' | 'time source'
 
 /** Keeps one queue as it is while application code decides something about its values. */
 export class Standstill {
@@ -9,6 +9,10 @@ export class Standstill {
 
   constructor(delivery: Delivery) {
     this.#delivery = delivery
+  }
+
+  get deciding(): boolean {
+    return this.#decider !== undefined
   }
 
   /** @throws {Error} if a decision is being made, which relies on a queue that stands still. */

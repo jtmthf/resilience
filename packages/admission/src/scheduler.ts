@@ -1,21 +1,20 @@
 import type { WaitOptions } from '@resiliencejs/sync'
 import { interruptionOf } from '@resiliencejs/sync/internal'
-import { Duration, MonotonicInstant, type Clock, type Timer } from '@resiliencejs/time'
-import { systemTimeSource } from '@resiliencejs/time/system'
+import { Duration, MonotonicInstant } from '@resiliencejs/time'
 import { Fairness, type Group } from './fairness.js'
 import { isFair, type QueueOrder } from './order.js'
-import { ScheduledItem, WakeUp, type Choice } from './scheduled-item.js'
+import { timerFor, type QueueTime, type QueueTimer } from './queue-time.js'
+import { ScheduledItem, type Choice } from './scheduled-item.js'
 import type { QueueScheduler } from './schedule.js'
 import type { Standstill } from './standstill.js'
+import { WakeUp } from './wake-up.js'
 
 const WAIT = { kind: 'wait' } as const
-
-type SchedulerClock = Pick<Clock, 'monotonicNow'> & Partial<Timer>
 
 interface SchedulerParts {
   readonly standstill: Standstill
   /** The host's time by default. */
-  readonly time: SchedulerClock | undefined
+  readonly time: QueueTime | undefined
   /** Whoever waits for a value. Decisions are kept only for them. */
   readonly consumers: { readonly first: unknown }
   readonly isClosed: () => boolean
@@ -23,11 +22,23 @@ interface SchedulerParts {
   readonly onWake: () => void
 }
 
-const canSchedule = (time: SchedulerClock): time is Pick<Clock, 'monotonicNow'> & Timer =>
-  typeof time.schedule === 'function'
-
 const earlier = (wakeUp: WakeUp, other: WakeUp | undefined): WakeUp =>
   other === undefined || Duration.compare(wakeUp.delay, other.delay) < 0 ? wakeUp : other
+
+const isLiveAt = <T>({ expiry }: ScheduledItem<T>, now: MonotonicInstant): boolean =>
+  expiry === undefined || MonotonicInstant.compare(expiry.at, now) > 0
+
+/** The items that have not expired, even if the queue has yet to take the others out. */
+function liveAt<T>(
+  items: readonly ScheduledItem<T>[],
+  now: MonotonicInstant,
+): readonly ScheduledItem<T>[] {
+  // Most decisions find none that has expired, and then create nothing.
+  for (const item of items) {
+    if (!isLiveAt(item, now)) return items.filter((each) => isLiveAt(each, now))
+  }
+  return items
+}
 
 /**
  * Asks a custom scheduler which value leaves next. While consumers wait, its latest
@@ -38,7 +49,7 @@ export class Scheduler<T> {
   readonly #parts: SchedulerParts
   /** Set if groups take turns. The scheduler then chooses among the values of one. */
   readonly #fairness: Fairness<T, undefined> | undefined
-  readonly #time: Pick<Clock, 'monotonicNow'> & Timer
+  readonly #time: QueueTimer
   #choice: Choice<T> | undefined
   #failure: { readonly reason: unknown } | undefined
 
@@ -50,11 +61,7 @@ export class Scheduler<T> {
     this.#schedule = order.schedule
     this.#fairness = isFair(order) ? new Fairness(order, () => undefined) : undefined
     this.#parts = parts
-    const time = parts.time ?? systemTimeSource
-    if (!canSchedule(time)) {
-      throw new TypeError('order.schedule requires a time source that can start timers')
-    }
-    this.#time = time
+    this.#time = timerFor('order.schedule', parts.time)
   }
 
   /** Why the scheduler decides nothing anymore. */
@@ -204,7 +211,8 @@ export class Scheduler<T> {
     const wasRunning = standstill.begin('scheduler')
     try {
       const now = instant ?? this.#time.monotonicNow()
-      return this.#askNext(items, now)
+      const live = liveAt(items, now)
+      return live.length === 0 ? WAIT : this.#askNext(live, now)
     } finally {
       standstill.end(wasRunning)
     }

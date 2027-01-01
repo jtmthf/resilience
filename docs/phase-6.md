@@ -175,6 +175,28 @@ Distinguish item expiration, overflow and closure. An admission wait limit produ
 Caller cancellation and inherited deadline expiry remain distinguishable interruptions.
 Zero maximum wait allows immediate success only. An expired inherited deadline precludes even immediate acquisition.
 
+`maxWait` bounds one call of `enqueue` or `dequeue`, or each turn of a loop. The deadline of a scope is the absolute
+limit of a wait, so a queue needs no option for one. Both are deadlines of one cancellation scope for the wait, which
+finds the earliest even if timers are late. Of equal ones, the inherited deadline wins, because it ends more than the
+wait. A wait that exceeds its own limit rejects with a `WaitExpiredError`, because the producer keeps its item whenever
+`enqueue` rejects. A call that must not wait takes no place among the waiting callers, so it is never refused for
+their number.
+
+`item` bounds an accepted item by a `lifetime`, a `deadline` or both. An item that has expired at the moment the
+queue would accept it is discarded instead, before anything makes room for it. `enqueue` then fulfills with
+`discarded`. This also holds for a producer that waited, whose wait does not depend on the limits of its item. A queue
+without a buffer refuses them.
+
+The queue passes expired items to discard handling with the reason `expired`. One timer covers all of them and is never
+later than the first. It can be earlier if that item left, which saves restarting it for each delivery. Timers can be
+late, so the queue also looks for expired items before a handoff, before an item overflows and before disposal tells
+the reasons apart. A scheduler sees only items that have not expired at the instant of its decision. Snapshots read no
+clock, so they count expired items until something removes them.
+
+A time source that fails during a call fails that call. If it fails for a waiting consumer, only that one is rejected,
+because nobody can tell whether the item has expired. On a timer there is no call to tell, so an event reports it. The
+items stay, but each handoff still checks them.
+
 ## Backpressure (54)
 
 Support cancellable waits for readiness. Another producer may consume the space before a notified producer

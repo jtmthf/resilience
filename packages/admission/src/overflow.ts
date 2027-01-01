@@ -1,7 +1,8 @@
 import type { WaitOptions } from '@resiliencejs/sync'
 import { interruptionOf } from '@resiliencejs/sync/internal'
 import type { QueueCapacity } from './bounds.js'
-import type { Discards } from './discards.js'
+import type { DiscardReason, Discards } from './discards.js'
+import type { Expirations } from './expirations.js'
 import type { ItemBuffer } from './item-buffer.js'
 import type { Item } from './item.js'
 import type { QueueOrder } from './order.js'
@@ -14,7 +15,7 @@ import {
   type EnqueueResult,
 } from './results.js'
 import type { Standstill } from './standstill.js'
-import type { Weighed } from './waits.js'
+import type { Offer } from './waits.js'
 
 /** A value and what it counts towards `capacity.weight`. */
 export interface QueueEntry<T> {
@@ -136,7 +137,7 @@ class OverflowView<T> implements QueueOverflow<T> {
   readonly #buffer: ItemBuffer<T>
   #buffered: readonly QueueEntry<T>[] | undefined
 
-  constructor({ value, weight }: Weighed<T>, buffer: ItemBuffer<T>) {
+  constructor({ value, weight }: Offer<T>, buffer: ItemBuffer<T>) {
     // A copy, because the queue goes by the value and weight of the original.
     this.incoming = { value, weight }
     this.#buffer = buffer
@@ -181,6 +182,7 @@ function decisionOf<T>(action: OverflowAction<T>): Decision<T> {
 interface OverflowParts<T> {
   readonly buffer: ItemBuffer<T>
   readonly discards: Discards<T>
+  readonly expirations: Expirations<T>
   readonly standstill: Standstill
   /** Why the queue takes no more values. */
   readonly refusal: () => { readonly reason: unknown } | undefined
@@ -203,10 +205,11 @@ export class Overflow<T> {
    * Refuses, discards or accepts a value that would have to wait. Returns
    * undefined if it has to. If this throws, nothing changed.
    */
-  apply(offer: Weighed<T>, options: WaitOptions | undefined): EnqueueResult | undefined {
+  apply(offer: Offer<T>, options: WaitOptions | undefined): EnqueueResult | undefined {
     const strategy = this.#strategy
     if (typeof strategy === 'function') {
       const decision = this.#consult(strategy, offer)
+      const expired = this.#expiredMeanwhile(decision, offer)
       // This can run listeners that use the queue, so the decision is only validated afterwards.
       const refusal = interruptionOf(options) ?? this.#parts.refusal()
       if (refusal !== undefined) throw refusal.reason
@@ -220,8 +223,11 @@ export class Overflow<T> {
         case 'evict': {
           const { buffer } = this.#parts
           const victims = buffer.victims(decision.items, offer.weight)
+          // Only now, because an invalid eviction is a mistake either way.
+          if (expired) return this.#discard(offer, 'expired')
           const item = buffer.placeInstead(offer, victims)
           buffer.checkInterruption(item, options)
+          buffer.startLifetime(item, offer.lifetime)
           return this.#replace(item, victims)
         }
       }
@@ -237,6 +243,7 @@ export class Overflow<T> {
         const { buffer } = this.#parts
         const item = buffer.placeInstead(offer)
         buffer.checkInterruption(item, options)
+        buffer.startLifetime(item, offer.lifetime)
         return this.#replace(item)
       }
       case 'evict-lowest':
@@ -244,9 +251,14 @@ export class Overflow<T> {
     }
   }
 
+  /** Whether the value expired while the strategy decided. Nothing is evicted for it then. */
+  #expiredMeanwhile({ kind }: Decision<T>, { lifetime }: Offer<T>): boolean {
+    return kind === 'evict' && lifetime !== undefined && this.#parts.expirations.isOver(lifetime)
+  }
+
   #consult(
     strategy: (overflow: QueueOverflow<T>) => OverflowAction<T>,
-    offer: Weighed<T>,
+    offer: Offer<T>,
   ): Decision<T> {
     const { buffer, standstill } = this.#parts
     const wasRunning = standstill.begin('overflow strategy')
@@ -268,7 +280,7 @@ export class Overflow<T> {
   }
 
   /** Accepts the value in place of lower priorities, or discards it if they do not make enough room. */
-  #displace(offer: Weighed<T>): EnqueueResult {
+  #displace(offer: Offer<T>): EnqueueResult {
     const { buffer } = this.#parts
     const item = buffer.place(offer.value, offer.weight)
     const victims = buffer.outranked(item)
@@ -276,13 +288,14 @@ export class Overflow<T> {
       buffer.withdraw(item)
       return this.#discard(offer)
     }
+    buffer.startLifetime(item, offer.lifetime)
     for (const victim of victims) this.#evict(victim)
     buffer.add(item)
     return ACCEPTED
   }
 
-  #discard({ value }: Weighed<T>): DiscardedItem {
-    this.#parts.discards.add(value, 'overflow')
+  #discard({ value }: Offer<T>, reason: DiscardReason = 'overflow'): DiscardedItem {
+    this.#parts.discards.add(value, reason)
     return DISCARDED
   }
 
