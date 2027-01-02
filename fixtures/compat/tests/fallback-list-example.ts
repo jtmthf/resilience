@@ -1,4 +1,4 @@
-// The ordered fallback example in packages/policies/README.md.
+// A conditional fallback compiled against the ordered policy API.
 import {
   fallback,
   policy,

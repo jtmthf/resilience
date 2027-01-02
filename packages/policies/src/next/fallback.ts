@@ -41,11 +41,16 @@ class FallbackRun<T, Value> implements Run<T | Awaited<Value>> {
   get stopped(): Promise<PromiseSettledResult<T | Awaited<Value>>> {
     return settled(this.result).then(async (own) => {
       const inner = await this.#inner.stopped
-      return this.#startedRecovery || own.status === 'fulfilled' ? own : inner
+      if (own.status === 'fulfilled') return own
+      if (!this.#startedRecovery) return inner
+      // A conditional fallback can pass the inner error on. A late success still counts then.
+      const visible = await settled(this.#inner.result)
+      return visible.status === 'rejected' && Object.is(visible.reason, own.reason) ? inner : own
     })
   }
 
   get released(): Promise<unknown> {
-    return settled(this.result).then(() => this.#inner.released)
+    const release = (): Promise<unknown> => this.#inner.released
+    return this.result.then(release, release)
   }
 }

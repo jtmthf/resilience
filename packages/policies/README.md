@@ -645,7 +645,7 @@ A custom policy can choose from any number of pipelines with `next.through(pipel
 
 `@resiliencejs/policies/next` holds the start of
 [the API that will replace everything above](https://github.com/jtmthf/resilience/issues/296). It has
-`policy`, `timeout`, `retry` and `custom` so far, and can change in any release. The entry point goes away once
+`policy`, `timeout`, `retry`, `fallback` and `custom` so far, and can change in any release. The entry point goes away once
 its contents replace the old ones.
 
 A policy is one list, outermost first. Each piece covers everything after it, and works alone too.
@@ -682,7 +682,7 @@ export async function nameOf(load: (id: string) => Promise<Customer>, id: string
 
 - `run(work, { signal })` runs work now, and `wrap(work)` returns a function. Work receives its
   context first and its inputs after it. Annotate the types of the inputs; the rest is inferred.
-- Errors from the work arrive unchanged. A caller who cancels gets the reason they gave.
+- A caller who cancels gets the reason they gave. A fallback can recover from errors inside it.
 - `timeout` takes a duration, or a function that is asked each time a call gets there. For a deadline
   set elsewhere, use `timeout(() => deadline.remaining())`. Undefined means no limit, and with no time
   left nothing starts.
@@ -872,41 +872,8 @@ them out. Pass `signal` itself. Once a step has returned its result, `next` refu
 
 ### Return another result when a call fails
 
-Put `fallback` before the pieces whose errors it should handle. Here a customer lookup returns
-`null` if it times out. The wrapped function returns a `Promise<Customer | null>`.
-
-```ts
-import {
-  fallback,
-  policy,
-  timeout,
-  TimeoutError,
-  type WrappedFunction,
-} from '@resiliencejs/policies/next'
-
-interface Customer {
-  readonly id: string
-  readonly name: string
-}
-
-export function customerLookup(
-  fetchCustomer: (id: string, signal: AbortSignal) => Promise<Customer>,
-): WrappedFunction<[id: string], Customer | null> {
-  return policy(
-    fallback((error) => {
-      if (TimeoutError.is(error)) return null
-      throw error
-    }),
-    timeout('1s'),
-  ).wrap(({ signal }, id: string) => fetchCustomer(id, signal))
-}
-```
-
-The callback can return a promise, for example to read a cache. Pass its `{ signal }` to that
-read so it can stop when the caller cancels or an enclosing timeout expires. Only enclosing
-pieces govern the callback. Put `fallback` outside `retry` to recover after the retries are
-exhausted, or inside it to recover from the first failing try. A thrown or rejected error from
-the callback reaches the enclosing policy or caller unchanged.
+Put `fallback` before the pieces whose errors it should handle. Its value becomes part of the
+result type. See the [fallback reference and customer lookup example](../../apps/docs/content/reference/fallback.mdx).
 
 When moving from the current API to the ordered list, use `fallback(() => value)` in place of
 `fallbackValue(value)`. For a conditional fallback, check the error in the callback and throw it

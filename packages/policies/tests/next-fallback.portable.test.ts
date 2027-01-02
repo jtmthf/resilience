@@ -149,3 +149,34 @@ it('keeps tracking inner work after recovery answers an inner timeout', async ()
     expect(await call.stopped).toEqual({ status: 'fulfilled', value: 'cached' })
   })
 })
+
+it('passes a late success to retry when recovery rethrows the inner timeout', async () => {
+  await withVirtualTime(async (time) => {
+    const recover = fallback((error) => {
+      throw error
+    })
+    const list = policy(retry({ retries: 1, delay: '30ms' }), recover, timeout('5ms'))
+    let calls = 0
+    const result = list.run(() => {
+      calls += 1
+      return time.sleep(10, 'fresh')
+    })
+    const outcome = result.catch((error: unknown) => error)
+    await time.advance(50)
+    expect(await outcome).toBe('fresh')
+    expect(calls).toBe(1)
+  })
+})
+
+it('keeps a recovery failure even if the timed-out work later succeeds', async () => {
+  await withVirtualTime(async (time) => {
+    const cacheFailure = new Error('cache unavailable')
+    const recover = fallback(() => Promise.reject(cacheFailure))
+    const call = policy(recover, timeout('5ms'))
+      .wrap(() => time.sleep(10, 'fresh'))
+      .start()
+    await time.advance(10)
+    expect(await caught(call.result)).toBe(cacheFailure)
+    expect(await call.stopped).toEqual({ status: 'rejected', reason: cacheFailure })
+  })
+})
