@@ -87,7 +87,7 @@ export class DrainController {
     const cycle = new DrainCycle(intake.lastCycle + 1)
     this.#intake = { status: 'paused', cycle }
     this.#begin(cycle)
-    // The wait starts before anyone hears of the drain, so that no event handler can interrupt it first.
+    // Without participants, the drain has ended. Its event handlers must come too late to interrupt this wait.
     const wait = cycle.wait(options)
     this.#flush()
     return wait

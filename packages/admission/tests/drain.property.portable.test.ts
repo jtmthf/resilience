@@ -131,7 +131,7 @@ it('counts participants, and tells each observer how its own cycle ended or why 
             late.get(cycle)?.abort('late')
         },
       })
-      /** For a wait that starts before its cycle ends. */
+      /** For a wait that starts before anyone hears that its cycle has ended. */
       const lateSignal = () => {
         const { state, participants, cycle } = controller.snapshot()
         if (state !== 'open' && participants === 0) return undefined
