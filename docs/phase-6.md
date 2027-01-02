@@ -214,7 +214,7 @@ both are down to their low ones. A high mark can equal the capacity but not exce
 
 The queue judges both as the last step of a delivery. Space that a waiting producer takes at once, an eviction or an
 item that goes straight to a consumer is therefore no reason to resume or to pause. Snapshots go by the current
-levels, so that code that runs during a delivery can stop in time. Closing the queue ends the waits and the reports.
+levels, so that code that runs during a delivery can stop in time. Closing the queue ends the waits and the reports, and so does a scheduler that fails for good.
 
 ## Gates and concurrency limiting (55–56)
 

@@ -17,7 +17,7 @@ class Rules {
   readonly buffer: number[] = []
   paused = false
   closed = false
-  /** How often each thing worth checking happened. */
+  /** The situations worth checking that came up. */
   readonly reached = new Set<string>()
 
   get weight(): number {
@@ -51,7 +51,9 @@ class Rules {
     } else if (this.paused) this.reached.add('still paused between the marks')
     for (const watcher of this.pending('watcher')) {
       if (this.isReady(watcher.weight)) watcher.outcome = 'ready'
-      else if (!this.paused) this.reached.add('not ready although intake is not paused')
+      else if (this.paused) continue
+      else if (this.fits(watcher.weight)) this.reached.add('behind a producer although it fits')
+      else this.reached.add('too heavy although intake is not paused')
     }
   }
 
@@ -149,8 +151,9 @@ it('tells callers of readiness as its rules do', async () => {
   )
   await Promise.all(runs)
   expect([...reached].toSorted()).toEqual([
-    'not ready although intake is not paused',
+    'behind a producer although it fits',
     'resumed',
     'still paused between the marks',
+    'too heavy although intake is not paused',
   ])
 })

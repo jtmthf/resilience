@@ -128,8 +128,9 @@ export class Queue<T> {
   }
 
   /**
-   * Fulfills once `tryEnqueue()` would accept a value of this `weight`, which is at once if it
-   * would now. Reserves nothing: another producer can take the space before the caller
+   * Fulfills once there is space for a value of this `weight` and the `watermarks` do not pause
+   * intake, which is at once if both hold now. An `overflow` strategy that would make space does
+   * not count. Without a buffer, a waiting consumer is the space. Reserves nothing: another producer can take the space before the caller
    * resumes, so the enqueue that follows can still overflow.
    *
    * Everyone whose value would fit is told at the same time. The wait takes no place among the

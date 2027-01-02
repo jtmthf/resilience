@@ -1,8 +1,8 @@
 import type { QueueBounds } from './bounds.js'
 import type { Diagnostics } from './diagnostics.js'
 import type { ItemBuffer } from './item-buffer.js'
-import type { Waits } from './waits.js'
-import { IntakeMarks, type QueueWatermarks } from './watermarks.js'
+import type { ReadinessWait, Waits } from './waits.js'
+import { IntakeMarks, type MarkOptions } from './watermarks.js'
 
 const nothing = (): void => {}
 
@@ -24,19 +24,24 @@ export class Backpressure<T> {
   #lightest = Infinity
 
   /** @throws {TypeError | RangeError} if the watermarks are invalid. */
-  constructor(parts: BackpressureParts<T>, watermarks: QueueWatermarks | undefined) {
+  constructor(parts: BackpressureParts<T>, options: MarkOptions) {
     this.#parts = parts
-    this.#marks = watermarks && new IntakeMarks(watermarks, parts.bounds)
+    this.#marks = options.watermarks && new IntakeMarks(options, parts.bounds)
   }
 
   /**
    * Whether intake is paused, including what has yet to be reported. Code that runs during a
-   * delivery can then stop in time. Closing the queue leaves it as last reported.
+   * delivery can then stop in time. A queue that refuses every value leaves it as last reported.
    */
   get paused(): boolean {
     const marks = this.#marks
-    if (marks === undefined || this.#parts.closed) return this.#reported
+    if (marks === undefined || this.#refusing) return this.#reported
     return marks.isPaused(this.#parts.buffer, this.#reported)
+  }
+
+  /** Whether the queue is closed or its scheduler failed, so that no producer can go on. */
+  get #refusing(): boolean {
+    return this.#parts.closed || this.#parts.buffer.failure !== undefined
   }
 
   /** Whether taking a value from the queue, or a producer that stops waiting, could be news to anyone. */
@@ -52,9 +57,9 @@ export class Backpressure<T> {
     return buffer.fits(weight) && !this.paused
   }
 
-  /** Has to be called for each wait that joins the line. */
-  expect(weight: number): void {
-    this.#lightest = Math.min(this.#lightest, weight)
+  join(wait: ReadinessWait): void {
+    this.#parts.waits.readiness.push(wait)
+    this.#lightest = Math.min(this.#lightest, wait.weight)
   }
 
   /**
@@ -63,8 +68,8 @@ export class Backpressure<T> {
    * that could use the queue.
    */
   advance(): boolean {
-    const { closed, diagnostics, waits } = this.#parts
-    if (closed) return false
+    const { diagnostics, waits } = this.#parts
+    if (this.#refusing) return false
     if (this.paused !== this.#reported) {
       this.#reported = !this.#reported
       diagnostics.publish(this.#reported ? 'intake.paused' : 'intake.resumed')

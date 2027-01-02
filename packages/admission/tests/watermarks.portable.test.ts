@@ -1,5 +1,7 @@
 import { describe, expect, it } from '@fixture/test-runner'
+import { Duration } from '@resiliencejs/time'
 import { Queue, type QueueEvent, type QueueOptions } from '../src/index.js'
+import { changingQueue } from './scheduled-queue.js'
 
 const accepted = { kind: 'accepted' }
 
@@ -125,6 +127,22 @@ describe('watermarks', () => {
     expect(queue.snapshot()).toMatchObject({ buffered: 0, closed: true, intakePaused: true })
   })
 
+  it('no longer apply once the scheduler failed for good', async () => {
+    const { clock, queue, current, types } = changingQueue({
+      watermarks: { count: { high: 1, low: 0 } },
+    })
+    queue.tryEnqueue({ name: 'a', after: 1 }, { item: { lifetime: '2s' } })
+    const delivery = queue.dequeue()
+    current.schedule = () => {
+      throw new Error('broken')
+    }
+    clock.advanceBy(Duration.seconds(1))
+    await expect(delivery).rejects.toThrow('broken')
+    clock.advanceBy(Duration.seconds(1))
+    expect(queue.snapshot()).toMatchObject({ buffered: 0, failed: true, intakePaused: true })
+    expect(types()).not.toContain('intake.resumed')
+  })
+
   it('stop an observer that fills the queue at once, before it hears of the pause', () => {
     let next = 0
     const pump = () => {
@@ -175,6 +193,14 @@ describe('watermarks', () => {
     // Some of these have the wrong type on purpose.
     const options = { capacity, watermarks } as QueueOptions<string>
     expect(() => new Queue<string>(options)).toThrow(error)
+  })
+
+  it.each([
+    [{ count: 5 }, { weight: { high: 6, low: 1 } }],
+    [{ weight: 5 }, { count: { high: 6, low: 1 } }],
+  ] as const)('refuse marks that a capacity of %j keeps out of reach', (capacity, watermarks) => {
+    const waiters = { producers: 1 }
+    expect(() => new Queue<string>({ capacity, waiters, watermarks })).toThrow(RangeError)
   })
 
   it('are invalid for a queue that holds nothing', () => {

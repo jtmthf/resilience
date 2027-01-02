@@ -19,6 +19,12 @@ export type QueueWatermarks =
     }
   | { readonly count?: undefined; readonly weight: Watermarks }
 
+export interface MarkOptions {
+  readonly watermarks?: QueueWatermarks | undefined
+  /** Values weigh 1 without it. */
+  readonly weight?: unknown
+}
+
 export interface Levels {
   readonly count: number
   readonly weight: number
@@ -45,12 +51,18 @@ export class IntakeMarks {
   readonly #weight: Watermarks | undefined
 
   /** @throws {TypeError | RangeError} if a mark is invalid or missing, or could never be reached. */
-  constructor({ count, weight }: QueueWatermarks, bounds: QueueBounds) {
+  constructor({ watermarks, weight: weigh }: MarkOptions, bounds: QueueBounds) {
+    const { count, weight } = watermarks ?? {}
     if (bounds.count === 0) {
       throw new TypeError('watermarks have no effect on a queue that holds no values')
     }
-    this.#count = checkMarks(count, { name: 'count', max: bounds.count })
-    this.#weight = checkMarks(weight, { name: 'weight', max: bounds.weight })
+    // Each value weighs at least 1, and exactly that if the queue does not weigh them.
+    const mostValues = Math.min(bounds.count, bounds.weight)
+    this.#count = checkMarks(count, { name: 'count', max: mostValues })
+    this.#weight = checkMarks(weight, {
+      name: 'weight',
+      max: weigh === undefined ? mostValues : bounds.weight,
+    })
     if (this.#count === undefined && this.#weight === undefined) {
       throw new TypeError('Expected watermarks for the count, the weight or both')
     }

@@ -200,6 +200,32 @@ describe('a wait for readiness', () => {
     await wait
   })
 
+  it.each(['producer', 'readiness'] as const)(
+    'is told if the clock interrupts the producer ahead after values expired, like a %s',
+    async (side) => {
+      const { clock, queue, time } = expiringQueue({
+        capacity: { weight: 10 },
+        waiters: { producers: 2 },
+        weight: ({ length }) => length,
+      })
+      queue.tryEnqueue('a', { item: { lifetime: '1s' } })
+      queue.tryEnqueue('bbbb', { item: { lifetime: '5s' } })
+      queue.tryEnqueue('cccc')
+      const controller = new AbortController()
+      queue.enqueue('ddddddddd', { signal: controller.signal }).catch(() => {})
+      const behind = side === 'producer' ? queue.enqueue('e') : queue.whenReady()
+      let reads = 0
+      time.monotonicNow = () => {
+        // The first reading finds what has expired, and the second starts the next timer.
+        if (++reads === 2) controller.abort()
+        return clock.monotonicNow()
+      }
+      clock.advanceBy(Duration.seconds(1))
+      expect(queue.snapshot()).toMatchObject({ waitingProducers: 0, waitingForReadiness: 0 })
+      await behind
+    },
+  )
+
   it('cannot start while the order decides', async () => {
     let wait: Promise<unknown> | undefined
     const queue: Queue<string> = new Queue<string>({

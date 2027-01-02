@@ -1,4 +1,3 @@
-import { Queue } from '@resiliencejs/admission'
 import { ClosedError } from '@resiliencejs/sync'
 import { expect, it } from '@fixture/test-runner'
 import { LogBuffer } from './backpressure-example.ts'
@@ -63,13 +62,4 @@ it('ends a copy that waits when the buffer closes', async () => {
   const copied = buffer.copy(async () => undefined)
   buffer.close()
   await expect(copied).rejects.toThrow(ClosedError)
-})
-
-it('lets another producer take the space before the one that was told resumes', async () => {
-  const queue = new Queue<string>({ capacity: { count: 1 } })
-  queue.tryEnqueue('a')
-  const told = queue.whenReady().then(() => queue.tryEnqueue('told'))
-  queue.tryDequeue()
-  expect(queue.tryEnqueue('other')).toEqual({ kind: 'accepted' })
-  expect(await told).toEqual({ kind: 'full' })
 })

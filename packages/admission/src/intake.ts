@@ -325,8 +325,7 @@ export class Intake<T> {
       return waiter.promise
     }
     wait = new ReadinessWait(waiter, weight)
-    waits.readiness.push(wait)
-    backpressure.expect(weight)
+    backpressure.join(wait)
     diagnostics.publish('readiness.waiting')
     return waiter.promise
   }

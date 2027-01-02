@@ -872,7 +872,7 @@ between it stays as it was, so a source is not stopped and started for every val
 - An observer that enqueues values itself has to check `snapshot().intakePaused` before each of them, because it
   hears of a pause only after it returns.
 
-`whenReady()` fulfills once intake is not paused and `tryEnqueue()` would accept a value.
+`whenReady()` fulfills once intake is not paused and there is space for a value, without evicting any.
 
 - **It reserves nothing.** Everyone whose value would fit is told at once, and another producer can use the space
   before the caller resumes. Keep the value until `enqueue()` or `tryEnqueue()` has accepted it.
@@ -881,11 +881,12 @@ between it stays as it was, so a source is not stopped and started for every val
 - Producers that already wait in `enqueue()` come first, so the queue is not ready while there are any.
 - It accepts a `signal`, a `scope` and a `maxWait`. That of the `enqueue()` that follows starts anew. To limit both
   together, give them the same `scope` with a deadline.
-- It rejects with a `ClosedError` once the queue is closed.
+- It rejects with a `ClosedError` once the queue is closed, and with the error of a [scheduler](#scheduling-by-your-own-rules)
+  that failed. Neither queue reports `intake.resumed` afterwards, because it would refuse every value.
 - `waiters.producers` does not limit these waits, because they hold no value that the queue could count.
   `snapshot().waitingForReadiness` tells how many there are.
 - [Without a buffer](#handing-values-over-directly), the queue is ready while a consumer waits. `watermarks` are
-  invalid there.
+  invalid there. A consumer whose time is up still counts until its timer fires.
 
 ### Iterating
 

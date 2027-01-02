@@ -12,7 +12,8 @@ export interface QueueSnapshot {
   readonly waitingForReadiness: number
   /**
    * Whether the queue asks producers to pause, because it reached a high mark of its `watermarks` and is not
-   * yet down to the low ones. It accepts values regardless. Stays as it was once the queue is closed.
+   * yet down to the low ones. It accepts values regardless. Once the queue is closed or its scheduler
+   * failed, this stays as `onEvent` last reported it.
    */
   readonly intakePaused: boolean
   /** Groups that have values in the queue. Zero without `order.fairBy`. */

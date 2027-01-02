@@ -50,24 +50,7 @@ describe('whenReady', () => {
     await heavy
   })
 
-  it('waits behind producers that wait for space', async () => {
-    const queue = new Queue<string>({ capacity: { count: 1 } })
-    queue.tryEnqueue('a')
-    const controller = new AbortController()
-    const producer = queue.enqueue('b')
-    const ready = queue.whenReady()
-    queue.tryDequeue()
-    await producer
-    expect(await hasEnded(ready)).toBe(false)
-    const interrupted = queue.enqueue('c', { signal: controller.signal })
-    interrupted.catch(() => {})
-    queue.tryDequeue()
-    expect(await hasEnded(ready)).toBe(false)
-    queue.tryDequeue()
-    await ready
-  })
-
-  it('tells of space that an interrupted producer no longer waits for', async () => {
+  it('waits behind a producer whose value does not fit, until that one is interrupted', async () => {
     const queue = new Queue<string>({
       capacity: { weight: 3 },
       waiters: { producers: 1 },

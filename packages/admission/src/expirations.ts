@@ -14,6 +14,8 @@ interface ExpirationParts {
   readonly onDue: () => void
   /** Receives what the time source or `onDue` throws on a timer, when no call can be told. */
   readonly onFailure: (error: unknown) => void
+  /** Runs after each timer. Its clock can have interrupted a producer that kept others waiting. */
+  readonly onLooked: () => void
 }
 
 /**
@@ -147,5 +149,6 @@ export class Expirations<T> {
     } catch (error) {
       this.#parts.onFailure(error)
     }
+    this.#parts.onLooked()
   }
 }

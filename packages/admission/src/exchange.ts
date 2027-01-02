@@ -61,6 +61,7 @@ export class Exchange<T> {
       time,
       onDue: (): void => this.sweep(),
       onFailure: (error): void => this.diagnostics.expirationFailed(error),
+      onLooked: (): void => this.delivery.run(),
     })
     this.buffer = new ItemBuffer(this.bounds, {
       order: order && this.#arrange(order, time),
@@ -68,7 +69,7 @@ export class Exchange<T> {
     })
     this.diagnostics = new Diagnostics(onEvent, this)
     this.discards = new Discards(onDiscard, this.diagnostics.discardObserver)
-    this.backpressure = new Backpressure(this, options.watermarks)
+    this.backpressure = new Backpressure(this, options)
   }
 
   #arrange(order: QueueOrder<T>, time: QueueOptions<T>['time']): ItemOrder<T> {
