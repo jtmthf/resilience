@@ -215,6 +215,11 @@ const listDirect = list.policy()
 const listTimeout = list.timeout(`${TIMEOUT_MS}ms`)
 const listNested = list.policy(listTimeout, list.policy(listTimeout))
 const listRetry = list.retry({ retries: RETRIES, delay: `${BACKOFF_MS}ms` })
+const listAllErrors = list.retry({
+  retries: RETRIES,
+  delay: `${BACKOFF_MS}ms`,
+  throws: list.allErrors(),
+})
 const listRetryTimeout = list.policy(listRetry, listTimeout)
 const listLate = list.policy(listRetry, list.timeout('1ms'))
 const listStep = list.custom((run) => run())
@@ -1494,6 +1499,17 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
     concurrency: 1_000,
     libraries: {
       'resilience (list)': () => listLate.run(succeedingLate()),
+    },
+  },
+  'retry-fails': {
+    description:
+      'Retry that gives up after three calls with two 1 ms delays, with 1,000 operations at once.',
+    expected: FALLBACK,
+    calls: MAX_ATTEMPTS,
+    concurrency: 1_000,
+    libraries: {
+      'resilience (list)': () => listRetry.run(fail).catch(() => FALLBACK),
+      'resilience (list, all errors)': () => listAllErrors.run(fail).catch(() => FALLBACK),
     },
   },
   start: {

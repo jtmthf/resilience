@@ -1,5 +1,6 @@
 // The retry examples of the next API in packages/policies/README.md.
 import {
+  allErrors,
   custom,
   policy,
   retry,
@@ -77,6 +78,31 @@ export function bookingFrom(
 /** What kept failing, if the time for all tries ran out. Otherwise, the error itself. */
 export function reasonFor(error: unknown): unknown {
   return TimeoutError.is(error) && 'cause' in error ? error.cause : error
+}
+
+/** No supplier could say whether the product is in stock. */
+export class StockUnknownError extends Error {
+  override readonly name = 'StockUnknownError'
+  tries = 0
+}
+
+/** Callers see one error of the application, which says how often it was tried. */
+export function stockFrom(send: Send): (product: string) => Promise<string> {
+  const stock = retry({
+    throws: (soFar: StockUnknownError | undefined, error) => {
+      const unknown = soFar ?? new StockUnknownError('Could not check the stock')
+      unknown.tries += 1
+      unknown.cause = error
+      return unknown
+    },
+  })
+  return stock.wrap(({ signal }, product: string) => send(`/stock/${product}`, signal))
+}
+
+/** Tells what went wrong in each of the last two tries. */
+export function importFrom(send: Send): (file: string) => Promise<string> {
+  const importing = retry({ retries: 3, throws: allErrors({ keep: 2 }) })
+  return importing.wrap(({ signal }, file: string) => send(`/imports/${file}`, signal))
 }
 
 /** Tries the next address at once after a failure, before the retry outside waits. */

@@ -9,12 +9,14 @@ import { fetchCustomer } from '../examples/customers.ts'
 import { getCustomer } from '../examples/get-customer.ts'
 import {
   customerInTime,
+  explained,
   NotFoundError,
   outlast,
   patient,
   readWithin,
   runOnce,
   shared,
+  StockUnknownError,
   unhurried,
   within,
 } from '../examples/policies.ts'
@@ -152,6 +154,25 @@ it('retries four times at a fixed pace, but not what cannot succeed', async () =
   })
   await expect(patient().run(refused)).rejects.toThrow(RejectedError)
   expect([missing, refused].map((work) => work.mock.calls.length)).toEqual([1, 1])
+})
+
+it('throws an error of the application, or all of them', async () => {
+  const { readStock, importFile } = explained()
+  const failing = () => {
+    let calls = 0
+    return () => {
+      calls += 1
+      throw new Error(`Busy ${calls}`)
+    }
+  }
+  const stock = readStock.run(failing()).catch((error: unknown) => error)
+  const imported = importFile.run(failing()).catch((error: unknown) => error)
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(await stock).toBeInstanceOf(StockUnknownError)
+  expect(await stock).toMatchObject({ cause: { message: 'Busy 3' } })
+  expect(await imported).toMatchObject({
+    errors: [{ message: 'Busy 1' }, { message: 'Busy 2' }, { message: 'Busy 3' }],
+  })
 })
 
 it('waits for a try that timed out, and uses its late result', async () => {

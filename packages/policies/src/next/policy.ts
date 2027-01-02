@@ -41,7 +41,7 @@ export class Policy {
     return new Policy((next) => pieces.reduceRight((inner, piece) => piece.#layer(inner), next))
   }
 
-  /** Runs the work now. An error that it throws reaches the caller unchanged. */
+  /** Runs the work now. An error that it throws reaches the caller unchanged, unless a piece replaces it. */
   run<Result>(
     work: (context: WorkContext) => Result,
     { signal, retry }: RunOptions = {},

@@ -1,13 +1,13 @@
 ---
 title: retry
-description: Run work again when it fails. Choose how often, how long to wait between tries, and which errors are worth another try.
+description: Run work again when it fails. Choose how often, how long to wait between tries, which errors are worth another try, and which one you get in the end.
 related:
   - /get-started
   - /reference/timeout
   - /reference/policy
 api:
   entry: '@resiliencejs/policies/next'
-  names: [retry, RetryOptions, RetryDelay]
+  names: [retry, RetryOptions, RetryDelay, allErrors]
 ---
 
 `retry(options)` runs everything after it in the list again when that throws.
@@ -24,8 +24,9 @@ api:
 | `delay`       | Duration, function or schedule           | Random, growing | How long to wait before the next try                                        |
 | `shouldRetry` | `(error) => boolean`, or a promise of it | Always          | Whether this error is worth another try                                     |
 | `overlap`     | `boolean`                                | `true`          | Whether the next try can start while a timed-out one still runs             |
+| `throws`      | `(soFar, error) => unknown`              | The last error  | What you get when no try succeeds                                           |
 
-`retries: 2` allows up to three runs. When none of them succeeds, the caller gets the last error, unchanged.
+`retries: 2` allows up to three runs. When none of them succeeds, the caller gets the last error, unchanged, or [one that you choose](#errors).
 
 ## Delays
 
@@ -40,7 +41,7 @@ Keep the default unless you know better. When a service goes down, all its calle
 
 ## After a timeout
 
-Put a `timeout` after `retry`, and a try that hangs is followed by the next one. While `retry` waits or runs another try, the first success wins, even if it comes from one that had already timed out. The other tries are cancelled. When the last try fails, you get its error at once.
+Put a `timeout` after `retry`, and a try that hangs is followed by the next one. While `retry` waits or runs another try, the first success wins, even if it comes from one that had already timed out. The other tries are cancelled. When the last try fails, the call ends at once with its error, or with [the one that you choose](#errors).
 
 Some work keeps running after its `signal` aborts, such as a request that the server has already accepted. Use `overlap: false` when two of them must not run at the same time:
 
@@ -53,6 +54,29 @@ Each try has five seconds to answer. After that, `retry` waits until the work ha
 | Succeeds late            | You get its result, if the call has not ended | You get its result                        |
 | Fails late               | The next try keeps to its usual delay         | The next try starts after the usual delay |
 | Never stops              | The next try starts after the usual delay     | The outer `timeout` ends the call         |
+
+## Errors
+
+| `throws`                    | What you get when no try succeeds                                               |
+| --------------------------- | ------------------------------------------------------------------------------- |
+| Nothing                     | The last error                                                                  |
+| `allErrors()`               | An `AggregateError` with the error of each try, and the last one as its `cause` |
+| `allErrors({ keep: 3 })`    | The same with only the latest three                                             |
+| `(soFar, error) => myError` | What your function returned last                                                |
+
+Your function works like the callback of `Array.reduce`. It runs after each failed try. `soFar` is what it returned the time before, and undefined after the first try. Every call starts anew. It has to answer at once, without a promise. If it throws, the retry ends with that error.
+
+<include>../../examples/policies.ts#throws</include>
+
+`allErrors` has one option:
+
+| Option | Type     | Default    | Meaning                                                                  |
+| ------ | -------- | ---------- | ------------------------------------------------------------------------ |
+| `keep` | `number` | `Infinity` | How many of the latest errors to keep. Below 1, it throws a `RangeError` |
+
+Set `keep` together with `retries: Infinity`, so that the list of errors stays short.
+
+`shouldRetry` and `delay` still receive the error of each try. A caller who cancels gets their own reason, and a `timeout` around the retry still throws its `TimeoutError`, with the last failure as its `cause`.
 
 ## What is never retried
 

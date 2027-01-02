@@ -574,6 +574,9 @@ const limitedList = list.policy(
     shouldRetry: (error) => !list.RejectedError.is(error),
   }),
   list.retry({ delay: linear({ initial: '1s', increment: '1s' }).jittered(fullJitter()) }),
+  list.retry({ throws: list.allErrors({ keep: 2 }) }),
+  list.retry({ throws: (soFar, error) => soFar ?? error }),
+  list.retry({ throws: (all: unknown[] | undefined, error) => [...(all ?? []), error] }),
 )
 type Load = (id: string) => Promise<User>
 /** Inline callbacks need no type arguments, whatever the list holds. */
