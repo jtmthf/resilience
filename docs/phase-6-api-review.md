@@ -203,14 +203,16 @@ const maintenance = await cycle
 const shutdown = new Shutdown({
   grace: '10s',
   cancellationWait: '2s',
-  stopIntake: () => server.stopAccepting(),
-  drain: () => gateway.drain({ backlog: 'reject' }),
-  cancel: () => activeJobs.stopAll(),
-  stages: [[() => gateway.close()], [() => providerA.dispose(), () => providerB.dispose()]],
+  stages: [
+    { server: { stop: () => closeServer(), cancel: () => server.closeAllConnections() } },
+    { jobs: { stop: () => jobs.stop(), cancel: () => jobs.cancel() } },
+    { gateway: () => gateway.drain({ backlog: 'reject' }) },
+    { providerA: () => providerA.dispose(), providerB: () => providerB.dispose() },
+  ],
 })
 const report = await shutdown.run({ signal: observerSignal })
-if (report.kind === 'incomplete') record(report.outstanding, report.failures)
-const finalReport = await shutdown.quiescence
+if (report.kind === 'incomplete') record(report.stopping, report.waiting, report.failures)
+const { failures } = await shutdown.quiescence
 ```
 
 A normal drain finishes accepted waiters. Resuming a pending cycle resolves it as resumed.
@@ -368,7 +370,7 @@ or reject valid selectors. Preserve each selector's return type if exposing type
 | Gateway   | Naming dimensions once makes `fairBy` easy to find. Can a builder infer valid dimension names and key-specific diagnostics without repeating `Generation`? Decide whether to share waiting defaults across dimensions while keeping bounds visible. |
 | Streaming | Prefer explicit deferred completion. Should the adapter offer an attribute-key overload to avoid repeating the missing-input guard?                                                                                                                 |
 | Queue     | Keep one payload parameter. Should order and overflow use named factories for autocomplete or inline discriminated options for contextual typing?                                                                                                   |
-| Shutdown  | Keep one shared lifecycle. Should late failures arrive on the final report or a separate diagnostic channel?                                                                                                                                        |
+| Shutdown  | Keep one shared lifecycle. Late failures arrive on the final report, which `quiescence` fulfills with, and as events.                                                                                                                               |
 
 ## Verification when the APIs land
 

@@ -45,5 +45,18 @@ export type {
   EnqueueResult,
 } from './results.js'
 export type { SchedulerView, QueueScheduler, ScheduleDecision, ScheduledEntry } from './schedule.js'
+export { ShutdownError } from './shutdown-error.js'
+export { Shutdown, type ShutdownOptions } from './shutdown.js'
+export type {
+  CompleteShutdownReport,
+  IncompleteShutdownReport,
+  ShutdownEvent,
+  ShutdownEventHandler,
+  ShutdownFailure,
+  ShutdownReport,
+  ShutdownSnapshot,
+  ShutdownState,
+} from './shutdown-report.js'
+export type { ShutdownComponent, ShutdownStage, ShutdownWork } from './shutdown-stages.js'
 export type { QueueIterator } from './waits.js'
 export type { QueueWatermarks, Watermarks } from './watermarks.js'

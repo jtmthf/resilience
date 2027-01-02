@@ -3,6 +3,7 @@ import {
   DrainController,
   Queue,
   QueueFullError,
+  Shutdown,
   WaiterLimitError,
   WaitExpiredError,
   type AcceptedItem,
@@ -19,6 +20,7 @@ import {
   type QueueOrder,
   type QueueScheduler,
   type Registration,
+  type ShutdownReport,
 } from '@resiliencejs/admission'
 import {
   classifyOutcome,
@@ -524,6 +526,15 @@ const registered = controller.tryRegister()
 export const registration: Registration | undefined =
   registered.kind === 'registered' ? registered.registration : undefined
 export const drainResult: Promise<DrainResult> = controller.drain(waitOptions)
+const shutdown = new Shutdown({
+  grace: '10s',
+  cancellationWait: '2s',
+  stages: [{ jobs: { stop: () => controller.drain(), cancel: () => {} } }, { database: () => {} }],
+})
+// The names of its components need no mention where nobody asks for them.
+export const anyShutdown: Shutdown = shutdown
+export const shutdownReport: Promise<ShutdownReport<'jobs' | 'database'>> =
+  shutdown.run(waitOptions)
 
 export const iterator: QueueIterator<string | undefined> = queue.items(waitOptions)
 export async function firstOf(values: Queue<string>): Promise<string | undefined> {

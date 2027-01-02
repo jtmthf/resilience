@@ -1,7 +1,7 @@
 # @resiliencejs/admission
 
-Pass values from producers to consumers with explicit ownership, and [wait for work to finish](#draining) before
-maintenance or shutdown. Everything here works without execution policies and behaves the same on every
+Pass values from producers to consumers with explicit ownership, [wait for work to finish](#draining) before
+maintenance, and [shut an application down](#shutting-down) in order. Everything here works without execution policies and behaves the same on every
 supported host.
 
 Install with
@@ -1183,7 +1183,8 @@ controller, agree on who resumes it.
 `resume()` returns whether participants are accepted now. That is `false` if the controller is closed, or if an abort
 listener or `onEvent` closes or drains it while `resume()` runs.
 
-To shut down, call `close()` and then wait for `drain()`. Closing an open controller begins its last drain.
+To shut down, call `close()` and then wait for `drain()`. Closing an open controller begins its last drain. A
+[`Shutdown`](#shutting-down) coordinates that with the rest of the application.
 
 `drain()` accepts `WaitOptions` and follows the
 [rules shared by all waits](https://github.com/jtmthf/resilience/blob/main/packages/sync/README.md#interrupting-a-wait).
@@ -1218,3 +1219,127 @@ Each event carries the snapshot that the transition left. Transitions that happe
 and the end of the drain, share one. The observer runs synchronously and can use the controller. By then, every
 wait that the transition ended has its result. Events that it causes arrive after it returns. Whatever it throws or rejects with is
 ignored.
+
+## Shutting down
+
+Use a `Shutdown` to stop an application in order and within the time that its host allows. Requests and jobs finish
+first, and the database they use closes last.
+
+```ts
+import { Shutdown } from '@resiliencejs/admission'
+
+const shutdown = new Shutdown({
+  grace: '20s',
+  cancellationWait: '5s',
+  stages: [
+    { server: { stop: () => server.close(), cancel: () => server.disconnectAll() } },
+    { jobs: { stop: () => jobs.stop(), cancel: () => jobs.cancel() } },
+    { database: () => database.close(), cache: () => cache.close() },
+  ],
+})
+
+process.once('SIGTERM', async () => {
+  const report = await shutdown.run()
+  if (report.kind === 'incomplete') console.error('Still running:', report.stopping)
+  for (const { component, error } of report.failures) console.error(component, error)
+  process.exit(report.kind === 'complete' && report.failures.length === 0 ? 0 : 1)
+})
+```
+
+The [tested example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/shutdown-example.ts) runs on
+every supported host and builds the `jobs` component from a [`DrainController`](#draining). Host signals and the end
+of the process are up to your application. Choose budgets that together are shorter than the time your host waits
+before it kills the process, which is 30 seconds in Kubernetes by default.
+
+### Stages and components
+
+The components of a stage stop at the same time. The next stage begins once all of them have finished, even if some
+failed. Put whatever a component uses in a later stage than the component itself.
+
+| Member   | Meaning                                                                                                                                   |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `stop`   | Refuses new work, finishes what is left and releases what the component owns. A plain function in place of the object is the same as this |
+| `cancel` | Optional. Asks what is left to end early. Called once, if `stop` has not finished within the grace period                                 |
+
+- Return a promise from `stop` that settles once nothing of the component is running any more. Also if it rejects,
+  the component counts as finished, and the next stage closes what it used.
+- `cancel` only asks. The component has finished once `stop` has, and `cancel` too if it returns a promise.
+- Node's `server.close()` does not return a promise, so the compiler refuses `stop: () => server.close()`. Use
+  `() => server[Symbol.asyncDispose]()`, or wrap its callback in a promise.
+- A component whose value is `undefined` is left out. Names have to be unique across all stages.
+- A component that waits for `run()` or `quiescence` before it finishes waits for itself.
+
+### Budgets and the report
+
+| Option             | Meaning                                                                              |
+| ------------------ | ------------------------------------------------------------------------------------ |
+| `grace`            | How long components can take to finish what they are doing, over all stages together |
+| `cancellationWait` | How long to wait for them after that, counted from when they were asked to cancel    |
+| `time`             | Measures both, for example a virtual clock in a test. The host's time by default     |
+
+After the grace period, components of later stages are asked to cancel as soon as they have been asked to stop.
+
+`run()` begins the shutdown, or joins it, and fulfills with its report:
+
+| Report                                                | When                                                                                                                                     |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `{ kind: 'complete', failures }`                      | Every component has stopped within the budgets                                                                                           |
+| `{ kind: 'incomplete', stopping, waiting, failures }` | Both budgets are over. `stopping` names the components that are still running, and `waiting` those of later stages, which are still open |
+
+Each failure has the name of the `component`, the `error`, and whether it came `during` its `stop` or `cancel`. Failures
+do not make `run()` reject.
+
+An incomplete report does not end the shutdown. If the process lives on, later stages still begin once the earlier ones
+have finished, and never before. The report stays as it is. Wait for `quiescence` to learn when every component has
+stopped. It fulfills with a complete report that also has the failures that came later.
+
+Everyone who calls `run()` receives the same report. It accepts `WaitOptions` and follows the
+[rules shared by all waits](https://github.com/jtmthf/resilience/blob/main/packages/sync/README.md#interrupting-a-wait).
+They limit only that wait. The shutdown begins even if the caller was already interrupted, and nothing takes it back.
+
+If the time source cannot start the grace period, `run()` rejects with its error before anything stops, and you can call
+it again. If it fails later, callers receive the report right after components were asked to cancel, and `onEvent`
+receives `timer.failed`.
+
+### Stopping at the end of a block
+
+With `await using`, the shutdown runs when the block ends. The block then throws a `ShutdownError` with the `report`
+unless every component stopped in time and without failing.
+
+```ts
+import { Shutdown } from '@resiliencejs/admission'
+
+await using shutdown = new Shutdown({
+  grace: '2s',
+  cancellationWait: '1s',
+  stages: [{ worker: () => worker.stop() }, { database: () => database.close() }],
+})
+```
+
+### Observing a shutdown
+
+`snapshot()` returns the names of the components that are `stopping` and `waiting`, the `failures` so far, and the
+`state`:
+
+| State        | Meaning                                                              |
+| ------------ | -------------------------------------------------------------------- |
+| `ready`      | `run()` has yet to be called                                         |
+| `stopping`   | Components can finish what they are doing                            |
+| `cancelling` | The grace period is over, and components were asked to cancel        |
+| `incomplete` | Callers have an incomplete report, and components are still stopping |
+| `complete`   | Every component has stopped                                          |
+
+Pass `onEvent` to follow each transition. Without it, the shutdown creates no events.
+
+| Event                 | When                                                         | Carries                        |
+| --------------------- | ------------------------------------------------------------ | ------------------------------ |
+| `shutdown.started`    | The first `run()`                                            |                                |
+| `component.stopping`  | A component was asked to stop                                | `component`                    |
+| `component.failed`    | Its `stop` or `cancel` failed, which can be after the report | `component`, `during`, `error` |
+| `component.stopped`   | It has finished, whether or not it failed                    | `component`                    |
+| `shutdown.cancelling` | The grace period is over                                     |                                |
+| `shutdown.incomplete` | Both budgets are over                                        | `report`                       |
+| `shutdown.completed`  | Every component has stopped                                  | `report`                       |
+| `timer.failed`        | The time source could not measure the time to cancel         | `error`                        |
+
+The observer runs synchronously, after the change is complete. Whatever it throws or rejects with is ignored.
