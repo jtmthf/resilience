@@ -940,8 +940,9 @@ result that `until` accepts. See the [poll reference and job example](https://gi
 
 When upgrading from the policy API:
 
-- Replace a poll with `interval` and `maxObservations` with `every` and an enclosing
-  `timeout` for a total time limit. For an exact count, use `every: fixed('1s').limit(29)`
+- The old poll defaults to 30 checks spaced one second apart. The new poll requires
+  `every`. A fixed interval or delay function has no check limit, so use an enclosing
+  `timeout` when you need a total time limit. For an exact count, use `every: fixed('1s').limit(29)`
   from `@resiliencejs/schedule` for up to 30 checks. If the schedule stops before
   `until` accepts a result, the poll throws `PollingExhaustedError` with the last result.
 - Pass an existing `schedule` as `every`. Every poll starts a fresh schedule driver.

@@ -1,5 +1,5 @@
 import { expect, it } from '@fixture/test-runner'
-import { waitForJob } from './poll-list-example.ts'
+import { waitForJob } from '../../../apps/docs/examples/wait-for-job.ts'
 
 it('returns the finished job after retrying a failed check', async () => {
   let calls = 0

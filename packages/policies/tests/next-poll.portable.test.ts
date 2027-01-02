@@ -9,7 +9,7 @@ import {
   timeout,
   TimeoutError,
 } from '@resiliencejs/policies/next'
-import { linear } from '@resiliencejs/schedule'
+import { createSchedule, linear } from '@resiliencejs/schedule'
 import { Duration } from '@resiliencejs/time'
 import { caught, withVirtualTime } from './virtual-time.js'
 
@@ -220,3 +220,19 @@ it('gives cancellation a turn with zero delay and immediate checks', () =>
     expect(checks).toBe(1)
     expect(time.pendingTimers).toBe(0)
   }))
+
+it('preserves a cancellation reason when a schedule initializer also throws', async () => {
+  const controller = new AbortController()
+  const reason = new Error('caller left')
+  let checks = 0
+  const every = createSchedule(
+    () => {
+      controller.abort(reason)
+      throw new Error('schedule unavailable')
+    },
+    () => ({ type: 'stop' }),
+  )
+  const result = poll(() => ++checks, { every, until: () => false, signal: controller.signal })
+  expect(await caught(result)).toBe(reason)
+  expect(checks).toBe(0)
+})

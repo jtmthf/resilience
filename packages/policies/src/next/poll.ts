@@ -1,11 +1,11 @@
 import type { Schedule } from '@resiliencejs/schedule'
-import { createSubscriber } from '@resiliencejs/subscription'
 import { Duration, type DurationInput } from '@resiliencejs/time'
-import { PollingExhaustedError } from './polling-exhausted-error.js'
 import type { WorkContext } from './call.js'
 import { Countdown } from './countdown.js'
+import { onExternalAbort } from './external-abort.js'
 import type { NativeSignal } from './host-types.js'
 import { millisecondsOf } from './milliseconds.js'
+import { PollingExhaustedError } from './polling-exhausted-error.js'
 
 /** How long to wait after an unfinished check. A function receives its result and one-based count. */
 export type PollInterval<T> =
@@ -20,9 +20,17 @@ export interface PollOptions<T> {
   readonly signal?: NativeSignal | undefined
 }
 
-const onAbort = /* @__PURE__ */ createSubscriber<() => void>((handlers) => {
-  for (const handler of handlers) handler()
-})
+class PollContext implements WorkContext {
+  #signal: NativeSignal | undefined
+
+  constructor(signal: NativeSignal | undefined) {
+    this.#signal = signal
+  }
+
+  get signal(): NativeSignal {
+    return (this.#signal ??= new AbortController().signal)
+  }
+}
 
 /**
  * Checks immediately, then waits after each result that `until` rejects. Returns the first
@@ -35,26 +43,28 @@ export async function poll<T>(
   { every, until, signal }: PollOptions<T>,
 ): Promise<T> {
   signal?.throwIfAborted()
-  const context: WorkContext = { signal: signal ?? new AbortController().signal }
-  const delayAfter = delaysOf(every)
-  const check = async (): Promise<{ value: T; accepted: boolean }> => {
-    const value = await work(context)
-    signal?.throwIfAborted()
-    return { value, accepted: await until(value) }
-  }
-  for (let checks = 1; ; checks += 1) {
-    signal?.throwIfAborted()
-    const { value, accepted } = await (signal ? interruptible(signal, check) : check())
-    signal?.throwIfAborted()
-    if (accepted) return value
-    let delay: number
-    try {
-      delay = delayAfter(value, checks)
-    } finally {
+  const context = new PollContext(signal)
+  const check = async (): Promise<T> => work(context)
+  try {
+    const delayAfter = delaysOf(every)
+    for (let checks = 1; ; checks += 1) {
       signal?.throwIfAborted()
+      const value = await (signal ? interruptible(signal, check) : work(context))
+      signal?.throwIfAborted()
+      const answer = until(value)
+      const accepted =
+        typeof answer === 'boolean'
+          ? answer
+          : await (signal ? interruptible(signal, () => answer) : answer)
+      if (accepted) return value
+      signal?.throwIfAborted()
+      const delay = delayAfter(value, checks)
+      signal?.throwIfAborted()
+      // Even a zero delay gives timers a turn, so immediate checks cannot starve cancellation.
+      await pause(delay, signal)
     }
-    // Even a zero delay gives timers a turn, so immediate checks cannot starve cancellation.
-    await pause(delay, signal)
+  } finally {
+    signal?.throwIfAborted()
   }
 }
 
@@ -77,20 +87,22 @@ function delaysOf<T>(every: PollInterval<T>): (value: T, checks: number) => numb
   }
 }
 
-async function interruptible<T>(signal: AbortSignal, check: () => Promise<T>): Promise<T> {
+async function interruptible<T>(signal: AbortSignal, check: () => PromiseLike<T>): Promise<T> {
   const { promise, resolve, reject } = Promise.withResolvers<T>()
-  const unsubscribe = onAbort(signal, () => reject(signal.reason))
+  const abort = (): void => reject(signal.reason)
+  const unsubscribe = signal.aborted ? undefined : onExternalAbort(signal, abort)
+  if (signal.aborted) abort()
   try {
-    void check().then(resolve, reject)
+    void Promise.resolve(check()).then(resolve, reject)
     return await promise
   } finally {
-    unsubscribe()
+    unsubscribe?.()
   }
 }
 
 async function pause(delay: number, signal: AbortSignal | undefined): Promise<void> {
   const { promise, resolve, reject } = Promise.withResolvers<void>()
-  const unsubscribe = signal && onAbort(signal, () => reject(signal.reason))
+  const unsubscribe = signal && onExternalAbort(signal, () => reject(signal.reason))
   const timer = new Countdown(delay, resolve)
   try {
     await promise
