@@ -99,9 +99,9 @@ export function stockFrom(send: Send): (product: string) => Promise<string> {
   return stock.wrap(({ signal }, product: string) => send(`/stock/${product}`, signal))
 }
 
-/** Tells what went wrong in each of the last three tries. */
+/** Tells what went wrong in each of the last two tries. */
 export function importFrom(send: Send): (file: string) => Promise<string> {
-  const importing = retry({ retries: 9, delay: '1ms', throws: allErrors({ keep: 3 }) })
+  const importing = retry({ retries: 3, throws: allErrors({ keep: 2 }) })
   return importing.wrap(({ signal }, file: string) => send(`/imports/${file}`, signal))
 }
 

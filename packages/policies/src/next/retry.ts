@@ -24,6 +24,7 @@ export interface RetryOptions<Thrown = unknown> {
    * Chooses what the caller gets if the retry gives up. By default, the last error. Called after each
    * failed try, like the callback of `Array.reduce`: `soFar` is what it returned for the try before,
    * or undefined after the first. Use `allErrors()` to get every error.
+   * It must answer at once. If it throws, the retry ends with that error.
    */
   readonly throws?: ((soFar: Thrown | undefined, error: unknown) => Thrown) | undefined
 }

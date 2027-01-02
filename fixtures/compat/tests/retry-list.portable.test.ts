@@ -79,8 +79,8 @@ it('throws an error of the application, or the latest few', async () => {
   const failed = await caught(importFrom(() => Promise.reject(new Error(`${(calls += 1)}`)))('a'))
   expect(failed instanceof AggregateError).toBe(true)
   expect(failed).toMatchObject({
-    errors: [{ message: '8' }, { message: '9' }, { message: '10' }],
-    cause: { message: '10' },
+    errors: [{ message: '3' }, { message: '4' }],
+    cause: { message: '4' },
   })
 })
 

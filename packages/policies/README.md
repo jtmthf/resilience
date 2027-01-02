@@ -682,7 +682,7 @@ export async function nameOf(load: (id: string) => Promise<Customer>, id: string
 
 - `run(work, { signal })` runs work now, and `wrap(work)` returns a function. Work receives its
   context first and its inputs after it. Annotate the types of the inputs; the rest is inferred.
-- Errors from the work arrive unchanged. A caller who cancels gets the reason they gave.
+- Errors from the work arrive unchanged, unless a piece replaces them. A caller who cancels gets the reason they gave.
 - `timeout` takes a duration, or a function that is asked each time a call gets there. For a deadline
   set elsewhere, use `timeout(() => deadline.remaining())`. Undefined means no limit, and with no time
   left nothing starts.
@@ -837,9 +837,9 @@ export function stockFrom(send: Send): (product: string) => Promise<string> {
   return stock.wrap(({ signal }, product: string) => send(`/stock/${product}`, signal))
 }
 
-/** Tells what went wrong in each of the last three tries. */
+/** Tells what went wrong in each of the last two tries. */
 export function importFrom(send: Send): (file: string) => Promise<string> {
-  const importing = retry({ retries: 9, delay: '1ms', throws: allErrors({ keep: 3 }) })
+  const importing = retry({ retries: 3, throws: allErrors({ keep: 2 }) })
   return importing.wrap(({ signal }, file: string) => send(`/imports/${file}`, signal))
 }
 ```
@@ -854,6 +854,10 @@ export function importFrom(send: Send): (file: string) => Promise<string> {
 - `shouldRetry` and `delay` still receive the error of the try. So does a `timeout` around the `retry`,
   as the `cause` of its `TimeoutError`.
 - A caller who cancels gets their own reason, and `throws` is not called for it.
+- `throws` answers at once. A promise that it returns would itself be thrown. If it throws, the retry
+  ends with that error.
+- Pieces around the `retry` see only the error that `throws` chose. Another `retry` there would also
+  repeat a refusal that is hidden inside it.
 
 ### A step of your own
 
