@@ -127,9 +127,6 @@ it.each(lists)('stops following the caller once the work has stopped in %s', asy
     signal = own
   }
   await list.run(work, { signal: controller.signal })
-  await new Promise<void>((resolve) => {
-    setTimeout(resolve, 0)
-  })
   controller.abort()
   expect(signal?.aborted).toBe(false)
 })

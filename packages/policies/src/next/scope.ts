@@ -19,6 +19,10 @@ export class Scope<T> {
   #controller: AbortController | undefined
   #cancellation: { readonly reason: unknown } | undefined
   #onCancel: ((reason: unknown) => void) | undefined
+  #isDetached = false
+  #onDetached: (() => void) | undefined
+  /** A time limit for the result, which ends with it. */
+  countdown: { stop(): void } | undefined
 
   constructor(call: Call<T>, parent?: Scope<T>) {
     this.call = call
@@ -57,7 +61,7 @@ export class Scope<T> {
 
   /** Whether something outside this scope can still cancel it. */
   get isAttached(): boolean {
-    if (this.#cancellation) return false
+    if (this.#isDetached || this.#cancellation) return false
     return this.#stopFollowing !== undefined || this.#parent?.isCancellable === true
   }
 
@@ -75,16 +79,38 @@ export class Scope<T> {
   /** Cancels this scope and its branches. Only the first reason counts. */
   cancel(reason: unknown): void {
     if (this.#cancellation) return
-    this.#cancellation = { reason }
+    const cancelled: Scope<T>[] = []
+    this.#record({ reason }, cancelled)
+    // Listeners run only now, when none of the branches can start anything more.
+    for (const scope of cancelled.reverse()) scope.#notify(reason)
+  }
+
+  #record(cancellation: { readonly reason: unknown }, cancelled: Scope<T>[]): void {
+    this.#cancellation = cancellation
+    cancelled.push(this)
+    if (this.#branches) for (const branch of this.#branches) branch.#record(cancellation, cancelled)
     this.detach()
+  }
+
+  #notify(reason: unknown): void {
+    this.countdown?.stop()
     this.#onCancel?.(reason)
-    if (this.#branches) for (const branch of this.#branches) branch.cancel(reason)
     this.#controller?.abort(reason)
   }
 
-  /** Call once nothing in the scope runs, so that a longer-lived parent or signal forgets it. */
+  /** Call once nothing in the scope can be cancelled, so that a longer-lived one forgets it. */
   detach(): void {
+    this.#isDetached = true
     this.#stopFollowing?.()
     if (this.#parent !== undefined) this.#parent.#branches?.delete(this)
+    this.#onDetached?.()
+  }
+
+  /** Resolves once the scope is detached, which cancelling it also does. */
+  get detached(): Promise<void> {
+    if (this.#isDetached) return Promise.resolve()
+    const { promise, resolve } = Promise.withResolvers<void>()
+    this.#onDetached = resolve
+    return promise
   }
 }

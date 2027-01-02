@@ -40,9 +40,9 @@ const limits: readonly (readonly [kilobytes: number, names: string])[] = [
 const nextEntryPoint = '@resiliencejs/policies/next'
 const nextLimits: typeof limits = [
   [0.5, 'TimeoutError StepEndedError'],
-  [1.5, 'policy'],
-  [2, 'custom'],
-  [2.5, 'timeout'],
+  [1.75, 'policy'],
+  [2.25, 'custom'],
+  [2.75, 'timeout'],
 ]
 const limitsOf = (entryPoint: string) => (entryPoint === nextEntryPoint ? nextLimits : limits)
 const namesIn = (rows: typeof limits) => rows.flatMap(([, names]) => names.split(' '))

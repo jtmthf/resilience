@@ -722,7 +722,8 @@ export function counting(): { readonly step: Policy; readonly running: () => num
 
 - `signal`, which aborts when the step should stop.
 - `operation`, the same object for every try of one call. Use it as a `WeakMap` key.
-- `preventRetry()`, which forbids running the work of this call again, and `retryPrevented`, which
-  says whether any step did. Check it before you call `next` again.
+- `preventRetry()`, which tells every step of this call not to run the work again, and
+  `retryPrevented`, which says whether any step did. Check it before you call `next` again.
 
-Once a step has returned its result, `next` refuses with a `StepEndedError`.
+A context creates its members when they are read, so spreading it, as in `{ ...context }`, leaves
+them out. Pass `signal` itself. Once a step has returned its result, `next` refuses with a `StepEndedError`.

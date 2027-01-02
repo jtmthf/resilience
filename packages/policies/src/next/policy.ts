@@ -3,7 +3,7 @@ import { Call, type WorkContext } from './call.js'
 import { InterruptibleRun } from './interruptible-run.js'
 import { enterWork, guarded, type Enter, type Layer } from './run.js'
 import { Scope } from './scope.js'
-import { startCall, type StartedCall } from './started-call.js'
+import { startedCall, type StartedCall } from './started-call.js'
 
 export interface RunOptions {
   /** Cancels the call when it aborts. The caller then gets the reason of the signal. */
@@ -57,8 +57,10 @@ export class Policy {
     return Object.assign(
       (...inputs: Inputs): Promise<Awaited<Result>> => this.#enter(scopeOf(inputs)).result,
       {
-        start: (...inputs: Inputs): StartedCall<Awaited<Result>> =>
-          startCall(this.#enter, scopeOf(inputs).branch()),
+        start: (...inputs: Inputs): StartedCall<Awaited<Result>> => {
+          const scope = scopeOf(inputs).branch()
+          return startedCall(new InterruptibleRun(this.#enter, scope), scope)
+        },
       },
     )
   }

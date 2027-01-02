@@ -5,20 +5,35 @@ import type { Scope } from './scope.js'
 export class InterruptibleRun<T> implements Run<T> {
   readonly result: Promise<T>
   readonly #inner: Run<T>
+  readonly #scope: Scope<T>
 
   constructor(enter: Enter, scope: Scope<T>) {
     const { promise, resolve, reject } = Promise.withResolvers<T>()
     this.result = promise
+    this.#scope = scope
     if (scope.cancellation) reject(scope.cancellation.reason)
     else scope.onCancel(reject)
     const inner = enter(scope)
     this.#inner = inner
-    inner.result.then(resolve, reject)
-    // Work can outlive a result that settled before anything cancelled it, so wait until it stops.
-    if (scope.isAttached) void inner.stopped.then(() => scope.detach())
+    // Asked for before the result, so that the caller's signal is forgotten before they hear it.
+    if (scope.isAttached) void inner.released.then(() => scope.detach())
+    inner.result.then(
+      (value) => {
+        scope.countdown?.stop()
+        resolve(value)
+      },
+      (error: unknown) => {
+        scope.countdown?.stop()
+        reject(error)
+      },
+    )
   }
 
   get stopped(): Promise<PromiseSettledResult<T>> {
     return this.#inner.stopped
+  }
+
+  get released(): Promise<unknown> {
+    return this.#scope.detached
   }
 }

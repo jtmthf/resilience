@@ -257,3 +257,67 @@ it('does not cancel a try that has stopped along with the one that runs', () =>
     expect(CancellationError.is(await caught(call.result))).toBe(true)
     expect(signals.map(({ aborted }) => aborted)).toEqual([false, true])
   }))
+
+it.each([
+  ['succeeded', false],
+  ['failed', true],
+])('tells that work %s late, even if the step tried again in vain', (_, fails) =>
+  withVirtualTime(async (time) => {
+    const error = new Error('late')
+    const stubborn = custom((next) => next().catch(() => next()))
+    let calls = 0
+    const call = policy(timeout('1s'), stubborn)
+      .wrap(async () => {
+        calls += 1
+        await time.sleep(3_000, undefined)
+        if (fails) throw error
+        return 'late'
+      })
+      .start()
+    await time.advance(3_000)
+    expect(await call.stopped).toEqual(
+      fails ? { status: 'rejected', reason: error } : { status: 'fulfilled', value: 'late' },
+    )
+    expect(calls).toBe(1)
+  }),
+)
+
+it('prefers the late success of one try to the late failure of another', () =>
+  withVirtualTime(async (time) => {
+    const both = custom((next) => Promise.all([next(), next()]).then(([first]) => first))
+    let calls = 0
+    const call = policy(timeout('1s'), both)
+      .wrap(async () => {
+        calls += 1
+        if (calls === 1) return time.sleep(2_000, 'late')
+        await time.sleep(3_000, undefined)
+        throw new Error('down')
+      })
+      .start()
+    await time.advance(3_000)
+    expect(await call.stopped).toEqual({ status: 'fulfilled', value: 'late' })
+  }))
+
+it('starts nothing from a listener that hears of the cancellation first', async () => {
+  const controller = new AbortController()
+  const nexts: (() => Promise<unknown>)[] = []
+  const inner = custom((next) => {
+    nexts.push(next)
+    return next()
+  })
+  const both = custom((next) => Promise.race([next(), next()]))
+  let calls = 0
+  const result = policy(both, inner).run(
+    ({ signal }) => {
+      calls += 1
+      signal.addEventListener('abort', () => {
+        for (const next of nexts) void next().catch(() => {})
+      })
+      return new Promise<never>(() => {})
+    },
+    { signal: controller.signal },
+  )
+  controller.abort('left')
+  expect(await caught(result)).toBe('left')
+  expect(calls).toBe(2)
+})

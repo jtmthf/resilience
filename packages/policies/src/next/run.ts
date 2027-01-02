@@ -6,6 +6,11 @@ export interface Run<T> {
   readonly result: Promise<T>
   /** How everything inside really ended, once nothing runs any more. Never rejects. */
   readonly stopped: Promise<PromiseSettledResult<T>>
+  /**
+   * Resolves once cancelling the scope outside would reach nothing more, because everything inside
+   * has stopped or was already cancelled. Work that ignores its signal can still be running.
+   */
+  readonly released: Promise<unknown>
 }
 
 export type Enter = <T>(scope: Scope<T>) => Run<T>
@@ -22,6 +27,10 @@ class DirectRun<T> implements Run<T> {
   }
 
   get stopped(): Promise<PromiseSettledResult<T>> {
+    return settled(this.result)
+  }
+
+  get released(): Promise<unknown> {
     return settled(this.result)
   }
 }

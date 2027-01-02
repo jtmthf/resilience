@@ -32,7 +32,7 @@ Run `pnpm test` for the local Node.js suite. Run `pnpm check:compat` to build wo
 | `*.portable.test.ts`                                       | Node.js, Chromium, workerd, Bun, Deno        | `describe`, `it` and `expect` from `@fixture/test-runner`  |
 | `*.vitest.test.ts`                                         | Node.js, Chromium, workerd                   | `vitest` for mocks, spies or fake timers                   |
 | `*.node.test.ts`                                           | Node.js                                      | `vitest` for Node-specific checks such as signal retention |
-| `types.test.ts`                                            | Workspace TypeScript and local Node.js suite | `vitest` for type assertions                               |
+| `*types.test.ts`                                           | Workspace TypeScript and local Node.js suite | `vitest` for type assertions                               |
 
 Start with a portable test. Examples include the [deadline properties](../packages/time/tests/deadline.property.portable.test.ts), [seeded reference vectors](../packages/schedule/tests/seeded-random.portable.test.ts) and [scope stress test](../packages/cancellation/tests/with-scope.portable.test.ts). Keep host-specific assertions in separate files so all other cases still run on every host.
 

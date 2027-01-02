@@ -3,7 +3,7 @@ import { InterruptibleRun } from './interruptible-run.js'
 import { Policy } from './policy.js'
 import { settled, type Enter, type Run } from './run.js'
 import type { Scope } from './scope.js'
-import { startCall, type StartedCall } from './started-call.js'
+import { startedCall, type StartedCall } from './started-call.js'
 import { StepEndedError } from './step-ended-error.js'
 
 /** Runs what a step protects: the rest of the list and the work. */
@@ -17,9 +17,12 @@ export interface Next<T> {
 export interface StepContext extends WorkContext {
   /** The same object for every try of one call. Use it as a `WeakMap` key for state of your own. */
   readonly operation: object
-  /** Forbids every step of this call to run the work again, for example after an unsafe write. */
+  /**
+   * Tells every step of this call not to run the work again, for example after an unsafe write. A
+   * step that repeats has to check `retryPrevented`.
+   */
   readonly preventRetry: () => void
-  /** Whether a step forbade repetition. Check it before you call `next` again. */
+  /** Whether any step prevented repetition. Check it before you call `next` again. */
   readonly retryPrevented: boolean
 }
 
@@ -38,7 +41,10 @@ export interface StepContext extends WorkContext {
  * ```
  */
 export function custom(step: Step): Policy {
-  return new Policy((next) => (scope) => new StepRun({ step, next }, scope))
+  return new Policy((next) => {
+    const around = { step, next }
+    return (scope) => new StepRun(around, scope)
+  })
 }
 
 type Step = <T>(next: Next<T>, context: StepContext) => T | PromiseLike<T>
@@ -61,32 +67,49 @@ class StepRun<T> implements Run<T> {
     }
     const start = (): StartedCall<T> => {
       if (this.#ended) throw new StepEndedError()
-      const call = startCall(enter, scope.branch())
-      this.#runs.push(call)
-      return call
+      const branch = scope.branch()
+      const run = new InterruptibleRun(enter, branch)
+      this.#runs.push(run)
+      return startedCall(run, branch)
     }
-    const runStep = async (): Promise<T> =>
-      step(Object.assign(next, { start }), new StepView(scope))
-    const end = (): void => {
+    this.result = this.#settle(step, { next: Object.assign(next, { start }), scope })
+  }
+
+  async #settle(
+    step: Step,
+    { next, scope }: { readonly next: Next<T>; readonly scope: Scope<T> },
+  ): Promise<T> {
+    try {
+      return await step(next, new StepView(scope))
+    } finally {
       this.#ended = true
     }
-    this.result = runStep()
-    this.result.then(end, end)
   }
 
   get stopped(): Promise<PromiseSettledResult<T>> {
     return settled(this.result).then((own) => this.#howItEnded(own))
   }
 
-  /** A failure that the step only passed on ends as the work behind it does, perhaps in success. */
+  get released(): Promise<unknown> {
+    return settled(this.result).then(() => Promise.all(this.#runs.map(({ released }) => released)))
+  }
+
+  /**
+   * A failure that the step only passed on, such as a timeout, says less than how the work behind
+   * it ended. That can be a success, even if other runs failed or were refused after the timeout.
+   */
   async #howItEnded(own: PromiseSettledResult<T>): Promise<PromiseSettledResult<T>> {
     const results = await Promise.all(this.#runs.map(({ result }) => settled(result)))
     const ends = await Promise.all(this.#runs.map(({ stopped }) => stopped))
     if (own.status === 'fulfilled') return own
-    const passedOn = results.findLastIndex(
-      (result) => result.status === 'rejected' && result.reason === own.reason,
+    const isOwn = (end: PromiseSettledResult<T> | undefined): boolean =>
+      end?.status === 'rejected' && end.reason === own.reason
+    const passedOn = ends.filter((_, index) => isOwn(results[index]))
+    return (
+      passedOn.find(({ status }) => status === 'fulfilled') ??
+      passedOn.findLast((end) => !isOwn(end)) ??
+      own
     )
-    return ends[passedOn] ?? own
   }
 }
 

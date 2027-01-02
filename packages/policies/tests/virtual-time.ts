@@ -16,7 +16,10 @@ export interface VirtualTime {
  */
 export async function withVirtualTime(test: (time: VirtualTime) => Promise<void>): Promise<void> {
   const clock: VirtualClock = createVirtualClock()
-  const { setTimeout: realSet, clearTimeout: realClear } = globalThis
+  const { setTimeout: realSet, clearTimeout: realClear, performance: realPerformance } = globalThis
+  const replacePerformance = (value: Pick<Performance, 'now'>) =>
+    Object.defineProperty(globalThis, 'performance', { value, configurable: true, writable: true })
+  const now = () => Number(clock.monotonicNow().nanoseconds) / 1e6
   const handles = new Map<unknown, { cancel(): void }>()
   let latest = 0
   Object.assign(globalThis, {
@@ -29,9 +32,10 @@ export async function withVirtualTime(test: (time: VirtualTime) => Promise<void>
     },
     clearTimeout: (handle: unknown) => handles.get(handle)?.cancel(),
   })
+  replacePerformance({ now })
   try {
     await test({
-      now: () => Number(clock.monotonicNow().nanoseconds) / 1e6,
+      now,
       sleep: async (milliseconds, value) => {
         await clock.sleep(Duration.milliseconds(milliseconds))
         return value
@@ -42,6 +46,7 @@ export async function withVirtualTime(test: (time: VirtualTime) => Promise<void>
       },
     })
   } finally {
+    replacePerformance(realPerformance)
     Object.assign(globalThis, { setTimeout: realSet, clearTimeout: realClear })
   }
 }

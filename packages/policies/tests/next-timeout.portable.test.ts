@@ -165,3 +165,16 @@ it('reports a mistake in a fixed limit at once, and in a function to the caller'
 it('rounds a limit up, so that a short one still lets work start', async () => {
   expect(await timeout('1us').run(() => 'done')).toBe('done')
 })
+
+it('waits for the clock when the host fires a timer early', () =>
+  withVirtualTime(async (time) => {
+    const start = globalThis.setTimeout
+    const startEarly = (callback: () => void, milliseconds: number) =>
+      start(callback, Math.max(1, milliseconds - 5))
+    Object.assign(globalThis, { setTimeout: startEarly })
+    let heardAt: number | undefined
+    const error = caught(timeout('1s').run(() => new Promise<never>(() => {})))
+    void error.then(() => (heardAt = time.now()))
+    await time.advance(2_000)
+    expect(heardAt).toBe(1_000)
+  }))

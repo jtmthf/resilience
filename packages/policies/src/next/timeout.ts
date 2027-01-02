@@ -26,11 +26,8 @@ export function timeout(limit: TimeoutLimit): Policy {
     const milliseconds = typeof limit === 'function' ? askLimit(limit) : fixed
     if (milliseconds === undefined) return next(outer)
     const scope = outer.branch()
-    const countdown = new Countdown(scope, milliseconds)
-    const run = new InterruptibleRun(next, scope)
-    const stop = (): void => countdown.stop()
-    run.result.then(stop, stop)
-    return run
+    scope.countdown = new Countdown(scope, milliseconds)
+    return new InterruptibleRun(next, scope)
   })
 }
 
@@ -55,11 +52,13 @@ const LONGEST_TIMER = 2 ** 31 - 1
 class Countdown {
   readonly #scope: Scope<unknown>
   readonly #milliseconds: number
+  readonly #target: number
   #timer: ReturnType<typeof setTimeout> | undefined
 
   constructor(scope: Scope<unknown>, milliseconds: number) {
     this.#scope = scope
     this.#milliseconds = milliseconds
+    this.#target = performance.now() + milliseconds
     this.#wait(milliseconds)
   }
 
@@ -68,8 +67,11 @@ class Countdown {
       this.#scope.cancel(new TimeoutError(`The call timed out after ${this.#milliseconds} ms`))
       return
     }
-    const next = Math.min(left, LONGEST_TIMER)
-    this.#timer = setTimeout(() => this.#wait(left - next), next)
+    // A host can fire a timer early, so ask the clock whether the time is really up.
+    this.#timer = setTimeout(
+      () => this.#wait(this.#target - performance.now()),
+      Math.min(Math.ceil(left), LONGEST_TIMER),
+    )
   }
 
   stop(): void {
