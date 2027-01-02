@@ -1268,7 +1268,7 @@ failed. Put whatever a component uses in a later stage than the component itself
 - `cancel` only asks. The component has finished once `stop` has, and `cancel` too if it returns a promise.
 - The `close()` of a Node.js HTTP server does not return a promise, so the compiler refuses it here. Use
   `() => httpServer[Symbol.asyncDispose]()`, or wrap its callback in a promise.
-- A component whose value is `undefined` is left out. Names have to be unique across all stages.
+- Each stage is a plain object. A component whose value is `undefined` is left out. Names have to be unique across all stages.
 - A component must not wait for `quiescence` before it finishes, because that waits for the component. Waiting for
   `run()` holds the shutdown up until both budgets are over.
 

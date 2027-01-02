@@ -48,6 +48,16 @@ export class Participant<Name extends string> {
 }
 
 /**
+ * Whether nothing but its own properties can hold a component. Those of a function, a list or an
+ * instance with methods would go unnoticed. Plain objects of another realm count as well.
+ */
+function isPlainObject(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false
+  const prototype: unknown = Object.getPrototypeOf(value)
+  return prototype === null || Object.getPrototypeOf(prototype) === null
+}
+
+/**
  * The stages that have components.
  *
  * @throws {TypeError} if the stages are invalid or two components share a name.
@@ -61,10 +71,8 @@ export function participantsOf<Name extends string>(
   const names = new Set<string>()
   return stages
     .map((stage) => {
-      const given: unknown = stage
-      // A function or a list has no names, so its components would go unnoticed.
-      if (typeof given !== 'object' || given === null || Array.isArray(given)) {
-        throw new TypeError('Expected a stage to be an object with a name for each component')
+      if (!isPlainObject(stage)) {
+        throw new TypeError('Expected a stage to be a plain object with a name for each component')
       }
       const participants: Participant<Name>[] = []
       for (const name in stage) {

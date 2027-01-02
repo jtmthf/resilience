@@ -212,6 +212,11 @@ describe('the budgets of a shutdown', () => {
   })
 })
 
+/** Its method is not a property of the object, so nothing would list it. */
+class Services {
+  server(): void {}
+}
+
 it.each([
   ['grace', { grace: '10 parsecs' }, RangeError],
   ['cancellationWait', { cancellationWait: 2 }, TypeError],
@@ -220,7 +225,8 @@ it.each([
   ['stages', { stages: { server: () => {} } }, TypeError],
   ['a stage without names', { stages: [() => {}] }, TypeError],
   ['a stage that is a list', { stages: [[() => {}]] }, TypeError],
-  ['an empty stage', { stages: [null] }, TypeError],
+  ['a null stage', { stages: [null] }, TypeError],
+  ['a stage with methods', { stages: [new Services()] }, TypeError],
   ['a component', { stages: [{ server: 'close' }] }, TypeError],
   ['stop', { stages: [{ server: { cancel: () => {} } }] }, TypeError],
   ['cancel', { stages: [{ server: { stop: () => {}, cancel: true } }] }, TypeError],
