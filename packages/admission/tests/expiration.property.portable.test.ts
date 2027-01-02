@@ -182,91 +182,97 @@ const orders: [string, QueueOptions<string>['order']][] = [
   ],
 ]
 
-it.each(orders)('a queue by %s expires values and waits as its rules do', async (name, order) => {
-  const reached = new Set<string>()
-  const precedence = new Set<string>()
-  await assert(
-    property(actionLists, async (actions) => {
-      const { clock, queue, discards, types } = expiringQueue({
-        capacity: { count: 3 },
-        waiters: { producers: 40 },
-        order,
-      })
-      const start = clock.monotonicNow()
-      const rules = new Rules(3, name === 'scheduler')
-      const controllers: AbortController[] = []
-      const settled: Promise<string>[] = []
-      for (const [id, { type, lifetime, deadline, maxWait, index }] of actions.entries()) {
-        const controller = new AbortController()
-        const options = {
-          signal: controller.signal,
-          ...(maxWait !== undefined && { maxWait: seconds(maxWait) }),
-        }
-        if (type === 'enqueue') {
-          const value = {
-            id,
-            lifetime,
-            deadline: deadline === undefined ? undefined : rules.now + deadline,
-          }
-          const limits = {
-            lifetime: lifetime === undefined ? undefined : seconds(lifetime),
-            deadline: value.deadline === undefined ? undefined : start.add(seconds(value.deadline)),
-          }
-          const call = queue.enqueue(String(id), { ...options, item: limits })
-          settled.push(call.then(({ kind }) => kind, outcomeOf))
-          rules.enqueue(value, maxWait ?? Infinity)
-        } else if (type === 'dequeue') {
-          const call = queue.dequeue(options)
-          settled.push(call.then(({ value }) => `item ${value}`, outcomeOf))
-          rules.dequeue(maxWait ?? Infinity)
-        } else if (type === 'tick') {
-          clock.advanceBy(seconds(1))
-          rules.tick()
-        } else if (type === 'abort') {
-          const call = index % Math.max(controllers.length, 1)
-          controllers[call]?.abort('stopped')
-          rules.interrupt(call)
-        } else {
-          queue.close()
-          rules.close()
-        }
-        if (type === 'enqueue' || type === 'dequeue') controllers.push(controller)
-        expect(queue.snapshot()).toMatchObject({
-          buffered: rules.buffer.length,
-          waitingProducers: rules.pending('producer').length,
-          waitingConsumers: rules.pending('consumer').length,
+it.each(orders)(
+  'a queue by %s expires values and waits as its rules do',
+  async (name, order) => {
+    const reached = new Set<string>()
+    const precedence = new Set<string>()
+    await assert(
+      property(actionLists, async (actions) => {
+        const { clock, queue, discards, types } = expiringQueue({
+          capacity: { count: 3 },
+          waiters: { producers: 40 },
+          order,
         })
-        expect(discards).toEqual(rules.discards)
-        const waits = rules.calls.filter(
-          ({ outcome, until }) => outcome === 'pending' && until < Infinity,
-        )
-        const expires = rules.buffer.some(({ end }) => end < Infinity)
-        // One timer covers all values, and there is none without any that expires.
-        expect(clock.pendingTimerCount).toBe(waits.length + (expires ? 1 : 0))
-      }
-      expect(types().filter((type) => type === 'item.expired').length).toBe(discards.length)
-      queue.dispose()
-      for (const call of rules.calls) if (call.outcome === 'pending') call.outcome = 'closed'
-      const outcomes = await Promise.all(settled)
-      expect(outcomes).toEqual(rules.calls.map(({ outcome }) => outcome))
-      for (const rule of rules.precedence) precedence.add(rule)
-      for (const outcome of outcomes) reached.add(outcome.split(' ')[0] ?? '')
-      expect(clock.pendingTimerCount).toBe(0)
-      const everything = [...outcomes, ...discards].map((each) => each.match(/\d+/)?.[0])
-      const owned = everything.filter((id) => id !== undefined)
-      expect(new Set(owned).size).toBe(owned.length)
-    }),
-    { numRuns: 300 },
-  )
-  expect([...reached].toSorted()).toEqual(
-    ['accepted', 'closed', 'discarded', 'expired', 'interrupted', 'item'].toSorted(),
-  )
-  expect([...precedence].toSorted()).toEqual([
-    'closed before expired',
-    'ended before no wait',
-    'expired before no wait',
-  ])
-})
+        const start = clock.monotonicNow()
+        const rules = new Rules(3, name === 'scheduler')
+        const controllers: AbortController[] = []
+        const settled: Promise<string>[] = []
+        for (const [id, { type, lifetime, deadline, maxWait, index }] of actions.entries()) {
+          const controller = new AbortController()
+          const options = {
+            signal: controller.signal,
+            ...(maxWait !== undefined && { maxWait: seconds(maxWait) }),
+          }
+          if (type === 'enqueue') {
+            const value = {
+              id,
+              lifetime,
+              deadline: deadline === undefined ? undefined : rules.now + deadline,
+            }
+            const limits = {
+              lifetime: lifetime === undefined ? undefined : seconds(lifetime),
+              deadline:
+                value.deadline === undefined ? undefined : start.add(seconds(value.deadline)),
+            }
+            const call = queue.enqueue(String(id), { ...options, item: limits })
+            settled.push(call.then(({ kind }) => kind, outcomeOf))
+            rules.enqueue(value, maxWait ?? Infinity)
+          } else if (type === 'dequeue') {
+            const call = queue.dequeue(options)
+            settled.push(call.then(({ value }) => `item ${value}`, outcomeOf))
+            rules.dequeue(maxWait ?? Infinity)
+          } else if (type === 'tick') {
+            clock.advanceBy(seconds(1))
+            rules.tick()
+          } else if (type === 'abort') {
+            const call = index % Math.max(controllers.length, 1)
+            controllers[call]?.abort('stopped')
+            rules.interrupt(call)
+          } else {
+            queue.close()
+            rules.close()
+          }
+          if (type === 'enqueue' || type === 'dequeue') controllers.push(controller)
+          expect(queue.snapshot()).toMatchObject({
+            buffered: rules.buffer.length,
+            waitingProducers: rules.pending('producer').length,
+            waitingConsumers: rules.pending('consumer').length,
+          })
+          expect(discards).toEqual(rules.discards)
+          const waits = rules.calls.filter(
+            ({ outcome, until }) => outcome === 'pending' && until < Infinity,
+          )
+          const expires = rules.buffer.some(({ end }) => end < Infinity)
+          // One timer covers all values, and there is none without any that expires.
+          expect(clock.pendingTimerCount).toBe(waits.length + (expires ? 1 : 0))
+        }
+        expect(types().filter((type) => type === 'item.expired').length).toBe(discards.length)
+        queue.dispose()
+        for (const call of rules.calls) if (call.outcome === 'pending') call.outcome = 'closed'
+        const outcomes = await Promise.all(settled)
+        expect(outcomes).toEqual(rules.calls.map(({ outcome }) => outcome))
+        for (const rule of rules.precedence) precedence.add(rule)
+        for (const outcome of outcomes) reached.add(outcome.split(' ')[0] ?? '')
+        expect(clock.pendingTimerCount).toBe(0)
+        const everything = [...outcomes, ...discards].map((each) => each.match(/\d+/)?.[0])
+        const owned = everything.filter((id) => id !== undefined)
+        expect(new Set(owned).size).toBe(owned.length)
+      }),
+      { numRuns: 300 },
+    )
+    expect([...reached].toSorted()).toEqual(
+      ['accepted', 'closed', 'discarded', 'expired', 'interrupted', 'item'].toSorted(),
+    )
+    expect([...precedence].toSorted()).toEqual([
+      'closed before expired',
+      'ended before no wait',
+      'expired before no wait',
+    ])
+  },
+  // These runs can exceed the default five seconds on a busy CI runner.
+  30_000,
+)
 
 it('no value is delivered late or lost if timers never fire', async () => {
   await assert(

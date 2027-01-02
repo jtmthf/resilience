@@ -23,7 +23,7 @@ Install [mise](https://mise.jdx.dev) and run from the workspace root. The first 
 pnpm check:models
 ```
 
-This runs every configuration, including `*.large.cfg`, just as [CI](../.github/workflows/models.yml) does. Four single-worker checks run at a time. The large checks then run one at a time with all available cores. Name one or more configurations to see the full output, including any counterexample.
+This runs every configuration, including `*.large.cfg`, just as [CI](../.github/workflows/models.yml) does. Four single-worker checks run at a time. The large checks then run one at a time with all available cores. CI splits the configurations between several jobs. Repeat one with `pnpm check:models --shard 1/3`. Name one or more configurations to see the full output, including any counterexample.
 
 ```sh
 pnpm check:models models/semaphore/Permit.lose-grant.cfg
