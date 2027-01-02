@@ -1,0 +1,37 @@
+---
+title: poll
+description: Check a background job until it finishes, with a delay between checks and an optional limit on the total wait.
+related:
+  - /reference/timeout
+  - /reference/retry
+  - /reference/policy
+api:
+  entry: '@resiliencejs/policies/next'
+  names: [poll, PollOptions, PollInterval, PollingExhaustedError]
+---
+
+`poll(work, options)` checks immediately and returns the first result that `until` accepts. If a check fails, the poll rejects with its error.
+
+<include meta='title="poll-list-example.ts"'>
+  ../../../../fixtures/compat/tests/poll-list-example.ts
+</include>
+
+The retry can repeat a failed check once. The outer timeout gives the whole poll five seconds, including retries and waits. To limit each check separately, call `timeout(...).run` inside the check.
+
+<include>../../.generated/api/poll.mdx</include>
+
+| Option   | Meaning                                                                                                                                                                                        |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `every`  | A duration such as `'1s'`, a function of the latest result and the one-based check count, or a schedule that receives the latest result. The wait starts after the check and predicate finish. |
+| `until`  | Returns a boolean or a promise of one for each successful check.                                                                                                                               |
+| `signal` | Cancels both checks and waits. The poll rejects with the signal's reason. Pass the signal from the check's context to the work so it can stop too.                                             |
+
+Each poll gets a fresh schedule traversal. For an exact count, `fixed('1s').limit(29)` from `@resiliencejs/schedule` allows up to 30 checks, including the first. If a schedule stops before the predicate accepts a result, the poll throws `PollingExhaustedError`.
+
+| Error member                      | Meaning                                            |
+| --------------------------------- | -------------------------------------------------- |
+| `code`                            | `ERR_POLLING_EXHAUSTED`                            |
+| `lastValue`                       | The last successful check's result.                |
+| `observations`                    | The number of checks, including the first.         |
+| `elapsed`                         | The duration since the poll started its schedule.  |
+| `PollingExhaustedError.is(value)` | Recognizes the error across copies of the package. |

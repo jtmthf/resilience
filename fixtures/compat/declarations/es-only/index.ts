@@ -622,3 +622,21 @@ export function inferFallbackFromCallbacks(): true[] {
   ] = [true, true, true, true, true]
   return [...callbackChecks, ...checks]
 }
+
+export function pollWithInferredResult(): true {
+  const polled = list.poll(
+    async ({ signal }) => {
+      const contextSignal: Equal<typeof signal, list.WorkContext['signal']> = true
+      return { done: true, contextSignal }
+    },
+    {
+      every: (job, checks) => {
+        const callbackTypes: Equal<[typeof job.done, typeof checks], [boolean, number]> = true
+        return callbackTypes ? '1s' : '2s'
+      },
+      until: (job) => job.done,
+    },
+  )
+  const resultType: Equal<typeof polled, Promise<{ done: boolean; contextSignal: true }>> = true
+  return resultType
+}

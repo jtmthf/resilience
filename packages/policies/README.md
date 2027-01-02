@@ -645,7 +645,7 @@ A custom policy can choose from any number of pipelines with `next.through(pipel
 
 `@resiliencejs/policies/next` holds the start of
 [the API that will replace everything above](https://github.com/jtmthf/resilience/issues/296). It has
-`policy`, `timeout`, `retry`, `fallback` and `custom` so far, and can change in any release. The entry point goes away once
+`policy`, `timeout`, `retry`, `fallback`, `poll` and `custom` so far, and can change in any release. The entry point goes away once
 its contents replace the old ones.
 
 A policy is one list, outermost first. Each piece covers everything after it, and works alone too.
@@ -932,3 +932,19 @@ When moving from the current API to the ordered list, use `fallback(() => value)
 `fallbackValue(value)`. For a conditional fallback, check the error in the callback and throw it
 again if you want it to pass through. The ordered API treats thrown errors and rejected promises
 as failures.
+
+### Wait for a job to finish
+
+Use `poll` from `@resiliencejs/policies/next` to check a job immediately and return the first
+result that `until` accepts. See the [poll reference and job example](https://github.com/jtmthf/resilience/blob/main/apps/docs/content/reference/poll.mdx).
+
+When upgrading from the policy API:
+
+- Replace a poll with `interval` and `maxObservations` with `every` and an enclosing
+  `timeout` for a total time limit. For an exact count, use `every: fixed('1s').limit(29)`
+  from `@resiliencejs/schedule` for up to 30 checks. If the schedule stops before
+  `until` accepts a result, the poll throws `PollingExhaustedError` with the last result.
+- Pass an existing `schedule` as `every`. Every poll starts a fresh schedule driver.
+- Replace `repeat` with `collect` or `reduce` with a loop for a fixed number of calls,
+  or keep an array or running total inside the check when polling for a condition.
+  Keep the accumulator local to each invocation and update it after each successful check.

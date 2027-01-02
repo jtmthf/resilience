@@ -40,12 +40,13 @@ const limits: readonly (readonly [kilobytes: number, names: string])[] = [
 // The policies that replace those above, under the same names until the old ones are removed.
 const nextEntryPoint = '@resiliencejs/policies/next'
 const nextLimits: typeof limits = [
-  [0.5, 'TimeoutError StepEndedError RejectedError RepeatPreventedError'],
+  [0.5, 'TimeoutError StepEndedError RejectedError RepeatPreventedError PollingExhaustedError'],
   [0.5, 'allErrors'],
   [2, 'policy'],
   [2.25, 'fallback'],
   [2.5, 'custom'],
   [3, 'timeout'],
+  [3.5, 'poll'],
   // Over its budget of 2.5: reading exact durations takes 0.5, and using late successes, with tries
   // that can overlap or not, takes 0.7. Delays from a schedule, refusals and the shared allowance
   // take the rest.

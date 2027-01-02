@@ -19,4 +19,4 @@ export type {
   RepeatOptions,
 } from './repeat.js'
 export { poll, type PollEvent, type PollOptions } from './poll.js'
-export { PollingExhaustedError } from './polling-exhausted-error.js'
+export { PollingExhaustedError } from './next/polling-exhausted-error.js'

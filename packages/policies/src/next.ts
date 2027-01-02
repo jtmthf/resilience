@@ -1,6 +1,8 @@
 export { allErrors } from './next/all-errors.js'
 export { custom, type Next, type StepContext } from './next/custom.js'
 export { fallback } from './next/fallback.js'
+export { poll, type PollInterval, type PollOptions } from './next/poll.js'
+export { PollingExhaustedError } from './next/polling-exhausted-error.js'
 export {
   policy,
   type Policy,
