@@ -50,6 +50,33 @@ it.each<[string, Policy]>([
   expect(getEventListeners(signal, 'abort')).toEqual([])
 })
 
+it('lets a signal that lives on forget calls whose later try had copies', async () => {
+  const controller = new AbortController()
+  const copying = custom((next) => Promise.race([next(), next()]))
+  const list = policy(retry({ delay: '0s' }), timeout('5ms'), copying)
+  const inputs: WeakRef<object>[] = []
+  const call = async () => {
+    const input = {}
+    inputs.push(new WeakRef(input))
+    const slow = Promise.withResolvers<object>()
+    let calls = 0
+    const work = () => {
+      calls += 1
+      return calls === 3 ? Promise.resolve(input) : slow.promise
+    }
+    await list.run(work, { signal: controller.signal })
+    await turn()
+    slow.resolve({})
+  }
+  await Promise.all(Array.from({ length: 20 }, call))
+  await turn()
+  collect()
+  await turn()
+  expect(inputs.filter((input) => input.deref() !== undefined).length).toBeLessThanOrEqual(2)
+  // Still in use, so that only the calls could be forgotten.
+  controller.abort()
+})
+
 it.each<[string, Policy]>([
   ['an empty list', policy()],
   ['a timeout', timeout('1s')],
@@ -71,19 +98,39 @@ it.each<[string, Policy]>([
   expect(reported).toEqual([error])
 })
 
-it.each<[string, Policy]>([
-  ['alone', retry({ retries: Infinity, delay: '0s' })],
+it.each<[string, { list: Policy; hangs?: boolean }]>([
+  ['alone', { list: retry({ retries: Infinity, delay: '0s' }) }],
+  [
+    'while the first one hangs',
+    {
+      list: policy(retry({ retries: Infinity, delay: '0s' }), timeout('1m'), timeout('1ms')),
+      hangs: true,
+    },
+  ],
   [
     'around other pieces',
-    policy(timeout('1m'), passOn, retry({ retries: Infinity, delay: '0s' }), passOn, timeout('1m')),
+    {
+      list: policy(
+        timeout('1m'),
+        passOn,
+        retry({ retries: Infinity, delay: '0s' }),
+        passOn,
+        timeout('1m'),
+      ),
+    },
   ],
-])('keeps none of the failed tries of endless retries %s', async (_, list) => {
+])('keeps none of the failed tries of endless retries %s', async (_, { list, hangs = false }) => {
   const controller = new AbortController()
   const errors: WeakRef<Error>[] = []
   let heapAfterWarmUp = 0
   let growth = 0
+  let isFirst = true
   const result = list.run(
     () => {
+      if (hangs && isFirst) {
+        isFirst = false
+        return new Promise(() => {})
+      }
       const error = new Error('down')
       if (errors.length < 1_000) errors.push(new WeakRef(error))
       throw error

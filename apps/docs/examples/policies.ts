@@ -57,6 +57,13 @@ export function patient() {
   return read
 }
 
+export function unhurried() {
+  // #region no-overlap
+  const booking = policy(timeout('30s'), retry({ overlap: false }), timeout('5s'))
+  // #endregion
+  return booking
+}
+
 export function shared() {
   // #region shared
   const customers = policy(timeout('5s'), retry(), timeout('2s'))

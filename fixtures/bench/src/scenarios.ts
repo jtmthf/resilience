@@ -150,6 +150,19 @@ function recovering(): Run {
   }
 }
 
+/** The first call ignores its time limit and succeeds once the second has started, which hangs. */
+function succeedingLate(): Run {
+  const first = Promise.withResolvers<string>()
+  let attempts = 0
+  return () => {
+    workCalls++
+    attempts++
+    if (attempts === 1) return first.promise
+    first.resolve(VALUE)
+    return new Promise<never>(() => {})
+  }
+}
+
 function sleep(milliseconds: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, milliseconds)
@@ -201,6 +214,7 @@ const listTimeout = list.timeout(`${TIMEOUT_MS}ms`)
 const listNested = list.policy(listTimeout, list.policy(listTimeout))
 const listRetry = list.retry({ retries: RETRIES, delay: `${BACKOFF_MS}ms` })
 const listRetryTimeout = list.policy(listRetry, listTimeout)
+const listLate = list.policy(listRetry, list.timeout('1ms'))
 const listStep = list.custom((run) => run())
 const listWrapped = listTimeout.wrap(({ signal }) => succeedWithSignal(signal))
 const listStarted = listDirect.wrap(succeed)
@@ -1433,6 +1447,16 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
       'exponential-backoff': () => backOff(recovering(), backOffOptions),
       effect: () =>
         Effect.runPromise(attemptWithoutSignal(recovering()).pipe(Effect.retry(effectRetry))),
+    },
+  },
+  'retry-late': {
+    description:
+      'Retry after a 1 ms timeout, and use the late success of the first call, with 1,000 operations at once.',
+    expected: VALUE,
+    calls: 2,
+    concurrency: 1_000,
+    libraries: {
+      'resilience (list)': () => listLate.run(succeedingLate()),
     },
   },
   start: {

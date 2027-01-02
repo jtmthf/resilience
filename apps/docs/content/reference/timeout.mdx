@@ -46,9 +46,10 @@ Once the deadline has passed, new calls fail at once.
 
 <include>../../examples/policies.ts#handle</include>
 
-| Member                   | Meaning                                                                    |
-| ------------------------ | -------------------------------------------------------------------------- |
-| `TimeoutError.is(error)` | Whether this is a timeout, even from another installed copy of the package |
-| `error.code`             | `ERR_DEADLINE_EXCEEDED`                                                    |
+| Member                   | Meaning                                                                              |
+| ------------------------ | ------------------------------------------------------------------------------------ |
+| `TimeoutError.is(error)` | Whether this is a timeout, even from another installed copy of the package           |
+| `error.code`             | `ERR_DEADLINE_EXCEEDED`                                                              |
+| `error.cause`            | The error of the last failed try, if the timeout ended a [`retry`](/reference/retry) |
 
 To answer your caller at the limit and let the work finish, see [finish in the background](/reference/policy#finish-in-the-background).

@@ -1,6 +1,14 @@
 import { expect, it } from '@fixture/test-runner'
-import { policy, retry } from '@resiliencejs/policies/next'
-import { HttpError, loadReport, nextAddress, paymentsFrom } from './retry-list-example.ts'
+import { policy, retry, timeout, TimeoutError } from '@resiliencejs/policies/next'
+import {
+  bookingFrom,
+  HttpError,
+  loadReport,
+  nextAddress,
+  paymentsFrom,
+  reasonFor,
+  searchFrom,
+} from './retry-list-example.ts'
 
 const caught = (promise: Promise<unknown>) => promise.catch((error: unknown) => error)
 
@@ -24,6 +32,39 @@ it('chooses what to retry and when, and never repeats a charge', async () => {
   expect(sent).toEqual(['/payments/7', '/payments/7', '/payments/7'])
   expect(await caught(charge('7'))).toMatchObject({ status: 503 })
   expect(sent.slice(3)).toEqual(['/payments/7/charge'])
+})
+
+it('uses the first answer, even a late one, and cancels the other request', async () => {
+  const signals: AbortSignal[] = []
+  const first = Promise.withResolvers<string>()
+  const search = searchFrom((_, signal) => {
+    signals.push(signal)
+    if (signals.length === 1) return first.promise
+    first.resolve('late')
+    return new Promise(() => {})
+  }, '50ms')
+  expect(await search('tea')).toBe('late')
+  expect(signals.map(({ aborted }) => aborted)).toEqual([true, true])
+})
+
+it('waits for a slow booking instead of sending another', async () => {
+  const sent: string[] = []
+  const book = bookingFrom((path) => {
+    sent.push(path)
+    return new Promise((resolve) => {
+      setTimeout(resolve, 100, 'booked')
+    })
+  }, '1ms')
+  expect(await book('7')).toBe('booked')
+  expect(sent).toEqual(['/seats/7/book'])
+})
+
+it('explains a timeout by what kept failing', async () => {
+  const failing = () => Promise.reject(new HttpError(503))
+  const list = policy(timeout('50ms'), retry({ delay: '1m' }))
+  expect(reasonFor(await caught(list.run(failing)))).toMatchObject({ status: 503 })
+  const hung = await caught(list.run(() => new Promise(() => {})))
+  expect(TimeoutError.is(hung) && reasonFor(hung) === hung).toBe(true)
 })
 
 it('counts what a step of the application repeats', async () => {

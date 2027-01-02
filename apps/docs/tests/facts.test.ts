@@ -68,7 +68,7 @@ describe('declarations', () => {
       { entry: '@resiliencejs/policies/next', names: ['retry', 'RetryOptions'] },
       'page',
     )
-    expect(facts.members).toEqual(['retries', 'delay', 'shouldRetry'])
+    expect(facts.members).toEqual(['retries', 'delay', 'shouldRetry', 'overlap'])
     const source = readFileSync(join(import.meta.dirname, '../../..', facts.source.path), 'utf8')
     expect(source.split('\n')[facts.source.line - 1]).toMatch(/^export function retry\(/)
   })

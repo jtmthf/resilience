@@ -1,5 +1,5 @@
 import { createSubscriber } from '@resiliencejs/subscription'
-import type { Call } from './call.js'
+import type { Call, Failure } from './call.js'
 import type { NativeSignal } from './host-types.js'
 
 const onExternalAbort = /* @__PURE__ */ createSubscriber<() => void>((handlers) => {
@@ -76,6 +76,17 @@ export class Scope<T> {
   /** Whether the work can still run again. A cancelled scope would not start it. */
   get isRepeatable(): boolean {
     return this.#cancellation === undefined && !this.call.retryPrevented
+  }
+
+  /** What a timeout of this scope would interrupt: the latest failure of the outermost retry. */
+  get latestFailure(): Failure | undefined {
+    const own = this.call.failures?.get(this)
+    if (own || !this.call.failures || !this.#branches) return own
+    let latest: Failure | undefined
+    for (const { latestFailure } of this.#branches) {
+      if (latestFailure && latestFailure.order > (latest?.order ?? 0)) latest = latestFailure
+    }
+    return latest
   }
 
   /** Takes one run from the allowance, and returns whether that was possible. */
