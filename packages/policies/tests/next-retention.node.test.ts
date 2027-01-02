@@ -2,7 +2,14 @@
 import { getEventListeners } from 'node:events'
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
-import { custom, policy, timeout, TimeoutError, type Policy } from '@resiliencejs/policies/next'
+import {
+  custom,
+  policy,
+  retry,
+  timeout,
+  TimeoutError,
+  type Policy,
+} from '@resiliencejs/policies/next'
 import { expect, it } from 'vitest'
 
 setFlagsFromString('--expose-gc')
@@ -17,6 +24,8 @@ it.each<[string, Policy]>([
   ['a timeout', timeout('1ms')],
   ['a step around a timeout', policy(passOn, timeout('1ms'))],
   ['a timeout around a step', policy(timeout('1ms'), passOn)],
+  ['a retry of a timeout', policy(retry({ retries: 1, delay: '1ms' }), timeout('1ms'))],
+  ['a timeout around a retry', policy(timeout('1ms'), retry())],
   ['a longer timeout', policy(timeout('1m'), passOn, timeout('1ms'))],
 ])('forgets work that never stops after %s', async (_, list) => {
   const { signal } = new AbortController()
@@ -45,6 +54,7 @@ it.each<[string, Policy]>([
   ['an empty list', policy()],
   ['a timeout', timeout('1s')],
   ['a step', passOn],
+  ['a retry', retry({ retries: 1, delay: '0s' })],
 ])('lets the host report a failure that nobody handles through %s', async (_, list) => {
   const error = new Error('forgotten')
   const reported: unknown[] = []
@@ -59,4 +69,40 @@ it.each<[string, Policy]>([
     for (const listener of existing) process.on('unhandledRejection', listener)
   }
   expect(reported).toEqual([error])
+})
+
+it.each<[string, Policy]>([
+  ['alone', retry({ retries: Infinity, delay: '0s' })],
+  [
+    'around other pieces',
+    policy(timeout('1m'), passOn, retry({ retries: Infinity, delay: '0s' }), passOn, timeout('1m')),
+  ],
+])('keeps none of the failed tries of endless retries %s', async (_, list) => {
+  const controller = new AbortController()
+  const errors: WeakRef<Error>[] = []
+  let heapAfterWarmUp = 0
+  let growth = 0
+  const result = list.run(
+    () => {
+      const error = new Error('down')
+      if (errors.length < 1_000) errors.push(new WeakRef(error))
+      throw error
+    },
+    { signal: controller.signal },
+  )
+  const left = result.catch((error: unknown) => error)
+  while (errors.length < 1_000) await turn()
+  for (let round = 0; round < 10; round += 1) await turn()
+  collect()
+  heapAfterWarmUp = process.memoryUsage().heapUsed
+  for (let round = 0; round < 40; round += 1) await turn()
+  collect()
+  growth = process.memoryUsage().heapUsed - heapAfterWarmUp
+  const kept = errors.filter((error) => error.deref() !== undefined).length
+  const listeners = getEventListeners(controller.signal, 'abort').length
+  controller.abort('left')
+  expect(await left).toBe('left')
+  expect(kept).toBeLessThanOrEqual(2)
+  expect(growth).toBeLessThan(500_000)
+  expect(listeners).toBeLessThanOrEqual(1)
 })

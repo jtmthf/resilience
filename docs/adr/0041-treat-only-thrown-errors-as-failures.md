@@ -1,6 +1,6 @@
 # Treat only thrown errors as failures
 
-Agreed on 2027-01-01 and not implemented yet. [The spec](https://github.com/jtmthf/resilience/issues/296) covers the whole API.
+Agreed on 2027-01-01. `retry` in `@resiliencejs/policies/next` follows it so far. [The spec](https://github.com/jtmthf/resilience/issues/296) covers the whole API.
 
 Work fails by throwing. Retry, circuit breakers and fallback receive the error and never look at results. `shouldRetry` therefore takes only an error.
 

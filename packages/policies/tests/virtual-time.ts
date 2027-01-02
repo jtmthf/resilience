@@ -59,3 +59,14 @@ export function caught(promise: Promise<unknown>): Promise<unknown> {
     (error: unknown) => error,
   )
 }
+
+/** Replaces `Math.random` while the test runs. */
+export async function withRandom(samples: number[], test: () => Promise<void>): Promise<void> {
+  const { random } = Math
+  Object.assign(Math, { random: () => samples.shift() ?? 0 })
+  try {
+    await test()
+  } finally {
+    Object.assign(Math, { random })
+  }
+}

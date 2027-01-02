@@ -6,6 +6,11 @@ const onExternalAbort = /* @__PURE__ */ createSubscriber<() => void>((handlers) 
   for (const handle of handlers) handle()
 })
 
+/** How many more times everything inside one entry into a retry can run the work, in total. */
+export interface Allowance {
+  left: number
+}
+
 /**
  * A part of a call that is told to stop as one. Nobody can cancel a scope without a parent, so its
  * branches have nothing to follow.
@@ -23,10 +28,13 @@ export class Scope<T> {
   #onDetached: (() => void) | undefined
   /** A time limit for the result, which ends with it. */
   countdown: { stop(): void } | undefined
+  /** That of the nearest retry outside. Without one, nothing counts. */
+  allowance: Allowance | undefined
 
   constructor(call: Call<T>, parent?: Scope<T>) {
     this.call = call
     this.#parent = parent
+    this.allowance = parent?.allowance
     if (parent === undefined) return
     this.#cancellation = parent.#cancellation
     if (this.isAttached) parent.#adopt(this)
@@ -63,6 +71,20 @@ export class Scope<T> {
   get isAttached(): boolean {
     if (this.#isDetached || this.#cancellation) return false
     return this.#stopFollowing !== undefined || this.#parent?.isCancellable === true
+  }
+
+  /** Whether the work can still run again. A cancelled scope would not start it. */
+  get isRepeatable(): boolean {
+    return this.#cancellation === undefined && !this.call.retryPrevented
+  }
+
+  /** Takes one run from the allowance, and returns whether that was possible. */
+  takeRetry(allowance: Allowance | undefined = this.allowance): boolean {
+    if (!this.isRepeatable) return false
+    if (allowance === undefined) return true
+    if (allowance.left === 0) return false
+    allowance.left -= 1
+    return true
   }
 
   /** Calls back once if the scope is cancelled from now on, before its signal aborts. */
