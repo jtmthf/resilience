@@ -1,0 +1,47 @@
+---
+title: Refresh a cache once
+description: Send one request when many callers miss the same cache entry, and let each caller leave without stopping the others.
+related:
+  - /reference/singleflight
+  - /reference/timeout
+---
+
+A popular customer drops out of your cache. A hundred requests notice at the same moment, and each one asks the customer service for the same record. This is known as a cache stampede. To deduplicate the requests, send one request and give its result to everyone who is waiting.
+
+The example uses `@resiliencejs/sync`, which has not been published to npm yet. [Work from a checkout](/get-started#run-it) to try it.
+
+## Share the request
+
+<include meta='title="customer-cache.ts"'>../../examples/customer-cache.ts</include>
+
+`Singleflight` runs the work for the first caller. It calls that run a _flight_. Anyone who asks for the same key before the flight finishes becomes a _waiter_ and receives the same result or error. Reads of different customers never wait for each other.
+
+`Singleflight` itself stores nothing. Here the `Map` keeps the customer, and `forget` makes the next read load it again. The map grows with every customer you read, so replace it with a cache that removes old entries.
+
+If you call `forget` while a refresh is running, that refresh still stores what it read, which can be the old record. After you change a customer, wait for your own write and then forget the entry. To rule out an old read completely, compare versions before you store one.
+
+<Note warning>
+  Every waiter gets the same object, so nobody should change it. The key must also identify
+  everything that affects the result. If two users may see different fields of one customer, put the
+  user in the key. Otherwise one of them can receive the other's data.
+</Note>
+
+## Let one caller leave
+
+Pass a signal to `get` when a caller might stop waiting, for example because its page closed. In this recording, one of two callers leaves early:
+
+<Recorded name="shared-refresh" />
+
+Cancelling ends the wait of one caller. The request belongs to nobody in particular, so even the caller who started it can leave.
+
+## When everyone leaves
+
+Once the last waiter leaves, the signal passed to `load` aborts. Pass it on to `fetch` so that the request stops.
+
+The key stays taken until the request has really stopped. A caller who arrives in the meantime waits for that, and then a new request starts. It never receives the result or the error of the abandoned one. A client that ignores its signal therefore delays the next refresh. Wrap `load` in a [timeout](/reference/timeout) to free the key on time. Two requests for the same customer can then overlap, which is fine for a read.
+
+## When to do something else
+
+- This works within one process. Ten servers can still send ten requests. To limit that, share the cache or the lock between them.
+- A failed request fails for everyone waiting on it. The next read tries again.
+- Do not share something that only one caller can use, such as a response body that can be read once. Read the body inside the work and share the data.

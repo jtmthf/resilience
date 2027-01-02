@@ -1,0 +1,210 @@
+@import 'tailwindcss';
+@import 'fumadocs-ui/css/neutral.css';
+@import 'fumadocs-ui/css/preset.css';
+@import 'fumadocs-twoslash/twoslash.css';
+
+:root {
+  --color-fd-primary: #384ce0;
+  --color-fd-ring: #384ce0;
+  --recorded-bar: #384ce0;
+}
+
+.dark {
+  --color-fd-primary: #9facff;
+  --color-fd-ring: #9facff;
+  --recorded-bar: #5066ef;
+}
+
+.logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1.25rem;
+  font-weight: 680;
+  letter-spacing: -0.045em;
+}
+
+.logo svg {
+  color: var(--color-fd-primary);
+}
+
+.home {
+  width: min(1200px, 92%);
+  margin-inline: auto;
+}
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 0.97fr) minmax(0, 1.07fr);
+  align-items: center;
+  gap: 5%;
+  padding-block: clamp(2rem, 5vw, 5.5rem);
+}
+
+.hero h1,
+.missing h1 {
+  margin-block: 1.25rem;
+  font-size: clamp(2.6rem, 5vw, 4.5rem);
+  font-weight: 650;
+  line-height: 1.08;
+  letter-spacing: -0.05em;
+  text-wrap: balance;
+}
+
+.eyebrow {
+  color: var(--color-fd-primary);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.lead {
+  max-width: 41ch;
+  color: var(--color-fd-muted-foreground);
+  font-size: 1.15rem;
+  line-height: 1.58;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1.75rem;
+}
+
+.actions a {
+  padding: 0.65rem 1.2rem;
+  border: 1px solid var(--color-fd-border);
+  border-radius: 8px;
+  font-weight: 550;
+}
+
+.actions a:hover {
+  border-color: var(--color-fd-primary);
+}
+
+.actions .primary {
+  border-color: #384ce0;
+  background: #384ce0;
+  color: white;
+}
+
+.example {
+  overflow: hidden;
+  border: 1px solid var(--color-fd-border);
+  border-radius: 15px;
+  background: var(--color-fd-card);
+  box-shadow: 0 16px 55px #1a306811;
+}
+
+.example figure {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.recorded {
+  margin-block: 1.5rem;
+  padding: 1.1rem 1.25rem;
+  border: 1px solid var(--color-fd-border);
+  border-radius: 12px;
+  background: var(--color-fd-card);
+  font-size: 0.9rem;
+}
+
+.example .recorded {
+  border-top: 1px solid var(--color-fd-border);
+}
+
+.recorded figcaption {
+  color: var(--color-fd-muted-foreground);
+}
+
+.recorded dl {
+  margin-block: 1rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+
+.recorded dl > div {
+  display: grid;
+  grid-template-columns: 9.5rem minmax(0, 1fr);
+  align-items: center;
+  margin-block: 0.4rem;
+}
+
+.recorded .bar {
+  display: block;
+  padding-inline: 0.5rem;
+  border-radius: 4px;
+  background: var(--recorded-bar);
+  color: white;
+  line-height: 1.4rem;
+}
+
+.recorded li {
+  display: grid;
+  grid-template-columns: 3.2rem minmax(0, 1fr);
+  margin-block: 0.4rem;
+}
+
+.recorded li strong {
+  color: var(--color-fd-primary);
+  font-family: var(--font-mono);
+}
+
+.band {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 2rem;
+  padding-block: 2rem;
+  border-top: 1px solid var(--color-fd-border);
+}
+
+.band h2 {
+  margin-bottom: 0.5rem;
+  font-size: 1.25rem;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+}
+
+.band a:hover h2 {
+  color: var(--color-fd-primary);
+}
+
+.band p {
+  color: var(--color-fd-muted-foreground);
+  font-size: 0.95rem;
+}
+
+main p > a:not([class]) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.missing {
+  width: min(42rem, 92%);
+  margin: 3rem auto;
+}
+
+@media (width < 50rem) {
+  .hero {
+    display: block;
+  }
+
+  .hero section {
+    margin-bottom: 2rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

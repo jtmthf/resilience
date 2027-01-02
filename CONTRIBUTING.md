@@ -24,7 +24,8 @@ commit the updated lockfile.
 
 Include the relevant reference, guides and tested examples in your change. Follow the
 [documentation writing standard](docs/writing.md). If callers need to change their code,
-show the upgrade and explain how behavior changes.
+show the upgrade and explain how behavior changes. The [site](apps/docs/README.md) holds the
+consumer documentation for the new API.
 
 ## Everyday checks
 

@@ -1,0 +1,55 @@
+---
+title: Limit a slow read
+description: Give a customer lookup two seconds, tell a timeout from a failed request, and run the example against a slow server.
+related:
+  - /reference/timeout
+  - /guides/refresh-a-cache-once
+---
+
+A page greets a customer by name. The name comes from another service, which is sometimes slow. Two seconds is long enough to wait. After that, greet the customer without a name.
+
+## Set the limit
+
+<include meta='twoslash title="bounded-read.ts"'>../../examples/bounded-read.ts</include>
+
+`wrap` returns a function that applies the limit each time you call it. The work receives a context first, with the `signal` that aborts when time runs out, and then your own inputs.
+
+Pass the signal to `fetch`, and read the body inside the function. The limit then covers the whole response and not only its headers.
+
+<Note>
+  Fetch fulfills when a server answers 503. The example throws for such a response. Without that
+  check, the text of an error page would become the customer's name.
+</Note>
+
+## Run it
+
+The `@resiliencejs/policies/next` entry point has not been published to npm yet, so run the example from a checkout. You need Git, Node.js 24.24 or later and pnpm.
+
+```sh
+git clone https://github.com/jtmthf/resilience.git
+cd resilience
+pnpm install --frozen-lockfile
+pnpm exec turbo run build --filter='./packages/*'
+node apps/docs/examples/slow-server.ts
+```
+
+The script starts a server that answers `/fast` at once and `/slow` after five seconds. Expect this output:
+
+```text
+/fast: Hello, Ada (0 s)
+/slow: Hello (2 s)
+```
+
+The second greeting arrives after two seconds, although the server needed five.
+
+## Decide what a timeout means
+
+`TimeoutError.is(error)` tells you that time ran out. Every other error comes from your own work and arrives unchanged, so `greet` passes it on.
+
+<Note warning>
+  A timeout tells you how long you waited. It does not tell you whether the work had an effect. A
+  read is harmless to abandon, but a payment that timed out may still have gone through. Check with
+  the service that received it before you send another.
+</Note>
+
+Next, see [what happens to work that ignores its signal](/reference/timeout#when-time-runs-out).

@@ -8,3 +8,6 @@ coverage/
 pnpm-debug.log*
 .vitest/
 fixtures/stress/failures/
+.next/
+next-env.d.ts
+apps/docs/.generated/

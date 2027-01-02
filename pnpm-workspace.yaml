@@ -1,4 +1,5 @@
 packages:
+  - 'apps/*'
   - 'packages/*'
   - 'fixtures/*'
 
@@ -22,6 +23,26 @@ catalog:
   fast-check: 5.0.1
   neverthrow: 8.2.0
   playwright: 1.66.1
+
+catalogs:
+  # The documentation site. Nothing here reaches a published package.
+  docs:
+    '@axe-core/playwright': 4.14.1
+    '@tailwindcss/postcss': 4.3.5
+    '@types/mdx': 2.0.14
+    '@types/react': 19.3.4
+    '@types/react-dom': 19.3.0
+    '@zbsearch/stemmers': 4.0.6
+    fumadocs-core: 17.0.9
+    fumadocs-mdx: 16.1.7
+    fumadocs-twoslash: 4.0.8
+    fumadocs-ui: 17.0.9
+    next: 16.5.3
+    react: 19.3.1
+    react-dom: 19.3.1
+    tailwindcss: 4.3.5
+    yaml: 2.9.1
+    zod: 4.6.7
 
 disallowWorkspaceCycles: true
 

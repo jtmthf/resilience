@@ -1,0 +1,92 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
+import { API, SymbolFlags } from 'typescript/sync'
+import { app, repository } from './paths.ts'
+
+export interface ApiReference {
+  /** What readers import from, such as `@resiliencejs/sync`. */
+  readonly entry: string
+  /** The export that the page documents, then the supporting types it also shows. */
+  readonly names: readonly [string, ...string[]]
+}
+
+export interface ApiFacts {
+  readonly package: string
+  readonly version: string
+  readonly entry: string
+  /** The declarations as the built package ships them. */
+  readonly declarations: string
+  /** The source file of the documented export, from the repository root, with its line. */
+  readonly source: { readonly path: string; readonly line: number }
+}
+
+/** Reads what the built package declares for a name that readers can import. */
+export function readApi({ entry, names }: ApiReference, page: string): ApiFacts {
+  const [, scope, name, subpath] = /^(@[^/]+)\/([^/]+)(?:\/(.+))?$/.exec(entry) ?? []
+  const packageName = `${scope}/${name}`
+  const directory = join(repository, 'packages', String(name))
+  const manifest = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'))
+  const types = manifest.exports[subpath === undefined ? '.' : `./${subpath}`]?.types
+  if (types === undefined) throw new Error(`${page}: ${packageName} has no entry point ${entry}`)
+  const file = join(directory, types)
+  if (!existsSync(file)) throw new Error(`${page}: ${entry} is not built. Run pnpm build first`)
+
+  const api = new API()
+  try {
+    const snapshot = api.createSnapshot({
+      openProjects: [join(app, 'tsconfig.json')],
+      openFiles: [file],
+    })
+    const project = snapshot.getDefaultProjectForFile(file)
+    const entryFile = project?.program.getSourceFile(file)
+    const exported = entryFile && api.getSymbol(entryFile)?.getExports()
+    if (!project || !exported) throw new Error(`${page}: cannot read the declarations of ${entry}`)
+    const found = names.map((wanted) => {
+      const symbol = [...exported.values()].find((candidate) => candidate.name === wanted)
+      if (symbol === undefined) {
+        const available = [...exported.values()].map((candidate) => candidate.name).sort()
+        throw new Error(
+          `${page}: ${entry} does not export ${wanted}. It exports ${available.join(', ')}`,
+        )
+      }
+      const target =
+        symbol.flags & SymbolFlags.Alias ? project.checker.getAliasedSymbol(symbol) : symbol
+      const declaration = (target.valueDeclaration ?? target.declarations[0])?.resolve(project)
+      if (declaration === undefined) throw new Error(`${page}: ${wanted} has no declaration`)
+      return declaration
+    })
+    const [main] = found
+    if (main === undefined) throw new Error(`${page}: names no export`)
+    return {
+      package: packageName,
+      version: manifest.version,
+      entry,
+      declarations: found.map((node) => node.getText()).join('\n\n'),
+      source: sourceOf({
+        directory,
+        declared: main.getSourceFile().fileName,
+        name: names[0],
+        page,
+      }),
+    }
+  } finally {
+    api.close()
+  }
+}
+
+/** Packages ship one module for each source file, so a declaration names its source. */
+function sourceOf(from: {
+  readonly directory: string
+  readonly declared: string
+  readonly name: string
+  readonly page: string
+}): ApiFacts['source'] {
+  const module = relative(join(from.directory, 'dist'), from.declared).replace(/\.d\.ts$/, '.ts')
+  const path = join(from.directory, 'src', module)
+  if (!existsSync(path)) throw new Error(`${from.page}: ${from.name} has no source at ${path}`)
+  const lines = readFileSync(path, 'utf8').split('\n')
+  const line = lines.findIndex((text) =>
+    new RegExp(`^export (?:abstract )?(?:async )?\\w+ ${from.name}\\b`).test(text),
+  )
+  return { path: relative(repository, path), line: line + 1 }
+}

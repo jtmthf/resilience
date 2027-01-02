@@ -12,6 +12,7 @@
     "bench": "turbo run bench --output-logs=new-only --",
     "check:stress": "turbo run stress --output-logs=new-only --",
     "check:compat": "turbo run portable:vitest portable:native",
+    "check:docs": "turbo run browser --filter=@resiliencejs/docs",
     "check:models": "mise exec http:tlx -- bash models/check.sh",
     "check:models:tlc": "mise exec java http:tla2tools -- bash models/check.sh --tlc",
     "check:pack": "pnpm build && bash scripts/check-pack.sh",

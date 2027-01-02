@@ -1,0 +1,43 @@
+import { globSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { frontmatter } from 'fumadocs-core/content/md/frontmatter'
+import { readApi } from './declarations.ts'
+import { app, generated, repository } from './paths.ts'
+import { recordings } from './record.ts'
+import { ReleaseRecords, renderReleases } from './releases.ts'
+
+// Writes the facts that pages include, from the built packages and the release records.
+
+function write(path: string, content: string): void {
+  const file = join(generated, path)
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, `${content.trimEnd()}\n`)
+}
+
+rmSync(generated, { recursive: true, force: true })
+
+const releases = new ReleaseRecords(repository)
+write('releases.mdx', renderReleases(releases.history()))
+
+for (const [name, record] of Object.entries(recordings)) {
+  write(`recordings/${name}.json`, JSON.stringify(await record(), undefined, 2))
+}
+
+const revision = process.env['VERCEL_GIT_COMMIT_SHA'] ?? 'main'
+for (const path of globSync('content/reference/*.mdx', { cwd: app })) {
+  const { data } = frontmatter(readFileSync(join(app, path), 'utf8'))
+  const { api } = data as { api?: Parameters<typeof readApi>[0] }
+  if (api === undefined) throw new Error(`${path}: a reference page needs \`api\` in its metadata`)
+  const facts = readApi(api, path)
+  const url = `https://github.com/jtmthf/resilience/blob/${revision}/${facts.source.path}#L${facts.source.line}`
+  write(
+    `api/${api.names[0]}.mdx`,
+    `\`\`\`ts title="${facts.entry}"
+${facts.declarations}
+\`\`\`
+
+- **Package**: \`${facts.package}\`
+- **Version**: ${facts.version}, ${releases.availability(facts.package, facts.version)}
+- **Source**: [${facts.source.path}](${url})`,
+  )
+}

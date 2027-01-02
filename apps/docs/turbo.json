@@ -1,0 +1,25 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "generate": {
+      "outputLogs": "errors-only",
+      "dependsOn": ["^build"],
+      "env": ["VERCEL_GIT_COMMIT_SHA"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "!tests/**",
+        "$TURBO_ROOT$/.changeset/**",
+        "$TURBO_ROOT$/packages/*/CHANGELOG.md"
+      ],
+      "outputs": [".generated/**"]
+    },
+    "build": {
+      "dependsOn": ["generate"],
+      "env": ["SITE_URL", "VERCEL_*"],
+      "inputs": ["$TURBO_DEFAULT$", "!tests/**"],
+      "outputs": [".next/**", "!.next/cache/**", "!.next/dev/**", "next-env.d.ts"]
+    },
+    "test": { "dependsOn": ["build"] },
+    "browser": { "outputLogs": "errors-only", "dependsOn": ["build"], "cache": false }
+  }
+}

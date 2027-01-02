@@ -1,0 +1,43 @@
+{
+  "name": "@resiliencejs/docs",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "node scripts/generate.ts",
+    "dev": "pnpm generate && next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint .",
+    "test": "vitest run",
+    "browser": "vitest run --config vitest.browser.config.ts"
+  },
+  "dependencies": {
+    "@resiliencejs/policies": "workspace:^",
+    "@resiliencejs/sync": "workspace:^",
+    "@resiliencejs/time": "workspace:^",
+    "@zbsearch/stemmers": "catalog:docs",
+    "fumadocs-core": "catalog:docs",
+    "fumadocs-mdx": "catalog:docs",
+    "fumadocs-twoslash": "catalog:docs",
+    "fumadocs-ui": "catalog:docs",
+    "next": "catalog:docs",
+    "react": "catalog:docs",
+    "react-dom": "catalog:docs",
+    "tailwindcss": "catalog:docs",
+    "zod": "catalog:docs"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "catalog:docs",
+    "@tailwindcss/postcss": "catalog:docs",
+    "@types/mdx": "catalog:docs",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:docs",
+    "@types/react-dom": "catalog:docs",
+    "playwright": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "yaml": "catalog:docs"
+  }
+}

@@ -1,0 +1,45 @@
+---
+title: Read these docs from a coding agent
+description: Fetch any page as Markdown, load a whole section, or search by symptom or symbol over plain HTTP without running JavaScript.
+related:
+  - /get-started
+---
+
+Every page exists as HTML and as Markdown from the same source. Both contain the same examples and warnings.
+
+## Start from the index
+
+[`/llms.txt`](/llms.txt) lists every page with a description and a link to its Markdown. Load more at once when your context allows it:
+
+| Address                                                | Contents             |
+| ------------------------------------------------------ | -------------------- |
+| [`/llms.txt`](/llms.txt)                               | The index            |
+| [`/guides/llms-full.txt`](/guides/llms-full.txt)       | Every guide          |
+| [`/reference/llms-full.txt`](/reference/llms-full.txt) | Every reference page |
+| [`/llms-full.txt`](/llms-full.txt)                     | Every page           |
+
+## Get one page
+
+Add `.md` to the address of a page, or ask its usual address for Markdown:
+
+```sh
+curl https://example.com/reference/timeout.md
+curl -H 'Accept: text/markdown' https://example.com/reference/timeout
+```
+
+Replace `example.com` with the host of this site. Browsers keep getting HTML.
+
+## Search
+
+Send a symptom or the name of an export to `/api/search`:
+
+```sh
+curl 'https://example.com/api/search?query=promise+timeout&limit=5'
+```
+
+| Parameter | Meaning                                       |
+| --------- | --------------------------------------------- |
+| `query`   | Required. Up to 100 characters                |
+| `limit`   | Optional. The most results to return, 1 to 20 |
+
+The answer is a JSON array, best page first. Each page is followed by its matching headings and passages. Every result has a `url` with the anchor of its section, a `type` of `page`, `heading` or `text`, and up to 300 characters of `content`. An empty array means that nothing matched. A request with a wrong parameter gets status 400 and an `error` that says what to change.
