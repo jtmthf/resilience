@@ -3,11 +3,14 @@ import { policy, retry, timeout, TimeoutError } from '@resiliencejs/policies/nex
 import {
   bookingFrom,
   HttpError,
+  importFrom,
   loadReport,
   nextAddress,
   paymentsFrom,
   reasonFor,
   searchFrom,
+  stockFrom,
+  StockUnknownError,
 } from './retry-list-example.ts'
 
 const caught = (promise: Promise<unknown>) => promise.catch((error: unknown) => error)
@@ -65,6 +68,20 @@ it('explains a timeout by what kept failing', async () => {
   expect(reasonFor(await caught(list.run(failing)))).toMatchObject({ status: 503 })
   const hung = await caught(list.run(() => new Promise(() => {})))
   expect(TimeoutError.is(hung) && reasonFor(hung) === hung).toBe(true)
+})
+
+it('throws an error of the application, or the latest few', async () => {
+  const answers = [503, 500, 502].map((status) => new HttpError(status))
+  const unknown = await caught(stockFrom(() => Promise.reject(answers.shift()))('tea'))
+  expect(unknown instanceof StockUnknownError).toBe(true)
+  expect(unknown).toMatchObject({ tries: 3, cause: { status: 502 } })
+  let calls = 0
+  const failed = await caught(importFrom(() => Promise.reject(new Error(`${(calls += 1)}`)))('a'))
+  expect(failed instanceof AggregateError).toBe(true)
+  expect(failed).toMatchObject({
+    errors: [{ message: '8' }, { message: '9' }, { message: '10' }],
+    cause: { message: '10' },
+  })
 })
 
 it('counts what a step of the application repeats', async () => {

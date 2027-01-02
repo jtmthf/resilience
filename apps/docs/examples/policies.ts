@@ -1,4 +1,4 @@
-import { policy, retry, timeout, TimeoutError } from '@resiliencejs/policies/next'
+import { allErrors, policy, retry, timeout, TimeoutError } from '@resiliencejs/policies/next'
 import type { Deadline } from '@resiliencejs/time'
 import { fetchCustomer, type Customer } from './customers.ts'
 
@@ -62,6 +62,18 @@ export function unhurried() {
   const booking = policy(timeout('30s'), retry({ overlap: false }), timeout('5s'))
   // #endregion
   return booking
+}
+
+export class StockUnknownError extends Error {}
+
+export function explained() {
+  // #region throws
+  const readStock = retry({
+    throws: (_, error) => new StockUnknownError('Could not check the stock', { cause: error }),
+  })
+  const importFile = retry({ throws: allErrors() })
+  // #endregion
+  return { readStock, importFile }
 }
 
 export function shared() {

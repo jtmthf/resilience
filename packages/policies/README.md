@@ -754,7 +754,8 @@ export function paymentsFrom(send: Send): Payments {
 }
 ```
 
-- `retries` counts the calls after the first. `Infinity` never gives up. The caller gets the last error.
+- `retries` counts the calls after the first. `Infinity` never gives up. The caller gets the last error,
+  or [one that you choose](#choose-the-error).
 - `delay` takes a duration, a function of the error and of how many times the work has run, or a
   schedule from `@resiliencejs/schedule`, such as `exponential('100ms')` or
   `exponential('100ms').jittered(fullJitter())`. Each call starts the schedule anew, and gives up when
@@ -806,6 +807,53 @@ export function reasonFor(error: unknown): unknown {
   return TimeoutError.is(error) && 'cause' in error ? error.cause : error
 }
 ```
+
+### Choose the error
+
+`throws` reduces the errors of one call to the one that the caller gets, like the callback of
+`Array.reduce`. `allErrors()` collects them.
+
+```ts
+import { allErrors, retry } from '@resiliencejs/policies/next'
+
+type Send = (path: string, signal: AbortSignal) => Promise<string>
+
+/** No supplier could say whether the product is in stock. */
+export class StockUnknownError extends Error {
+  override readonly name = 'StockUnknownError'
+  tries = 0
+}
+
+/** Callers see one error of the application, which says how often it was tried. */
+export function stockFrom(send: Send): (product: string) => Promise<string> {
+  const stock = retry({
+    throws: (soFar: StockUnknownError | undefined, error) => {
+      const unknown = soFar ?? new StockUnknownError('Could not check the stock')
+      unknown.tries += 1
+      unknown.cause = error
+      return unknown
+    },
+  })
+  return stock.wrap(({ signal }, product: string) => send(`/stock/${product}`, signal))
+}
+
+/** Tells what went wrong in each of the last three tries. */
+export function importFrom(send: Send): (file: string) => Promise<string> {
+  const importing = retry({ retries: 9, delay: '1ms', throws: allErrors({ keep: 3 }) })
+  return importing.wrap(({ signal }, file: string) => send(`/imports/${file}`, signal))
+}
+```
+
+- `throws(soFar, error)` runs after each failed try. `soFar` is what it returned for the try before, or
+  undefined after the first. Annotate it if you use it; otherwise it is `unknown`.
+- The last result is thrown unchanged, whatever ended the retries: no tries left, `shouldRetry`, a
+  `RejectedError` or `{ retry: false }`.
+- `allErrors()` makes an `AggregateError` with every error, oldest first, and the last one as its
+  `cause`. `keep` limits it to the latest few. Set it with `retries: Infinity`, which would otherwise
+  collect errors without end.
+- `shouldRetry` and `delay` still receive the error of the try. So does a `timeout` around the `retry`,
+  as the `cause` of its `TimeoutError`.
+- A caller who cancels gets their own reason, and `throws` is not called for it.
 
 ### A step of your own
 

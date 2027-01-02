@@ -40,6 +40,7 @@ const limits: readonly (readonly [kilobytes: number, names: string])[] = [
 const nextEntryPoint = '@resiliencejs/policies/next'
 const nextLimits: typeof limits = [
   [0.5, 'TimeoutError StepEndedError RejectedError RepeatPreventedError'],
+  [0.5, 'allErrors'],
   [2, 'policy'],
   [2.5, 'custom'],
   [3, 'timeout'],
