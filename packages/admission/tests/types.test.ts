@@ -3,6 +3,7 @@ import type { WaitOptions } from '@resiliencejs/sync'
 import { Duration, type MonotonicInstant } from '@resiliencejs/time'
 import { createVirtualClock } from '@resiliencejs/time/testing'
 import {
+  DrainController,
   Queue,
   WaitExpiredError,
   type AcceptedItem,
@@ -10,6 +11,9 @@ import {
   type DequeueResult,
   type DiscardedItem,
   type DiscardReason,
+  type DrainEvent,
+  type DrainResult,
+  type DrainSnapshot,
   type EnqueueOptions,
   type EnqueueResult,
   type ItemLimits,
@@ -23,6 +27,8 @@ import {
   type QueueSnapshot,
   type ScheduledEntry,
   type ReadinessOptions,
+  type Registration,
+  type RegisterResult,
   type Watermarks,
 } from '../src/index.js'
 
@@ -369,4 +375,34 @@ it('pairs the watermarks of each measure and weighs only what the queue does', a
   expect(() => new Queue<string>({ watermarks: {} })).toThrow(TypeError)
   // @ts-expect-error readiness holds no value that could expire
   await queue.whenReady({ item: { lifetime: '1s' } })
+})
+
+export function rejectedDrainUsage(drains: DrainController, abort: AbortController): void {
+  // @ts-expect-error check that the participant was accepted before reading its registration
+  expectTypeOf(drains.tryRegister().registration)
+  // @ts-expect-error a signal belongs under a named option
+  void drains.drain(abort.signal)
+  // @ts-expect-error pass the signal, not its controller
+  void drains.drain({ signal: abort })
+  // @ts-expect-error only the controller issues registrations
+  new Registration()
+  // @ts-expect-error participants register themselves, so there is no number to set
+  new DrainController(3)
+}
+
+it('narrows a registration and the result of a drain by their kinds', async () => {
+  const drains = new DrainController({
+    onEvent: (event) => expectTypeOf(event).toEqualTypeOf<DrainEvent>(),
+  })
+  const result = drains.tryRegister()
+  expectTypeOf(result).toEqualTypeOf<RegisterResult>()
+  if (result.kind !== 'registered') throw new Error('Expected a registration')
+  expectTypeOf(result.registration).toEqualTypeOf<Registration>()
+  result.registration.release()
+  expectTypeOf(drains.snapshot()).toEqualTypeOf<DrainSnapshot>()
+  const options: WaitOptions = {}
+  const drained = await drains.drain(options)
+  expectTypeOf(drained).toEqualTypeOf<DrainResult>()
+  expectTypeOf(drained.kind).toEqualTypeOf<'drained' | 'resumed'>()
+  expect(drained.kind).toBe('drained')
 })

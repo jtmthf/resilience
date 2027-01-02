@@ -1,5 +1,6 @@
 // ES-only consumers can compose the public packages without host ambient types.
 import {
+  DrainController,
   Queue,
   QueueFullError,
   WaiterLimitError,
@@ -8,6 +9,8 @@ import {
   type DequeuedItem,
   type DequeueResult,
   type DiscardedItem,
+  type DrainEvent,
+  type DrainResult,
   type EnqueueOptions,
   type EnqueueResult,
   type QueueCapacity,
@@ -15,6 +18,7 @@ import {
   type QueueIterator,
   type QueueOrder,
   type QueueScheduler,
+  type Registration,
 } from '@resiliencejs/admission'
 import {
   classifyOutcome,
@@ -514,6 +518,13 @@ ordered.tryEnqueue({ urgent: 1 })
 export const refusedWhenFull: boolean = QueueFullError.is(replaced)
 // @ts-expect-error the weight function decides what the queue holds
 bounded.tryEnqueue(1)
+const drainEvents: DrainEvent[] = []
+const controller = new DrainController({ onEvent: (event) => drainEvents.push(event) })
+const registered = controller.tryRegister()
+export const registration: Registration | undefined =
+  registered.kind === 'registered' ? registered.registration : undefined
+export const drainResult: Promise<DrainResult> = controller.drain(waitOptions)
+
 export const iterator: QueueIterator<string | undefined> = queue.items(waitOptions)
 export async function firstOf(values: Queue<string>): Promise<string | undefined> {
   for await (const value of values) return value

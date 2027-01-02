@@ -16,7 +16,7 @@ const limits: readonly (readonly [kilobytes: number, names: string])[] = [
   [1, 'ResilienceError CancellationError DeadlineExceededError ScopeDisposedError RejectionError'],
   [1, 'ContinuationClosedError RepetitionTimeoutError UnsafeRepetitionError PollingExhaustedError'],
   [1, 'ClosedError BrokenBarrierError LeaseReleasedError Deferred Lease systemRandom'],
-  [1, 'QueueFullError WaiterLimitError WaitExpiredError'],
+  [1, 'QueueFullError WaiterLimitError WaitExpiredError Registration'],
   [1, 'ResultError TimedOutError ExhaustedError UnsafeToRepeatError'],
   [1, 'createRecordingObserver createScriptedRandom createSeededRandom ExecutionLimitError'],
   [3, 'Duration fullJitter equalJitter proportionalJitter decorrelatedJitter'],
@@ -26,7 +26,7 @@ const limits: readonly (readonly [kilobytes: number, names: string])[] = [
   [5.5, 'aggregateErrors'],
   [6, 'createCancellationScope withCancellationScope'],
   [8, 'AsyncSignal Barrier Condition CountdownLatch Singleflight Permit Semaphore Mutex'],
-  [8, 'ReadWriteLock KeyedSemaphore KeyedMutex'],
+  [8, 'ReadWriteLock KeyedSemaphore KeyedMutex DrainController'],
   [8.5, 'TaskGroup withTaskGroup'],
   [11.5, 'ResourcePool'],
   [18.5, 'Queue'],
@@ -41,11 +41,12 @@ const nextEntryPoint = '@resiliencejs/policies/next'
 const nextLimits: typeof limits = [
   [0.5, 'TimeoutError StepEndedError RejectedError RepeatPreventedError'],
   [2, 'policy'],
-  [2.25, 'custom'],
-  [2.75, 'timeout'],
-  // Over its budget of 2.5: reading exact durations takes 0.5, and delays from a schedule, refusals
-  // and the shared allowance take the rest.
-  [3.25, 'retry'],
+  [2.5, 'custom'],
+  [3, 'timeout'],
+  // Over its budget of 2.5: reading exact durations takes 0.5, and using late successes, with tries
+  // that can overlap or not, takes 0.7. Delays from a schedule, refusals and the shared allowance
+  // take the rest.
+  [4, 'retry'],
 ]
 const limitsOf = (entryPoint: string) => (entryPoint === nextEntryPoint ? nextLimits : limits)
 const namesIn = (rows: typeof limits) => rows.flatMap(([, names]) => names.split(' '))
@@ -109,9 +110,9 @@ it.each(entryPoints)('keeps each import from %s small', { timeout }, async (entr
 })
 
 it('shares most of its code between the pieces of a list', { timeout }, async () => {
-  // The budget is 3. Reading exact durations takes 0.5.
+  // The budget is 3. Reading exact durations takes 0.5, and late successes take 0.7.
   const name = 'policy, retry, timeout'
-  expect(await kilobytesOf({ name, entryPoint: nextEntryPoint })).toBeLessThan(3.5)
+  expect(await kilobytesOf({ name, entryPoint: nextEntryPoint })).toBeLessThan(4.25)
 })
 
 it('limits each export once and nothing else', async () => {

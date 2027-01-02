@@ -14,7 +14,8 @@ export type TimeoutLimit = DurationInput | (() => DurationInput | undefined)
 /**
  * Limits how long everything after it in the list may take, each time that the call gets there.
  * At the limit the caller gets a `TimeoutError` and the signal of the work aborts, whether or not
- * the work listens. With no time left, nothing starts.
+ * the work listens. If that ends a retry, the last failure is the `cause` of the error. With no time
+ * left, nothing starts.
  *
  * @throws {TypeError} if the limit is not a Duration, duration text or a function.
  * @throws {RangeError} if duration text is invalid.
@@ -27,7 +28,9 @@ export function timeout(limit: TimeoutLimit): Policy {
     if (milliseconds === undefined) return next(outer)
     const scope = outer.branch()
     const expire = (): void => {
-      scope.cancel(new TimeoutError(`The call timed out after ${milliseconds} ms`))
+      const failure = scope.latestFailure
+      const options = failure && { cause: failure.error }
+      scope.cancel(new TimeoutError(`The call timed out after ${milliseconds} ms`, options))
     }
     if (milliseconds === 0) expire()
     else scope.countdown = new Countdown(milliseconds, expire)

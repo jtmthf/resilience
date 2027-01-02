@@ -6,6 +6,8 @@ export interface Run<T> {
   readonly result: Promise<T>
   /** How everything inside really ended, once nothing runs any more. Never rejects. */
   readonly stopped: Promise<PromiseSettledResult<T>>
+  /** Whether work can still be running. Ask only once the result has settled. */
+  readonly mayStillRun: boolean
   /**
    * Resolves once cancelling the scope outside would reach nothing more, because everything inside
    * has stopped or was already cancelled. Work that ignores its signal can still be running.
@@ -21,6 +23,10 @@ export type Layer = (next: Enter) => Enter
 /** A run that is over as soon as its result settles. */
 class DirectRun<T> implements Run<T> {
   readonly result: Promise<T>
+
+  get mayStillRun(): boolean {
+    return false
+  }
 
   constructor(result: Promise<T>) {
     this.result = result

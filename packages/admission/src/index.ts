@@ -1,5 +1,14 @@
 export type { QueueCapacity, QueueWaiters } from './bounds.js'
 export type { DiscardReason } from './discards.js'
+export { DrainController, type DrainControllerOptions } from './drain-controller.js'
+export type { DrainResult } from './drain-cycle.js'
+export type {
+  DrainEvent,
+  DrainEventHandler,
+  DrainEventType,
+  DrainSnapshot,
+  DrainState,
+} from './drain-events.js'
 export { QueueFullError, WaiterLimitError, WaitExpiredError } from './errors.js'
 export type {
   DiscardFailure,
@@ -27,6 +36,7 @@ export type {
 } from './order.js'
 export type { QueueOptions } from './options.js'
 export { Queue } from './queue.js'
+export { Registration, type RegisterResult } from './registration.js'
 export type {
   AcceptedItem,
   DequeuedItem,

@@ -1,7 +1,8 @@
 # @resiliencejs/admission
 
-Pass values from producers to consumers with explicit ownership. Queues work without execution
-policies and behave the same on every supported host.
+Pass values from producers to consumers with explicit ownership, and [wait for work to finish](#draining) before
+maintenance or shutdown. Everything here works without execution policies and behaves the same on every
+supported host.
 
 Install with
 `npm install @resiliencejs/admission @resiliencejs/sync @resiliencejs/cancellation @resiliencejs/time` and use
@@ -1096,3 +1097,124 @@ consumer is reported as enqueued and then dequeued. That of a waiting producer i
 once the queue accepts it. An eviction reports the new value first and then each discarded one, all with the
 state after the change. A queue without a buffer reports both at once, with nothing buffered. The observer runs synchronously and can use the
 queue. Events that it causes arrive after it returns. Whatever it throws or rejects with is ignored.
+
+## Draining
+
+Use a `DrainController` to stop taking on work, learn when the work that is left has finished, and then resume
+or close for good. Each worker, job or connection registers as it starts and releases its registration once it has
+cleaned up, so you need not know in advance how many there are.
+
+```ts
+import { DrainController } from '@resiliencejs/admission'
+import type { WaitOptions } from '@resiliencejs/sync'
+
+/** Runs background jobs, and can hold new ones back while a database is migrated or the process stops. */
+export class JobRunner {
+  readonly #jobs = new DrainController()
+
+  /** How many jobs have yet to finish and clean up. */
+  get running(): number {
+    return this.#jobs.snapshot().participants
+  }
+
+  /** Returns false, without starting the job, while jobs are paused or once the runner has stopped. */
+  async run(job: () => Promise<void>): Promise<boolean> {
+    const result = this.#jobs.tryRegister()
+    if (result.kind !== 'registered') return false
+    try {
+      await job()
+      return true
+    } finally {
+      result.registration.release()
+    }
+  }
+
+  /**
+   * Refuses new jobs and waits for the running ones. Returns whether they have all finished, which is
+   * false if somebody resumes first. If the wait is interrupted, jobs stay paused.
+   */
+  async pause(options?: WaitOptions): Promise<boolean> {
+    const { kind } = await this.#jobs.drain(options)
+    return kind === 'drained'
+  }
+
+  /** Accepts jobs again. Returns false if the runner has stopped. */
+  resume(): boolean {
+    return this.#jobs.resume()
+  }
+
+  /** Refuses new jobs for good and waits for the running ones. */
+  async stop(options?: WaitOptions): Promise<void> {
+    this.#jobs.close()
+    await this.#jobs.drain(options)
+  }
+}
+```
+
+The [tested example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/drain-example.ts)
+runs on every supported host.
+
+- `tryRegister()` returns `{ kind: 'registered', registration }`, `{ kind: 'draining' }` or `{ kind: 'closed' }`. A
+  drain that has finished refuses participants as `draining` until you resume.
+- `registration.release()` counts once, however often it is called. Call it in `finally`, or declare the registration
+  with `using`. A participant that never releases keeps the drain from finishing.
+- Release after the work has really stopped. A timeout can give its caller an answer while the work continues.
+- The controller only counts. Ask workers to stop yourself, for example by aborting a signal that they share.
+- A participant that waits for the drain before it releases waits for itself.
+
+### Resuming and closing
+
+|                       | `drain()`                                | `resume()`                                 | `close()`                               |
+| --------------------- | ---------------------------------------- | ------------------------------------------ | --------------------------------------- |
+| New participants      | Refused as `draining`                    | Accepted                                   | Refused as `closed`                     |
+| Existing participants | Finish                                   | Continue, and count towards the next drain | Finish                                  |
+| A drain in progress   | Is joined                                | Ends as `{ kind: 'resumed' }`              | Continues, and can no longer be resumed |
+| A finished drain      | Is reported again                        | Keeps its result                           | Keeps its result                        |
+| Once closed           | Waits for the participants that are left | Changes nothing and returns `false`        | Changes nothing                         |
+
+`drain()` fulfills with `{ kind: 'drained', cycle }` once nobody is left, or with `{ kind: 'resumed', cycle }` if
+`resume()` came first. Check `kind` before you start maintenance. `cycle` numbers the drains from 1. Everyone who calls
+`drain()` before the controller is resumed shares one cycle and receives its result, whatever happens in later ones.
+
+Nobody can register between the last release and the result, so a drain that reports `drained` had no
+participants. They are accepted again as soon as anyone resumes. If several parts of an application pause the same
+controller, agree on who resumes it.
+
+`resume()` returns whether participants are accepted now. That is `false` if the controller is closed, or if an abort
+listener or `onEvent` closes or drains it while `resume()` runs.
+
+To shut down, call `close()` and then wait for `drain()`. Closing an open controller begins its last drain.
+
+`drain()` accepts `WaitOptions` and follows the
+[rules shared by all waits](https://github.com/jtmthf/resilience/blob/main/packages/sync/README.md#interrupting-a-wait).
+They limit only that wait. The drain begins even if the caller was already interrupted, and interrupting it
+releases no participant and accepts no new ones. Call `resume()` to give up on the drain itself.
+
+### Observing a drain
+
+`snapshot()` returns the number of `participants`, the number of the latest `cycle`, zero before the first, and the
+`state`:
+
+| State      | New participants | Participants left | Can be resumed |
+| ---------- | ---------------- | ----------------- | -------------- |
+| `open`     | Accepted         | Any number        |                |
+| `draining` | Refused          | Some              | Yes            |
+| `drained`  | Refused          | None              | Yes            |
+| `closing`  | Refused          | Some              | No             |
+| `closed`   | Refused          | None              | No             |
+
+Pass `onEvent` to follow each transition. Without it, the controller creates no events.
+
+| Event                    | When                                                         |
+| ------------------------ | ------------------------------------------------------------ |
+| `participant.registered` | `tryRegister()` accepted a participant                       |
+| `participant.released`   | A registration was released                                  |
+| `drain.started`          | `drain()`, or `close()` on an open controller, began a cycle |
+| `drain.completed`        | A cycle ended because no participants are left               |
+| `controller.resumed`     | `resume()` took effect. An unfinished cycle ended as resumed |
+| `controller.closed`      | `close()` took effect                                        |
+
+Each event carries the snapshot that the transition left. Transitions that happen at once, such as the last release
+and the end of the drain, share one. The observer runs synchronously and can use the controller. By then, every
+wait that the transition ended has its result. Events that it causes arrive after it returns. Whatever it throws or rejects with is
+ignored.

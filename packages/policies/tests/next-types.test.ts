@@ -74,6 +74,7 @@ it('infers what the inline callbacks of a retry receive', () => {
       expectTypeOf(error).toEqualTypeOf<unknown>()
       return Promise.resolve(true)
     },
+    overlap: false,
   })
   expectTypeOf(again).toEqualTypeOf<Policy>()
   expectTypeOf(again.run(() => 1)).toEqualTypeOf<Promise<number>>()
@@ -87,6 +88,8 @@ it('infers what the inline callbacks of a retry receive', () => {
   retry({ delay: fixed('1s').while<string>(({ input }) => input.length > 0) })
   // @ts-expect-error a policy decides how often to retry, so a call can only turn it off
   void again.run(() => 1, { retry: true })
+  // @ts-expect-error tries can overlap or not, without a limit on how many do
+  retry({ overlap: 2 })
   // @ts-expect-error every retry has a delay, and shouldRetry decides whether there is one
   retry({ delay: () => undefined })
 })
