@@ -528,6 +528,26 @@ function drainExpiring(lifetimeOf: (each: Ranked) => string): Promise<string> {
   return Promise.resolve(last)
 }
 
+/** Passes values through a full queue that uses most features at once. Half of them are delivered and the rest evicted. */
+async function passComposed(onEvent?: () => void): Promise<string> {
+  const queue = new Queue<Ranked>({
+    capacity: { count: 4 },
+    order: { fairBy: ({ rank }): number => rank % 3, priority, ageByOneEvery: '1s' },
+    overflow: ({ buffered }): OverflowAction<Ranked> => ({ kind: 'evict', entries: buffered }),
+    waiters: { producers: 0 },
+    watermarks: { count: { high: 4, low: 1 } },
+    onEvent,
+  })
+  let last = ''
+  for (const [index, each] of rankedValues.entries()) {
+    workCalls++
+    await queue.enqueue(each, { item: { lifetime: '1m' } })
+    if (index % 2 === 0) last = (await queue.dequeue()).value.value
+  }
+  queue.dispose()
+  return last
+}
+
 const markedQueue = new Queue<string>({ watermarks: { count: { high: 4, low: 1 } } })
 
 /** Fills a queue to its high mark and empties it, with callers that wait until it is ready again. */
@@ -2459,6 +2479,17 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
       resilience: (): Promise<string> => drainExpiring(() => '1m'),
       'resilience (mixed)': (): Promise<string> =>
         drainExpiring((each) => `${10 - priority(each)}m`),
+    },
+  },
+  'queue-composed': {
+    description:
+      'Pass 1,000 values through a queue with groups, aging, lifetimes, eviction and marks.',
+    expected: VALUE,
+    calls: ITERATED,
+    concurrency: 1,
+    libraries: {
+      resilience: (): Promise<string> => passComposed(),
+      'resilience (observed)': (): Promise<string> => passComposed(() => {}),
     },
   },
   'queue-max-wait': {

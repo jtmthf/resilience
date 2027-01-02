@@ -3,6 +3,7 @@ import { createVirtualClock } from '@resiliencejs/time/testing'
 import { expect, it } from '@fixture/test-runner'
 import type { FairOrder, QueueScheduler } from '../src/index.js'
 import { byGroup, fairQueue, priority, type Job } from './fair-queue.js'
+import { Rounds } from './rounds.js'
 
 const shares: Readonly<Record<string, number>> = { a: 1, b: 2, c: 5 }
 const MAX_WEIGHT = 7
@@ -24,80 +25,8 @@ const actions = array(
   { maxLength: 80 },
 )
 
-interface Turn {
-  readonly group: string
-  readonly jobs: Job[]
-  credit: number
-}
-
-/** Deficit round robin with lists, one turn at a time. */
-class Rounds {
-  readonly #holds: boolean
-  readonly #capacity: number
-  #arrived: Job[] = []
-  #ring: Turn[] = []
-  #inTurn = false
-  /** Whether any group was held back with part of its turn left. */
-  lostTurn = false
-
-  constructor({ holds, capacity }: { holds: boolean; capacity: number }) {
-    this.#holds = holds
-    this.#capacity = capacity
-  }
-
-  get groups(): number {
-    return this.#ring.length
-  }
-
-  add(job: Job): void {
-    const turn = this.#ring.find(({ group }) => group === job.group)
-    if (turn === undefined) this.#ring.push({ group: job.group, jobs: [job], credit: 0 })
-    else turn.jobs.push(job)
-    this.#arrived.push(job)
-    const [oldest] = this.#arrived
-    if (this.#arrived.length > this.#capacity && oldest !== undefined) this.#remove(oldest)
-  }
-
-  take(): Job | undefined {
-    if (!this.#ring.some((turn) => this.#next(turn) !== undefined)) return undefined
-    for (;;) {
-      const [turn] = this.#ring
-      if (turn === undefined) return undefined
-      const next = this.#next(turn)
-      if (next !== undefined && !this.#inTurn) {
-        turn.credit += shareOf(turn.group)
-        this.#inTurn = true
-      }
-      if (next?.weight !== undefined && next.weight <= turn.credit) {
-        turn.credit -= next.weight
-        this.#remove(next)
-        return next
-      }
-      // What is left of a turn is lost if the group was held back in it.
-      if (next === undefined && this.#inTurn) {
-        if (turn.credit > 0) this.lostTurn = true
-        turn.credit = 0
-      }
-      this.#ring = [...this.#ring.slice(1), turn]
-      this.#inTurn = false
-    }
-  }
-
-  #next({ jobs: own }: Turn): Job | undefined {
-    const [best] = own.toSorted((left, right) => (right.rank ?? 0) - (left.rank ?? 0))
-    return this.#holds && (best?.rank ?? 0) < 0 ? undefined : best
-  }
-
-  #remove(job: Job): void {
-    this.#arrived = this.#arrived.filter((other) => other !== job)
-    const turn = this.#ring.find(({ group }) => group === job.group)
-    if (turn === undefined) return
-    turn.jobs.splice(turn.jobs.indexOf(job), 1)
-    if (turn.jobs.length > 0) return
-    if (this.#ring[0] === turn) this.#inTurn = false
-    this.#ring = this.#ring.filter((other) => other !== turn)
-  }
-}
+const highest = (values: readonly Job[]): Job | undefined =>
+  values.toSorted((left, right) => (right.rank ?? 0) - (left.rank ?? 0))[0]
 
 const highestReady: QueueScheduler<Job> = ({ eligible }) => {
   const [entry] = eligible.toSorted(
@@ -118,15 +47,31 @@ it.each<[string, FairOrder<Job>]>([
       const time = createVirtualClock()
       const options = { time, capacity: { count: capacity }, overflow: 'evict-oldest' as const }
       const queue = fairQueue(order, options)
-      const rounds = new Rounds({ holds: order.schedule !== undefined, capacity })
+      const rounds = new Rounds<Job>({
+        groupOf: byGroup,
+        shareOf,
+        weigh: ({ weight = 1 }) => weight,
+        next: (values) => {
+          const best = highest(values)
+          return order.schedule !== undefined && (best?.rank ?? 0) < 0 ? undefined : best
+        },
+      })
+      let arrived: Job[] = []
       for (const [index, step] of steps.entries()) {
         if (step.type === 'add') {
           const added = { ...step, name: `${index}` }
-          if (queue.snapshot().buffered === capacity) reached.add('eviction')
           queue.tryEnqueue(added)
           rounds.add(added)
+          arrived.push(added)
+          const [oldest] = arrived
+          if (arrived.length > capacity && oldest !== undefined) {
+            reached.add('eviction')
+            arrived.shift()
+            rounds.remove(oldest)
+          }
         } else {
           const expected = rounds.take()
+          arrived = arrived.filter((each) => each !== expected)
           const taken = queue.tryDequeue()
           expect(taken).toEqual(
             expected === undefined ? { kind: 'empty' } : { kind: 'item', value: expected },

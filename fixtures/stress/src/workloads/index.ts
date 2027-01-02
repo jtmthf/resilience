@@ -9,6 +9,9 @@ import { keyedTransitions } from './keyed-transitions.ts'
 import { latchWaiters } from './latch-waiters.ts'
 import { mutexContention } from './mutex-contention.ts'
 import { poolLifecycle } from './pool-lifecycle.ts'
+import { queueBackpressure } from './queue-backpressure.ts'
+import { queueScheduling } from './queue-scheduling.ts'
+import { queueStorm } from './queue-storm.ts'
 import { readWriteContention } from './read-write-contention.ts'
 import { semaphoreCycles } from './semaphore-cycles.ts'
 import { semaphoreStorm } from './semaphore-storm.ts'
@@ -37,4 +40,7 @@ export const workloads: readonly Workload[] = [
   flightSequence({ size: 1_000_000 }),
   flightCallers({ size: 10_000 }),
   flightTransitions({ size: 100_000 }),
+  queueStorm({ size: 100_000 }),
+  queueScheduling({ size: 100_000 }),
+  queueBackpressure({ size: 100_000 }),
 ]
