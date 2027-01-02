@@ -3,7 +3,7 @@ import {
   catchUp,
   closeTogether,
   Semaphore,
-  whenIdle,
+  whenReleased,
   type AcquireOptions,
   type Permit,
   type WeightOptions,
@@ -117,8 +117,8 @@ export class KeyedSemaphore<K> {
     this.#active.set(key, semaphore)
     // A semaphore in use is always the current one for its key, so this cannot forget another. Only an
     // option getter that itself takes and frees the key could break that.
-    whenIdle(semaphore, () => {
-      this.#active.delete(key)
+    whenReleased(semaphore, () => {
+      if (semaphore.inUse === 0 && semaphore.pending === 0) this.#active.delete(key)
     })
     return semaphore
   }

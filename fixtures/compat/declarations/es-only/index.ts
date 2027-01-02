@@ -1,11 +1,14 @@
 // ES-only consumers can compose the public packages without host ambient types.
 import {
   DrainController,
+  Gate,
   Queue,
   QueueFullError,
   WaiterLimitError,
   WaitExpiredError,
   type AcceptedItem,
+  type AdmissionOptions,
+  type AdmissionResult,
   type DequeuedItem,
   type DequeueResult,
   type DiscardedItem,
@@ -13,12 +16,14 @@ import {
   type DrainResult,
   type EnqueueOptions,
   type EnqueueResult,
+  type GateEvent,
   type QueueCapacity,
   type QueueEvent,
   type QueueIterator,
   type QueueOrder,
   type QueueScheduler,
   type Registration,
+  type RejectionReason,
 } from '@resiliencejs/admission'
 import {
   classifyOutcome,
@@ -524,6 +529,21 @@ const registered = controller.tryRegister()
 export const registration: Registration | undefined =
   registered.kind === 'registered' ? registered.registration : undefined
 export const drainResult: Promise<DrainResult> = controller.drain(waitOptions)
+const gateEvents: GateEvent[] = []
+const gate = new Gate({
+  concurrency: 2,
+  maxWaiting: { count: 1, weight: 4 },
+  onEvent: (event) => gateEvents.push(event),
+})
+const admissionOptions: AdmissionOptions = { ...waitOptions, weight: 2, maxWait: '1s' }
+export const admission: Promise<AdmissionResult> = gate.acquire(admissionOptions)
+const attempted = gate.tryAcquire({ weight: 2 })
+export const admittedPermit: Permit | undefined =
+  attempted.kind === 'admitted' ? attempted.permit : undefined
+export const refusalReason: RejectionReason | undefined =
+  attempted.kind === 'rejected' ? attempted.reason : undefined
+// @ts-expect-error check that the request was admitted before reading its permit
+export const uncheckedPermit: Permit = attempted.permit
 
 export const iterator: QueueIterator<string | undefined> = queue.items(waitOptions)
 export async function firstOf(values: Queue<string>): Promise<string | undefined> {

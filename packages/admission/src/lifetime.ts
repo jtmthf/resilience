@@ -1,6 +1,6 @@
 import { Duration, MonotonicInstant, type DurationInput } from '@resiliencejs/time'
 import type { QueueWaitOptions } from './max-wait.js'
-import { durationFrom } from './queue-time.js'
+import { durationFrom } from './supplied-time.js'
 
 /** How long the queue may hold a value. The earlier of both limits applies. */
 export interface ItemLimits {

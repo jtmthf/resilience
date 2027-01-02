@@ -2,18 +2,19 @@ import { Duration, type Clock, type DurationInput, type Timer } from '@resilienc
 import { systemTimeSource } from '@resiliencejs/time/system'
 
 /** What an application can supply. Only some options need timers. */
-export type QueueTime = Pick<Clock, 'monotonicNow'> & Partial<Timer>
+export type SuppliedTime = Pick<Clock, 'monotonicNow'> & Partial<Timer>
 
-export type QueueTimer = Pick<Clock, 'monotonicNow'> & Timer
+export type SuppliedTimer = Pick<Clock, 'monotonicNow'> & Timer
 
-const canSchedule = (time: QueueTime): time is QueueTimer => typeof time.schedule === 'function'
+const canSchedule = (time: SuppliedTime): time is SuppliedTimer =>
+  typeof time.schedule === 'function'
 
 /**
  * The time source of an option that needs timers, by default that of the host.
  *
  * @throws {TypeError} if the source cannot start timers.
  */
-export function timerFor(option: string, time: QueueTime = systemTimeSource): QueueTimer {
+export function timerFor(option: string, time: SuppliedTime = systemTimeSource): SuppliedTimer {
   if (canSchedule(time)) return time
   throw new TypeError(`${option} requires a time source that can start timers`)
 }
