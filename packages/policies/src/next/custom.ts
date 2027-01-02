@@ -53,6 +53,7 @@ type Step = <T>(next: Next<T>, context: StepContext) => T | PromiseLike<T>
 class StepRun<T> implements Run<T> {
   readonly result: Promise<T>
   readonly #runs: Run<T>[] = []
+  readonly #next: Next<T>
   #ended = false
 
   constructor({ step, next: enter }: { step: Step; next: Enter }, scope: Scope<T>) {
@@ -67,20 +68,17 @@ class StepRun<T> implements Run<T> {
     }
     const start = (): StartedCall<T> => {
       if (this.#ended) throw new StepEndedError()
-      const branch = scope.branch()
-      const run = new InterruptibleRun(enter, branch)
+      const run = new InterruptibleRun(enter, scope.branch())
       this.#runs.push(run)
-      return startedCall(run, branch)
+      return startedCall(run)
     }
-    this.result = this.#settle(step, { next: Object.assign(next, { start }), scope })
+    this.#next = Object.assign(next, { start })
+    this.result = this.#settle(step, scope)
   }
 
-  async #settle(
-    step: Step,
-    { next, scope }: { readonly next: Next<T>; readonly scope: Scope<T> },
-  ): Promise<T> {
+  async #settle(step: Step, scope: Scope<T>): Promise<T> {
     try {
-      return await step(next, new StepView(scope))
+      return await step(this.#next, new StepView(scope))
     } finally {
       this.#ended = true
     }

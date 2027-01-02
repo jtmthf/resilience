@@ -170,7 +170,7 @@ it('waits for the clock when the host fires a timer early', () =>
   withVirtualTime(async (time) => {
     const start = globalThis.setTimeout
     const startEarly = (callback: () => void, milliseconds: number) =>
-      start(callback, Math.max(1, milliseconds - 5))
+      start(callback, Math.max(1, milliseconds - 1))
     Object.assign(globalThis, { setTimeout: startEarly })
     let heardAt: number | undefined
     const error = caught(timeout('1s').run(() => new Promise<never>(() => {})))

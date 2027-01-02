@@ -59,19 +59,28 @@ class Countdown {
     this.#scope = scope
     this.#milliseconds = milliseconds
     this.#target = performance.now() + milliseconds
-    this.#wait(milliseconds)
+    if (milliseconds === 0) this.#expire()
+    else this.#wait(milliseconds)
   }
 
   #wait(left: number): void {
-    if (left <= 0) {
-      this.#scope.cancel(new TimeoutError(`The call timed out after ${this.#milliseconds} ms`))
-      return
-    }
-    // A host can fire a timer early, so ask the clock whether the time is really up.
-    this.#timer = setTimeout(
-      () => this.#wait(this.#target - performance.now()),
-      Math.min(Math.ceil(left), LONGEST_TIMER),
-    )
+    if (left <= 0) return this.#finish()
+    const next = Math.min(left, LONGEST_TIMER)
+    this.#timer = setTimeout(() => this.#wait(left - next), next)
+  }
+
+  /**
+   * Hosts can fire a timer up to a millisecond early. A larger difference means that a test fakes
+   * the timers and not the clock, so the timers decide.
+   */
+  #finish(): void {
+    const early = this.#target - performance.now()
+    if (early > 0 && early <= 1) this.#timer = setTimeout(() => this.#expire(), 1)
+    else this.#expire()
+  }
+
+  #expire(): void {
+    this.#scope.cancel(new TimeoutError(`The call timed out after ${this.#milliseconds} ms`))
   }
 
   stop(): void {

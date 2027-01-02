@@ -29,6 +29,10 @@ export class InterruptibleRun<T> implements Run<T> {
     )
   }
 
+  cancel(reason: unknown): void {
+    this.#scope.cancel(reason)
+  }
+
   get stopped(): Promise<PromiseSettledResult<T>> {
     return this.#inner.stopped
   }

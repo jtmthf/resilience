@@ -57,10 +57,8 @@ export class Policy {
     return Object.assign(
       (...inputs: Inputs): Promise<Awaited<Result>> => this.#enter(scopeOf(inputs)).result,
       {
-        start: (...inputs: Inputs): StartedCall<Awaited<Result>> => {
-          const scope = scopeOf(inputs).branch()
-          return startedCall(new InterruptibleRun(this.#enter, scope), scope)
-        },
+        start: (...inputs: Inputs): StartedCall<Awaited<Result>> =>
+          startedCall(new InterruptibleRun(this.#enter, scopeOf(inputs).branch())),
       },
     )
   }

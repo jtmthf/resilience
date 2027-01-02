@@ -108,7 +108,7 @@ export class Scope<T> {
 
   /** Resolves once the scope is detached, which cancelling it also does. */
   get detached(): Promise<void> {
-    if (this.#isDetached) return Promise.resolve()
+    if (this.#isDetached || this.#cancellation) return Promise.resolve()
     const { promise, resolve } = Promise.withResolvers<void>()
     this.#onDetached = resolve
     return promise
