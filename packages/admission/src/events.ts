@@ -86,39 +86,3 @@ export interface ExpirationFailure extends QueueSnapshot {
 export type QueueEvent = QueueTransition | DiscardFailure | SchedulerFailure | ExpirationFailure
 
 export type QueueEventHandler = (event: QueueEvent) => void
-
-/** Gives events to one handler, one at a time, and keeps its failures away from the queue. */
-export class QueueEvents {
-  readonly #handler: QueueEventHandler
-  #running = false
-  /** Events that the handler caused while it ran, oldest first. */
-  readonly #pending: QueueEvent[] = []
-
-  constructor(handler: QueueEventHandler) {
-    this.#handler = handler
-  }
-
-  publish(event: QueueEvent): void {
-    Object.freeze(event)
-    if (this.#running) {
-      this.#pending.push(event)
-      return
-    }
-    this.#running = true
-    this.#deliver(event)
-    // The list can grow while it is delivered.
-    for (const next of this.#pending) this.#deliver(next)
-    this.#pending.length = 0
-    this.#running = false
-  }
-
-  #deliver(event: QueueEvent): void {
-    try {
-      const handler = this.#handler
-      const returned: unknown = handler(event)
-      if (returned !== undefined) void Promise.resolve(returned).catch(() => {})
-    } catch {
-      // An observer cannot affect the queue or later events.
-    }
-  }
-}
