@@ -11,6 +11,8 @@ export interface WorkContext {
 export class Call<T> {
   readonly #work: (context: WorkContext) => Promise<T>
   retryPrevented: boolean
+  /** How many tries have failed, which puts the failures of concurrent retries in order. */
+  failures = 0
   #latest: Promise<T> | undefined
   #operation: object | undefined
 

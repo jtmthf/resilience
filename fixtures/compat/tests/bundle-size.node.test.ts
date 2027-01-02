@@ -43,9 +43,10 @@ const nextLimits: typeof limits = [
   [2, 'policy'],
   [2.25, 'custom'],
   [2.75, 'timeout'],
-  // Over its budget of 2.5: reading exact durations takes 0.5, and delays from a schedule, refusals
-  // and the shared allowance take the rest.
-  [3.25, 'retry'],
+  // Over its budget of 2.5: reading exact durations takes 0.5, and using late successes, with tries
+  // that can overlap or not, takes 0.45. Delays from a schedule, refusals and the shared allowance
+  // take the rest.
+  [3.75, 'retry'],
 ]
 const limitsOf = (entryPoint: string) => (entryPoint === nextEntryPoint ? nextLimits : limits)
 const namesIn = (rows: typeof limits) => rows.flatMap(([, names]) => names.split(' '))
@@ -109,9 +110,9 @@ it.each(entryPoints)('keeps each import from %s small', { timeout }, async (entr
 })
 
 it('shares most of its code between the pieces of a list', { timeout }, async () => {
-  // The budget is 3. Reading exact durations takes 0.5.
+  // The budget is 3. Reading exact durations takes 0.5, and late successes take 0.45.
   const name = 'policy, retry, timeout'
-  expect(await kilobytesOf({ name, entryPoint: nextEntryPoint })).toBeLessThan(3.5)
+  expect(await kilobytesOf({ name, entryPoint: nextEntryPoint })).toBeLessThan(4)
 })
 
 it('limits each export once and nothing else', async () => {

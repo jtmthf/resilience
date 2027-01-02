@@ -23,6 +23,7 @@ api:
 | `retries`     | `number`                                 | `2`             | How many more times the work can run after the first. `Infinity` is allowed |
 | `delay`       | Duration, function or schedule           | Random, growing | How long to wait before the next try                                        |
 | `shouldRetry` | `(error) => boolean`, or a promise of it | Always          | Whether this error is worth another try                                     |
+| `overlap`     | `boolean`                                | `true`          | Whether the next try can start while a timed-out one still runs             |
 
 `retries: 2` allows up to three runs. When none of them succeeds, the caller gets the last error, unchanged.
 
@@ -36,6 +37,22 @@ api:
 | A schedule                 | From `@resiliencejs/schedule`. Retrying ends when the schedule does |
 
 Keep the default unless you know better. When a service goes down, all its callers fail together. Random pauses stop them from coming back together too.
+
+## After a timeout
+
+Put a `timeout` after `retry`, and a try that hangs is followed by the next one. The first success wins, even if it comes from a try that had already timed out. The other tries are cancelled.
+
+Some work keeps running after its `signal` aborts, such as a request that the server has already accepted. Use `overlap: false` when two of them must not run at the same time:
+
+<include>../../examples/policies.ts#no-overlap</include>
+
+Each try has five seconds to answer. After that, `retry` waits until the work has really stopped. If it succeeds after all, you get that result and nothing is sent again. The `timeout` around the retry limits the whole wait.
+
+| A try times out and then | By default                                       | With `overlap: false`                     |
+| ------------------------ | ------------------------------------------------ | ----------------------------------------- |
+| Succeeds late            | You get its result, unless another try was first | You get its result                        |
+| Fails late               | The next try keeps to its usual delay            | The next try starts after the usual delay |
+| Never stops              | The next try starts after the usual delay        | The outer `timeout` ends the call         |
 
 ## What is never retried
 

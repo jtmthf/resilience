@@ -11,6 +11,13 @@ export interface Allowance {
   left: number
 }
 
+/** Why a retry has yet to succeed. */
+export interface Failure {
+  readonly error: unknown
+  /** Counts up within a call. */
+  readonly order: number
+}
+
 /**
  * A part of a call that is told to stop as one. Nobody can cancel a scope without a parent, so its
  * branches have nothing to follow.
@@ -30,6 +37,8 @@ export class Scope<T> {
   countdown: { stop(): void } | undefined
   /** That of the nearest retry outside. Without one, nothing counts. */
   allowance: Allowance | undefined
+  /** That of the latest failed try, while a retry in this scope goes on. */
+  failure: Failure | undefined
 
   constructor(call: Call<T>, parent?: Scope<T>) {
     this.call = call
@@ -76,6 +85,16 @@ export class Scope<T> {
   /** Whether the work can still run again. A cancelled scope would not start it. */
   get isRepeatable(): boolean {
     return this.#cancellation === undefined && !this.call.retryPrevented
+  }
+
+  /** What a timeout of this scope would interrupt: the latest failure of the outermost retry. */
+  get latestFailure(): Failure | undefined {
+    if (this.failure || !this.#branches) return this.failure
+    let latest: Failure | undefined
+    for (const { latestFailure } of this.#branches) {
+      if (latestFailure && latestFailure.order > (latest?.order ?? 0)) latest = latestFailure
+    }
+    return latest
   }
 
   /** Takes one run from the allowance, and returns whether that was possible. */

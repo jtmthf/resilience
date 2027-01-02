@@ -1,5 +1,13 @@
 // The retry examples of the next API in packages/policies/README.md.
-import { custom, policy, retry, timeout, type Policy } from '@resiliencejs/policies/next'
+import {
+  custom,
+  policy,
+  retry,
+  timeout,
+  TimeoutError,
+  type Policy,
+} from '@resiliencejs/policies/next'
+import type { DurationInput } from '@resiliencejs/time'
 
 /** The server answered, but not with a result. */
 export class HttpError extends Error {
@@ -46,6 +54,29 @@ export function paymentsFrom(send: Send): Payments {
       retry: false,
     }),
   }
+}
+
+/** Asks again if an answer takes too long, and uses whichever answer comes first. */
+export function searchFrom(
+  send: Send,
+  patience: DurationInput,
+): (words: string) => Promise<string> {
+  const search = policy(timeout('5s'), retry(), timeout(patience))
+  return search.wrap(({ signal }, words: string) => send(`/search/${words}`, signal))
+}
+
+/** Never asks for a seat twice at the same time. A slow confirmation still counts. */
+export function bookingFrom(
+  send: Send,
+  patience: DurationInput,
+): (seat: string) => Promise<string> {
+  const booking = policy(timeout('30s'), retry({ overlap: false }), timeout(patience))
+  return booking.wrap(({ signal }, seat: string) => send(`/seats/${seat}/book`, signal))
+}
+
+/** What kept failing, if the time for all tries ran out. Otherwise, the error itself. */
+export function reasonFor(error: unknown): unknown {
+  return TimeoutError.is(error) && 'cause' in error ? error.cause : error
 }
 
 /** Tries the next address at once after a failure, before the retry outside waits. */

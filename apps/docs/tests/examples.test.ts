@@ -15,6 +15,7 @@ import {
   readWithin,
   runOnce,
   shared,
+  unhurried,
   within,
 } from '../examples/policies.ts'
 import { readText } from '../examples/read-text.ts'
@@ -151,6 +152,19 @@ it('retries four times at a fixed pace, but not what cannot succeed', async () =
   })
   await expect(patient().run(refused)).rejects.toThrow(RejectedError)
   expect([missing, refused].map((work) => work.mock.calls.length)).toEqual([1, 1])
+})
+
+it('waits for a try that timed out, and uses its late result', async () => {
+  const book = vi.fn(async () => {
+    await new Promise((resolve) => {
+      setTimeout(resolve, 8_000)
+    })
+    return 'Seat 7'
+  })
+  const booked = unhurried().run(book)
+  await vi.advanceTimersByTimeAsync(8_000)
+  expect(await booked).toBe('Seat 7')
+  expect(book).toHaveBeenCalledTimes(1)
 })
 
 it('tightens a shared policy for each try', async () => {

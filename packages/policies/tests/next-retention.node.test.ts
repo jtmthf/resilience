@@ -71,19 +71,39 @@ it.each<[string, Policy]>([
   expect(reported).toEqual([error])
 })
 
-it.each<[string, Policy]>([
-  ['alone', retry({ retries: Infinity, delay: '0s' })],
+it.each<[string, { list: Policy; hangs?: boolean }]>([
+  ['alone', { list: retry({ retries: Infinity, delay: '0s' }) }],
+  [
+    'while the first one hangs',
+    {
+      list: policy(retry({ retries: Infinity, delay: '0s' }), timeout('1m'), timeout('1ms')),
+      hangs: true,
+    },
+  ],
   [
     'around other pieces',
-    policy(timeout('1m'), passOn, retry({ retries: Infinity, delay: '0s' }), passOn, timeout('1m')),
+    {
+      list: policy(
+        timeout('1m'),
+        passOn,
+        retry({ retries: Infinity, delay: '0s' }),
+        passOn,
+        timeout('1m'),
+      ),
+    },
   ],
-])('keeps none of the failed tries of endless retries %s', async (_, list) => {
+])('keeps none of the failed tries of endless retries %s', async (_, { list, hangs = false }) => {
   const controller = new AbortController()
   const errors: WeakRef<Error>[] = []
   let heapAfterWarmUp = 0
   let growth = 0
+  let isFirst = true
   const result = list.run(
     () => {
+      if (hangs && isFirst) {
+        isFirst = false
+        return new Promise(() => {})
+      }
       const error = new Error('down')
       if (errors.length < 1_000) errors.push(new WeakRef(error))
       throw error

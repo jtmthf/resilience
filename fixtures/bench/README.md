@@ -55,6 +55,7 @@ an estimate from a separate run with a larger young generation.
 - The rows marked `list` use `@resiliencejs/policies/next`, which will replace the kernel behind the other
   `resilience` rows. They leave out lifecycle events, classification and repetition safety.
 - `direct`, `timeout-unread`, `timeout-nested`, `retry-timeout` and `custom-step` compare only those two.
+- `retry-late` measures the list alone, because the others ignore a success that comes after a timeout.
 - `start`, `external-signal`, `nested`, `observed` and `composed-per-call` measure Resilience alone, to
   compare revisions. The first four need an operation
   [from the start](../../docs/adr/0020-create-an-operation-when-something-needs-it.md), which the

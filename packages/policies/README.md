@@ -762,10 +762,48 @@ export function paymentsFrom(send: Send): Payments {
 - `shouldRetry(error)` can answer now or later. By default every error is retried except a
   `RejectedError`, which says that a piece refused to run the work, and a
   `RepeatPreventedError`. Those are never retried.
+- The next try starts after the delay even if one that timed out still runs. The first success wins,
+  including a late one, and the other tries are cancelled. With `overlap: false`, `retry` waits for
+  each try to stop instead, and uses its result if it succeeds after all. A hung try then holds up the
+  call until a `timeout` around the `retry` ends it, or the caller does.
+- A `timeout` around a `retry` has the error of the last failed try as the `cause` of its
+  `TimeoutError`, or no `cause` if none had failed.
 - `{ retry: false }` on `run` or `wrap` runs the work once under any policy. A step that runs it again
   anyway gets the result of the first run, or a `RepeatPreventedError` with its error as the `cause`.
 - A function that returns instead of throwing has not failed, so check the status of a `fetch` response
   and throw.
+
+Limit each try, so that one that hangs cannot hold up the call:
+
+```ts
+import { policy, retry, timeout, TimeoutError } from '@resiliencejs/policies/next'
+import type { DurationInput } from '@resiliencejs/time'
+
+type Send = (path: string, signal: AbortSignal) => Promise<string>
+
+/** Asks again if an answer takes too long, and uses whichever answer comes first. */
+export function searchFrom(
+  send: Send,
+  patience: DurationInput,
+): (words: string) => Promise<string> {
+  const search = policy(timeout('5s'), retry(), timeout(patience))
+  return search.wrap(({ signal }, words: string) => send(`/search/${words}`, signal))
+}
+
+/** Never asks for a seat twice at the same time. A slow confirmation still counts. */
+export function bookingFrom(
+  send: Send,
+  patience: DurationInput,
+): (seat: string) => Promise<string> {
+  const booking = policy(timeout('30s'), retry({ overlap: false }), timeout(patience))
+  return booking.wrap(({ signal }, seat: string) => send(`/seats/${seat}/book`, signal))
+}
+
+/** What kept failing, if the time for all tries ran out. Otherwise, the error itself. */
+export function reasonFor(error: unknown): unknown {
+  return TimeoutError.is(error) && 'cause' in error ? error.cause : error
+}
+```
 
 ### A step of your own
 
