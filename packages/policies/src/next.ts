@@ -1,5 +1,6 @@
 export { allErrors } from './next/all-errors.js'
 export { custom, type Next, type StepContext } from './next/custom.js'
+export { fallback } from './next/fallback.js'
 export {
   policy,
   type Policy,

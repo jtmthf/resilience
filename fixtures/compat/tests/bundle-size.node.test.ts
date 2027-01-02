@@ -43,6 +43,7 @@ const nextLimits: typeof limits = [
   [0.5, 'TimeoutError StepEndedError RejectedError RepeatPreventedError'],
   [0.5, 'allErrors'],
   [2, 'policy'],
+  [2.25, 'fallback'],
   [2.5, 'custom'],
   [3, 'timeout'],
   // Over its budget of 2.5: reading exact durations takes 0.5, and using late successes, with tries

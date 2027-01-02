@@ -645,7 +645,7 @@ A custom policy can choose from any number of pipelines with `next.through(pipel
 
 `@resiliencejs/policies/next` holds the start of
 [the API that will replace everything above](https://github.com/jtmthf/resilience/issues/296). It has
-`policy`, `timeout`, `retry` and `custom` so far, and can change in any release. The entry point goes away once
+`policy`, `timeout`, `retry`, `fallback` and `custom` so far, and can change in any release. The entry point goes away once
 its contents replace the old ones.
 
 A policy is one list, outermost first. Each piece covers everything after it, and works alone too.
@@ -682,7 +682,8 @@ export async function nameOf(load: (id: string) => Promise<Customer>, id: string
 
 - `run(work, { signal })` runs work now, and `wrap(work)` returns a function. Work receives its
   context first and its inputs after it. Annotate the types of the inputs; the rest is inferred.
-- Errors from the work arrive unchanged, unless a piece replaces them. A caller who cancels gets the reason they gave.
+- A caller who cancels gets the reason they gave. A retry can choose which error to throw, and
+  a fallback can recover from errors inside it.
 - `timeout` takes a duration, or a function that is asked each time a call gets there. For a deadline
   set elsewhere, use `timeout(() => deadline.remaining())`. Undefined means no limit, and with no time
   left nothing starts.
@@ -921,3 +922,13 @@ throws an error of its own keeps the late success to itself.
 
 A context creates its members when they are read, so spreading it, as in `{ ...context }`, leaves
 them out. Pass `signal` itself. Once a step has returned its result, `next` refuses with a `StepEndedError`.
+
+### Return another result when a call fails
+
+Put `fallback` before the pieces whose errors it should handle. Its value becomes part of the
+result type. See the [fallback reference and customer lookup example](https://github.com/jtmthf/resilience/blob/main/apps/docs/content/reference/fallback.mdx).
+
+When moving from the current API to the ordered list, use `fallback(() => value)` in place of
+`fallbackValue(value)`. For a conditional fallback, check the error in the callback and throw it
+again if you want it to pass through. The ordered API treats thrown errors and rejected promises
+as failures.

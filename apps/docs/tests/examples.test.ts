@@ -7,6 +7,7 @@ import * as once from '../examples/cache-once.ts'
 import * as stampede from '../examples/cache-stampede.ts'
 import { fetchCustomer } from '../examples/customers.ts'
 import { getCustomer } from '../examples/get-customer.ts'
+import { findCustomer } from '../examples/find-customer.ts'
 import {
   customerInTime,
   explained,
@@ -224,6 +225,19 @@ it('handles a timeout, and passes on every other error', async () => {
   await vi.advanceTimersByTimeAsync(2_000)
   expect(await slow).toBeUndefined()
   const failed = expect(customerInTime()).rejects.toThrow('The server answered 503')
+  await vi.advanceTimersByTimeAsync(10)
+  await failed
+})
+
+it('uses a fallback for a slow customer lookup and passes on other failures', async () => {
+  serve({ response: answer }, { after: 2_000, response: answer }, { response: unavailable })
+  const found = findCustomer('42')
+  await vi.advanceTimersByTimeAsync(10)
+  expect(await found).toEqual(ada)
+  const slow = findCustomer('42')
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(await slow).toBeNull()
+  const failed = expect(findCustomer('42')).rejects.toThrow('The server answered 503')
   await vi.advanceTimersByTimeAsync(10)
   await failed
 })

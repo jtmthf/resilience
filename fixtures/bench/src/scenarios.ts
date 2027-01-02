@@ -9,7 +9,6 @@ import {
   retry,
   start,
   timeout,
-  type AttemptContext,
 } from '@resiliencejs/core'
 import { createCancellationScope } from '@resiliencejs/cancellation'
 import {
@@ -204,14 +203,15 @@ const resilienceTimeout = timeout(`${TIMEOUT_MS}ms`)
 const resilienceFallback = fallback(FALLBACK)
 const resiliencePipeline = compose(resilienceFallback, resilienceRetry, resilienceTimeout)
 const succeedOperation = operation(succeed, semantics)
-function succeedInContext({ signal }: AttemptContext): Promise<string> {
+function succeedInContext({ signal }: { signal: AbortSignal }): Promise<string> {
   return succeedWithSignal(signal)
 }
 const pipelineOperation = operation(succeedInContext, semantics)
 const observed = { observers: [{ onEvent: (): void => {} }] }
 
-// The ordered list that replaces the kernel. It has no fallback yet.
+// The ordered list that replaces the kernel.
 const listDirect = list.policy()
+const listFallback = list.fallback(() => FALLBACK)
 const listTimeout = list.timeout(`${TIMEOUT_MS}ms`)
 const listNested = list.policy(listTimeout, list.policy(listTimeout))
 const listRetry = list.retry({ retries: RETRIES, delay: `${BACKOFF_MS}ms` })
@@ -221,6 +221,7 @@ const listAllErrors = list.retry({
   throws: list.allErrors(),
 })
 const listRetryTimeout = list.policy(listRetry, listTimeout)
+const listPipeline = list.policy(listFallback, listRetryTimeout)
 const listLate = list.policy(listRetry, list.timeout('1ms'))
 const listStep = list.custom((run) => run())
 const listWrapped = listTimeout.wrap(({ signal }) => succeedWithSignal(signal))
@@ -1450,6 +1451,7 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
     libraries: {
       'hand-written': () => fail().catch(() => FALLBACK),
       resilience: () => resilienceFallback.execute(fail),
+      'resilience (list)': () => listFallback.run(fail),
       cockatiel: () => cockatielFallback.execute(fail),
       effect: () => Effect.runPromise(effectFallback),
     },
@@ -1463,6 +1465,7 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
       'hand-written': () =>
         handWrittenRetry(() => handWrittenTimeout(succeedWithSignal)).catch(() => FALLBACK),
       resilience: () => resiliencePipeline.execute(pipelineOperation),
+      'resilience (list)': () => listPipeline.run(succeedInContext),
       cockatiel: () => cockatielPipeline.execute(({ signal }) => succeedWithSignal(signal)),
       'p-retry + p-timeout (no signal)': () =>
         pRetry(
