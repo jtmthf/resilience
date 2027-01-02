@@ -4,6 +4,7 @@ import { ClosedError, ReadWriteLock, type Permit } from '../src/index.js'
 import { interruption } from './interruption-source.js'
 import { modeOf, type Mode } from './lock-mode.js'
 import { microtasks } from './microtasks.js'
+import { throwsClosed } from './throws-closed.js'
 
 /** A request in `models/semaphore/ReadWrite.tla`, where `owned` covers its fulfilled and holding states. */
 interface ModelRequest {
@@ -122,7 +123,7 @@ it(
           for (const probed of ['read', 'write'] as const) {
             const { tryAcquire } = modeOf(lock, probed)
             if (model.closed) {
-              expect(tryAcquire).toThrow(ClosedError)
+              expect(throwsClosed(tryAcquire)).toBe(true)
               continue
             }
             const permit = tryAcquire()

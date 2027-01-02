@@ -13,6 +13,7 @@ execFileSync(
   'deno',
   [
     'test',
+    '--parallel',
     '--allow-env',
     '--no-check',
     '--unstable-sloppy-imports',

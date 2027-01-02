@@ -9,6 +9,8 @@ const include = [
   `${packages}/*.vitest.test.ts`,
 ]
 
+// Portable files already share one global on Bun, so they can share workers here too. Node.js keeps a
+// worker for each file because its retention tests need a heap of their own.
 const config: ViteUserConfig = defineConfig({
   test: {
     projects: [
@@ -22,6 +24,7 @@ const config: ViteUserConfig = defineConfig({
         test: {
           name: 'browser',
           include,
+          isolate: false,
           browser: {
             enabled: true,
             headless: true,
@@ -32,7 +35,7 @@ const config: ViteUserConfig = defineConfig({
       },
       {
         plugins: [cloudflareTest({ miniflare: { compatibilityDate: '2026-12-20' } })],
-        test: { name: 'workers', include },
+        test: { name: 'workers', include, isolate: false },
       },
     ],
   },
