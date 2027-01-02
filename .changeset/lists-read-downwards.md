@@ -1,0 +1,6 @@
+---
+'@resiliencejs/policies': minor
+'@resiliencejs/time': patch
+---
+
+Try the API that will replace the current policies from `@resiliencejs/policies/next`. `policy`, `timeout` and `custom` form one ordered list, which can run work now or wrap it as a function. The current API is unchanged.

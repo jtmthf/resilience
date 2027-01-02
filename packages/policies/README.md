@@ -640,3 +640,90 @@ Each choice emits `policy.custom.conditional.selected` with the payload `{ branc
 A custom policy can choose from any number of pipelines with `next.through(pipeline)`. It declares
 `requiresSemantics` if one of them does, and `suppliesValue` if one of them supplies values. Call
 `through` separately for pipelines with different result types, so that each call is checked.
+
+## The next API
+
+`@resiliencejs/policies/next` holds the start of
+[the API that will replace everything above](https://github.com/jtmthf/resilience/issues/296). It has
+`policy`, `timeout` and `custom` so far, and can change in any release. The entry point goes away once
+its contents replace the old ones.
+
+A policy is one list, outermost first. Each piece covers everything after it, and works alone too.
+
+```ts
+import { policy, timeout, TimeoutError, type WrappedFunction } from '@resiliencejs/policies/next'
+
+// Thirty seconds for everything, ten for each time that the work runs.
+const shared = policy(timeout('30s'), timeout('10s'))
+
+interface Customer {
+  readonly id: string
+  readonly name: string
+}
+
+type Fetch = (path: string, signal: AbortSignal) => Promise<Customer>
+
+/** Gives one function a shorter limit than the policy it shares. */
+export function customerLoader(fetchJson: Fetch): WrappedFunction<[id: string], Customer> {
+  return policy(shared, timeout('2s')).wrap(({ signal }, id: string) =>
+    fetchJson(`/customers/${id}`, signal),
+  )
+}
+
+export async function nameOf(load: (id: string) => Promise<Customer>, id: string): Promise<string> {
+  try {
+    return (await load(id)).name
+  } catch (error) {
+    if (TimeoutError.is(error)) return 'unknown'
+    throw error
+  }
+}
+```
+
+- `run(work, { signal })` runs work now, and `wrap(work)` returns a function. Work receives its
+  context first and its inputs after it. Annotate the types of the inputs; the rest is inferred.
+- Errors from the work arrive unchanged. A caller who cancels gets the reason they gave.
+- `timeout` takes a duration, or a function that is asked each time a call gets there. For a deadline
+  set elsewhere, use `timeout(() => deadline.remaining())`. Undefined means no limit, and with no time
+  left nothing starts.
+- At the limit the caller gets a `TimeoutError` even if the work ignores its signal. Its `code` is
+  `ERR_DEADLINE_EXCEEDED`, and `DeadlineExceededError.is` recognizes it.
+
+A wrapped function also has `start(...inputs)`, which returns `result`, `cancel(reason)` and
+`stopped`. `stopped` resolves only when the work has really stopped. It tells how the work ended, in
+the form that `Promise.allSettled` uses, which after a timeout can be a late success.
+
+### A step of your own
+
+`custom` adds a step that decides when to call `next`, and how often.
+
+```ts
+import { custom, type Policy } from '@resiliencejs/policies/next'
+
+/** Counts the calls that run, including those that timed out and have yet to stop. */
+export function counting(): { readonly step: Policy; readonly running: () => number } {
+  let running = 0
+  return {
+    step: custom((next) => {
+      running += 1
+      const { result, stopped } = next.start()
+      void stopped.then(() => {
+        running -= 1
+      })
+      return result
+    }),
+    running: () => running,
+  }
+}
+```
+
+`next()` runs everything after the step. `next.start()` also returns `stopped` and `cancel`, like
+`start` of a wrapped function. The second argument holds:
+
+- `signal`, which aborts when the step should stop.
+- `operation`, the same object for every try of one call. Use it as a `WeakMap` key.
+- `preventRetry()`, which tells every step of this call not to run the work again, and
+  `retryPrevented`, which says whether any step did. Check it before you call `next` again.
+
+A context creates its members when they are read, so spreading it, as in `{ ...context }`, leaves
+them out. Pass `signal` itself. Once a step has returned its result, `next` refuses with a `StepEndedError`.

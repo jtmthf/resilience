@@ -1,6 +1,7 @@
 import { Queue } from '@resiliencejs/admission'
 import { createCancellationScope } from '@resiliencejs/cancellation'
 import { execute } from '@resiliencejs/execution'
+import { timeout as limit } from '@resiliencejs/policies/next'
 import { AsyncSignal, Condition, ResourcePool, Singleflight } from '@resiliencejs/sync'
 import { Duration, MonotonicInstant, WallClockInstant, type TimeSource } from '@resiliencejs/time'
 import { systemTimeSource } from '@resiliencejs/time/system'
@@ -71,3 +72,7 @@ wall.toTemporal()
 MonotonicInstant.fromTemporal({})
 // @ts-expect-error monotonic instants have no Temporal conversion
 systemTimeSource.monotonicNow().toTemporal()
+
+export const limited: Promise<Response> = limit('10s').run(({ signal }) =>
+  fetch('https://example.com', { signal }),
+)

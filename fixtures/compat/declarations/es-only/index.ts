@@ -38,6 +38,7 @@ import { createCancellationScope, withCancellationScope } from '@resiliencejs/ca
 import * as core from '@resiliencejs/core'
 import { executeResult, type ExecutedResult } from '@resiliencejs/neverthrow'
 import { fallback, timeout, type ExecutablePolicy } from '@resiliencejs/policies'
+import * as list from '@resiliencejs/policies/next'
 import {
   fixed,
   fullJitter,
@@ -526,3 +527,27 @@ export const sharedSynchronization: Equal<
   Pick<typeof core, Shared>,
   Pick<typeof import('@resiliencejs/sync'), Shared>
 > = true
+
+const limitedList = list.policy(
+  list.timeout(() => Deadline.never.remaining()),
+  list.custom(async (run, context) => {
+    const key: object = context.operation
+    const end = await run.start().stopped
+    if (end.status === 'rejected') context.preventRetry()
+    return end.status === 'fulfilled' ? end.value : run.call(key)
+  }),
+  list.policy(list.timeout(Duration.seconds(1))),
+)
+type Load = (id: string) => Promise<User>
+/** Inline callbacks need no type arguments, whatever the list holds. */
+export function inferFromCallbacks(): true[] {
+  const findUser = limitedList.wrap((_context, _id: string) => user())
+  const findNow = limitedList.run(async () => user())
+  const checks: [
+    Equal<Parameters<typeof findUser>, Parameters<Load>>,
+    Equal<ReturnType<typeof findUser>, ReturnType<Load>>,
+    Equal<ReturnType<typeof findUser.start>, list.StartedCall<User>>,
+    Equal<typeof findNow, Promise<User>>,
+  ] = [true, true, true, true]
+  return checks
+}

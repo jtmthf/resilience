@@ -278,6 +278,9 @@ importers:
       '@resiliencejs/core':
         specifier: workspace:^
         version: link:../../packages/core
+      '@resiliencejs/policies':
+        specifier: workspace:^
+        version: link:../../packages/policies
       '@resiliencejs/sync':
         specifier: workspace:^
         version: link:../../packages/sync
@@ -612,6 +615,9 @@ importers:
       '@resiliencejs/schedule':
         specifier: workspace:^
         version: link:../schedule
+      '@resiliencejs/subscription':
+        specifier: workspace:*
+        version: link:../subscription
       '@resiliencejs/time':
         specifier: workspace:^
         version: link:../time

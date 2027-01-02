@@ -1,5 +1,6 @@
 import {
   compose,
+  definePolicy,
   execute,
   fallback,
   fixed,
@@ -35,6 +36,7 @@ import {
   type QueueWaitOptions,
   type ScheduleDecision,
 } from '@resiliencejs/admission'
+import * as list from '@resiliencejs/policies/next'
 import { Mutex as AsyncMutex, Semaphore as AsyncMutexSemaphore } from 'async-mutex'
 import asyncRetry from 'async-retry'
 import { Sema } from 'async-sema'
@@ -191,6 +193,16 @@ function succeedInContext({ signal }: AttemptContext): Promise<string> {
 }
 const pipelineOperation = operation(succeedInContext, semantics)
 const observed = { observers: [{ onEvent: (): void => {} }] }
+
+// The ordered list that replaces the kernel. It has no retry or fallback yet.
+const listDirect = list.policy()
+const listTimeout = list.timeout(`${TIMEOUT_MS}ms`)
+const listNested = list.policy(listTimeout, list.policy(listTimeout))
+const listStep = list.custom((run) => run())
+const listWrapped = listTimeout.wrap(({ signal }) => succeedWithSignal(signal))
+const listStarted = listDirect.wrap(succeed)
+const nestedTimeouts = compose(resilienceTimeout, resilienceTimeout)
+const passThrough = compose(definePolicy({ name: 'pass through', wrap: (_context, run) => run() }))
 
 const cockatielRetry = cockatiel.retry(cockatiel.handleAll, {
   // Cockatiel counts retries, not calls.
@@ -1265,10 +1277,52 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
     libraries: {
       'hand-written': () => handWrittenTimeout(succeedWithSignal),
       resilience: () => resilienceTimeout.execute(succeedInContext),
+      'resilience (list)': () => listTimeout.run(({ signal }) => succeedWithSignal(signal)),
+      'resilience (list, wrapped)': () => listWrapped(),
       cockatiel: () => cockatielTimeout.execute(({ signal }) => succeedWithSignal(signal)),
       'p-timeout (no signal)': () => pTimeout(succeedWithSignal(), { milliseconds: TIMEOUT_MS }),
       'opossum (no signal, with breaker)': () => breaker.fire(),
       effect: () => Effect.runPromise(effectTimeout),
+    },
+  },
+  direct: {
+    description: 'Run work under no policy at all.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      resilience: () => execute(succeed),
+      'resilience (list)': () => listDirect.run(succeed),
+    },
+  },
+  'timeout-unread': {
+    description: 'Timeout of 10 s. The work never reads its signal.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      resilience: () => resilienceTimeout.execute(succeed),
+      'resilience (list)': () => listTimeout.run(succeed),
+    },
+  },
+  'timeout-nested': {
+    description: 'Two timeouts, one inside the other. The work reads its signal.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      resilience: () => nestedTimeouts.execute(succeedInContext),
+      'resilience (list)': () => listNested.run(({ signal }) => succeedWithSignal(signal)),
+    },
+  },
+  'custom-step': {
+    description: 'A step of the application that only runs what follows it.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      resilience: () => passThrough.execute(succeed),
+      'resilience (list)': () => listStep.run(succeed),
     },
   },
   fallback: {
@@ -1329,6 +1383,7 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
         const outcome = await start(succeedOperation).outcome
         return outcome.kind === 'success' ? outcome.value : outcome.kind
       },
+      'resilience (list)': async () => listStarted.start().result,
     },
   },
   'external-signal': {
@@ -1340,6 +1395,10 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
       resilience: () => execute(pipelineOperation, { signal: liveSignal }),
       'resilience (timeout)': () =>
         resilienceTimeout.execute(pipelineOperation, { signal: liveSignal }),
+      'resilience (list)': () =>
+        listDirect.run(({ signal }) => succeedWithSignal(signal), { signal: liveSignal }),
+      'resilience (list, timeout)': () =>
+        listTimeout.run(({ signal }) => succeedWithSignal(signal), { signal: liveSignal }),
     },
   },
   nested: {

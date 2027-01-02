@@ -36,9 +36,16 @@ const limits: readonly (readonly [kilobytes: number, names: string])[] = [
   [23, 'poll repeat'],
   [24, 'retry'],
 ]
-const limitOf = new Map(
-  limits.flatMap(([kilobytes, names]) => names.split(' ').map((name) => [name, kilobytes])),
-)
+// The policies that replace those above, under the same names until the old ones are removed.
+const nextEntryPoint = '@resiliencejs/policies/next'
+const nextLimits: typeof limits = [
+  [0.5, 'TimeoutError StepEndedError'],
+  [1.75, 'policy'],
+  [2.25, 'custom'],
+  [2.75, 'timeout'],
+]
+const limitsOf = (entryPoint: string) => (entryPoint === nextEntryPoint ? nextLimits : limits)
+const namesIn = (rows: typeof limits) => rows.flatMap(([, names]) => names.split(' '))
 
 // Every published entry point except internals, which applications do not import.
 const require = createRequire(import.meta.url)
@@ -82,6 +89,11 @@ const timeout = 60_000
 
 it.each(entryPoints)('keeps each import from %s small', { timeout }, async (entryPoint) => {
   const names = Object.keys((await import(entryPoint)) as object)
+  const limitOf = new Map(
+    limitsOf(entryPoint).flatMap(([kilobytes, row]) =>
+      row.split(' ').map((name) => [name, kilobytes]),
+    ),
+  )
   const sizes = await Promise.all(
     names.map(async (name) => ({
       name,
@@ -94,10 +106,13 @@ it.each(entryPoints)('keeps each import from %s small', { timeout }, async (entr
 })
 
 it('limits each export once and nothing else', async () => {
-  const modules = await Promise.all(
-    entryPoints.map(async (entryPoint) => (await import(entryPoint)) as object),
-  )
-  const exported = new Set(modules.flatMap((module) => Object.keys(module)))
-  const limited = limits.flatMap(([, names]) => names.split(' '))
-  expect(limited.toSorted()).toEqual([...exported].toSorted())
+  for (const rows of [limits, nextLimits]) {
+    const modules = await Promise.all(
+      entryPoints
+        .filter((entryPoint) => limitsOf(entryPoint) === rows)
+        .map(async (entryPoint) => (await import(entryPoint)) as object),
+    )
+    const exported = new Set(modules.flatMap((module) => Object.keys(module)))
+    expect(namesIn(rows).toSorted()).toEqual([...exported].toSorted())
+  }
 })

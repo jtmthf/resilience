@@ -1,6 +1,6 @@
 # Build policies as one ordered list
 
-Agreed on 2027-01-01 and not implemented yet. [The spec](https://github.com/jtmthf/resilience/issues/296) covers the whole API.
+Agreed on 2027-01-01. `@resiliencejs/policies/next` has the list, `timeout` and `custom` so far. [The spec](https://github.com/jtmthf/resilience/issues/296) covers the whole API.
 
 `policy(timeout('10s'), retry({ retries: 2 }), concurrency(50))` lists its pieces from the outermost to the innermost. A piece is itself a policy, so each works alone and a policy can contain policies. All of them have the same two methods: `run` calls the work now, and `wrap` returns a function that calls it each time.
 
