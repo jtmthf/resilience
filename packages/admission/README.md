@@ -889,6 +889,110 @@ between it stays as it was, so a source is not stopped and started for every val
 - [Without a buffer](#handing-values-over-directly), the queue is ready while a consumer waits. `watermarks` are
   invalid there. A consumer whose time is up still counts until its timer fires.
 
+### Combining features
+
+All of these options work together. This backlog shares deliveries between tenants, ages priorities within each tenant,
+evicts several values at once, drops values that are out of date and asks its sources to hold back.
+
+```ts
+import { Queue, type DiscardReason, type QueueOptions } from '@resiliencejs/admission'
+import type { WaitOptions } from '@resiliencejs/sync'
+
+export interface Upload {
+  readonly tenant: string
+  readonly name: string
+  readonly megabytes: number
+  /** Whether a person waits for it. The rest are backups, which their tenant can send again. */
+  readonly interactive: boolean
+}
+
+export interface ScanBacklogOptions {
+  readonly maxUploads: number
+  readonly maxMegabytes: number
+  /** Receives each upload that was accepted but will not be scanned. */
+  readonly skip: (upload: Upload, reason: DiscardReason) => void | Promise<void>
+  /** Asks all tenants to hold back, or to go on. */
+  readonly onPressure: (isHigh: boolean) => void
+  /** Tests can control the time. */
+  readonly time?: QueueOptions<Upload>['time']
+}
+
+/** Holds uploads until they are scanned, and keeps tenants out of each other's way. */
+export class ScanBacklog {
+  readonly #uploads: Queue<Upload>
+
+  constructor({ maxUploads, maxMegabytes, skip, onPressure, time }: ScanBacklogOptions) {
+    this.#uploads = new Queue<Upload>({
+      capacity: { count: maxUploads, weight: maxMegabytes },
+      weight: ({ megabytes }) => megabytes,
+      order: {
+        fairBy: ({ tenant }) => tenant,
+        // A turn is worth 100 megabytes.
+        share: () => 100,
+        // Among the uploads of one tenant, a backup catches up with new interactive ones in a minute.
+        priority: ({ interactive }) => (interactive ? 1 : 0),
+        ageByOneEvery: '1m',
+      },
+      // An interactive upload replaces as many backups of its own tenant as it takes, or waits.
+      overflow({ incoming, buffered }) {
+        const { tenant, interactive } = incoming.value
+        if (!interactive) return { kind: 'wait' }
+        let megabytes = buffered.reduce((total, { weight }) => total + weight, incoming.weight)
+        let count = buffered.length + 1
+        const entries = buffered.filter(({ value, weight }) => {
+          if (count <= maxUploads && megabytes <= maxMegabytes) return false
+          if (value.interactive || value.tenant !== tenant) return false
+          count--
+          megabytes -= weight
+          return true
+        })
+        const fits = count <= maxUploads && megabytes <= maxMegabytes
+        return fits && entries.length > 0 ? { kind: 'evict', entries } : { kind: 'wait' }
+      },
+      watermarks: {
+        weight: { high: Math.ceil(maxMegabytes * 0.8), low: Math.floor(maxMegabytes * 0.4) },
+      },
+      onDiscard: skip,
+      onEvent: ({ type }) => {
+        if (type === 'intake.paused' || type === 'intake.resumed') {
+          onPressure(type === 'intake.paused')
+        }
+      },
+      time,
+    })
+  }
+
+  /** Resolves once the backlog is responsible for the upload. If it rejects, the caller still is. */
+  async submit(upload: Upload, options?: WaitOptions): Promise<void> {
+    // Nobody needs the result of an interactive upload after five minutes.
+    const item = upload.interactive ? { lifetime: '5m' } : undefined
+    await this.#uploads.enqueue(upload, { ...options, item })
+  }
+
+  /** Scans uploads until the backlog is closed and empty. Interrupting it skips none of the others. */
+  async work(scan: (upload: Upload) => Promise<void>, options?: WaitOptions): Promise<void> {
+    for await (const upload of this.#uploads.items(options)) await scan(upload)
+  }
+
+  /** Refuses new uploads, including those that wait for space. */
+  close(): void {
+    this.#uploads.close()
+  }
+}
+```
+
+The [tested example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/composed-queue-example.ts)
+runs on every supported host.
+
+- Nothing goes by expired values. Schedulers and overflow functions never see one, even if its timer is late, and no
+  value is evicted to make room that expired ones would leave.
+- A value that expires while a scheduler selects it is not delivered. The queue asks again.
+- Watermarks go by what the queue holds, however values leave. An eviction or expiration can resume intake just as a
+  delivery can.
+- An overflow function sees the values of every group. Its evictions do not count towards the share of any.
+- A producer that is interrupted keeps its value, and those behind it can use the space. Neither the values in the queue
+  nor the turns of their groups change.
+
 ### Iterating
 
 `for await (const value of queue)` dequeues a value for each turn. Use `queue.items(options)` for a

@@ -519,6 +519,9 @@ importers:
 
   fixtures/stress:
     dependencies:
+      '@resiliencejs/admission':
+        specifier: workspace:^
+        version: link:../../packages/admission
       '@resiliencejs/cancellation':
         specifier: workspace:^
         version: link:../../packages/cancellation

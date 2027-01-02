@@ -6,6 +6,8 @@ A dequeue moves through `idle → joining → waiting → fulfilled → idle`, o
 
 An enqueue that finds no space moves through the same states. Its producer owns the item until the queue accepts it, which fulfills the promise in the same step. Producers wait in arrival order, so a light item stays behind a heavy one. A caller that would exceed the limit on waiting callers returns to `idle`. The limit is checked again on joining, because others can have joined while the caller subscribed.
 
+Each module below checks one feature and leaves most others out. [`composition.property.portable.test.ts`](../../packages/admission/tests/composition.property.portable.test.ts) and the [stress workloads](../../fixtures/stress/README.md) check that their promises still hold together.
+
 Every accepted item is buffered first. One loop then moves items to waiting consumers and accepts items from waiting producers as space returns. Before each step it checks whether the deadline of the caller it serves is overdue, which can run abort listeners that use the same queue. Each iteration is therefore its own action. Calls made by those listeners leave their deliveries to the loop in progress, so it never nests. Between iterations the model also allows calls that no listener makes, so it covers more interleavings than the implementation has.
 
 A queue moves from `open` to `closed` or `disposed`, or from `closed` to `disposed` while items are left. Closing refuses new items and ends the waits of producers, who keep theirs. Once the buffer is empty, the loop ends the remaining waits together, after it has applied interruptions that came first. Disposal removes every buffered item in one step. Discard handling then receives them one by one, after the waits have ended.

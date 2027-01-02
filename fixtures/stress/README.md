@@ -1,6 +1,6 @@
 # Concurrency stress
 
-`pnpm check:stress` runs the extended concurrency workloads from the [Phase 5 stress gate](../../docs/phase-5.md#model-and-stress-gates). It checks progress, exact outcomes, conservation, cleanup and bounded retention after quiescence at sizes too large for normal CI. Wall-clock performance stays in [`pnpm bench`](../bench/README.md); bounded protocol exploration stays in [`pnpm check:models`](../../models/README.md).
+`pnpm check:stress` runs the extended concurrency workloads from the [Phase 5 stress gate](../../docs/phase-5.md#model-and-stress-gates) and the queue workloads of [Phase 6](../../docs/phase-6.md#verification). It checks progress, exact outcomes, conservation, cleanup and bounded retention after quiescence at sizes too large for normal CI. Wall-clock performance stays in [`pnpm bench`](../bench/README.md); bounded protocol exploration stays in [`pnpm check:models`](../../models/README.md).
 
 ```sh
 pnpm check:stress                         # every workload, default seeds
@@ -8,7 +8,7 @@ pnpm check:stress signal-waiters          # select by name
 pnpm check:stress cancellation-storm --seed 161
 ```
 
-Run it after changing synchronization primitives or the cancellation and wait machinery. It needs Node.js with `--expose-gc`, which the fixture's `stress` script supplies.
+Run it after changing synchronization primitives, queues or the cancellation and wait machinery. It needs Node.js with `--expose-gc`, which the fixture's `stress` script supplies.
 
 ## Workloads
 
@@ -32,6 +32,9 @@ Run it after changing synchronization primitives or the cancellation and wait ma
 | `flight-sequence`       | 1,000,000 |          `0` | The same as `keyed-sequence` for flights, whose hot key runs one callback for two callers                  |
 | `flight-callers`        |    40,000 |        `185` | Four crowds of 10,000 callers on one key, departures, late work and one replacement                        |
 | `flight-transitions`    |   100,000 |        `185` | Random calls, departures and late work on many keys, compared with a model after each step                 |
+| `queue-storm`           |   100,000 |        `255` | Interruptions around handoffs with and without a buffer, one owner for each value, order, reclamation      |
+| `queue-scheduling`      |   100,000 |        `255` | Aging, groups, selection, eviction and expiration with late timers, compared with a list after each step   |
+| `queue-backpressure`    |   100,000 |        `255` | Pauses and recovery at watermarks while producers leave and queues close, bounds and reclamation           |
 
 The suite reports an operation count for each workload and refuses to pass one below its documented minimum. The remaining extended workloads in the [Phase 5 table](../../docs/phase-5.md#model-and-stress-gates) join this fixture as their primitives are delivered.
 
@@ -60,6 +63,14 @@ Heap growth is measured from the lowest reading so far, and counts only if it su
 `flight-callers` counts calls. In the first two crowds half of the callers leave, including the one whose work runs. The others must share its result or error by reference, and the live flight must have let go of those that left. The third crowd leaves entirely, which must abort the signal at the last departure and not before, and must not leave its waits behind. Its work carries on, so a fourth crowd must wait. When the abandoned work ends, exactly one replacement must start, with the work of the first caller still waiting.
 
 `flight-transitions` counts calls on the same mixture of keys. Half of the work stops when asked and the rest ignores its signal. After each step the calls of the work, the signals of outstanding work and the public counts must match the model, so work that overlaps for a key or starts twice fails at once. The run fails unless callers shared flights, crowds abandoned them, others queued behind them and left again, and abandoned work ended both early and late. Progress assumes that all work eventually ends. Flights have no order to be fair in, except that the first caller still queued supplies the replacement.
+
+The three queue workloads run until they have counted the documented minimum, and fail if a run never reached one of the situations that it lists in its `coverage` trace entry. They number the values that producers offer, and each value must end up in exactly one place: with a consumer, back with its producer or with `onDiscard`. Between steps, the queue and its waiting producers must hold exactly the others.
+
+`queue-storm` counts calls. In each round, a crowd of 500 consumers and then one of 500 producers waits on a queue, which has no buffer in every other round. In random order, half of each crowd is interrupted while the other side arrives. Signals, scopes and deadlines whose timers never fire interrupt calls before, during and just after a handoff. Some of their abort listeners enqueue, dequeue or end the queue themselves. Values must be received in the order they were offered. This workload records no error stacks either, because its scopes keep their errors.
+
+`queue-scheduling` counts offers, attempts to take a job and steps in time. Three long-lived queues each serve a third of them: one evicts the lowest of its aging priorities, one ages priorities within fair groups, and one asks a scheduler about each group, during which time can pass. Timers are up to four seconds late. Every result must follow from the jobs that are still live, including which ones an arrival evicts. No group may run ahead of another that has live jobs by more than the [documented bound](../../packages/admission/README.md#sharing-between-groups). Progress assumes that consumers keep asking and that priorities and lifetimes are limited.
+
+`queue-backpressure` counts producers, which wait for readiness before they create a value. The consumer is too slow and too fast in turn. Pauses and recoveries must alternate at their own marks, and the bounds must hold after each step. Half of the queues then recover, which must resume intake and serve every producer that is left. The others are closed or disposed while producers wait, which must end every wait at once. Progress assumes that the consumer keeps taking values.
 
 ### Unsupported cases
 
@@ -99,7 +110,7 @@ Replay: pnpm check:stress signal-waiters --seed 0
 
 The same report is saved to `failures/<workload>-<seed>.txt` in this fixture, which Git ignores. Replay it on the revision that failed.
 
-The seeded decision sequence and the final trace entries are reproducible. Host GC scheduling is not; a retention failure should be replayed before investigating. Each workload runs with a 60 s watchdog, so a lost wakeup or interruption reports a timeout trace instead of hanging the command. The fixture's own tests in `tests/harness.test.ts` cover seed parsing, shuffled replay, bounded traces, the watchdog, the heap growth check and the replayable failure report. `tests/semaphore.test.ts`, `tests/lock.test.ts`, `tests/barrier.test.ts`, `tests/latch.test.ts`, `tests/task-group.test.ts`, `tests/pool.test.ts`, `tests/keyed.test.ts` and `tests/flight.test.ts` run their workloads at a small size against primitives with a known defect, and check that each fails with the same report on replay.
+The seeded decision sequence and the final trace entries are reproducible. Host GC scheduling is not; a retention failure should be replayed before investigating. Each workload runs with a 60 s watchdog, so a lost wakeup or interruption reports a timeout trace instead of hanging the command. The fixture's own tests in `tests/harness.test.ts` cover seed parsing, shuffled replay, bounded traces, the watchdog, the heap growth check and the replayable failure report. `tests/semaphore.test.ts`, `tests/lock.test.ts`, `tests/barrier.test.ts`, `tests/latch.test.ts`, `tests/task-group.test.ts`, `tests/pool.test.ts`, `tests/keyed.test.ts`, `tests/flight.test.ts` and `tests/queue.test.ts` run their workloads at a small size against primitives with a known defect, and check that each fails with the same report on replay.
 
 ## Portable and host-specific checks
 
@@ -111,6 +122,8 @@ Normal CI keeps smaller versions of these workloads:
 - [`packages/sync/tests/read-write-lock.property.portable.test.ts`](../../packages/sync/tests/read-write-lock.property.portable.test.ts), [`mutex.portable.test.ts`](../../packages/sync/tests/mutex.portable.test.ts) and [`countdown-latch.property.portable.test.ts`](../../packages/sync/tests/countdown-latch.property.portable.test.ts) run on all supported hosts. They check short random sequences for exclusive updates, arrival order and independent interruption.
 - [`packages/sync/tests/keyed-semaphore.property.portable.test.ts`](../../packages/sync/tests/keyed-semaphore.property.portable.test.ts), [`keyed-mutex.property.portable.test.ts`](../../packages/sync/tests/keyed-mutex.property.portable.test.ts) and [`singleflight.property.portable.test.ts`](../../packages/sync/tests/singleflight.property.portable.test.ts) run on all supported hosts. They compare short random sequences on three keys with the checked models, or check them for lost updates.
 - [`packages/sync/tests/retention.node.test.ts`](../../packages/sync/tests/retention.node.test.ts) is Node.js-only. It uses `WeakRef` and forced GC to check that waiter promises are collected while the signal and interruption sources remain live, and that a task group forgets successful children while another runs.
+- [`packages/admission/tests/stress.portable.test.ts`](../../packages/admission/tests/stress.portable.test.ts) and [`composition.property.portable.test.ts`](../../packages/admission/tests/composition.property.portable.test.ts) run on all supported hosts. They account for every value in a storm of 1,000 producers, and compare short random sequences that use most queue features at once with their rules.
+- [`packages/admission/tests/retention.node.test.ts`](../../packages/admission/tests/retention.node.test.ts) is Node.js-only. It checks that queues release values and waits, including those of producers that gave up or met a closing queue under backpressure.
 
 Keep deterministic progress and conservation checks in portable tests. Put `WeakRef`, forced GC, `process.memoryUsage()` or other host-specific retention probes in a `*.node.test.ts` file or in this fixture; never in a portable test. The stress fixture probes retention only after quiescence, with all owners still reachable, and allows `RETAINED_LIMIT` stack references so an optimizer cannot cause a false failure.
 

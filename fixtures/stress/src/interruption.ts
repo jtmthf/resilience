@@ -3,7 +3,7 @@ import type { RandomSource } from '@resiliencejs/schedule'
 import type { WaitOptions } from '@resiliencejs/sync'
 
 export interface InterruptionSource {
-  readonly kind: 'signal' | 'scope'
+  readonly kind: 'signal' | 'scope' | 'late deadline'
   readonly waitOptions: WaitOptions
   interrupt(reason: number): void
   applied(): boolean
