@@ -22,6 +22,8 @@ import {
   type QueueScheduler,
   type QueueSnapshot,
   type ScheduledEntry,
+  type ReadinessOptions,
+  type Watermarks,
 } from '../src/index.js'
 
 export function rejectedUsage(queue: Queue<string>, controller: AbortController): void {
@@ -347,4 +349,24 @@ it('takes limits on a wait wherever it can wait, and limits on a value wherever 
   await expect(queue.dequeue({ maxWait: 5 })).rejects.toThrow(TypeError)
   const reason: unknown = new WaitExpiredError()
   if (WaitExpiredError.is(reason)) expectTypeOf(reason).toEqualTypeOf<WaitExpiredError>()
+})
+
+it('pairs the watermarks of each measure and weighs only what the queue does', async () => {
+  const marks: Watermarks = { high: 2, low: 1 }
+  const options: ReadinessOptions = { weight: 1, maxWait: '1s' }
+  const queue = new Queue<string>({
+    weight: (value) => {
+      expectTypeOf(value).toEqualTypeOf<string>()
+      return value.length
+    },
+    watermarks: { count: marks, weight: { high: 20, low: 10 } },
+  })
+  expectTypeOf(queue.whenReady(options)).toEqualTypeOf<Promise<void>>()
+  expectTypeOf(queue.snapshot().intakePaused).toEqualTypeOf<boolean>()
+  // @ts-expect-error each high mark needs a low one
+  expect(() => new Queue<string>({ watermarks: { count: { high: 2 } } })).toThrow(TypeError)
+  // @ts-expect-error there has to be a mark
+  expect(() => new Queue<string>({ watermarks: {} })).toThrow(TypeError)
+  // @ts-expect-error readiness holds no value that could expire
+  await queue.whenReady({ item: { lifetime: '1s' } })
 })

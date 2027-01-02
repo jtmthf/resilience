@@ -3,7 +3,7 @@ import type { QueueSnapshot } from './events.js'
 import { Exchange } from './exchange.js'
 import { Intake } from './intake.js'
 import type { EnqueueOptions, TryEnqueueOptions } from './lifetime.js'
-import type { QueueWaitOptions } from './max-wait.js'
+import type { QueueWaitOptions, ReadinessOptions } from './max-wait.js'
 import { checkCallbacks, type QueueOptions } from './options.js'
 import { checkOrder } from './order.js'
 import { Outlet } from './outlet.js'
@@ -125,6 +125,25 @@ export class Queue<T> {
    */
   enqueue(value: T, options?: EnqueueOptions): Promise<AcceptedItem | DiscardedItem> {
     return this.#intake.enqueue(value, options)
+  }
+
+  /**
+   * Fulfills once `tryEnqueue()` would accept a value of this `weight`, which is at once if it
+   * would now. Reserves nothing: another producer can take the space before the caller
+   * resumes, so the enqueue that follows can still overflow.
+   *
+   * Everyone whose value would fit is told at the same time. The wait takes no place among the
+   * waiting producers, who come first. Rejects:
+   *
+   * - with the original reason if the wait is interrupted first, or was before it started
+   * - with a {@link WaitExpiredError} if `maxWait` passes first, or is zero and the queue is not ready
+   * - with a {@link ClosedError} once the queue is closed
+   * - with a `RangeError` if a value of this weight could never fit
+   * - with the error of an `order.schedule` that failed, see {@link QueueSnapshot.failed}
+   * - with an error if an option is invalid or the time source fails
+   */
+  whenReady(options?: ReadinessOptions): Promise<void> {
+    return this.#intake.whenReady(options)
   }
 
   /**

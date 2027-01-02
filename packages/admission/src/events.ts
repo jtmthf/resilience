@@ -8,6 +8,13 @@ export interface QueueSnapshot {
   readonly waitingProducers: number
   /** Callers of `dequeue()` and iterators that have yet to receive a value or stop waiting. */
   readonly waitingConsumers: number
+  /** Callers of `whenReady()` that have yet to be told or stop waiting. They reserve nothing. */
+  readonly waitingForReadiness: number
+  /**
+   * Whether the queue asks producers to pause, because it reached a high mark of its `watermarks` and is not
+   * yet down to the low ones. It accepts values regardless. Stays as it was once the queue is closed.
+   */
+  readonly intakePaused: boolean
   /** Groups that have values in the queue. Zero without `order.fairBy`. */
   readonly activeGroups: number
   /** Whether the queue refuses new values. Those still buffered can be dequeued. */
@@ -37,6 +44,14 @@ export type QueueTransitionType =
   | 'consumer.closed'
   | 'consumer.failed'
   | 'consumer.refused'
+  | 'readiness.waiting'
+  | 'readiness.reached'
+  | 'readiness.interrupted'
+  | 'readiness.expired'
+  | 'readiness.closed'
+  | 'readiness.failed'
+  | 'intake.paused'
+  | 'intake.resumed'
   | 'queue.closed'
   | 'queue.disposed'
 

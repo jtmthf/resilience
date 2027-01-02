@@ -4,6 +4,7 @@ import type { QueueEventHandler } from './events.js'
 import type { QueueOrder } from './order.js'
 import type { OverflowStrategy } from './overflow.js'
 import type { QueueTime } from './queue-time.js'
+import type { QueueWatermarks } from './watermarks.js'
 
 export interface QueueOptions<T> extends QueueBoundOptions {
   /**
@@ -20,7 +21,12 @@ export interface QueueOptions<T> extends QueueBoundOptions {
   /** What to do with a value that would have to wait for space. Producers wait by default. */
   readonly overflow?: OverflowStrategy<T> | undefined
   /**
-   * What a value counts towards `capacity.weight`, a positive safe integer.
+   * When to ask producers to pause and resume, which `whenReady()` and `onEvent` tell them. Nothing
+   * is refused because of it. Set `high` below the capacity to leave space for what is on its way.
+   */
+  readonly watermarks?: QueueWatermarks | undefined
+  /**
+   * What a value counts towards `capacity.weight` and `watermarks.weight`, a positive safe integer.
    * Called once per enqueue, before the queue decides anything. If it throws,
    * so does the enqueue. Every value weighs 1 by default.
    */

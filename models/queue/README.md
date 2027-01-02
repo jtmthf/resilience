@@ -496,3 +496,64 @@ One consumer and one waiting producer use the queue, and time has three instants
 | [`lose-expired`](Expire.lose-expired.cfg)       | Pass expired items to discard handling                     | `Conservation`       |
 | [`start-early`](Expire.start-early.cfg)         | Start the lifetime at acceptance, not when the wait begins | `FullLife`           |
 | [`dispose-expired`](Expire.dispose-expired.cfg) | Take out expired items before disposal discards the others | `RightReason`        |
+
+## Readiness
+
+[`Readiness.tla`](Readiness.tla) models callers that wait until the queue is ready, and the watermarks that pause intake. It stands alone, because the ownership of items, overflow strategies and expiration are in the models above. Whatever frees space there starts the loop, as `Take` does here. Consumers that wait matter only without a buffer, where the queue is ready while one does.
+
+Items weigh one or two. Each caller that watches has a weight of its own, so the queue can be ready for some of them only.
+
+| Action         | Implementation behavior                                                                                      |
+| -------------- | ------------------------------------------------------------------------------------------------------------ |
+| `TryEnqueue`   | `enqueue()` or `tryEnqueue()` accepts an item. Watermarks play no part                                       |
+| `WaitForSpace` | `enqueue()` starts to wait                                                                                   |
+| `Take`         | `tryDequeue()` takes an item. It runs the loop only if a producer waits or `Backpressure.attentive`          |
+| `WhenReady`    | `whenReady()` fulfills at once or joins the line                                                             |
+| `Interrupt`    | A wait ends, also by its `maxWait`. That of a producer can make the queue ready                              |
+| `Close`        | `close()` ends every wait                                                                                    |
+| `Admit`        | The loop accepts the value of the oldest producer                                                            |
+| `Report`       | `Backpressure.advance()` publishes `intake.paused` or `intake.resumed`, once producers cannot proceed        |
+| `Choose`       | `Backpressure.advance()` finds a caller that the queue is ready for, which then catches up with its deadline |
+| `Tell`         | The caller is told if the queue is still ready for it. Listeners can have used the space                     |
+
+`Choose` looks for the next caller after each one that was told. The implementation goes on along the line instead and looks at each caller again, which has the same effect. A scheduler or time source that interrupts a producer does so while the queue stands still, so the loop cannot run until it is done. `Exchange.resumeWithout()` runs it then, which the test `is told if the scheduler interrupts the only producer ahead` covers.
+
+### Properties
+
+[`readiness.property.portable.test.ts`](../../packages/admission/tests/readiness.property.portable.test.ts) compares the implementation with the same promises after every action. The tests named here replay the counterexamples.
+
+| Property             | Meaning                                                                                     | Tests                                                                                                      |
+| -------------------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `WithinCapacity`     | The queue never holds more than its capacity, whatever the watermarks say                   | `refuse nothing. Only the capacity does`                                                                   |
+| `NoRetainedWait`     | The queue keeps a wait exactly as long as its caller waits                                  | `ends with the reason of an interruption and is forgotten`                                                 |
+| `MarksHold`          | At rest, intake is paused at either high mark and not once both levels are low              | `pause intake at the high mark until the queue is down to the low one`                                     |
+| `Hysteresis`         | Intake pauses only at a high mark and resumes only once both levels are low                 | `pause at either high mark and resume once both levels are low`                                            |
+| `Truthful`           | A caller is told only if its item would be accepted at that moment and intake is not paused | `goes on if a listener takes the space just before its caller is told`                                     |
+| `NoStrandedWatcher`  | No caller waits at rest for a queue that is ready for it, or that is closed                 | `tells everyone whose value would fit…`, `tells of space that an interrupted producer no longer waits for` |
+| `NoStrandedProducer` | Callers that were told keep no space from a producer                                        | `reserves nothing, so another producer can take the space first`                                           |
+| `Answered`           | Every wait ends if consumers go on and producers stop                                       | `work again after each of many crossings`                                                                  |
+
+### Explored bounds
+
+| Configuration                                | Producers | Callers that watch | Items | Capacity          | Checks     | Distinct states | Depth |
+| -------------------------------------------- | --------: | -----------------: | ----: | ----------------- | ---------- | --------------: | ----: |
+| [`Readiness.cfg`](Readiness.cfg)             |         1 |                  2 |     5 | 3 items, weight 4 | Safety     |         181,644 |    21 |
+| [`Readiness.live.cfg`](Readiness.live.cfg)   |         1 |                  1 |     4 | 3 items, weight 4 | `Answered` |          12,718 |    17 |
+| [`Readiness.large.cfg`](Readiness.large.cfg) |         2 |                  2 |     7 | 4 items, weight 6 | Safety     |       4,074,192 |    27 |
+
+### Broken rules
+
+| Configuration                                    | Broken rule                                                            | Violated property    |
+| ------------------------------------------------ | ---------------------------------------------------------------------- | -------------------- |
+| [`reserve`](Readiness.reserve.cfg)               | Keep no space for a caller that was told                               | `NoStrandedProducer` |
+| [`resume-early`](Readiness.resume-early.cfg)     | Resume at the low mark, not as soon as the level is below the high one | `Hysteresis`         |
+| [`resume-either`](Readiness.resume-either.cfg)   | Resume only once both levels are low                                   | `Hysteresis`         |
+| [`pass-producers`](Readiness.pass-producers.cfg) | Let producers that wait go first                                       | `Truthful`           |
+| [`skip-recheck`](Readiness.skip-recheck.cfg)     | Look again after the caller has caught up with its deadline            | `Truthful`           |
+| [`take-quietly`](Readiness.take-quietly.cfg)     | Run the loop after an item was taken, even if no producer waits        | `MarksHold`          |
+| [`leave-quietly`](Readiness.leave-quietly.cfg)   | Run the loop after a producer was interrupted                          | `NoStrandedWatcher`  |
+| [`tell-one`](Readiness.tell-one.cfg)             | Tell every caller that the queue is ready for                          | `NoStrandedWatcher`  |
+| [`keep-watcher`](Readiness.keep-watcher.cfg)     | Forget a wait that was interrupted                                     | `NoRetainedWait`     |
+| [`close-quietly`](Readiness.close-quietly.cfg)   | End the waits for readiness on closure                                 | `NoStrandedWatcher`  |
+
+[`advisory`](Readiness.advisory.cfg) breaks no rule. It checks `Reserved`, which the queue does not promise, and finds another producer that takes the space before the caller that was told resumes.

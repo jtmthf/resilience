@@ -589,6 +589,8 @@ describe('Queue properties', () => {
             closed: rules.phase !== 'open',
             failed: false,
             activeGroups: 0,
+            waitingForReadiness: 0,
+            intakePaused: false,
           })
           expect(snapshot.buffered).toBeLessThanOrEqual(limits.count)
           expect(snapshot.bufferedWeight).toBeLessThanOrEqual(limits.weight)

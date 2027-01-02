@@ -96,7 +96,7 @@ export class Outlet<T> {
     if (item === undefined || 'reason' in item) return item
     buffer.deliver(item)
     diagnostics.publish('item.dequeued')
-    if (waits.producers.first !== undefined) delivery.run()
+    if (waits.producers.first !== undefined || this.#exchange.backpressure.attentive) delivery.run()
     return item
   }
 
@@ -161,20 +161,19 @@ export class Outlet<T> {
       throw error
     }
     // The clock can have interrupted a producer that kept others waiting.
-    const next = waits.producers.first
-    if (expired || (!found && next !== undefined && next !== producer)) delivery.run()
+    if (expired) delivery.run()
+    else if (!found) this.#exchange.resumeWithout(producer)
     return expired
   }
 
   /** Asks the scheduler, which can interrupt a producer that kept others waiting. */
   #select(): Item<T> | undefined {
-    const { buffer, delivery, waits } = this.#exchange
+    const { buffer, waits } = this.#exchange
     const producer = waits.producers.first
     try {
       return buffer.select()
     } finally {
-      const next = waits.producers.first
-      if (next !== undefined && next !== producer) delivery.run()
+      this.#exchange.resumeWithout(producer)
     }
   }
 
