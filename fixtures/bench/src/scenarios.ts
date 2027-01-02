@@ -194,14 +194,17 @@ function succeedInContext({ signal }: AttemptContext): Promise<string> {
 const pipelineOperation = operation(succeedInContext, semantics)
 const observed = { observers: [{ onEvent: (): void => {} }] }
 
-// The ordered list that replaces the kernel. It has no retry or fallback yet.
+// The ordered list that replaces the kernel. It has no fallback yet.
 const listDirect = list.policy()
 const listTimeout = list.timeout(`${TIMEOUT_MS}ms`)
 const listNested = list.policy(listTimeout, list.policy(listTimeout))
+const listRetry = list.retry({ retries: RETRIES, delay: `${BACKOFF_MS}ms` })
+const listRetryTimeout = list.policy(listRetry, listTimeout)
 const listStep = list.custom((run) => run())
 const listWrapped = listTimeout.wrap(({ signal }) => succeedWithSignal(signal))
 const listStarted = listDirect.wrap(succeed)
 const nestedTimeouts = compose(resilienceTimeout, resilienceTimeout)
+const retryTimeout = compose(resilienceRetry, resilienceTimeout)
 const passThrough = compose(definePolicy({ name: 'pass through', wrap: (_context, run) => run() }))
 
 const cockatielRetry = cockatiel.retry(cockatiel.handleAll, {
@@ -1261,6 +1264,7 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
     libraries: {
       'hand-written': () => handWrittenRetry(succeed),
       resilience: () => resilienceRetry.execute(succeedOperation),
+      'resilience (list)': () => listRetry.run(succeed),
       cockatiel: () => cockatielRetry.execute(succeed),
       'p-retry': () => pRetry(succeed, pRetryOptions),
       'async-retry': () => asyncRetry(succeed, asyncRetryOptions),
@@ -1315,6 +1319,16 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
       'resilience (list)': () => listNested.run(({ signal }) => succeedWithSignal(signal)),
     },
   },
+  'retry-timeout': {
+    description: 'Retry around a timeout for each call. The first call succeeds.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      resilience: () => retryTimeout.execute(pipelineOperation),
+      'resilience (list)': () => listRetryTimeout.run(({ signal }) => succeedWithSignal(signal)),
+    },
+  },
   'custom-step': {
     description: 'A step of the application that only runs what follows it.',
     expected: VALUE,
@@ -1365,6 +1379,7 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
     libraries: {
       'hand-written': () => handWrittenRetry(recovering()),
       resilience: () => resilienceRetry.execute(recovering(), { semantics }),
+      'resilience (list)': () => listRetry.run(recovering()),
       cockatiel: () => cockatielRetry.execute(recovering()),
       'p-retry': () => pRetry(recovering(), pRetryOptions),
       'async-retry': () => asyncRetry(recovering(), asyncRetryOptions),

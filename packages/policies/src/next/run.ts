@@ -68,5 +68,5 @@ class WorkView {
 }
 
 export const enterWork: Enter = /* @__PURE__ */ guarded(
-  (scope) => new DirectRun(scope.call.work(new WorkView(scope))),
+  (scope) => new DirectRun(scope.call.run(new WorkView(scope))),
 )

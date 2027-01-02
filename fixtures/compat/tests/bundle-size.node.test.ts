@@ -39,10 +39,13 @@ const limits: readonly (readonly [kilobytes: number, names: string])[] = [
 // The policies that replace those above, under the same names until the old ones are removed.
 const nextEntryPoint = '@resiliencejs/policies/next'
 const nextLimits: typeof limits = [
-  [0.5, 'TimeoutError StepEndedError'],
-  [1.75, 'policy'],
+  [0.5, 'TimeoutError StepEndedError RejectedError RepeatPreventedError'],
+  [2, 'policy'],
   [2.25, 'custom'],
   [2.75, 'timeout'],
+  // Over its budget of 2.5: reading exact durations takes 0.5, and delays from a schedule, refusals
+  // and the shared allowance take the rest.
+  [3.25, 'retry'],
 ]
 const limitsOf = (entryPoint: string) => (entryPoint === nextEntryPoint ? nextLimits : limits)
 const namesIn = (rows: typeof limits) => rows.flatMap(([, names]) => names.split(' '))
@@ -103,6 +106,12 @@ it.each(entryPoints)('keeps each import from %s small', { timeout }, async (entr
   )
   expect(sizes).not.toEqual([])
   expect(sizes.filter(({ kilobytes, limit }) => kilobytes > limit)).toEqual([])
+})
+
+it('shares most of its code between the pieces of a list', { timeout }, async () => {
+  // The budget is 3. Reading exact durations takes 0.5.
+  const name = 'policy, retry, timeout'
+  expect(await kilobytesOf({ name, entryPoint: nextEntryPoint })).toBeLessThan(3.5)
 })
 
 it('limits each export once and nothing else', async () => {

@@ -1,8 +1,8 @@
 import type { DurationInput } from '@resiliencejs/time'
-import { parseDuration } from '@resiliencejs/time/internal'
+import { Countdown } from './countdown.js'
 import { InterruptibleRun } from './interruptible-run.js'
+import { millisecondsOf } from './milliseconds.js'
 import { Policy } from './policy.js'
-import type { Scope } from './scope.js'
 import { TimeoutError } from './timeout-error.js'
 
 /**
@@ -26,7 +26,11 @@ export function timeout(limit: TimeoutLimit): Policy {
     const milliseconds = typeof limit === 'function' ? askLimit(limit) : fixed
     if (milliseconds === undefined) return next(outer)
     const scope = outer.branch()
-    scope.countdown = new Countdown(scope, milliseconds)
+    const expire = (): void => {
+      scope.cancel(new TimeoutError(`The call timed out after ${milliseconds} ms`))
+    }
+    if (milliseconds === 0) expire()
+    else scope.countdown = new Countdown(milliseconds, expire)
     return new InterruptibleRun(next, scope)
   })
 }
@@ -34,56 +38,4 @@ export function timeout(limit: TimeoutLimit): Policy {
 function askLimit(limit: () => DurationInput | undefined): number | undefined {
   const answer = limit()
   return answer === undefined ? undefined : millisecondsOf(answer)
-}
-
-/** Reads a Duration without its class, which would add more to a bundle than the whole policy. */
-function millisecondsOf(limit: DurationInput | undefined): number {
-  const nanoseconds: unknown = typeof limit === 'string' ? parseDuration(limit) : limit?.nanoseconds
-  if (typeof nanoseconds !== 'bigint') {
-    throw new TypeError("Expected a Duration or duration text such as '10s'")
-  }
-  return Math.ceil(Number(nanoseconds) / 1e6)
-}
-
-// Hosts fire a longer timer at once.
-const LONGEST_TIMER = 2 ** 31 - 1
-
-/** Cancels a scope once its time is up. */
-class Countdown {
-  readonly #scope: Scope<unknown>
-  readonly #milliseconds: number
-  readonly #target: number
-  #timer: ReturnType<typeof setTimeout> | undefined
-
-  constructor(scope: Scope<unknown>, milliseconds: number) {
-    this.#scope = scope
-    this.#milliseconds = milliseconds
-    this.#target = performance.now() + milliseconds
-    if (milliseconds === 0) this.#expire()
-    else this.#wait(milliseconds)
-  }
-
-  #wait(left: number): void {
-    if (left <= 0) return this.#finish()
-    const next = Math.min(left, LONGEST_TIMER)
-    this.#timer = setTimeout(() => this.#wait(left - next), next)
-  }
-
-  /**
-   * Hosts can fire a timer up to a millisecond early. A larger difference means that a test fakes
-   * the timers and not the clock, so the timers decide.
-   */
-  #finish(): void {
-    const early = this.#target - performance.now()
-    if (early > 0 && early <= 1) this.#timer = setTimeout(() => this.#expire(), 1)
-    else this.#expire()
-  }
-
-  #expire(): void {
-    this.#scope.cancel(new TimeoutError(`The call timed out after ${this.#milliseconds} ms`))
-  }
-
-  stop(): void {
-    clearTimeout(this.#timer)
-  }
 }

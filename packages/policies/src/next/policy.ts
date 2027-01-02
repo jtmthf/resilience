@@ -5,7 +5,12 @@ import { enterWork, guarded, type Enter, type Layer } from './run.js'
 import { Scope } from './scope.js'
 import { startedCall, type StartedCall } from './started-call.js'
 
-export interface RunOptions {
+export interface WrapOptions {
+  /** False runs the work only once for each call, whatever the policy says. */
+  readonly retry?: false | undefined
+}
+
+export interface RunOptions extends WrapOptions {
   /** Cancels the call when it aborts. The caller then gets the reason of the signal. */
   readonly signal?: NativeSignal | undefined
 }
@@ -39,9 +44,9 @@ export class Policy {
   /** Runs the work now. An error that it throws reaches the caller unchanged. */
   run<Result>(
     work: (context: WorkContext) => Result,
-    { signal }: RunOptions = {},
+    { signal, retry }: RunOptions = {},
   ): Promise<Awaited<Result>> {
-    const scope = new Scope(new Call((context) => Promise.resolve(work(context))))
+    const scope = new Scope(new Call((context) => Promise.resolve(work(context)), retry === false))
     if (signal === undefined) return this.#enter(scope).result
     const cancellable = scope.branch()
     cancellable.follow(signal)
@@ -51,9 +56,10 @@ export class Policy {
   /** Returns a function that runs the work each time it is called, with the inputs it is given. */
   wrap<Inputs extends unknown[], Result>(
     work: (context: WorkContext, ...inputs: Inputs) => Result,
+    { retry }: WrapOptions = {},
   ): WrappedFunction<Inputs, Awaited<Result>> {
     const scopeOf = (inputs: Inputs): Scope<Awaited<Result>> =>
-      new Scope(new Call((context) => Promise.resolve(work(context, ...inputs))))
+      new Scope(new Call((context) => Promise.resolve(work(context, ...inputs)), retry === false))
     return Object.assign(
       (...inputs: Inputs): Promise<Awaited<Result>> => this.#enter(scopeOf(inputs)).result,
       {
