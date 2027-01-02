@@ -228,10 +228,6 @@ it('follows the checked model for every request, in any microtask', async () => 
         expect([owner.permit.release(), owner.permit.release()]).toEqual([true, false])
         rules.release(owner.request)
       }
-      const microtask = async () => {
-        await Promise.resolve()
-        rules.admit()
-      }
 
       for (const step of actions) {
         if (step.type === 'acquire') {
@@ -267,14 +263,19 @@ it('follows the checked model for every request, in any microtask', async () => 
           gate.close()
           rules.close()
         } else {
-          await microtask()
+          // Not in a function, because awaiting its result would take another turn.
+          await Promise.resolve()
+          rules.admit()
         }
         expect(gate.snapshot()).toEqual(rules.snapshot)
       }
 
       // Every wait ends once owners release, with nothing left in use.
       for (let round = 0; round <= actions.length; round++) {
-        for (let turn = 0; turn < 3; turn++) await microtask()
+        for (let turn = 0; turn < 3; turn++) {
+          await Promise.resolve()
+          rules.admit()
+        }
         while (held.length > 0) release(0)
         expect(gate.snapshot()).toEqual(rules.snapshot)
       }
