@@ -3,6 +3,7 @@ import { metaSchema, pageSchema } from 'fumadocs-core/source/schema'
 import { defineDocs } from 'fumadocs-mdx/macro'
 import { z } from 'zod'
 import { markdownComponents } from '@/components/mdx'
+import { apiSchema } from './api-schema'
 import { findLeakedJsx } from './leaked-jsx'
 import { absoluteUrl } from './site'
 
@@ -17,7 +18,7 @@ const docs = defineDocs({
         /** Pages that answer the next question, by address. */
         related: z.array(z.string().startsWith('/')).default([]),
         /** What a reference page documents. `pnpm generate` reads its declarations. */
-        api: z.strictObject({ entry: z.string(), names: z.array(z.string()).min(1) }).optional(),
+        api: apiSchema.optional(),
         /** A draft has no address, and no index lists it. */
         draft: z.boolean().default(false),
       })
@@ -64,7 +65,11 @@ export async function renderMarkdown({ slugs }: Page): Promise<string> {
     `# ${page.data.title}`,
     `> ${page.data.description}`,
     `Source: ${absoluteUrl(page.url)}`,
-    body.trim(),
+    // A bundle has many pages, so a link needs its full address.
+    body
+      .trim()
+      .replaceAll('](#', `](${absoluteUrl(page.url)}#`)
+      .replaceAll('](/', `](${absoluteUrl('/')}`),
     ...(related.length === 0 ? [] : [`## Related pages\n\n${related.join('\n')}`]),
   ].join('\n\n')
 }

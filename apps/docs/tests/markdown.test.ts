@@ -31,6 +31,8 @@ it.each([
   ['text/markdown;q=0.5, text/html', 'text/html'],
   ['text/html;q=0.5, text/markdown', 'text/markdown'],
   ['text/markdown;q=0', 'text/html'],
+  ['text/html, text/plain', 'text/html'],
+  ['text/plain, text/markdown;q=0.5, text/html;q=0.8', 'text/html'],
 ])('answers Accept: %s with %s', async (accept, type) => {
   for (const path of ['/', '/reference/timeout']) {
     const response = await get(path, accept)
@@ -80,16 +82,27 @@ it('keeps every heading, example, warning and recorded event of every page', asy
     ].map(([, part = '']) =>
       squash(textOf(part.replace(/<button[^>]*aria-live.*?<\/button>/gs, ''))),
     )
-    for (const part of parts.filter((text) => text !== '' && path !== '/')) {
+    for (const part of parts.filter((text) => text !== '')) {
       expect([path, part, markdown.includes(part)]).toEqual([path, part, true])
     }
   }
 })
 
-it('says when advice is a warning', async () => {
-  const markdown = await read('/get-started.md')
-  expect(markdown).toContain('> **Warning:** ')
-  expect(markdown).toContain('It does not tell you whether the work had an effect')
+it('keeps every note and warning of every page, and says which it is', async () => {
+  let warnings = 0
+  for (const { path, html } of pages) {
+    const markdown = squash((await read(markdownOf(path))).replace(/^> ?/gm, ''))
+    for (const [, kind = '', text = ''] of html.matchAll(/data-note="(\w+)"[^>]*>(.*?)<\/p>/gs)) {
+      if (kind === 'Warning') warnings += 1
+      expect(markdown).toContain(squash(`**${kind}:** ${textOf(text)}`))
+    }
+  }
+  expect(warnings).toBeGreaterThanOrEqual(3)
+})
+
+it('has no page at /index in either form', async () => {
+  for (const accept of [browser, 'text/markdown'])
+    expect((await get('/index', accept)).status).toBe(404)
 })
 
 describe('the indexes', () => {
@@ -119,6 +132,11 @@ describe('the indexes', () => {
     expect(guides).toContain(guide)
     expect(guides).not.toContain(reference)
     const everything = await read('/llms-full.txt')
+    for (const text of [guides, everything, await read('/llms.txt')]) {
+      expect(text).toMatch(/^- @resiliencejs\/policies \d+\.\d+\.\d+, /m)
+    }
+    // A link within a page still leads there from a bundle.
+    expect(everything).not.toMatch(/\]\([#/]/)
     expect(everything).toContain(guide)
     expect(everything).toContain(reference)
     for (const { path } of pages)

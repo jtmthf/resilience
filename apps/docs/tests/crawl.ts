@@ -16,7 +16,10 @@ const attribute = (html: string, name: string): string[] =>
     value.replaceAll('&amp;', '&'),
   )
 
-/** Follows every link within the site from the homepage, as a reader without JavaScript would. */
+/**
+ * Follows every link within the site from the homepage, as a reader without JavaScript would. Link
+ * checkers for MDX miss links that components render, and pages that nothing links to.
+ */
 export async function crawl(get: Get): Promise<Crawl> {
   const visited = new Map<string, CrawledPage | 'other'>()
   const problems: string[] = []

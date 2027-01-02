@@ -1,14 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { API, SymbolFlags } from 'typescript/sync'
+import type { ApiReference } from '../src/lib/api-schema.ts'
 import { app, repository } from './paths.ts'
-
-export interface ApiReference {
-  /** What readers import from, such as `@resiliencejs/sync`. */
-  readonly entry: string
-  /** The export that the page documents, then the supporting types it also shows. */
-  readonly names: readonly [string, ...string[]]
-}
 
 export interface ApiFacts {
   readonly package: string
@@ -20,7 +14,10 @@ export interface ApiFacts {
   readonly source: { readonly path: string; readonly line: number }
 }
 
-/** Reads what the built package declares for a name that readers can import. */
+/**
+ * Reads what the built package declares for a name that readers can import. The build then fails for
+ * a page about an export that was renamed or removed, which type checks of examples cannot notice.
+ */
 export function readApi({ entry, names }: ApiReference, page: string): ApiFacts {
   const [, scope, name, subpath] = /^(@[^/]+)\/([^/]+)(?:\/(.+))?$/.exec(entry) ?? []
   const packageName = `${scope}/${name}`
@@ -88,5 +85,6 @@ function sourceOf(from: {
   const line = lines.findIndex((text) =>
     new RegExp(`^export (?:abstract )?(?:async )?\\w+ ${from.name}\\b`).test(text),
   )
+  if (line === -1) throw new Error(`${from.page}: cannot find ${from.name} in ${path}`)
   return { path: relative(repository, path), line: line + 1 }
 }

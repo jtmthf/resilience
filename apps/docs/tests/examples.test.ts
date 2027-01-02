@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { TimeoutError } from '@resiliencejs/policies/next'
+import { boundedLoad } from '../examples/bounded-load.ts'
 import { greet, readName } from '../examples/bounded-read.ts'
 import type { Customer } from '../examples/customer.ts'
 import { CustomerCache } from '../examples/customer-cache.ts'
+import { showCustomer } from '../examples/customer-route.ts'
 import { lateRead } from '../examples/late-read.ts'
 import { withinBudget } from '../examples/remaining-time.ts'
+import { unprotectedBody } from '../examples/unprotected-body.ts'
 
 const ada: Customer = { id: '42', name: 'Ada' }
 
@@ -31,27 +34,42 @@ function serve(delay: number, response: () => Response): void {
 
 it('tells the caller after two seconds, while a client that ignores its signal keeps going', async () => {
   let signal: AbortSignal | undefined
-  const read = lateRead((_id, received) => {
+  const reply = vi.fn()
+  const load = (_id: string, received: AbortSignal): Promise<Customer> => {
     signal = received
     return new Promise((resolve) => {
       setTimeout(() => resolve(ada), 2_400)
     })
-  })
-  let isOver = false
-  void read.then(() => {
-    isOver = true
+  }
+  let end: unknown
+  void lateRead(load, reply).then((result) => {
+    end = result
   })
   await vi.advanceTimersByTimeAsync(1_999)
   expect(signal?.aborted).toBe(false)
+  expect(reply).not.toHaveBeenCalled()
   await vi.advanceTimersByTimeAsync(1)
   expect(signal?.aborted).toBe(true)
+  expect(reply.mock.calls).toEqual([['No answer yet']])
   await vi.advanceTimersByTimeAsync(399)
-  expect(isOver).toBe(false)
+  expect(end).toBeUndefined()
   await vi.advanceTimersByTimeAsync(1)
-  expect(await read).toEqual({
-    answer: 'No answer yet',
-    end: { status: 'fulfilled', value: ada },
+  expect(end).toEqual({ status: 'fulfilled', value: ada })
+})
+
+it('leaves a body unprotected once the headers have arrived', async () => {
+  const body = new ReadableStream({
+    start(controller) {
+      setTimeout(() => {
+        controller.enqueue(new TextEncoder().encode('Ada'))
+        controller.close()
+      }, 10_000)
+    },
   })
+  serve(0, () => new Response(body))
+  const text = unprotectedBody('https://customers.test/42')
+  await vi.advanceTimersByTimeAsync(10_000)
+  expect(await text).toBe('Ada')
 })
 
 it('greets a customer whose name arrives in time', async () => {
@@ -140,4 +158,36 @@ it('aborts once every waiter has left, and loads again for the next one', async 
   await vi.waitFor(() => expect(requests).toHaveLength(2))
   requests[1]?.reply.resolve(ada)
   expect(await next).toBe(ada)
+})
+
+it('frees the key after the limit, and still stops when every waiter has left', async () => {
+  const signals: AbortSignal[] = []
+  const cache = new CustomerCache(
+    boundedLoad((_id, signal) => {
+      signals.push(signal)
+      return new Promise(() => {})
+    }),
+  )
+  const slow = cache.get('42').catch((error: unknown) => error)
+  await vi.advanceTimersByTimeAsync(2_000)
+  expect(TimeoutError.is(await slow)).toBe(true)
+  const leaving = new AbortController()
+  const left = cache.get('42', { signal: leaving.signal })
+  expect(signals).toHaveLength(2)
+  leaving.abort('Page closed')
+  await expect(left).rejects.toBe('Page closed')
+  expect(signals[1]?.aborted).toBe(true)
+})
+
+it('stops waiting for a visitor who closes the page', async () => {
+  const { cache, requests } = open()
+  const leaving = new AbortController()
+  const url = 'https://shop.test/'
+  const left = showCustomer(cache, new Request(url, { signal: leaving.signal }))
+  const stayed = showCustomer(cache, new Request(url))
+  leaving.abort(new Error('Page closed'))
+  await expect(left).rejects.toThrow('Page closed')
+  requests[0]?.reply.resolve(ada)
+  expect(await (await stayed).text()).toBe('Hello, Ada')
+  expect(requests).toHaveLength(1)
 })

@@ -31,8 +31,9 @@ consumer documentation for the new API.
 
 Run `pnpm check` for the same build, formatting, lint, type, test and knip checks as CI.
 Turbo runs independent tasks in parallel and caches each result. Use `pnpm format`
-to apply formatting. Run `pnpm check:compat` for the second CI job after installing
-the [additional runtimes](#packaging-and-compatibility).
+to apply formatting. Run `pnpm check:compat` for the compat job after installing
+the [additional runtimes](#packaging-and-compatibility), and `pnpm check:docs` for the docs job
+after [installing Chromium](apps/docs/README.md#run-it).
 
 You can run `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` and
 `pnpm format:check` separately. Turbo builds upstream declarations before lint,

@@ -1,5 +1,5 @@
 import { getBreadcrumbItems } from 'fumadocs-core/breadcrumb'
-import { absoluteUrl, repositoryUrl, siteDescription, siteName, siteUrl } from './site'
+import { absoluteUrl, repositoryUrl, siteName, siteUrl } from './site'
 import { source, type Page } from './source'
 
 type Data = Readonly<Record<string, unknown>> & { readonly '@type': string }
@@ -13,10 +13,8 @@ export function siteData(): Data[] {
       ...context,
       '@type': 'SoftwareSourceCode',
       name: siteName,
-      description: siteDescription,
       codeRepository: repositoryUrl,
       programmingLanguage: 'TypeScript',
-      license: 'https://opensource.org/license/mit',
     },
   ]
 }
@@ -32,7 +30,10 @@ export function pageData(page: Page): Data {
 }
 
 export function breadcrumbData(page: Page): Data {
-  const items = getBreadcrumbItems(page.url, source.getPageTree(), { includePage: true })
+  // A section has no page of its own, and every item needs an address.
+  const items = getBreadcrumbItems(page.url, source.getPageTree(), { includePage: true }).filter(
+    ({ url }) => url !== undefined,
+  )
   return {
     ...context,
     '@type': 'BreadcrumbList',
@@ -40,7 +41,7 @@ export function breadcrumbData(page: Page): Data {
       '@type': 'ListItem',
       position: index + 1,
       name: typeof name === 'string' ? name : undefined,
-      ...(url !== undefined && { item: absoluteUrl(url) }),
+      item: absoluteUrl(url ?? page.url),
     })),
   }
 }

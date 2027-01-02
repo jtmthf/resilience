@@ -1,6 +1,8 @@
 import { globSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { frontmatter } from 'fumadocs-core/content/md/frontmatter'
+import { z } from 'zod'
+import { apiSchema } from '../src/lib/api-schema.ts'
 import { readApi } from './declarations.ts'
 import { app, generated, repository } from './paths.ts'
 import { recordings } from './record.ts'
@@ -19,6 +21,13 @@ rmSync(generated, { recursive: true, force: true })
 const releases = new ReleaseRecords(repository)
 write('releases.mdx', renderReleases(releases.history()))
 
+const versions = globSync('packages/*/package.json', { cwd: repository })
+  .sort()
+  .map((path) => JSON.parse(readFileSync(join(repository, path), 'utf8')))
+  .filter((manifest) => manifest.private !== true)
+  .map(({ name, version }) => `- ${name} ${version}, ${releases.availability(name, version)}`)
+write('versions.md', `## Package versions\n\n${versions.join('\n')}`)
+
 for (const [name, record] of Object.entries(recordings)) {
   write(`recordings/${name}.json`, JSON.stringify(await record(), undefined, 2))
 }
@@ -26,8 +35,11 @@ for (const [name, record] of Object.entries(recordings)) {
 const revision = process.env['VERCEL_GIT_COMMIT_SHA'] ?? 'main'
 for (const path of globSync('content/reference/*.mdx', { cwd: app })) {
   const { data } = frontmatter(readFileSync(join(app, path), 'utf8'))
-  const { api } = data as { api?: Parameters<typeof readApi>[0] }
-  if (api === undefined) throw new Error(`${path}: a reference page needs \`api\` in its metadata`)
+  const { success, data: metadata } = z.object({ api: apiSchema }).safeParse(data)
+  if (!success) {
+    throw new Error(`${path}: a reference page needs \`api\` with an \`entry\` and \`names\``)
+  }
+  const { api } = metadata
   const facts = readApi(api, path)
   const url = `https://github.com/jtmthf/resilience/blob/${revision}/${facts.source.path}#L${facts.source.line}`
   write(

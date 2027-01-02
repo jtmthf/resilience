@@ -14,6 +14,10 @@ The example uses `@resiliencejs/sync`, which has not been published to npm yet. 
 
 <include meta='title="customer-cache.ts"'>../../examples/customer-cache.ts</include>
 
+The constructor takes your own client. It looks like this:
+
+<include meta='title="customer.ts"'>../../examples/customer.ts</include>
+
 `Singleflight` runs the work for the first caller. It calls that run a _flight_. Anyone who asks for the same key before the flight finishes becomes a _waiter_ and receives the same result or error. Reads of different customers never wait for each other.
 
 `Singleflight` itself stores nothing. Here the `Map` keeps the customer, and `forget` makes the next read load it again. The map grows with every customer you read, so replace it with a cache that removes old entries.
@@ -28,7 +32,11 @@ If you call `forget` while a refresh is running, that refresh still stores what 
 
 ## Let one caller leave
 
-Pass a signal to `get` when a caller might stop waiting, for example because its page closed. In this recording, one of two callers leaves early:
+Pass a signal to `get` when a caller might stop waiting, for example because its page closed. A server can use the signal of the incoming request:
+
+<include meta='title="customer-route.ts"'>../../examples/customer-route.ts</include>
+
+In this recording, one of two callers for the same customer leaves early. A third read wants another customer and has its own request:
 
 <Recorded name="shared-refresh" />
 
@@ -38,7 +46,13 @@ Cancelling ends the wait of one caller. The request belongs to nobody in particu
 
 Once the last waiter leaves, the signal passed to `load` aborts. Pass it on to `fetch` so that the request stops.
 
-The key stays taken until the request has really stopped. A caller who arrives in the meantime waits for that, and then a new request starts. It never receives the result or the error of the abandoned one. A client that ignores its signal therefore delays the next refresh. Wrap `load` in a [timeout](/reference/timeout) to free the key on time. Two requests for the same customer can then overlap, which is fine for a read.
+The key stays taken until the request has really stopped. A caller who arrives in the meantime waits for that, and then a new request starts. It never receives the result or the error of the abandoned one. A client that ignores its signal therefore delays the next refresh.
+
+To bound that delay, give each request a [time limit](/reference/timeout) and construct the cache with `boundedLoad(load)`:
+
+<include meta='title="bounded-load.ts"'>../../examples/bounded-load.ts</include>
+
+The key is then free after two seconds at most, even if the old request still runs. Two requests for the same customer can overlap, which is fine for a read.
 
 ## When to do something else
 

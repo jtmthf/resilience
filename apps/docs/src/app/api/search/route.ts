@@ -7,6 +7,19 @@ const mostResults = 20
 const longestExcerpt = 300
 
 const index = createFromSource(source, {
+  buildIndex: async (page) => {
+    const { title, description, api } = page.data
+    const { headings, contents } = await page.data.structuredData()
+    // Code is not indexed, so name the documented exports.
+    const exported = api && { heading: undefined, content: `Exports: ${api.names.join(', ')}` }
+    return {
+      id: page.url,
+      url: page.url,
+      title,
+      description,
+      structuredData: { headings, contents: exported ? [exported, ...contents] : contents },
+    }
+  },
   // Finds “timeouts” when a page says “timeout”.
   tokenizer: { language: 'multilingual', stemming: true, stemmer },
 })

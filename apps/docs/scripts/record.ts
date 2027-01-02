@@ -47,7 +47,13 @@ class Recorder {
   end(name: string): void {
     const from = this.#open.get(name)
     if (from === undefined) throw new Error(`Nothing named ${name} has begun`)
+    this.#open.delete(name)
     this.spans.push({ name, from, to: this.#now })
+  }
+
+  /** Whether something is still going on, as the recording has seen it. */
+  state(name: string): string {
+    return this.#open.has(name) ? 'is still running' : 'has stopped'
   }
 }
 
@@ -85,23 +91,27 @@ async function recordLateRead(): Promise<Recording> {
     const caller = 'Caller waits'
     const request = 'Request runs'
     recorder.begin(caller)
-    const { end } = await lateRead(async (_id, signal) => {
-      recorder.begin(request)
-      recorder.say('The request starts.')
-      signal.addEventListener('abort', () => {
-        recorder.end(caller)
-        recorder.say(
-          `The caller gets a ${signal.reason.name} and the signal aborts. This client ignores the signal, so the request keeps running.`,
+    const end = await lateRead(
+      async (_id, signal) => {
+        recorder.begin(request)
+        recorder.say('The request starts.')
+        signal.addEventListener('abort', () =>
+          recorder.say(`The signal aborts with a ${signal.reason.name}.`),
         )
-      })
-      await after(2_400)
-      recorder.end(request)
-      return ada
-    })
+        await after(2_400)
+        recorder.end(request)
+        return ada
+      },
+      (answer) => {
+        recorder.end(caller)
+        const text = typeof answer === 'string' ? answer : answer.name
+        recorder.say(`The caller gets “${text}”. The request ${recorder.state(request)}.`)
+      },
+    )
     recorder.say(
       end.status === 'fulfilled'
-        ? `The request stops. It succeeded late, with ${end.value.name}.`
-        : 'The request stops. It failed.',
+        ? `The request ends. It succeeded late, with ${end.value.name}.`
+        : 'The request ends. It failed.',
     )
   })
   return {
@@ -114,37 +124,43 @@ async function recordLateRead(): Promise<Recording> {
 async function recordSharedRefresh(): Promise<Recording> {
   const { spans, events } = await underControlledTime(async (recorder) => {
     let requests = 0
-    const cache = new CustomerCache(async () => {
+    const cache = new CustomerCache(async (id) => {
       requests += 1
-      recorder.begin('Request runs')
-      recorder.say('The first read starts a request. The second one joins it.')
-      await after(300)
-      recorder.end('Request runs')
-      return ada
+      const request = `Request for ${id} runs`
+      recorder.begin(request)
+      await after(id === '42' ? 300 : 200)
+      recorder.end(request)
+      return { id, name: id === '42' ? 'Ada' : 'Grace' }
     })
-    const wait = async (name: string, signal?: AbortSignal): Promise<string> => {
-      recorder.begin(name)
-      try {
-        return `gets ${(await cache.get('42', { signal })).name}`
-      } catch (error) {
-        return `leaves with its own reason, “${String(error)}”`
-      } finally {
-        recorder.end(name)
-      }
+    const read = async (
+      name: string,
+      { id, signal }: { id: string; signal?: AbortSignal },
+    ): Promise<void> => {
+      const span = `${name} waits`
+      recorder.begin(span)
+      const outcome = await cache.get(id, { signal }).then(
+        (customer) => `gets ${customer.name}`,
+        (error: unknown) => `leaves with its own reason, “${String(error)}”`,
+      )
+      recorder.end(span)
+      recorder.say(
+        `${name} ${outcome}. The request for ${id} ${recorder.state(`Request for ${id} runs`)}.`,
+      )
     }
     const leaving = new AbortController()
     setTimeout(() => leaving.abort('Page closed'), 100)
-    await Promise.all([
-      wait('First read waits', leaving.signal).then((outcome) =>
-        recorder.say(`The first read ${outcome}. The request keeps running.`),
-      ),
-      wait('Second read waits').then((outcome) =>
-        recorder.say(`The second read ${outcome}. Requests sent: ${requests}.`),
-      ),
-    ])
+    const reads = [
+      read('Read A', { id: '42', signal: leaving.signal }),
+      read('Read B', { id: '42' }),
+      read('Read C', { id: '7' }),
+    ]
+    recorder.say(`Three reads have started. Requests sent: ${requests}.`)
+    await Promise.all(reads)
+    recorder.say(`All reads are over. Requests sent: ${requests}.`)
   })
   return {
-    description: 'Two reads of customer 42 start together. The first is cancelled after 100 ms.',
+    description:
+      'Reads A and B want customer 42, and read C wants customer 7. They start together. Read A is cancelled after 100 ms.',
     spans,
     events,
   }

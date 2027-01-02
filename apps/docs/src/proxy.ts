@@ -12,9 +12,11 @@ export default function proxy(request: NextRequest): NextResponse {
     if (pathname.endsWith('.md')) response.headers.set('Link', canonical(file[1] ?? '/'))
     return response
   }
-  const response = isMarkdownPreferred(request)
-    ? NextResponse.rewrite(new URL(markdownFile(pathname), request.url))
-    : NextResponse.next()
+  // `/index.md` is the Markdown of the homepage, but there is no page at `/index`.
+  const response =
+    pathname !== '/index' && isMarkdownPreferred(request, { markdownMediaTypes: ['text/markdown'] })
+      ? NextResponse.rewrite(new URL(markdownFile(pathname), request.url))
+      : NextResponse.next()
   if (process.env['VERCEL_ENV'] !== 'production') response.headers.set('X-Robots-Tag', 'noindex')
   return response
 }

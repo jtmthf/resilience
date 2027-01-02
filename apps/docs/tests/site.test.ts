@@ -1,4 +1,4 @@
-import { globSync } from 'node:fs'
+import { globSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { crawl, type Crawl } from './crawl.ts'
@@ -18,9 +18,10 @@ afterAll(() => site?.stop())
 it('reaches every page from the homepage without JavaScript or broken links', () => {
   expect(crawled.problems).toEqual([])
   const content = resolve(import.meta.dirname, '../content')
-  const addresses = globSync('**/*.mdx', { cwd: content }).map(
-    (file) => `/${file.replace(/(^|\/)index\.mdx$|\.mdx$/, '')}`,
+  const published = globSync('**/*.mdx', { cwd: content }).filter(
+    (file) => !/^draft: true$/m.test(readFileSync(resolve(content, file), 'utf8')),
   )
+  const addresses = published.map((file) => `/${file.replace(/(^|\/)index\.mdx$|\.mdx$/, '')}`)
   expect(crawled.pages.map(({ path }) => path).sort()).toEqual(addresses.sort())
 })
 

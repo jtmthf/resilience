@@ -96,7 +96,7 @@ it('copies a page as Markdown', async () => {
 
 it('can be read and followed without JavaScript', async () => {
   const page = await open('/', { javaScriptEnabled: false })
-  await page.getByText('The request stops. It succeeded late, with Ada.').waitFor()
+  await page.getByText('The request ends. It succeeded late, with Ada.').waitFor()
   await page.locator('.hero').getByRole('link', { name: 'API reference' }).click()
   await page.getByRole('heading', { level: 1, name: 'timeout' }).waitFor()
   await page.getByRole('link', { name: 'Refresh a cache once' }).first().click()

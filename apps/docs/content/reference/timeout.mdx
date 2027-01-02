@@ -6,7 +6,7 @@ related:
   - /reference/singleflight
 api:
   entry: '@resiliencejs/policies/next'
-  names: [timeout, TimeoutLimit]
+  names: [timeout, TimeoutLimit, Policy, RunOptions, WrappedFunction, StartedCall, TimeoutError]
 ---
 
 `timeout(limit)` returns a policy that gives work a limited time. Use its `run` method to do something now, or `wrap` to make a function with the limit built in.
@@ -51,6 +51,8 @@ The work receives its context first, with the `signal`, and your inputs after it
 
 Two things happen at the limit. The caller's promise rejects with a `TimeoutError`, and the signal of the work aborts. JavaScript cannot stop a function from outside, so work that ignores its signal keeps running.
 
+In this example `loadCustomer` is your own client and `reply` answers your caller.
+
 <include meta='title="late-read.ts"'>../../examples/late-read.ts</include>
 
 <Recorded name="late-read" />
@@ -74,9 +76,6 @@ Use `TimeoutError.is(error)`, which also recognizes errors from another installe
 
 Reading the body after the limit leaves the slow part unprotected:
 
-```ts
-const response = await timeout('2s').run(({ signal }) => fetch(url, { signal }))
-const text = await response.text() // Can take forever
-```
+<include meta='title="unprotected-body.ts"'>../../examples/unprotected-body.ts</include>
 
 The limit ended when the headers arrived. Call `response.text()` inside the work, as [Limit a read](#limit-a-read) does.

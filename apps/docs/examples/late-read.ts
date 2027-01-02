@@ -1,14 +1,14 @@
 import { timeout } from '@resiliencejs/policies/next'
-import type { LoadCustomer } from './customer.ts'
+import type { LoadCustomer, Reply } from './customer.ts'
 
-export async function lateRead(loadCustomer: LoadCustomer) {
-  const read = timeout('2s').wrap(({ signal }) => loadCustomer('42', signal))
+export async function lateRead(loadCustomer: LoadCustomer, reply: Reply) {
+  const limit = timeout('2s')
+  const read = limit.wrap(({ signal }) => loadCustomer('42', signal))
   const call = read.start()
 
   // The caller hears within two seconds.
-  const answer = await call.result.catch(() => 'No answer yet')
+  reply(await call.result.catch(() => 'No answer yet'))
 
   // The request can take longer to stop.
-  const end = await call.stopped
-  return { answer, end }
+  return call.stopped
 }
