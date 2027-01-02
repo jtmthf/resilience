@@ -18,12 +18,16 @@ export interface StepContext extends WorkContext {
   /** The same object for every try of one call. Use it as a `WeakMap` key for state of your own. */
   readonly operation: object
   /**
-   * Tells every step of this call not to run the work again, for example after an unsafe write. A
-   * step that repeats has to check `retryPrevented`.
+   * Stops everything in the list from running the work again for this call, for example after an
+   * unsafe write. `takeRetry` then returns false.
    */
   readonly preventRetry: () => void
-  /** Whether any step prevented repetition. Check it before you call `next` again. */
-  readonly retryPrevented: boolean
+  /**
+   * Call it each time before you run `next` again, and do so only if it returns true. That uses up
+   * one of the `retries` of the `retry` around this step. It returns false once none are left, or if
+   * the call must not run again. Without a `retry` around the step, nothing limits the number.
+   */
+  readonly takeRetry: () => boolean
 }
 
 /**
@@ -114,10 +118,11 @@ class StepRun<T> implements Run<T> {
 /** Creates only what the step reads. */
 class StepView implements StepContext {
   readonly #scope: Scope<unknown>
-  // A field, so that it can be destructured.
+  // Fields, so that they can be destructured.
   readonly preventRetry = (): void => {
     this.#scope.call.retryPrevented = true
   }
+  readonly takeRetry = (): boolean => this.#scope.takeRetry()
 
   constructor(scope: Scope<unknown>) {
     this.#scope = scope
@@ -129,9 +134,5 @@ class StepView implements StepContext {
 
   get operation(): object {
     return this.#scope.call.operation
-  }
-
-  get retryPrevented(): boolean {
-    return this.#scope.call.retryPrevented
   }
 }

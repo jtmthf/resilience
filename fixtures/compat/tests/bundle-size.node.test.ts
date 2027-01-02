@@ -39,10 +39,11 @@ const limits: readonly (readonly [kilobytes: number, names: string])[] = [
 // The policies that replace those above, under the same names until the old ones are removed.
 const nextEntryPoint = '@resiliencejs/policies/next'
 const nextLimits: typeof limits = [
-  [0.5, 'TimeoutError StepEndedError'],
+  [0.5, 'TimeoutError StepEndedError RejectedError'],
   [1.75, 'policy'],
   [2.25, 'custom'],
   [2.75, 'timeout'],
+  [3.25, 'retry'],
 ]
 const limitsOf = (entryPoint: string) => (entryPoint === nextEntryPoint ? nextLimits : limits)
 const namesIn = (rows: typeof limits) => rows.flatMap(([, names]) => names.split(' '))
@@ -103,6 +104,11 @@ it.each(entryPoints)('keeps each import from %s small', { timeout }, async (entr
   )
   expect(sizes).not.toEqual([])
   expect(sizes.filter(({ kilobytes, limit }) => kilobytes > limit)).toEqual([])
+})
+
+it('shares most of its code between the pieces of a list', { timeout }, async () => {
+  const name = 'policy, retry, timeout'
+  expect(await kilobytesOf({ name, entryPoint: nextEntryPoint })).toBeLessThan(3.5)
 })
 
 it('limits each export once and nothing else', async () => {

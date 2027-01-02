@@ -1,0 +1,8 @@
+// Defined on the prototype so subclasses inherit it and instances stay clean.
+export function identify(prototype: object, identifier: symbol): void {
+  Object.defineProperty(prototype, identifier, { value: true })
+}
+
+export function hasIdentifier(value: unknown, identifier: symbol): boolean {
+  return typeof value === 'object' && value !== null && identifier in value
+}

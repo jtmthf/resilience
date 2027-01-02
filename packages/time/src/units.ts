@@ -1,15 +1,36 @@
 import type { Rational } from '@resiliencejs/decimal'
 
-export const NANOSECONDS_PER = {
-  nanosecond: 1n,
-  microsecond: 1_000n,
-  millisecond: 1_000_000n,
-  second: 1_000_000_000n,
-  minute: 60_000_000_000n,
-  hour: 3_600_000_000_000n,
-  day: 86_400_000_000_000n,
-  week: 604_800_000_000_000n,
-} as const
+// In nanoseconds. Separate constants, so that reading duration text does not bundle the object too.
+export const NANOSECOND = 1n
+export const MICROSECOND = 1_000n
+export const MILLISECOND = 1_000_000n
+export const SECOND = 1_000_000_000n
+export const MINUTE = 60_000_000_000n
+export const HOUR = 3_600_000_000_000n
+export const DAY = 86_400_000_000_000n
+export const WEEK = 604_800_000_000_000n
+
+/** A fixed unit of elapsed time. */
+export type DurationUnit =
+  | 'nanosecond'
+  | 'microsecond'
+  | 'millisecond'
+  | 'second'
+  | 'minute'
+  | 'hour'
+  | 'day'
+  | 'week'
+
+export const NANOSECONDS_PER: Readonly<Record<DurationUnit, bigint>> = {
+  nanosecond: NANOSECOND,
+  microsecond: MICROSECOND,
+  millisecond: MILLISECOND,
+  second: SECOND,
+  minute: MINUTE,
+  hour: HOUR,
+  day: DAY,
+  week: WEEK,
+}
 
 export function exactNanoseconds(quantity: Rational, nanosecondsPerUnit: bigint): bigint {
   const scaled = quantity.numerator * nanosecondsPerUnit

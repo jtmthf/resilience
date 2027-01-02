@@ -1,19 +1,29 @@
-import { exactNanoseconds, NANOSECONDS_PER } from './units.js'
+import {
+  DAY,
+  exactNanoseconds,
+  HOUR,
+  MICROSECOND,
+  MILLISECOND,
+  MINUTE,
+  NANOSECOND,
+  SECOND,
+  WEEK,
+} from './units.js'
 
 const compactUnits = new Map([
-  ['w', NANOSECONDS_PER.week],
-  ['d', NANOSECONDS_PER.day],
-  ['h', NANOSECONDS_PER.hour],
-  ['m', NANOSECONDS_PER.minute],
-  ['s', NANOSECONDS_PER.second],
-  ['ms', NANOSECONDS_PER.millisecond],
-  ['us', NANOSECONDS_PER.microsecond],
-  ['µs', NANOSECONDS_PER.microsecond],
-  ['ns', NANOSECONDS_PER.nanosecond],
+  ['w', WEEK],
+  ['d', DAY],
+  ['h', HOUR],
+  ['m', MINUTE],
+  ['s', SECOND],
+  ['ms', MILLISECOND],
+  ['us', MICROSECOND],
+  ['µs', MICROSECOND],
+  ['ns', NANOSECOND],
 ])
 
 function termNanoseconds(quantity: string, nanosecondsPerUnit: bigint): bigint {
-  const [whole = '', fraction = ''] = quantity.split(/[.,]/)
+  const [whole = '', fraction = ''] = quantity.split('.')
   return exactNanoseconds(
     { numerator: BigInt(whole + fraction), denominator: 10n ** BigInt(fraction.length) },
     nanosecondsPerUnit,
@@ -25,45 +35,37 @@ export function parseDuration(text: string): bigint {
     throw new TypeError('Expected a Duration string')
   }
   const input = text.trim()
-  if (input.startsWith('P')) {
-    return parseIso(input)
-  }
+  const compact = input.startsWith('P') ? compactFromIso(input) : input
   const token = /(\d+(?:\.\d+)?)([a-zµ]+)\s*/y
   let total = 0n
   do {
-    const match = token.exec(input)
+    const match = token.exec(compact)
     const unit = compactUnits.get(match?.[2] ?? '')
     if (match?.[1] === undefined || unit === undefined) {
       throw new RangeError('Invalid compact Duration')
     }
     total += termNanoseconds(match[1], unit)
-  } while (token.lastIndex < input.length)
+  } while (token.lastIndex < compact.length)
   return total
 }
 
-const ISO_TIME = /^PT(?:(\d+(?:[.,]\d+)?)H)?(?:(\d+(?:[.,]\d+)?)M)?(?:(\d+(?:[.,]\d+)?)S)?$/
+// Only the last quantity can have a fraction.
+const ISO_TIME =
+  /^PT(?=\d)(?:\d+(?:[.,]\d+(?=H$))?H)?(?:\d+(?:[.,]\d+(?=M$))?M)?(?:\d+(?:[.,]\d+)?S)?$/
 
-function parseIso(input: string): bigint {
-  const [, hours, minutes, seconds] = ISO_TIME.exec(input) ?? []
-  if (
-    (hours === undefined && minutes === undefined && seconds === undefined) ||
-    (/[.,]/.test(hours ?? '') && (minutes !== undefined || seconds !== undefined)) ||
-    (/[.,]/.test(minutes ?? '') && seconds !== undefined)
-  ) {
+/** Both notations share the letters of these units. */
+function compactFromIso(input: string): string {
+  if (!ISO_TIME.test(input)) {
     throw new RangeError('Expected ISO elapsed time such as PT1H30M')
   }
-  return (
-    termNanoseconds(hours ?? '0', NANOSECONDS_PER.hour) +
-    termNanoseconds(minutes ?? '0', NANOSECONDS_PER.minute) +
-    termNanoseconds(seconds ?? '0', NANOSECONDS_PER.second)
-  )
+  return input.slice(2).replace(',', '.').toLowerCase()
 }
 
 export function formatDuration(value: bigint): string {
-  const hours = value / NANOSECONDS_PER.hour
-  const minutes = (value % NANOSECONDS_PER.hour) / NANOSECONDS_PER.minute
-  const seconds = (value % NANOSECONDS_PER.minute) / NANOSECONDS_PER.second
-  const nanos = value % NANOSECONDS_PER.second
+  const hours = value / HOUR
+  const minutes = (value % HOUR) / MINUTE
+  const seconds = (value % MINUTE) / SECOND
+  const nanos = value % SECOND
   let text = 'PT'
   if (hours) text += `${hours}H`
   if (minutes) text += `${minutes}M`

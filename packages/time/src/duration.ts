@@ -3,11 +3,8 @@ import { difference, sum, toCount, type Count } from './count.js'
 import { describeType } from './describe-type.js'
 import { divideRounding, type RoundingOptions } from './rounding.js'
 import { requireTemporal, type TemporalValue, type TemporalReceiver } from './temporal.js'
-import { exactNanoseconds, NANOSECONDS_PER } from './units.js'
+import { exactNanoseconds, NANOSECONDS_PER, type DurationUnit } from './units.js'
 import { formatDuration, parseDuration } from './duration-text.js'
-
-/** A fixed unit of elapsed time. */
-export type DurationUnit = keyof typeof NANOSECONDS_PER
 
 /** A Duration, or text parsed with `Duration.parse` when constructed. */
 export type DurationInput = Duration | string
