@@ -28,7 +28,7 @@ export interface Receiver<T, Result> {
   readonly waiting: Set<Consumer<T>> | undefined
 }
 
-export type Side = 'producer' | 'consumer'
+export type Side = 'producer' | 'consumer' | 'readiness'
 
 /** Why the queue ended a wait without a value. */
 export type EndCause = 'closed' | 'disposed' | 'left'
@@ -65,16 +65,34 @@ export interface Consumer<T> extends Linked<Consumer<T>> {
   end(cause: EndCause): void
 }
 
-export type Wait<T> = Producer<T> | Consumer<T>
+/** One wait until the queue is ready for a value. Its caller holds none that the queue knows of. */
+export class ReadinessWait implements Linked<ReadinessWait> {
+  readonly side = 'readiness'
+  readonly waiter: Waiter
+  readonly weight: number
+  previous: ReadinessWait | undefined = undefined
+  next: ReadinessWait | undefined = undefined
+
+  constructor(waiter: Waiter, weight: number) {
+    this.waiter = waiter
+    this.weight = weight
+  }
+
+  end(): void {
+    this.waiter.reject(closedError())
+  }
+}
+
+export type Wait<T> = Producer<T> | Consumer<T> | ReadinessWait
 
 /** The waits of one side in arrival order, and how many there can be. */
-export class WaitingLine<W extends Linked<W>> {
-  readonly side: Side
+export class WaitingLine<W extends Linked<W> & { readonly side: Side }> {
+  readonly side: W['side']
   readonly #waits = new LinkedQueue<W>()
   readonly #limit: number
   #length = 0
 
-  constructor(side: Side, limit: number) {
+  constructor(side: W['side'], limit: number) {
     this.side = side
     this.#limit = limit
   }
@@ -117,6 +135,7 @@ export class WaitingLine<W extends Linked<W>> {
 export class Waits<T> {
   readonly producers: WaitingLine<Producer<T>>
   readonly consumers: WaitingLine<Consumer<T>>
+  readonly readiness: WaitingLine<ReadinessWait> = new WaitingLine('readiness', Infinity)
 
   constructor(limits: Pick<QueueBounds, 'producers' | 'consumers'>) {
     this.producers = new WaitingLine('producer', limits.producers)
@@ -126,6 +145,10 @@ export class Waits<T> {
   delete(wait: Wait<T>): void {
     if (wait.side === 'producer') {
       this.producers.delete(wait)
+      return
+    }
+    if (wait.side === 'readiness') {
+      this.readiness.delete(wait)
       return
     }
     this.consumers.delete(wait)
@@ -141,7 +164,7 @@ export class Waits<T> {
   }
 
   toArray(): Wait<T>[] {
-    return [...this.producers.toArray(), ...this.consumers.toArray()]
+    return [...this.producers.toArray(), ...this.readiness.toArray(), ...this.consumers.toArray()]
   }
 }
 

@@ -10,7 +10,7 @@ import {
   type Lifetime,
   type TryEnqueueOptions,
 } from './lifetime.js'
-import { followedBy, NO_WAIT, type FollowedOptions } from './max-wait.js'
+import { followedBy, NO_WAIT, type FollowedOptions, type ReadinessOptions } from './max-wait.js'
 import type { QueueOptions } from './options.js'
 import { Overflow, type OverflowStrategy } from './overflow.js'
 import {
@@ -22,7 +22,7 @@ import {
   type EnqueueResult,
 } from './results.js'
 import { Search, type Interruption } from './search.js'
-import { closedError, Producer, type Consumer, type Offer } from './waits.js'
+import { closedError, Producer, ReadinessWait, type Consumer, type Offer } from './waits.js'
 
 /** The side of a queue that producers use. */
 export class Intake<T> {
@@ -115,6 +115,34 @@ export class Intake<T> {
       // the scope's deadline, the time source, the order or the overflow strategy failed.
       return Promise.reject(error)
     }
+  }
+
+  whenReady(options?: ReadinessOptions): Promise<void> {
+    const { backpressure, expirations, standstill, waits } = this.#exchange
+    try {
+      standstill.refuseReentry()
+      const followed = followedBy(options, this.#exchange.time)
+      const weight = this.#announcedWeight(options)
+      if (expirations.any && !backpressure.isReady(weight)) this.#exchange.sweep()
+      // Reading the sources can run listeners that use the queue.
+      const obstacle = interruptionOf(options) ?? this.#exchange.refusal
+      if (obstacle !== undefined) return Promise.reject(obstacle.reason)
+      if (backpressure.isReady(weight)) return Promise.resolve()
+      if (followed === NO_WAIT) return Promise.reject(this.#exchange.expireAtOnce(waits.readiness))
+      return this.#waitUntilReady(weight, followed)
+    } catch (error) {
+      return Promise.reject(error)
+    }
+  }
+
+  /** @throws {TypeError | RangeError} if the weight is invalid, has no effect or could never fit. */
+  #announcedWeight(options: ReadinessOptions | undefined): number {
+    const weight = options?.weight
+    if (weight === undefined) return 1
+    if (this.#weight === undefined) {
+      throw new TypeError('weight has no effect on a queue that does not weigh its values')
+    }
+    return checkedWeight(weight, this.#exchange.bounds)
   }
 
   /** @throws {TypeError | RangeError} if the limits are invalid or can never take effect. */
@@ -270,6 +298,35 @@ export class Intake<T> {
     producer = new Producer(waiter, offer)
     waits.producers.push(producer)
     diagnostics.publish('producer.waiting')
+    return waiter.promise
+  }
+
+  #waitUntilReady(weight: number, options: FollowedOptions | undefined): Promise<void> {
+    const { backpressure, diagnostics, waits } = this.#exchange
+    // An interruption during construction has no wait to forget yet.
+    let wait: ReadinessWait | undefined = undefined
+    const waiter = new Waiter(options, () => {
+      if (wait === undefined) return
+      waits.delete(wait)
+      diagnostics.publish(
+        options?.limit?.expired === true ? 'readiness.expired' : 'readiness.interrupted',
+      )
+    })
+    if (waiter.ended) {
+      if (options?.limit?.expired === true) diagnostics.publish('readiness.expired')
+      return waiter.promise
+    }
+    // Following the sources reads the caller's clock, which can have used the queue meanwhile.
+    const { refusal } = this.#exchange
+    if (refusal !== undefined || backpressure.isReady(weight)) {
+      if (refusal === undefined) waiter.resolve(() => {})
+      else waiter.reject(refusal.reason)
+      waiter.release()
+      return waiter.promise
+    }
+    wait = new ReadinessWait(waiter, weight)
+    backpressure.join(wait)
+    diagnostics.publish('readiness.waiting')
     return waiter.promise
   }
 }

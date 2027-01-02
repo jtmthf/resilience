@@ -56,6 +56,8 @@ it.each([
       closed: false,
       failed: false,
       activeGroups: 0,
+      waitingForReadiness: 0,
+      intakePaused: false,
     })
   },
 )
@@ -96,6 +98,8 @@ it('releases interrupted waits while the queue and signal live on', async () => 
     closed: false,
     failed: false,
     activeGroups: 0,
+    waitingForReadiness: 0,
+    intakePaused: false,
   })
 })
 
@@ -126,6 +130,8 @@ it('releases discarded values and iterators that were left while the queue lives
     closed: true,
     failed: false,
     activeGroups: 0,
+    waitingForReadiness: 0,
+    intakePaused: false,
   })
 })
 
@@ -216,3 +222,29 @@ it('releases waits that their maxWait ended while the queue and signal live on',
   expect(await countRetained(waits)).toBeLessThanOrEqual(2)
   expect(signal.aborted).toBe(false)
 })
+
+it.each(['told', 'interrupted'] as const)(
+  'releases waits for readiness that were %s while their signal and scope live on',
+  async (how) => {
+    const queue = new Queue<number>({ watermarks: { count: { high: 1, low: 0 } } })
+    const { signal } = new AbortController()
+    const scope = createCancellationScope()
+    const waits: WeakRef<object>[] = []
+    for (let round = 0; round < 50; round++) {
+      queue.tryEnqueue(round)
+      const controller = new AbortController()
+      for (let index = 0; index < 10; index++) {
+        const own = how === 'told' ? signal : controller.signal
+        const wait = queue.whenReady({ signal: own, scope })
+        wait.catch(() => {})
+        waits.push(new WeakRef(wait))
+      }
+      expect(queue.snapshot()).toMatchObject({ waitingForReadiness: 10, intakePaused: true })
+      if (how === 'interrupted') controller.abort()
+      queue.tryDequeue()
+      expect(queue.snapshot()).toMatchObject({ waitingForReadiness: 0, intakePaused: false })
+    }
+    expect(await countRetained(waits)).toBeLessThanOrEqual(2)
+    expect([signal.aborted, scope.signal.aborted]).toEqual([false, false])
+  },
+)

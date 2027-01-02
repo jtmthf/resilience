@@ -264,7 +264,7 @@ const jobs = new Queue<Job>({
     return { kind: 'evict', entries: victims.slice(0, 2) }
   },
   onDiscard: (job, reason) => recover(job, reason),
-  watermarks: { high: { count: 8, weight: 16 }, low: { count: 3, weight: 6 } },
+  watermarks: { count: { high: 8, low: 3 }, weight: { high: 16, low: 6 } },
 })
 ```
 
@@ -314,7 +314,7 @@ const offered = await jobs.enqueue(job, {
 const delivery = await jobs.dequeue({ signal, maxWait: Duration.parse('100ms') })
 ```
 
-Pause the source at high water and resume at low water. Readiness reserves nothing. Another
+Pause the source when either level is at high water and resume once both are at low water. Readiness reserves nothing. Another
 producer can win, so inspect `offered` before giving up ownership. The 50 ms starts at enqueue,
 excluding readiness. Use a shared absolute deadline for a single producer budget. Reject cost
 above 20 immediately. An accepted job expires at the earlier of two seconds after acceptance
@@ -367,7 +367,7 @@ or reject valid selectors. Preserve each selector's return type if exposing type
 | Client    | Keep one numeric argument and immediate refusal. Should borrowing appear as an overload on the limiter or a separate discoverable `admit` adapter?                                                                                                  |
 | Gateway   | Naming dimensions once makes `fairBy` easy to find. Can a builder infer valid dimension names and key-specific diagnostics without repeating `Generation`? Decide whether to share waiting defaults across dimensions while keeping bounds visible. |
 | Streaming | Prefer explicit deferred completion. Should the adapter offer an attribute-key overload to avoid repeating the missing-input guard?                                                                                                                 |
-| Queue     | Keep one payload parameter. Should order and overflow use named factories for autocomplete or inline discriminated options for contextual typing? How do mixed watermarks combine?                                                                  |
+| Queue     | Keep one payload parameter. Should order and overflow use named factories for autocomplete or inline discriminated options for contextual typing?                                                                                                   |
 | Shutdown  | Keep one shared lifecycle. Should late failures arrive on the final report or a separate diagnostic channel?                                                                                                                                        |
 
 ## Verification when the APIs land

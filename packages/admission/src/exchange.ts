@@ -1,3 +1,4 @@
+import { Backpressure } from './backpressure.js'
 import { boundsOf, type QueueBounds } from './bounds.js'
 import { Delivery } from './delivery.js'
 import { Diagnostics } from './diagnostics.js'
@@ -38,6 +39,7 @@ export class Exchange<T> {
   readonly waits: Waits<T>
   readonly diagnostics: Diagnostics
   readonly discards: Discards<T>
+  readonly backpressure: Backpressure<T>
   readonly time: QueueTime | undefined
   readonly expirations: Expirations<T>
   readonly delivery: Delivery = new Delivery(
@@ -59,17 +61,15 @@ export class Exchange<T> {
       time,
       onDue: (): void => this.sweep(),
       onFailure: (error): void => this.diagnostics.expirationFailed(error),
+      onLooked: (): void => this.delivery.run(),
     })
     this.buffer = new ItemBuffer(this.bounds, {
       order: order && this.#arrange(order, time),
       expirations: this.expirations,
     })
-    this.diagnostics = new Diagnostics(onEvent, {
-      buffer: this.buffer,
-      waits: this.waits,
-      isClosed: (): boolean => this.closed,
-    })
+    this.diagnostics = new Diagnostics(onEvent, this)
     this.discards = new Discards(onDiscard, this.diagnostics.discardObserver)
+    this.backpressure = new Backpressure(this, options)
   }
 
   #arrange(order: QueueOrder<T>, time: QueueOptions<T>['time']): ItemOrder<T> {
@@ -206,8 +206,18 @@ export class Exchange<T> {
   forgetIdleChoice(): void {
     const producer = this.waits.producers.first
     this.buffer.forgetIdleChoice()
-    const next = this.waits.producers.first
-    if (next !== undefined && next !== producer) this.delivery.run()
+    this.resumeWithout(producer)
+  }
+
+  /**
+   * Runs the delivery if application code interrupted the producer that was first in line, while
+   * the queue stood still, and that can help those behind it.
+   */
+  resumeWithout(previous: Producer<T> | undefined): void {
+    const { first } = this.waits.producers
+    if (first !== previous && (first !== undefined || this.backpressure.attentive)) {
+      this.delivery.run()
+    }
   }
 
   /** Moves a value straight to its consumer. A side that made an immediate call has no wait to end. */
@@ -245,7 +255,7 @@ export class Exchange<T> {
       // The scheduler can have interrupted the last consumer.
       this.buffer.forgetIdleChoice()
       const next = this.waits.producers.first
-      return next !== undefined && next !== producer
+      return (next !== undefined && next !== producer) || this.backpressure.advance()
     }
     return true
   }
@@ -387,7 +397,8 @@ export class Exchange<T> {
     for (const { waiter } of this.waits.toArray()) waiter.catchUp()
     this.delivery.endSearch()
     const consumers = this.exhausted ? this.waits.consumers.toArray() : []
-    const ended = [...this.waits.producers.toArray(), ...consumers]
+    const { producers, readiness } = this.waits
+    const ended = [...producers.toArray(), ...readiness.toArray(), ...consumers]
     // They all leave before observers run, because the queue cannot serve an ended one.
     this.waits.end(ended, this.endCause)
     // A listener that disposed the queue has already ended everything and reported that.

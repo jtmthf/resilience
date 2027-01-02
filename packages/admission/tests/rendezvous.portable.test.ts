@@ -53,6 +53,8 @@ describe('a queue without a buffer', () => {
       closed: false,
       failed: false,
       activeGroups: 0,
+      waitingForReadiness: 0,
+      intakePaused: false,
     })
     expect(queue.tryDequeue()).toEqual(item('a'))
     expect(await waiting).toEqual(accepted)

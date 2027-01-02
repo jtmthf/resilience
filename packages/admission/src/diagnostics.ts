@@ -16,8 +16,10 @@ interface QueueParts {
   readonly waits: {
     readonly producers: { readonly length: number }
     readonly consumers: { readonly length: number }
+    readonly readiness: { readonly length: number }
   }
-  readonly isClosed: () => boolean
+  readonly backpressure: { readonly paused: boolean }
+  readonly closed: boolean
 }
 
 /** Tells applications about one queue. It creates events only if there is a handler for them. */
@@ -36,21 +38,23 @@ export class Diagnostics implements DiscardObserver {
   }
 
   snapshot(): QueueSnapshot {
-    const { buffer, waits, isClosed } = this.#parts
+    const { backpressure, buffer, waits, closed } = this.#parts
     return {
       buffered: buffer.count,
       bufferedWeight: buffer.weight,
       waitingProducers: waits.producers.length,
       waitingConsumers: waits.consumers.length,
+      waitingForReadiness: waits.readiness.length,
+      intakePaused: backpressure.paused,
       activeGroups: buffer.groups,
-      closed: isClosed(),
+      closed,
       failed: buffer.failure !== undefined,
     }
   }
 
   publish(type: QueueTransitionType): void {
     if (this.#events === undefined) return
-    const { buffer, waits, isClosed } = this.#parts
+    const { backpressure, buffer, waits, closed } = this.#parts
     // Spreading a snapshot would make each event noticeably slower.
     this.#events.publish({
       type,
@@ -58,8 +62,10 @@ export class Diagnostics implements DiscardObserver {
       bufferedWeight: buffer.weight,
       waitingProducers: waits.producers.length,
       waitingConsumers: waits.consumers.length,
+      waitingForReadiness: waits.readiness.length,
+      intakePaused: backpressure.paused,
       activeGroups: buffer.groups,
-      closed: isClosed(),
+      closed,
       failed: buffer.failure !== undefined,
     })
   }

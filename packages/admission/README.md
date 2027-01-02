@@ -796,6 +796,99 @@ consumer's `dequeue()` rejects with the error. If it fails on a timer, `onEvent`
 values then stay until a call needs their space or would receive one, or another value that can expire starts a timer.
 The timer keeps a Node.js process running as long as a value can expire. The time source cannot use the queue while it is asked.
 
+### Pausing a source
+
+Waiting in `enqueue()` slows down a producer that already has a value. To stop a source before it reads or sends
+more, set `watermarks`, or wait with `whenReady()` until the queue has space.
+
+```ts
+import { Queue } from '@resiliencejs/admission'
+import type { WaitOptions } from '@resiliencejs/sync'
+
+/** A connection that can keep sending for a moment after it was asked to pause. */
+export interface Connection {
+  pause(): void
+  resume(): void
+}
+
+/** Holds log lines until they are written, and slows down whoever supplies them. */
+export class LogBuffer {
+  readonly #lines: Queue<string>
+
+  constructor(connection: Connection) {
+    this.#lines = new Queue<string>({
+      capacity: { count: 1_000 },
+      // The space above the high mark is for lines that were already on their way.
+      watermarks: { count: { high: 800, low: 200 } },
+      onEvent: ({ type }) => {
+        if (type === 'intake.paused') connection.pause()
+        if (type === 'intake.resumed') connection.resume()
+      },
+    })
+  }
+
+  /** Takes a line from the connection. Returns false if it did not pause in time and the line is lost. */
+  receive(line: string): boolean {
+    return this.#lines.tryEnqueue(line).kind === 'accepted'
+  }
+
+  /** Copies an archive, and reads each batch only once there is a need for it. */
+  async copy(
+    readBatch: () => Promise<readonly string[] | undefined>,
+    options?: WaitOptions,
+  ): Promise<void> {
+    for (;;) {
+      await this.#lines.whenReady(options)
+      const batch = await readBatch()
+      if (batch === undefined) return
+      // The connection can have used the space meanwhile, so each line still waits for its own.
+      for (const line of batch) await this.#lines.enqueue(line, options)
+    }
+  }
+
+  /** Writes lines until the buffer is closed and empty. */
+  async write(save: (line: string) => Promise<void>, options?: WaitOptions): Promise<void> {
+    for await (const line of this.#lines.items(options)) await save(line)
+  }
+
+  /** Refuses new lines and ends every copy. */
+  close(): void {
+    this.#lines.close()
+  }
+}
+```
+
+The [tested example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/backpressure-example.ts)
+runs on every supported host.
+
+Intake pauses once the queue holds as much as a `high` mark, and resumes once it holds no more than the `low` one. In
+between it stays as it was, so a source is not stopped and started for every value.
+
+- Set marks for the `count`, the `weight` or both. With both, intake pauses as soon as either is high and resumes
+  once both are low.
+- The marks refuse nothing. Only the `capacity` does, and a `high` mark that it keeps out of reach is refused
+  with a `RangeError`. Every value weighs at least 1, so `capacity.weight` also limits the count. Leave space above it for
+  values that are on their way when the source pauses. Marks also work without a capacity.
+- `onEvent` receives `intake.paused` and `intake.resumed`, and `snapshot().intakePaused` tells which applies now.
+- An observer that enqueues values itself has to check `snapshot().intakePaused` before each of them, because it
+  hears of a pause only after it returns.
+
+`whenReady()` fulfills once intake is not paused and there is space for a value, without evicting any.
+
+- **It reserves nothing.** Everyone whose value would fit is told at once, and another producer can use the space
+  before the caller resumes. Keep the value until `enqueue()` or `tryEnqueue()` has accepted it.
+- Pass the `weight` of the next value if it is known. It counts as 1 otherwise. One that could never fit is refused with a
+  `RangeError`, and any weight with a `TypeError` if the queue has no `weight` function.
+- Producers that already wait in `enqueue()` come first, so the queue is not ready while there are any.
+- It accepts a `signal`, a `scope` and a `maxWait`. That of the `enqueue()` that follows starts anew. To limit both
+  together, give them the same `scope` with a deadline.
+- It rejects with a `ClosedError` once the queue is closed, and with the error of a [scheduler](#scheduling-by-your-own-rules)
+  that failed. There is no `intake.resumed` after either, because the queue refuses every value.
+- `waiters.producers` does not limit these waits, because they hold no value that the queue could count.
+  `snapshot().waitingForReadiness` tells how many there are.
+- [Without a buffer](#handing-values-over-directly), the queue is ready while a consumer waits. `watermarks` are
+  invalid there. A consumer whose time is up still counts until its timer fires.
+
 ### Iterating
 
 `for await (const value of queue)` dequeues a value for each turn. Use `queue.items(options)` for a
@@ -851,7 +944,8 @@ passed on. Without `onEvent`, the failure is ignored. Without `onDiscard`, the v
 `snapshot()` returns the state at that moment: how many values are `buffered`, their `bufferedWeight`, how
 many `waitingProducers` and `waitingConsumers` there are, how many `activeGroups` have values if the queue
 [shares between groups](#sharing-between-groups), whether the queue is `closed` and whether its
-[scheduler](#scheduling-by-your-own-rules) has `failed`. Read `queue.closed` for closure alone.
+[scheduler](#scheduling-by-your-own-rules) has `failed`. `waitingForReadiness` and `intakePaused` tell about
+[producers that wait for space without a value](#pausing-a-source). Read `queue.closed` for closure alone.
 
 Pass `onEvent` to follow each transition. Without it, the queue creates no events.
 
@@ -861,29 +955,37 @@ const queue = new Queue<Mail>({
 })
 ```
 
-| Event                  | When                                                                                                                          |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `item.enqueued`        | The queue, or a consumer directly, accepted a value                                                                           |
-| `item.dequeued`        | A consumer received a value. If it was the last of a closed queue, the other waits have ended                                 |
-| `item.discarded`       | Disposal or an overflow gave up a value, before `onDiscard` receives it                                                       |
-| `item.expired`         | A value ran out of time, before `onDiscard` receives it. Sent instead of `item.discarded`                                     |
-| `producer.waiting`     | An `enqueue()` found no space or consumer and started to wait                                                                 |
-| `producer.interrupted` | An interruption or a failing clock ended the wait of a producer                                                               |
-| `producer.expired`     | `maxWait` ended the wait of a producer, or was zero when it would have had to wait                                            |
-| `producer.closed`      | Closure or disposal ended the wait of a producer                                                                              |
-| `producer.failed`      | The order, scheduler or time source failed for a waiting producer, whose `enqueue()` rejects with the error                   |
-| `producer.refused`     | An `enqueue()` was refused, because the overflow strategy rejected it or too many producers already waited                    |
-| `consumer.waiting`     | A `dequeue()` or iterator found no value and started to wait                                                                  |
-| `consumer.interrupted` | An interruption, a failing clock or leaving an iterator ended a wait                                                          |
-| `consumer.expired`     | `maxWait` ended the wait of a consumer, or was zero when it would have had to wait                                            |
-| `consumer.closed`      | Closure or disposal ended a wait                                                                                              |
-| `consumer.refused`     | A consumer would have waited, but too many already did                                                                        |
-| `consumer.failed`      | The scheduler failed for good or the time source for a value that can expire, which ended a wait                              |
-| `scheduler.failed`     | `order.schedule` failed with `error` when no call could be told, and ended every wait                                         |
-| `queue.closed`         | `close()` took effect and ended the waits that no value can reach. Not sent if a deadline's listener disposed the queue first |
-| `queue.disposed`       | `dispose()` took effect, whether or not the queue was closed                                                                  |
-| `expiration.failed`    | The time source failed with `error` when it was time to remove expired values                                                 |
-| `discard.failed`       | `onDiscard` threw or rejected with `error`                                                                                    |
+| Event                   | When                                                                                                                          |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `item.enqueued`         | The queue, or a consumer directly, accepted a value                                                                           |
+| `item.dequeued`         | A consumer received a value. If it was the last of a closed queue, the other waits have ended                                 |
+| `item.discarded`        | Disposal or an overflow gave up a value, before `onDiscard` receives it                                                       |
+| `item.expired`          | A value ran out of time, before `onDiscard` receives it. Sent instead of `item.discarded`                                     |
+| `producer.waiting`      | An `enqueue()` found no space or consumer and started to wait                                                                 |
+| `producer.interrupted`  | An interruption or a failing clock ended the wait of a producer                                                               |
+| `producer.expired`      | `maxWait` ended the wait of a producer, or was zero when it would have had to wait                                            |
+| `producer.closed`       | Closure or disposal ended the wait of a producer                                                                              |
+| `producer.failed`       | The order, scheduler or time source failed for a waiting producer, whose `enqueue()` rejects with the error                   |
+| `producer.refused`      | An `enqueue()` was refused, because the overflow strategy rejected it or too many producers already waited                    |
+| `consumer.waiting`      | A `dequeue()` or iterator found no value and started to wait                                                                  |
+| `consumer.interrupted`  | An interruption, a failing clock or leaving an iterator ended a wait                                                          |
+| `consumer.expired`      | `maxWait` ended the wait of a consumer, or was zero when it would have had to wait                                            |
+| `consumer.closed`       | Closure or disposal ended a wait                                                                                              |
+| `consumer.refused`      | A consumer would have waited, but too many already did                                                                        |
+| `consumer.failed`       | The scheduler failed for good or the time source for a value that can expire, which ended a wait                              |
+| `readiness.waiting`     | A `whenReady()` found the queue not ready and started to wait                                                                 |
+| `readiness.reached`     | A `whenReady()` that waited was told that the queue is ready                                                                  |
+| `readiness.interrupted` | An interruption or a failing clock ended such a wait                                                                          |
+| `readiness.expired`     | `maxWait` ended such a wait, or was zero when the queue was not ready                                                         |
+| `readiness.closed`      | Closure or disposal ended such a wait                                                                                         |
+| `readiness.failed`      | The scheduler failed for good, which ended such a wait                                                                        |
+| `intake.paused`         | The queue reached a high mark of its `watermarks`                                                                             |
+| `intake.resumed`        | The queue is down to every low mark again                                                                                     |
+| `scheduler.failed`      | `order.schedule` failed with `error` when no call could be told, and ended every wait                                         |
+| `queue.closed`          | `close()` took effect and ended the waits that no value can reach. Not sent if a deadline's listener disposed the queue first |
+| `queue.disposed`        | `dispose()` took effect, whether or not the queue was closed                                                                  |
+| `expiration.failed`     | The time source failed with `error` when it was time to remove expired values                                                 |
+| `discard.failed`        | `onDiscard` threw or rejected with `error`                                                                                    |
 
 Each event carries the state that the transition left, but not the value. A value for a waiting
 consumer is reported as enqueued and then dequeued. That of a waiting producer is reported as enqueued

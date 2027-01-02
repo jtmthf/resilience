@@ -197,6 +197,8 @@ describe('leaving an iterator', () => {
         closed: false,
         failed: false,
         activeGroups: 0,
+        waitingForReadiness: 0,
+        intakePaused: false,
       })
     }
   })
