@@ -6,6 +6,7 @@ import {
   DrainController,
   Gate,
   Queue,
+  Shutdown,
   WaitExpiredError,
   type AcceptedItem,
   type AdmissionResult,
@@ -35,8 +36,11 @@ import {
   type ReadinessOptions,
   type Registration,
   type RegisterResult,
+  type ShutdownEvent,
+  type ShutdownReport,
   type Watermarks,
 } from '../src/index.js'
+import { budgets } from './shutdown-components.js'
 
 export function rejectedUsage(queue: Queue<string>, controller: AbortController): void {
   // @ts-expect-error a queue of strings does not accept a number
@@ -411,6 +415,36 @@ it('narrows a registration and the result of a drain by their kinds', async () =
   expectTypeOf(drained).toEqualTypeOf<DrainResult>()
   expectTypeOf(drained.kind).toEqualTypeOf<'drained' | 'resumed'>()
   expect(drained.kind).toBe('drained')
+})
+
+export function rejectedShutdownUsage(server: { close: () => object }): void {
+  // @ts-expect-error a function that returns something else than a promise probably hides unfinished work
+  new Shutdown({ ...budgets, stages: [{ server: () => server.close() }] })
+  // @ts-expect-error cancelling alone does not tell when the component has finished
+  new Shutdown({ ...budgets, stages: [{ server: { cancel: () => {} } }] })
+  // @ts-expect-error both budgets depend on how long the host lets the process live
+  new Shutdown({ grace: '10s', stages: [] })
+  // @ts-expect-error stages are ordered, so they need an array
+  new Shutdown({ ...budgets, stages: { server: () => {} } })
+}
+
+it('infers the names of components across all stages', async () => {
+  type Name = 'server' | 'jobs' | 'database'
+  const shutdown = new Shutdown({
+    ...budgets,
+    stages: [
+      { server: () => {}, jobs: { stop: () => Promise.resolve(1), cancel: () => {} } },
+      { database: () => Promise.resolve() },
+    ],
+    onEvent: (event) => expectTypeOf(event).toEqualTypeOf<ShutdownEvent<Name>>(),
+  })
+  const report = await shutdown.run()
+  expectTypeOf(report).toEqualTypeOf<ShutdownReport<Name>>()
+  if (report.kind === 'incomplete') expectTypeOf(report.stopping).toEqualTypeOf<readonly Name[]>()
+  // @ts-expect-error a complete shutdown has nothing left
+  else expectTypeOf(report.stopping)
+  expectTypeOf((await shutdown.quiescence).kind).toEqualTypeOf<'complete'>()
+  expect(report.kind).toBe('complete')
 })
 
 export function rejectedGateUsage(gate: Gate, abort: AbortController): void {

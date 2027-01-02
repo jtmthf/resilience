@@ -30,6 +30,7 @@ import {
 } from '@resiliencejs/sync'
 import {
   DrainController,
+  Shutdown,
   Gate,
   Queue,
   type AdmissionOptions,
@@ -544,6 +545,25 @@ function drainOnce(options?: WaitOptions): Run {
     const { kind } = await drained
     controller.resume()
     return kind === 'drained' ? VALUE : kind
+  }
+}
+
+/** Stops two stages of two components each, which finish in a later microtask. */
+function shutDown(onEvent?: () => void): Run {
+  const stop = (): Promise<void> => Promise.resolve()
+  return async (): Promise<string> => {
+    workCalls++
+    const shutdown = new Shutdown({
+      grace: '10s',
+      cancellationWait: '2s',
+      stages: [
+        { server: stop, jobs: stop },
+        { database: stop, cache: stop },
+      ],
+      onEvent,
+    })
+    const { kind } = await shutdown.run()
+    return kind === 'complete' ? VALUE : kind
   }
 }
 
@@ -2671,6 +2691,16 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
       resilience: drainOnce(),
       'resilience (signal)': drainOnce({ signal: liveSignal }),
       'resilience (scope)': drainOnce({ scope: liveScope }),
+    },
+  },
+  shutdown: {
+    description: 'Construct a shutdown of two stages with two components each, and run it.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      resilience: shutDown(),
+      'resilience (observed)': shutDown(() => {}),
     },
   },
   'gate-free': {

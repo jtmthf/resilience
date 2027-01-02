@@ -362,6 +362,9 @@ Proof that one participant counts towards **Draining**. Releasing it ends the pa
 **Graceful shutdown**:
 Permanent retirement of a set of components through coordinated **Draining**, **Cancellation** when needed and safe resource disposal.
 
+**Shutdown stage**:
+Components that a **Graceful shutdown** stops at the same time. A later stage holds what earlier ones use, so it begins only once those have finished.
+
 ## Scheduling
 
 **Schedule**:

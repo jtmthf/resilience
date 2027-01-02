@@ -340,6 +340,20 @@ Return immutable report snapshots. Expose eventual quiescence and late cleanup f
 Support explicit shutdown with a detailed report and asynchronous disposal through `Symbol.asyncDispose` where
 applicable. Offer synchronous disposal only where initiating closure without awaiting it is safe.
 
+`Shutdown` takes ordered stages of named components. A component has a `stop` function, which refuses new work,
+finishes what is left and releases what the component owns, and can have a `cancel` function. One function covers
+intake, draining and disposal, because each component does them in that order and only the order between components
+needs coordination. To refuse work everywhere at once, put the components in one stage.
+
+A component has finished once its calls have settled, also if they failed, so the next stage still begins.
+Both budgets cover all stages together, because the host limits the time of the whole process. The second starts when
+cancellation is requested, so a late timer does not use it up. Components that are asked to stop after the grace
+period are asked to cancel at once.
+
+Every caller of `run` receives the same report. `quiescence` has the final one, which includes the failures that came
+after an incomplete report. Those also arrive as events. Disposal throws the report unless everything stopped in
+time and without failing, because nobody else would see it.
+
 ## Diagnostics
 
 Expose cheap snapshots of buffered count and weight, waiting producers and consumers, active and waiting

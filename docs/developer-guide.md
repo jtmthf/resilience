@@ -143,7 +143,8 @@ tells each caller why it was refused.
 
 To stop taking on work and learn when the rest has finished, use a
 [DrainController](../fixtures/compat/tests/drain-example.ts) from the same package. Workers can come and go, and you
-can resume afterwards or close for good.
+can resume afterwards or close for good. To stop a whole application in order, give its components to a
+[Shutdown](../fixtures/compat/tests/shutdown-example.ts), which closes nothing that is still in use.
 
 Prefer callback helpers. If you acquire a permit yourself, release it in `finally` or use
 `using`. Interrupting a wait can prevent work from starting. Once work starts, return its

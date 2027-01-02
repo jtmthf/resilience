@@ -14,6 +14,7 @@ Each directory holds a bounded [TLA+](https://lamport.azurewebsites.net/tla/tla.
 | [FIFO queue](queue/README.md)              | `Queue` in `@resiliencejs/admission`. Adds buffered items, bounds, closure, disposal, overflow strategies, queue order, custom scheduling, fair turns, expiration and readiness to the signal's handoff, and a handoff without a buffer |
 | [Gate](gate/README.md)                     | `Gate` in `@resiliencejs/admission`. Adds limits on waiting, refusals and requests that look again before they wait to the semaphore's handoff                                                                                          |
 | [Drain](drain/README.md)                   | `DrainController` in `@resiliencejs/admission`. Participants, reversible cycles and their observers, closure                                                                                                                            |
+| [Shutdown](shutdown/README.md)             | `Shutdown` in `@resiliencejs/admission`. Ordered stages, two budgets, shared reports and work that outlives them                                                                                                                        |
 | [Task group](group/README.md)              | Child registration, cancellation and joining                                                                                                                                                                                            |
 
 ## Checking the models
