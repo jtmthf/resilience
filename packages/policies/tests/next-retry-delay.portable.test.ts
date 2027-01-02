@@ -2,7 +2,7 @@ import { expect, it } from '@fixture/test-runner'
 import { retry, type RetryDelay } from '@resiliencejs/policies/next'
 import { exponential, fixed, fullJitter, linear } from '@resiliencejs/schedule'
 import { Duration } from '@resiliencejs/time'
-import { caught, withVirtualTime, type VirtualTime } from './virtual-time.js'
+import { caught, withRandom, withVirtualTime, type VirtualTime } from './virtual-time.js'
 
 async function startsWith(
   time: VirtualTime,
@@ -55,17 +55,12 @@ it.each<[string, { delay: RetryDelay; starts: number[] }]>([
 )
 
 it('keeps the jitter of a schedule', () =>
-  withVirtualTime(async (time) => {
-    const { random } = Math
-    const samples = [0.5, 0.25, 0, 0.75]
-    Object.assign(Math, { random: () => samples.shift() })
-    try {
+  withVirtualTime((time) =>
+    withRandom([0.5, 0.25, 0, 0.75], async () => {
       const starts = await startsWith(time, { delay: exponential('1s').jittered(fullJitter()) })
       expect(starts).toEqual([0, 500, 1_000, 1_000, 7_000])
-    } finally {
-      Object.assign(Math, { random })
-    }
-  }))
+    }),
+  ))
 
 it('measures the time limit of a schedule from the start of the call', () =>
   withVirtualTime(async (time) => {

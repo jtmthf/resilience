@@ -47,19 +47,20 @@ interface Rules extends Pick<RetryOptions, 'shouldRetry'> {
 const ATTEMPTS_PER_TURN = 64
 
 /** One entry into a retry, with every attempt that it makes. */
-class RetryRun<T> implements Run<T> {
+class RetryRun<T> implements Run<T>, Allowance {
+  left: number
   readonly result: Promise<T>
   readonly #rules: Rules
   readonly #scope: Scope<T>
-  readonly #allowance: Allowance
-  /** The latest attempt, after the earlier ones whose work has yet to stop. */
-  #runs: readonly Run<T>[] = []
+  #latest: Run<T> | undefined
+  /** Earlier attempts whose work has yet to stop, so that endless retries keep no others. */
+  #outstanding: readonly Run<T>[] | undefined
   #latestError: unknown
 
   constructor(rules: Rules, scope: Scope<T>) {
     this.#rules = rules
     this.#scope = scope
-    this.#allowance = { left: rules.retries }
+    this.left = rules.retries
     this.result = this.#settle(rules.startDelays())
   }
 
@@ -71,15 +72,16 @@ class RetryRun<T> implements Run<T> {
       } catch (error) {
         this.#latestError = error
         if (!(await this.#shouldRetry(error))) throw error
+        if (!this.#scope.takeRetry(this)) throw error
         const delay = delayAfter(error, attempt)
-        if (delay === undefined || !this.#scope.takeRetry(this.#allowance)) throw error
+        if (delay === undefined) throw error
         if (delay > 0 || attempt % ATTEMPTS_PER_TURN === 0) await this.#wait(delay)
         // The wait ends early if the call is cancelled.
         if (!this.#scope.isRepeatable) throw error
       }
-      // Endless retries would otherwise keep every attempt.
+      this.#outstanding = [...(this.#outstanding ?? []), run]
       void run.stopped.then(() => {
-        this.#runs = this.#runs.filter((other) => other !== run)
+        this.#outstanding = this.#outstanding?.filter((other) => other !== run)
       })
     }
   }
@@ -87,15 +89,15 @@ class RetryRun<T> implements Run<T> {
   #start(): Run<T> {
     const { next } = this.#rules
     const scope = this.#scope.branch()
-    scope.allowance = this.#allowance
+    scope.allowance = this
     // Nobody can interrupt an attempt unless something can cancel the call.
     const run = this.#scope.isCancellable ? new InterruptibleRun(next, scope) : next(scope)
-    this.#runs = [...this.#runs, run]
+    this.#latest = run
     return run
   }
 
   #shouldRetry(error: unknown): boolean | PromiseLike<boolean> {
-    if (!this.#scope.isRepeatable || this.#allowance.left === 0) return false
+    if (!this.#scope.isRepeatable || this.left === 0) return false
     return !RejectedError.is(error) && (this.#rules.shouldRetry?.(error) ?? true)
   }
 
@@ -106,6 +108,10 @@ class RetryRun<T> implements Run<T> {
     scope.countdown = new Countdown(milliseconds, resolve)
     await promise
     scope.detach()
+  }
+
+  get #runs(): Run<T>[] {
+    return [...(this.#outstanding ?? []), ...(this.#latest ? [this.#latest] : [])]
   }
 
   get stopped(): Promise<PromiseSettledResult<T>> {

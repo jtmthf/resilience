@@ -1,4 +1,5 @@
 import type { NativeSignal } from './host-types.js'
+import { RejectedError } from './rejected-error.js'
 
 /** What the work receives before its inputs. */
 export interface WorkContext {
@@ -19,11 +20,11 @@ export class Call<T> {
   }
 
   /**
-   * Runs the work. If it must not run again, this returns what the last run did, so that a step
-   * that repeats without asking cannot do harm or hide the error.
+   * Runs the work, unless it must not run again. A step that repeats without asking then gets the
+   * result of the last run, or a refusal, which also ends any retry of its own.
    */
   run(context: WorkContext): Promise<T> {
-    if (this.retryPrevented && this.#latest) return this.#latest
+    if (this.retryPrevented && this.#latest) return this.#latest.catch(refuse)
     this.#latest = this.#start(context)
     return this.#latest
   }
@@ -41,4 +42,8 @@ export class Call<T> {
     this.#operation ??= Object.freeze({})
     return this.#operation
   }
+}
+
+function refuse(cause: unknown): never {
+  throw new RejectedError('The work must not run again', { cause })
 }

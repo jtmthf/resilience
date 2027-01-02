@@ -9,7 +9,7 @@ import {
   type Policy,
   type RetryOptions,
 } from '@resiliencejs/policies/next'
-import { caught, withVirtualTime, type VirtualTime } from './virtual-time.js'
+import { caught, withRandom, withVirtualTime, type VirtualTime } from './virtual-time.js'
 
 const passOn = custom((next) => next())
 
@@ -23,16 +23,6 @@ function flaky(time: VirtualTime, { until = Infinity, takes = 0 } = {}) {
     return call
   }
   return { starts, work }
-}
-
-async function withRandom(samples: number[], test: () => Promise<void>): Promise<void> {
-  const { random } = Math
-  Object.assign(Math, { random: () => samples.shift() ?? 0 })
-  try {
-    await test()
-  } finally {
-    Object.assign(Math, { random })
-  }
 }
 
 it('makes two more calls by default, after a random part of 100 ms and then of 200 ms', () =>
@@ -230,29 +220,15 @@ it.each(inOrders)('limits each try or all of them by its place in the list, %s',
 )
 
 it.each(inOrders)('runs the work once with retry: false, %s', async (_, listOf) => {
-  const heedless = custom(async (next) => {
-    try {
-      return await next()
-    } catch {
-      return next()
-    }
-  })
-  const withinAnother = custom((next) => retry({ delay: '0s' }).run(next))
   const again = retry({ delay: '0s' })
-  for (const steps of [
-    [again],
-    [again, again],
-    [heedless, again],
-    [again, heedless],
-    [withinAnother],
-  ]) {
-    const list = listOf(...steps)
-    const error = new Error('charged, then lost')
-    let calls = 0
-    const charge = () => {
-      calls += 1
-      throw error
-    }
+  const error = new Error('charged, then lost')
+  let calls = 0
+  const charge = () => {
+    calls += 1
+    throw error
+  }
+  for (const list of [listOf(again), listOf(again, again)]) {
+    calls = 0
     expect(await caught(list.run(charge, { retry: false }))).toBe(error)
     expect(await caught(list.wrap(charge, { retry: false })())).toBe(error)
     const later = () => Promise.resolve().then(charge)
@@ -263,20 +239,80 @@ it.each(inOrders)('runs the work once with retry: false, %s', async (_, listOf) 
   }
 })
 
+it.each<[string, Policy]>([
+  ['a step that does not ask', custom((next) => next().catch(() => next()))],
+  [
+    'a policy that a step runs by itself',
+    custom((next) => retry({ retries: Infinity, delay: '0s' }).run(next)),
+  ],
+])('refuses %s a second run with retry: false', async (_, step) => {
+  const error = new Error('charged, then lost')
+  let calls = 0
+  const list = policy(retry({ delay: '0s' }), step)
+  const failing = () => {
+    calls += 1
+    throw error
+  }
+  const refusal = await caught(list.run(failing, { retry: false }))
+  expect(RejectedError.is(refusal)).toBe(true)
+  expect(refusal).toMatchObject({ cause: error })
+  expect(calls).toBe(1)
+})
+
+it('gives a second copy the result of the first if the work must not run twice', () =>
+  withVirtualTime(async (time) => {
+    const copying = custom((next) => Promise.race([next(), next()]))
+    let calls = 0
+    const result = copying.run(
+      () => {
+        calls += 1
+        return time.sleep(100, 'charged')
+      },
+      { retry: false },
+    )
+    await time.advance(100)
+    expect(await result).toBe('charged')
+    expect(calls).toBe(1)
+  }))
+
 it('can choose inside a list whether to retry, as when did', async () => {
-  const again = retry({ retries: 1, delay: '0s' })
   let isRead = true
-  const choosing = custom((next) => (isRead ? again : policy()).run(next))
+  const onlyReads = custom((next, { preventRetry }) => {
+    if (!isRead) preventRetry()
+    return next()
+  })
   let calls = 0
   const work = () => {
     calls += 1
     throw new Error(`down ${calls}`)
   }
-  const list = policy(timeout('1s'), choosing, passOn)
-  expect(await caught(list.run(work))).toMatchObject({ message: 'down 2' })
-  isRead = false
-  expect(await caught(list.run(work))).toMatchObject({ message: 'down 3' })
+  const again = retry({ retries: 1, delay: '0s' })
+  for (const list of [policy(onlyReads, again), policy(again, timeout('1s'), onlyReads)]) {
+    calls = 0
+    isRead = true
+    expect(await caught(list.run(work))).toMatchObject({ message: 'down 2' })
+    isRead = false
+    expect(await caught(list.run(work))).toMatchObject({ message: 'down 3' })
+  }
 })
+
+it('does not ask for a delay once the caller has left', () =>
+  withVirtualTime(async (time) => {
+    const controller = new AbortController()
+    let asked = 0
+    const delay = () => {
+      asked += 1
+      return '1s'
+    }
+    const list = retry({ delay, shouldRetry: () => time.sleep(500, true) })
+    const work = () => Promise.reject(new Error('down'))
+    const error = caught(list.run(work, { signal: controller.signal }))
+    await time.advance(100)
+    controller.abort('left')
+    await time.advance(1_000)
+    expect(await error).toBe('left')
+    expect(asked).toBe(0)
+  }))
 
 it('does not go on if a step prevents it while it waits', () =>
   withVirtualTime(async (time) => {

@@ -1,4 +1,5 @@
 ---
+'@resiliencejs/cancellation': patch
 '@resiliencejs/policies': minor
 '@resiliencejs/time': patch
 ---

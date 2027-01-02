@@ -761,8 +761,8 @@ export function paymentsFrom(send: Send): Payments {
   it stops. The default is a random part of 100 ms, which doubles each time.
 - `shouldRetry(error)` can answer now or later. By default every error is retried except a
   `RejectedError`, which says that a piece refused to run the work. That one is never retried.
-- `{ retry: false }` on `run` or `wrap` runs the work once under any policy. If a step runs it again
-  anyway, the step gets the result of the first run.
+- `{ retry: false }` on `run` or `wrap` runs the work once under any policy. A step that runs it again
+  anyway gets the result of the first run, or a `RejectedError` with its error as the `cause`.
 - A function that returns instead of throwing has not failed, so check the status of a `fetch` response
   and throw.
 
@@ -798,6 +798,7 @@ export function counting(): { readonly step: Policy; readonly running: () => num
 - `takeRetry()`, which says whether the step may run `next` again. Call it before each extra run.
   It uses up one of the `retries` of the `retry` around the step, so that all extra runs together
   never exceed them. Without a `retry` around the step, there is no limit and it returns true.
+  Once the step has ended, it returns false.
 - `preventRetry()`, which keeps the work from running again for this call. `takeRetry` then returns
   false.
 
@@ -816,6 +817,10 @@ export function nextAddress(): Policy {
   })
 }
 ```
+
+A policy that a step runs itself, as in `custom((next) => other.run(next))`, starts a call of its own.
+It shares neither the limit nor `preventRetry()` with the list, so prefer to put `other` in the list. To
+retry only some calls, let a step before the `retry` call `preventRetry()` for the rest.
 
 A context creates its members when they are read, so spreading it, as in `{ ...context }`, leaves
 them out. Pass `signal` itself. Once a step has returned its result, `next` refuses with a `StepEndedError`.

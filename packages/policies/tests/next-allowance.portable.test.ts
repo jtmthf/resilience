@@ -87,3 +87,23 @@ it('allows nothing more once the call is cancelled or must not repeat', async ()
   await asking.run(() => 1)
   expect(answers).toEqual([true, false, true, false])
 })
+
+it('leaves a retry to others that a step asks for after it has ended', () =>
+  withVirtualTime(async (time) => {
+    let calls = 0
+    const answers: boolean[] = []
+    const tooLate = custom((next, { takeRetry }) => {
+      void time.sleep(20, undefined).then(() => answers.push(takeRetry()))
+      return next()
+    })
+    const error = caught(
+      policy(retry({ retries: 3, delay: '40ms' }), tooLate).run(() => {
+        calls += 1
+        throw new Error('down')
+      }),
+    )
+    await time.advance(1_000)
+    await error
+    expect(calls).toBe(4)
+    expect(answers).toEqual([false, false, false, false])
+  }))

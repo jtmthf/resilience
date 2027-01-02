@@ -25,7 +25,7 @@ export interface StepContext extends WorkContext {
   /**
    * Call it each time before you run `next` again, and do so only if it returns true. That uses up
    * one of the `retries` of the `retry` around this step. It returns false once none are left, or if
-   * the call must not run again. Without a `retry` around the step, nothing limits the number.
+   * the call must not run again or this step has ended. Without a `retry` around the step, nothing limits the number.
    */
   readonly takeRetry: () => boolean
 }
@@ -58,11 +58,11 @@ class StepRun<T> implements Run<T> {
   readonly result: Promise<T>
   readonly #runs: Run<T>[] = []
   readonly #next: Next<T>
-  #ended = false
+  isOver = false
 
   constructor({ step, next: enter }: { step: Step; next: Enter }, scope: Scope<T>) {
     const next = (): Promise<T> => {
-      if (this.#ended) return Promise.reject(new StepEndedError())
+      if (this.isOver) return Promise.reject(new StepEndedError())
       // Nobody can interrupt a scope that nothing can cancel.
       const run = scope.isCancellable ? new InterruptibleRun(enter, scope.branch()) : enter(scope)
       this.#runs.push(run)
@@ -71,7 +71,7 @@ class StepRun<T> implements Run<T> {
       return run.result
     }
     const start = (): StartedCall<T> => {
-      if (this.#ended) throw new StepEndedError()
+      if (this.isOver) throw new StepEndedError()
       const run = new InterruptibleRun(enter, scope.branch())
       this.#runs.push(run)
       return startedCall(run)
@@ -82,9 +82,9 @@ class StepRun<T> implements Run<T> {
 
   async #settle(step: Step, scope: Scope<T>): Promise<T> {
     try {
-      return await step(this.#next, new StepView(scope))
+      return await step(this.#next, new StepView(scope, this))
     } finally {
-      this.#ended = true
+      this.isOver = true
     }
   }
 
@@ -118,14 +118,16 @@ class StepRun<T> implements Run<T> {
 /** Creates only what the step reads. */
 class StepView implements StepContext {
   readonly #scope: Scope<unknown>
+  readonly #run: { readonly isOver: boolean }
   // Fields, so that they can be destructured.
   readonly preventRetry = (): void => {
     this.#scope.call.retryPrevented = true
   }
-  readonly takeRetry = (): boolean => this.#scope.takeRetry()
+  readonly takeRetry = (): boolean => !this.#run.isOver && this.#scope.takeRetry()
 
-  constructor(scope: Scope<unknown>) {
+  constructor(scope: Scope<unknown>, run: { readonly isOver: boolean }) {
     this.#scope = scope
+    this.#run = run
   }
 
   get signal(): AbortSignal {
