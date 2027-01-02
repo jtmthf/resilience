@@ -87,7 +87,7 @@ let requestsOf: (semaphore: Semaphore) => readonly Request[]
 let end: (semaphore: Semaphore) => readonly Request[]
 let take: (semaphore: Semaphore, weight: number) => Permit | undefined
 
-// The package does not export the next functions. They let one primitive manage a semaphore, or many.
+// The main entry point does not export the next functions. They let one primitive manage a semaphore, or many.
 
 /** Does what `tryAcquire({ weight })` does, for a weight that is known to be valid. */
 export function claim(semaphore: Semaphore, weight: number): Permit | undefined {
