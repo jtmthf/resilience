@@ -1,0 +1,88 @@
+@import 'tailwindcss';
+@import 'fumadocs-ui/css/neutral.css';
+@import 'fumadocs-ui/css/preset.css';
+@import 'fumadocs-twoslash/twoslash.css';
+@import './home.css';
+@import './code.css';
+
+/* The layout is that of Fumadocs. Colors, headings, code and the logo make it ours. */
+:root {
+  --color-fd-background: #fff;
+  --color-fd-foreground: #111827;
+  --color-fd-muted: #f3f6fc;
+  --color-fd-muted-foreground: #596477;
+  --color-fd-popover: #fff;
+  --color-fd-popover-foreground: #111827;
+  --color-fd-card: #f8faff;
+  --color-fd-card-foreground: #111827;
+  --color-fd-border: #dfe4ed;
+  --color-fd-primary: #384ce0;
+  --color-fd-secondary: #f3f6fc;
+  --color-fd-secondary-foreground: #111827;
+  --color-fd-accent: #e9edff;
+  --color-fd-accent-foreground: #111827;
+  --color-fd-ring: #384ce0;
+}
+
+.dark,
+.dark #nd-sidebar {
+  --color-fd-background: #10121a;
+  --color-fd-foreground: #f2f4ff;
+  --color-fd-muted: #191e2c;
+  --color-fd-muted-foreground: #abb6c9;
+  --color-fd-popover: #191e2c;
+  --color-fd-popover-foreground: #f2f4ff;
+  --color-fd-card: #151925;
+  --color-fd-card-foreground: #f2f4ff;
+  --color-fd-border: #30374a;
+  --color-fd-primary: #9facff;
+  --color-fd-secondary: #191e2c;
+  --color-fd-secondary-foreground: #f2f4ff;
+  --color-fd-accent: #252e56;
+  --color-fd-accent-foreground: #f2f4ff;
+  --color-fd-ring: #9facff;
+}
+
+.logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1.25rem;
+  font-weight: 680;
+  letter-spacing: -0.045em;
+}
+
+.logo svg {
+  color: var(--color-fd-primary);
+}
+
+:is(.home, .missing, #nd-page) :is(h1, h2, h3) {
+  font-weight: 650;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+#nd-page > h1 {
+  font-size: 2.25rem;
+  line-height: 1.15;
+}
+
+main p > a:not([class]) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.missing {
+  width: min(42rem, 92%);
+  margin: 3rem auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

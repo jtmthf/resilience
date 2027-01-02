@@ -1,0 +1,57 @@
+---
+title: retry
+description: Run work again when it fails. Choose how often, how long to wait between tries, and which errors are worth another try.
+related:
+  - /get-started
+  - /reference/timeout
+  - /reference/policy
+api:
+  entry: '@resiliencejs/policies/next'
+  names: [retry, RetryOptions, RetryDelay]
+---
+
+`retry(options)` runs everything after it in the list again when that throws.
+
+<include>../../examples/policies.ts#retry</include>
+
+<include>../../.generated/api/retry.mdx</include>
+
+## Options
+
+| Option        | Type                                     | Default         | Meaning                                                                     |
+| ------------- | ---------------------------------------- | --------------- | --------------------------------------------------------------------------- |
+| `retries`     | `number`                                 | `2`             | How many more times the work can run after the first. `Infinity` is allowed |
+| `delay`       | Duration, function or schedule           | Random, growing | How long to wait before the next try                                        |
+| `shouldRetry` | `(error) => boolean`, or a promise of it | Always          | Whether this error is worth another try                                     |
+
+`retries: 2` allows up to three runs. When none of them succeeds, the caller gets the last error, unchanged.
+
+## Delays
+
+| Delay                      | Meaning                                                             |
+| -------------------------- | ------------------------------------------------------------------- |
+| Nothing                    | A random part of 100 ms, then of 200 ms, 400 ms and so on           |
+| `'250ms'`                  | Always the same pause                                               |
+| `(error, attempt) => '1s'` | Decided after each failure. `attempt` is 1 after the first run      |
+| A schedule                 | From `@resiliencejs/schedule`. Retrying ends when the schedule does |
+
+Keep the default unless you know better. When a service goes down, all its callers fail together. Random pauses stop them from coming back together too.
+
+## What is never retried
+
+- An error for which `shouldRetry` returns false.
+- A `RejectedError`. A piece of the policy refused the call, so the work never ran.
+- A call with [`{ retry: false }`](/reference/policy#options).
+- A call that its caller has cancelled.
+
+<Note warning>
+  A failed try may still have changed something. Before you retry a write, make sure that the
+  service behind it recognizes the second request as the same one.
+</Note>
+
+## Place it in a policy
+
+- `policy(timeout('5s'), retry())` gives all tries together five seconds.
+- `policy(retry(), timeout('5s'))` gives each try five seconds. Three slow tries can take 15 seconds and the pauses between them.
+
+Avoid a retry inside another retry. Three runs of three runs are nine requests.

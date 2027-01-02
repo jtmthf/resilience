@@ -1,0 +1,116 @@
+/* As wide as the bar above it. The introduction and the example stand side by side. */
+.home {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  align-items: center;
+  column-gap: 4rem;
+  width: 100%;
+  max-width: 1200px;
+  margin-inline: auto;
+  padding: 4rem 1rem 6rem;
+}
+
+/* The example belongs beside the introduction, and the sections after it below both. */
+.home .body {
+  display: contents;
+}
+
+.home .body > :not(.example) {
+  grid-column: 1 / -1;
+}
+
+/* The margins of grid items add up, so only the one below counts. */
+.home .body > :not(.example, h2) {
+  margin-top: 0;
+}
+
+.home .body > h2 {
+  margin-block: 4rem 1rem;
+  font-size: 1.9rem;
+}
+
+.home .body > p {
+  width: 100%;
+  max-width: 46rem;
+}
+
+.home h1 {
+  margin-block: 1rem 1.25rem;
+  font-size: clamp(2.5rem, 4.4vw, 3.9rem);
+  line-height: 1.08;
+}
+
+.eyebrow {
+  color: var(--color-fd-primary);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.lead {
+  max-width: 44ch;
+  color: var(--color-fd-muted-foreground);
+  font-size: 1.15rem;
+  line-height: 1.58;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1.75rem;
+}
+
+.actions a {
+  padding: 0.65rem 1.2rem;
+  border: 1px solid var(--color-fd-border);
+  border-radius: 8px;
+  font-weight: 550;
+}
+
+.actions a:hover {
+  border-color: var(--color-fd-primary);
+}
+
+.actions .primary {
+  border-color: #384ce0;
+  background: #384ce0;
+  color: white;
+}
+
+.example {
+  overflow: hidden;
+  border: 1px solid var(--color-fd-border);
+  border-radius: 15px;
+  box-shadow: 0 16px 55px #1a306811;
+}
+
+.example figure:is(.shiki, .recorded) {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+/* Small enough to show whole lines beside the introduction. */
+.home .example pre {
+  font-size: 0.75rem;
+}
+
+@media (width >= 72rem) {
+  .home .cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (width < 56rem) {
+  .home {
+    display: block;
+    padding-top: 2.5rem;
+  }
+
+  .home .example {
+    margin-top: 2.5rem;
+  }
+}

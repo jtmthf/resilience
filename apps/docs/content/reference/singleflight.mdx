@@ -1,0 +1,53 @@
+---
+title: Singleflight
+description: Share one running call between everyone who needs the same key, without caching its result or tying it to one caller.
+related:
+  - /guides/refresh-a-cache-once
+  - /reference/timeout
+api:
+  entry: '@resiliencejs/sync'
+  names: [Singleflight, FlightContext, WaitOptions]
+---
+
+`Singleflight` runs work once for each key, and gives the outcome to everyone who asks while it runs. [Refresh a cache once](/guides/refresh-a-cache-once) explains when to use it.
+
+<include meta='title="refresh-customer.ts"'>../../examples/cache-leave.ts</include>
+
+<include>../../.generated/api/Singleflight.mdx</include>
+
+Create one instance and keep it. Calls are shared only within the same instance.
+
+## Members
+
+| Member                    | Returns         | What it does                                                                           |
+| ------------------------- | --------------- | -------------------------------------------------------------------------------------- |
+| `run(key, work, options)` | `Promise<T>`    | Joins the flight for the key, or starts one by calling `work`                          |
+| `size`                    | `number`        | Keys with a flight, including flights that everyone has left                           |
+| `pending`                 | `number`        | Callers who are waiting                                                                |
+| `close()`                 | `Promise<void>` | Rejects all callers with a `ClosedError`, aborts running work and waits for it to stop |
+| `closed`                  | `boolean`       | Whether `close` was called                                                             |
+
+Keys are compared as in a `Map`, so an object equals only itself. Use its ID.
+
+`work` receives a context with the `signal` of the flight. It aborts when nobody is waiting any more, or on `close()`.
+
+## Options
+
+Both options let one caller stop waiting. The others stay, and so does the work.
+
+| Option   | Type                | Meaning                                                |
+| -------- | ------------------- | ------------------------------------------------------ |
+| `signal` | `AbortSignal`       | Ends the wait when it aborts, with its reason          |
+| `scope`  | `CancellationScope` | The same for a scope from `@resiliencejs/cancellation` |
+
+## When everyone leaves
+
+The signal of the flight aborts, but the key stays taken until the work has really stopped. Callers who arrive meanwhile wait for that and then share a new flight. They never receive the result of the abandoned request.
+
+Work that ignores its signal therefore delays the next flight. Put a [timeout](/reference/timeout) around it to limit that.
+
+## Common mistakes
+
+- **A key that leaves something out.** If the answer depends on who asks, put that into the key. Otherwise people receive each other's data.
+- **Waiting for a key inside its own work.** The work then waits for itself and never ends.
+- **Sharing something only one caller can use**, such as a response body. Read it inside the work and share the data.

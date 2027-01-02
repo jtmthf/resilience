@@ -1,0 +1,52 @@
+---
+title: Refresh a cache once
+description: Stop a cache stampede. Send one request when many callers miss the same entry, and give every one of them the result.
+related:
+  - /reference/singleflight
+  - /reference/timeout
+---
+
+This cache looks fine:
+
+<include meta='title="customers-cache.ts"'>../../examples/cache-stampede.ts</include>
+
+Now imagine that the entry of a popular customer expires. A hundred requests arrive before the first `fetchCustomer` has finished. None of them finds anything in the cache, so the customer service receives a hundred identical requests. This is a **cache stampede**.
+
+## Share the request
+
+`Singleflight` lets callers who want the same thing share one call. Give it a key and the work:
+
+<include meta='title="customers-cache.ts"'>../../examples/cache-once.ts</include>
+
+The first caller for a key starts the work. This running call is a **flight**. Everyone else who asks for that key before it lands joins it, and they all get the same customer. Deduplicating requests this way sends one instead of a hundred.
+
+Once the flight lands, `Singleflight` forgets the key. It shares calls and stores nothing, so you still need the cache. If the request fails, everyone on the flight gets the error, and the next caller starts a new one.
+
+## Let one caller leave
+
+Someone closes the page while they wait. Pass the signal of their request as an option, so that they can leave the flight:
+
+<include meta='title="refresh-customer.ts"'>../../examples/cache-leave.ts</include>
+
+There are two signals here, because the request belongs to everyone on the flight:
+
+- `signal` belongs to **one caller**. When it aborts, that caller stops waiting and the others stay.
+- `flight.signal` belongs to **the shared request**. It aborts when nobody is waiting any more.
+
+Here two callers want customer 42, and one of them leaves. A third caller wants another customer, so they get their own flight:
+
+<Recorded name="shared-refresh" />
+
+## Choose the right key
+
+Everyone with the same key gets the same object. Put everything into the key that changes the answer.
+
+<Note warning>
+  If two people may see different fields of a customer, add the person to the key. With the
+  customer's ID alone, one person can receive the other's data.
+</Note>
+
+## When it is not enough
+
+- **A slow request holds its key.** Everyone who joins waits for it. Put a [timeout](/reference/timeout) around the work.
+- **Each server has its own flights.** Ten servers can still send ten requests. That is usually fine. If it is not, share the cache between them.

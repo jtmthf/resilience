@@ -1,0 +1,91 @@
+/* Code stays dark in both themes. The type popups open outside of their block. */
+.shiki,
+.fd-twoslash-popover,
+div:has(> [role='tablist']) {
+  --color-fd-background: #141929;
+  --color-fd-foreground: #e4e9fa;
+  --color-fd-card: #141929;
+  --color-fd-secondary: #141929;
+  --color-fd-popover: #1c2338;
+  --color-fd-popover-foreground: #e4e9fa;
+  --color-fd-muted: #2c3655;
+  --color-fd-muted-foreground: #c4cce1;
+  --color-fd-accent: #2c3655;
+  --color-fd-accent-foreground: #fff;
+  --color-fd-border: #2b3040;
+  --color-fd-primary: #9facff;
+  --color-fd-ring: #9facff;
+}
+
+figure.shiki {
+  background: #141929;
+  color: #e4e9fa;
+}
+
+.fd-twoslash-popover {
+  background: var(--color-fd-popover);
+  color: var(--color-fd-popover-foreground);
+}
+
+.fd-twoslash-popover .prose {
+  color: inherit;
+}
+
+.recorded {
+  margin-block: 1.5rem;
+  padding: 1.1rem 1.25rem;
+  border: 1px solid var(--color-fd-border);
+  border-radius: 12px;
+  background: var(--color-fd-background);
+  font-size: 0.9rem;
+}
+
+.recorded figcaption {
+  color: var(--color-fd-muted-foreground);
+}
+
+.recorded dl {
+  margin-block: 1rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+
+.recorded dl > div {
+  display: grid;
+  grid-template-columns: 9.5rem minmax(0, 1fr);
+  align-items: center;
+  margin-block: 0.4rem;
+}
+
+.recorded dd {
+  position: relative;
+  height: 1.4rem;
+}
+
+.recorded .bar {
+  display: flex;
+  position: absolute;
+  justify-content: center;
+  border-radius: 4px;
+  background: #5066ef;
+  color: white;
+  line-height: 1.4rem;
+  white-space: nowrap;
+}
+
+.recorded li {
+  display: grid;
+  grid-template-columns: 3.2rem minmax(0, 1fr);
+  margin-block: 0.4rem;
+}
+
+.recorded li strong {
+  color: var(--color-fd-primary);
+  font-family: var(--font-mono);
+}
+
+@media (width < 40rem) {
+  .recorded dl > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

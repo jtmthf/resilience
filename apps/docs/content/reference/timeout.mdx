@@ -1,0 +1,54 @@
+---
+title: timeout
+description: Give a call a time limit. When the time is up, the call is cancelled and your caller gets a TimeoutError.
+related:
+  - /get-started
+  - /reference/policy
+  - /reference/retry
+api:
+  entry: '@resiliencejs/policies/next'
+  names: [timeout, TimeoutLimit, TimeoutError]
+---
+
+`timeout(limit)` cancels a call that takes too long.
+
+<include>../../examples/policies.ts#timeout</include>
+
+Here the request has two seconds. After that, `signal` aborts the `fetch`, and the call rejects with a `TimeoutError`. Pass `signal` on to whatever does the work, so that it stops too.
+
+<include>../../.generated/api/timeout.mdx</include>
+
+## Limit
+
+| Limit                         | Meaning                                                          |
+| ----------------------------- | ---------------------------------------------------------------- |
+| `'2s'`, `'1m 30s'`, `'250ms'` | A duration as text                                               |
+| `Duration.seconds(2)`         | A `Duration` from `@resiliencejs/time`                           |
+| `() => limit`                 | Asked at the start of each call. Return `undefined` for no limit |
+
+Plain numbers are refused, because `timeout(2)` does not say which unit it means.
+
+## Share one deadline
+
+Pass a function when several calls have to finish by the same moment. Each call gets the time that is left:
+
+<include>../../examples/policies.ts#deadline</include>
+
+Once the deadline has passed, new calls fail at once.
+
+## Cover the whole response
+
+`fetch` resolves as soon as the headers arrive. Read the body inside the call too, so that the limit covers both:
+
+<include meta='twoslash title="read-text.ts"'>../../examples/read-text.ts</include>
+
+## Handle a timeout
+
+<include>../../examples/policies.ts#handle</include>
+
+| Member                   | Meaning                                                                    |
+| ------------------------ | -------------------------------------------------------------------------- |
+| `TimeoutError.is(error)` | Whether this is a timeout, even from another installed copy of the package |
+| `error.code`             | `ERR_DEADLINE_EXCEEDED`                                                    |
+
+To answer your caller at the limit and let the work finish, see [finish in the background](/reference/policy#finish-in-the-background).

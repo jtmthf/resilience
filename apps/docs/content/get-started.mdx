@@ -1,0 +1,59 @@
+---
+title: Get started
+description: Install Resilience, retry your first call, limit how long it may take, and reuse one policy across your code.
+related:
+  - /reference/policy
+  - /reference/retry
+  - /reference/timeout
+  - /guides/refresh-a-cache-once
+---
+
+## Install
+
+```npm
+npm install @resiliencejs/policies
+```
+
+Resilience runs in Node.js, Bun, Deno, browsers and Workers. Types are included.
+
+## Retry a call
+
+Put the call you already have inside `retry().run`:
+
+<include meta='title="first-retry.ts"'>../examples/first-retry.ts</include>
+
+If `fetchCustomer` throws, it runs again after a short pause, up to two more times. You get the first result that succeeds. If every try fails, you get the last error, unchanged.
+
+## Throw when a call fails
+
+Resilience treats a thrown error as a failure, and anything you return as a success. `fetch` does not throw when a server answers 503, so check the response yourself:
+
+<include meta='title="customers.ts"'>../examples/customers.ts</include>
+
+## Limit the time
+
+A server can also be too slow to fail. `policy` combines several pieces into one list. Each piece covers everything after it:
+
+<include meta='title="get-customer.ts"'>../examples/get-customer.ts</include>
+
+- The first `timeout` covers the whole call, with all its tries and pauses.
+- `retry` runs everything after it again when that fails.
+- The second `timeout` gives each try its own two seconds.
+
+At the limit, the `signal` aborts. Pass it to `fetch` so that the request stops too.
+
+## Use it everywhere
+
+`wrap` returned an ordinary function, so the rest of your code does not need to know about the policy:
+
+```ts
+const customer = await getCustomer('42')
+```
+
+Use `run` to do something once, and `wrap` to make a function you call often. Both work on a single piece and on a whole policy.
+
+<Note warning>
+  Retry only what is safe to run twice. A payment that timed out may still have gone through, so a
+  second try can charge your customer again. To run such a call once under a shared policy, pass
+  [`{ retry: false }`](/reference/policy#options).
+</Note>
