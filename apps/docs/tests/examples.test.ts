@@ -8,6 +8,7 @@ import * as stampede from '../examples/cache-stampede.ts'
 import { fetchCustomer } from '../examples/customers.ts'
 import { getCustomer } from '../examples/get-customer.ts'
 import {
+  customerInTime,
   NotFoundError,
   outlast,
   patient,
@@ -16,7 +17,7 @@ import {
   shared,
   within,
 } from '../examples/policies.ts'
-import { unprotectedBody } from '../examples/unprotected-body.ts'
+import { readText } from '../examples/read-text.ts'
 
 const ada = { id: '42', name: 'Ada' }
 const answer = () => Response.json(ada)
@@ -174,19 +175,22 @@ it('runs a call once under a policy that retries', async () => {
   expect(createOrder).toHaveBeenCalledTimes(1)
 })
 
-it('leaves a body unprotected once the headers have arrived', async () => {
-  const body = new ReadableStream({
-    start(controller) {
-      setTimeout(() => {
-        controller.enqueue(new TextEncoder().encode('Ada'))
-        controller.close()
-      }, 10_000)
-    },
-  })
-  serve({ response: () => new Response(body) })
-  const text = unprotectedBody('https://api.example.com/customers/42')
-  await vi.advanceTimersByTimeAsync(10_000)
-  expect(await text).toBe('Ada')
+it('covers the body of a response with the limit', async () => {
+  const requests = serve({ response: () => new Response(new ReadableStream()) })
+  const text = readText('https://api.example.com/customers/42').catch((error: unknown) => error)
+  await vi.advanceTimersByTimeAsync(2_000)
+  expect(TimeoutError.is(await text)).toBe(true)
+  expect(requests.map((signal) => signal?.aborted)).toEqual([true])
+})
+
+it('handles a timeout, and passes on every other error', async () => {
+  serve({ after: 60_000, response: answer }, { response: unavailable })
+  const slow = customerInTime()
+  await vi.advanceTimersByTimeAsync(2_000)
+  expect(await slow).toBeUndefined()
+  const failed = expect(customerInTime()).rejects.toThrow('The server answered 503')
+  await vi.advanceTimersByTimeAsync(10)
+  await failed
 })
 
 it('sends a hundred requests in a stampede, and one with a shared flight', async () => {

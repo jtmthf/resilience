@@ -1,4 +1,4 @@
-import { policy, retry, timeout } from '@resiliencejs/policies/next'
+import { policy, retry, timeout, TimeoutError } from '@resiliencejs/policies/next'
 import type { Deadline } from '@resiliencejs/time'
 import { fetchCustomer, type Customer } from './customers.ts'
 
@@ -7,6 +7,17 @@ export async function readWithin(): Promise<Customer> {
   const customer = await timeout('2s').run(({ signal }) => fetchCustomer('42', signal))
   // #endregion
   return customer
+}
+
+export async function customerInTime(): Promise<Customer | undefined> {
+  // #region handle
+  try {
+    return await timeout('2s').run(({ signal }) => fetchCustomer('42', signal))
+  } catch (error) {
+    if (TimeoutError.is(error)) return undefined
+    throw error
+  }
+  // #endregion
 }
 
 export function within(deadline: Deadline) {
@@ -24,10 +35,10 @@ export async function outlast(
   const report = timeout('2s').wrap(() => buildReport())
   const call = report.start()
 
-  // Your caller hears within two seconds.
+  // Your caller gets an answer within two seconds.
   reply(await call.result.catch(() => 'Still working on it'))
 
-  // This resolves when the work is really over.
+  // The report itself can take longer.
   const end = await call.stopped
   // #endregion
   return end

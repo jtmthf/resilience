@@ -1,6 +1,6 @@
 ---
 title: timeout
-description: Limit how long a caller waits. At the limit the signal aborts and the caller gets a TimeoutError, even if work continues.
+description: Give a call a time limit. When the time is up, the call is cancelled and your caller gets a TimeoutError.
 related:
   - /get-started
   - /reference/policy
@@ -10,9 +10,11 @@ api:
   names: [timeout, TimeoutLimit, TimeoutError]
 ---
 
-`timeout(limit)` gives everything after it in the list a limited time.
+`timeout(limit)` cancels a call that takes too long.
 
 <include>../../examples/policies.ts#timeout</include>
+
+Here the request has two seconds. After that, `signal` aborts the `fetch`, and the call rejects with a `TimeoutError`. Pass `signal` on to whatever does the work, so that it stops too.
 
 <include>../../.generated/api/timeout.mdx</include>
 
@@ -26,41 +28,27 @@ api:
 
 Plain numbers are refused, because `timeout(2)` does not say which unit it means.
 
-Use a function when several calls share one deadline. Each call then gets the time that is left. With none left, the work does not start.
+## Share one deadline
+
+Pass a function when several calls have to finish by the same moment. Each call gets the time that is left:
 
 <include>../../examples/policies.ts#deadline</include>
 
-## After the limit
+Once the deadline has passed, new calls fail at once.
 
-Two things happen at the limit:
+## Cover the whole response
 
-1. The caller gets a `TimeoutError`.
-2. The `signal` of the work aborts.
+`fetch` resolves as soon as the headers arrive. Read the body inside the call too, so that the limit covers both:
 
-JavaScript cannot stop a function from outside. Work that ignores its signal keeps running, and you can wait for it to end:
+<include meta='twoslash title="read-text.ts"'>../../examples/read-text.ts</include>
 
-<include>../../examples/policies.ts#outlast</include>
+## Handle a timeout
 
-<Recorded name="late-report" />
-
-<Note warning>
-  A timeout says how long you waited. It does not say whether the work had an effect. A payment that
-  timed out may still have gone through.
-</Note>
-
-## Recognize a timeout
+<include>../../examples/policies.ts#handle</include>
 
 | Member                   | Meaning                                                                    |
 | ------------------------ | -------------------------------------------------------------------------- |
 | `TimeoutError.is(error)` | Whether this is a timeout, even from another installed copy of the package |
 | `error.code`             | `ERR_DEADLINE_EXCEEDED`                                                    |
 
-A caller who cancels gets the reason of their own signal, and not a `TimeoutError`.
-
-## Common mistake
-
-Reading the body after the limit leaves the slow part unprotected:
-
-<include meta='twoslash title="unprotected-body.ts"'>../../examples/unprotected-body.ts</include>
-
-`fetch` resolves when the headers arrive, and the limit ends there. Read the body inside the work.
+To answer your caller at the limit and let the work finish, see [finish in the background](/reference/policy#finish-in-the-background).

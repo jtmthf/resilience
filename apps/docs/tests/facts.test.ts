@@ -97,15 +97,13 @@ describe('recordings', () => {
     ])
   })
 
-  it('show a caller who hears before the work stops', async () => {
+  it('show a caller who gets an answer before the work ends', async () => {
     const recording = await recordings['late-report']?.()
     expect(recording?.spans).toEqual([
       { name: 'Caller waits', from: 0, to: 2_000 },
-      { name: 'Work runs', from: 0, to: 2_400 },
+      { name: 'Report', from: 0, to: 2_400 },
     ])
-    expect(recording?.events[1]?.text).toBe(
-      'The caller hears “Still working on it”. The work is still running.',
-    )
+    expect(recording?.events[1]?.text).toBe('The caller gets “Still working on it”.')
   })
 
   it('show one request for each customer, even when one caller leaves', async () => {

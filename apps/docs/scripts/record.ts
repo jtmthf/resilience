@@ -158,28 +158,28 @@ async function recordRetry(): Promise<Recording> {
 async function recordLateReport(): Promise<Recording> {
   const { spans, events } = await underControlledTime(async (recorder) => {
     const caller = 'Caller waits'
-    const work = 'Work runs'
+    const work = 'Report'
     recorder.begin(caller)
     const end = await outlast(
       async () => {
         recorder.begin(work)
-        recorder.say('The work starts.')
+        recorder.say('The report starts.')
         await after(2_400)
         recorder.end(work)
         return 'Report'
       },
       (text) => {
         recorder.end(caller)
-        recorder.say(`The caller hears “${text}”. The work ${recorder.state(work)}.`)
+        recorder.say(`The caller gets “${text}”.`)
       },
     )
-    recorder.say(
-      end.status === 'fulfilled'
-        ? 'The work ends. It succeeded late.'
-        : 'The work ends. It failed.',
-    )
+    recorder.say(end.status === 'fulfilled' ? 'The report is ready.' : 'The report failed.')
   })
-  return { description: 'The work takes 2.4 seconds and ignores its signal.', spans, events }
+  return {
+    description: 'The report takes 2.4 seconds. The caller gets an answer after two.',
+    spans,
+    events,
+  }
 }
 
 async function recordSharedRefresh(): Promise<Recording> {

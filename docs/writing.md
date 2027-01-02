@@ -30,6 +30,8 @@ Reuse a customer read for timeouts and retries, a payment for idempotency, a bac
 
 Show a result the reader can check. Then change one thing. For example, move a timeout across a retry and ask which calls share a budget. Show when the caller receives a result and when each attempt finishes. Explain why the difference matters to the next call.
 
+Lead with what a feature does when used as intended. Leave edge cases out of titles and descriptions. Show the right way to do something, and explain an exception where a reader would meet it.
+
 Keep safety advice next to the action it qualifies. Before showing a payment retry, explain how the receiving service recognizes the same payment. A timeout alone tells you nothing about whether money moved. When showing HTTP failures, explain that Fetch can fulfill with a 503 response and show how the example handles it.
 
 End with the next useful decision. Link directly to a relevant heading using words that describe what the reader will find.

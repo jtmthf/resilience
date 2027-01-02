@@ -1,6 +1,6 @@
 export const siteName = 'Resilience'
 export const siteDescription =
-  'Time limits, retries and shared work for TypeScript, with a clear answer to what keeps running.'
+  'Retries, timeouts, limits and shared calls for TypeScript, combined into one policy.'
 export const repositoryUrl = 'https://github.com/jtmthf/resilience'
 
 const host = process.env['VERCEL_PROJECT_PRODUCTION_URL']

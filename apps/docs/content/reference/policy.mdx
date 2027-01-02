@@ -16,6 +16,15 @@ api:
 
 <include>../../.generated/api/policy.mdx</include>
 
+## Order
+
+Read a policy from top to bottom. Move one piece, and you change what it applies to:
+
+```ts
+policy(timeout('5s'), retry()) // Five seconds for all tries together
+policy(retry(), timeout('5s')) // Five seconds for each try
+```
+
 ## Methods
 
 A single piece, such as `retry()`, has the same methods as a whole policy.
@@ -48,14 +57,18 @@ Policies can contain policies. Use this to add a stricter rule in one place:
 
 <include>../../examples/policies.ts#shared</include>
 
-## Follow the work
+## Finish in the background
 
-A wrapped function also has `start(...inputs)`. It returns at once, with an object that separates your caller's answer from the end of the work:
+Some work is worth finishing after your caller has an answer. A wrapped function has `start(...inputs)`, which gives you the answer and the end of the work separately. Leave out `signal`, so that the limit does not cancel the work:
 
-| Member           | Type                               | Meaning                                                       |
-| ---------------- | ---------------------------------- | ------------------------------------------------------------- |
-| `result`         | `Promise<T>`                       | What the caller gets. It can settle while the work still runs |
-| `stopped`        | `Promise<PromiseSettledResult<T>>` | Resolves when the work has really stopped, with how it ended  |
-| `cancel(reason)` | Function                           | Rejects `result` at once and aborts the signal of the work    |
+<include>../../examples/policies.ts#outlast</include>
 
-`stopped` never rejects. Without a reason, `cancel` uses a `CancellationError`. See [what happens after a timeout](/reference/timeout#after-the-limit) for an example.
+<Recorded name="late-report" />
+
+| Member           | Type                               | Meaning                                                    |
+| ---------------- | ---------------------------------- | ---------------------------------------------------------- |
+| `result`         | `Promise<T>`                       | What the caller gets                                       |
+| `stopped`        | `Promise<PromiseSettledResult<T>>` | Resolves when the work has ended, with its outcome         |
+| `cancel(reason)` | Function                           | Rejects `result` at once and aborts the signal of the work |
+
+`stopped` never rejects. Without a reason, `cancel` uses a `CancellationError`.
