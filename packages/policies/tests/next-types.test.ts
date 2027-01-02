@@ -1,16 +1,18 @@
 import {
   custom,
   policy,
+  retry,
   timeout,
   type Policy,
   type StartedCall,
   type WorkContext,
   type WrappedFunction,
 } from '@resiliencejs/policies/next'
-import { Deadline } from '@resiliencejs/time'
+import { exponential, fixed, fullJitter } from '@resiliencejs/schedule'
+import { Deadline, Duration } from '@resiliencejs/time'
 import { expect, expectTypeOf, it } from 'vitest'
 
-const list = policy(timeout('30s'), policy(timeout('10s')))
+const list = policy(timeout('30s'), policy(retry(), timeout('10s')))
 
 it('infers the inputs and the result of an inline callback', () => {
   const load = list.wrap(async ({ signal }, id: string) =>
@@ -48,7 +50,8 @@ it('accepts a limit that can be missing only from a function', () => {
 })
 
 it('keeps a step to the result of the work', () => {
-  custom(async (next, { operation, preventRetry }) => {
+  custom(async (next, { operation, preventRetry, takeRetry }) => {
+    expectTypeOf(takeRetry).toEqualTypeOf<() => boolean>()
     expectTypeOf(operation).toEqualTypeOf<object>()
     expectTypeOf(preventRetry).toEqualTypeOf<() => void>()
     const { stopped } = next.start()
@@ -57,4 +60,33 @@ it('keeps a step to the result of the work', () => {
   })
   // @ts-expect-error a step cannot know what other work returns
   custom(() => 'other')
+})
+
+it('infers what the inline callbacks of a retry receive', () => {
+  const again = retry({
+    retries: Infinity,
+    delay(error, attempt) {
+      expectTypeOf(error).toEqualTypeOf<unknown>()
+      expectTypeOf(attempt).toEqualTypeOf<number>()
+      return '1s'
+    },
+    shouldRetry: (error) => {
+      expectTypeOf(error).toEqualTypeOf<unknown>()
+      return Promise.resolve(true)
+    },
+  })
+  expectTypeOf(again).toEqualTypeOf<Policy>()
+  expectTypeOf(again.run(() => 1)).toEqualTypeOf<Promise<number>>()
+  const load = again.wrap(({ signal }, id: string) => [id, signal.aborted] as const, {
+    retry: false,
+  })
+  expectTypeOf(load).parameters.toEqualTypeOf<[id: string]>()
+  retry({ delay: Duration.seconds(1) })
+  retry({ delay: exponential('1s').jittered(fullJitter()) })
+  // @ts-expect-error a schedule cannot expect errors of one type
+  retry({ delay: fixed('1s').while<string>(({ input }) => input.length > 0) })
+  // @ts-expect-error a policy decides how often to retry, so a call can only turn it off
+  void again.run(() => 1, { retry: true })
+  // @ts-expect-error every retry has a delay, and shouldRetry decides whether there is one
+  retry({ delay: () => undefined })
 })

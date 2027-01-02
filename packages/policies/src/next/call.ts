@@ -1,4 +1,5 @@
 import type { NativeSignal } from './host-types.js'
+import { RepeatPreventedError } from './repeat-prevented-error.js'
 
 /** What the work receives before its inputs. */
 export interface WorkContext {
@@ -8,12 +9,32 @@ export interface WorkContext {
 
 /** What all tries of one call share. */
 export class Call<T> {
-  readonly work: (context: WorkContext) => Promise<T>
-  retryPrevented = false
+  readonly #work: (context: WorkContext) => Promise<T>
+  retryPrevented: boolean
+  #latest: Promise<T> | undefined
   #operation: object | undefined
 
-  constructor(work: (context: WorkContext) => Promise<T>) {
-    this.work = work
+  constructor(work: (context: WorkContext) => Promise<T>, retryPrevented: boolean) {
+    this.#work = work
+    this.retryPrevented = retryPrevented
+  }
+
+  /**
+   * Runs the work, unless it must not run again. A step that repeats without asking then gets the
+   * result of the last run, or an error that also ends any retry of its own.
+   */
+  run(context: WorkContext): Promise<T> {
+    if (this.retryPrevented && this.#latest) return this.#latest.catch(preventRepeat)
+    this.#latest = this.#start(context)
+    return this.#latest
+  }
+
+  #start(context: WorkContext): Promise<T> {
+    try {
+      return this.#work(context)
+    } catch (error) {
+      return Promise.reject(error)
+    }
   }
 
   /** Created when something first keys its state by the call. */
@@ -21,4 +42,8 @@ export class Call<T> {
     this.#operation ??= Object.freeze({})
     return this.#operation
   }
+}
+
+function preventRepeat(cause: unknown): never {
+  throw new RepeatPreventedError(undefined, { cause })
 }

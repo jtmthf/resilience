@@ -533,10 +533,16 @@ const limitedList = list.policy(
   list.custom(async (run, context) => {
     const key: object = context.operation
     const end = await run.start().stopped
-    if (end.status === 'rejected') context.preventRetry()
+    if (end.status === 'rejected' && !context.takeRetry()) context.preventRetry()
     return end.status === 'fulfilled' ? end.value : run.call(key)
   }),
   list.policy(list.timeout(Duration.seconds(1))),
+  list.retry({
+    retries: Infinity,
+    delay: (error, attempt) => (error instanceof RangeError ? '1s' : `${attempt}s`),
+    shouldRetry: (error) => !list.RejectedError.is(error),
+  }),
+  list.retry({ delay: linear({ initial: '1s', increment: '1s' }).jittered(fullJitter()) }),
 )
 type Load = (id: string) => Promise<User>
 /** Inline callbacks need no type arguments, whatever the list holds. */

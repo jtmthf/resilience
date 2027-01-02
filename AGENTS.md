@@ -15,6 +15,10 @@ Once your work is committed, and again after committing fixes from a review, fol
 
 Before writing or reviewing code or tests, read [the coding standards](CODING_STANDARDS.md).
 
+## Public API changes
+
+Update the affected consumer documentation and examples in the same change. Follow the [documentation writing standard](docs/writing.md). Check the behavior against the built public packages and explain any change to existing callers.
+
 ## Agent skills
 
 ### Issue tracker

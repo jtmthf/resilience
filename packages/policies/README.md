@@ -645,7 +645,7 @@ A custom policy can choose from any number of pipelines with `next.through(pipel
 
 `@resiliencejs/policies/next` holds the start of
 [the API that will replace everything above](https://github.com/jtmthf/resilience/issues/296). It has
-`policy`, `timeout` and `custom` so far, and can change in any release. The entry point goes away once
+`policy`, `timeout`, `retry` and `custom` so far, and can change in any release. The entry point goes away once
 its contents replace the old ones.
 
 A policy is one list, outermost first. Each piece covers everything after it, and works alone too.
@@ -693,6 +693,80 @@ A wrapped function also has `start(...inputs)`, which returns `result`, `cancel(
 `stopped`. `stopped` resolves only when the work has really stopped. It tells how the work ended, in
 the form that `Promise.allSettled` uses, which after a timeout can be a late success.
 
+### Retry failed work
+
+`retry()` runs the work again when it throws, up to two more times.
+
+```ts
+import { retry } from '@resiliencejs/policies/next'
+
+export function loadReport(fetchText: (signal: AbortSignal) => Promise<string>): Promise<string> {
+  return retry().run(({ signal }) => fetchText(signal))
+}
+```
+
+Choose what to retry and how long to wait, and keep one call from ever running twice:
+
+```ts
+import { policy, retry, timeout, type Policy } from '@resiliencejs/policies/next'
+
+/** The server answered, but not with a result. */
+export class HttpError extends Error {
+  readonly status: number
+  readonly retryAfter: string | undefined
+
+  constructor(status: number, retryAfter?: string) {
+    super(`The server answered with ${status}`)
+    this.status = status
+    this.retryAfter = retryAfter
+  }
+}
+
+// Thirty seconds for everything, ten for each of up to five calls.
+const payments: Policy = policy(
+  timeout('30s'),
+  retry({
+    retries: 4,
+    shouldRetry: (error) => !(error instanceof HttpError) || error.status >= 500,
+    delay: (error, attempt) =>
+      error instanceof HttpError && error.retryAfter !== undefined
+        ? error.retryAfter
+        : `${attempt * 10}ms`,
+  }),
+  timeout('10s'),
+)
+
+type Send = (path: string, signal: AbortSignal) => Promise<string>
+
+interface Payments {
+  readonly find: (id: string) => Promise<string>
+  readonly charge: (id: string) => Promise<string>
+}
+
+/** Both share the policy, but a second charge would take the money twice. */
+export function paymentsFrom(send: Send): Payments {
+  return {
+    find: payments.wrap(({ signal }, id: string) => send(`/payments/${id}`, signal)),
+    charge: payments.wrap(({ signal }, id: string) => send(`/payments/${id}/charge`, signal), {
+      retry: false,
+    }),
+  }
+}
+```
+
+- `retries` counts the calls after the first. `Infinity` never gives up. The caller gets the last error.
+- `delay` takes a duration, a function of the error and of how many times the work has run, or a
+  schedule from `@resiliencejs/schedule`, such as `exponential('100ms')` or
+  `exponential('100ms').jittered(fullJitter())`. Each call starts the schedule anew, and gives up when
+  it stops. The default is a random part of 100 ms, which doubles each time.
+- `shouldRetry(error)` can answer now or later. By default every error is retried except a
+  `RejectedError`, which says that a piece refused to run the work, and a
+  `RepeatPreventedError`. Those are never retried.
+- `{ retry: false }` on `run` or `wrap` runs the work once under any policy. A step that runs it again
+  anyway gets the result of the first run, or a `RepeatPreventedError` with its error as the `cause`.
+- A function that returns instead of throwing has not failed, so check the status of a `fetch` response
+  and throw.
+
 ### A step of your own
 
 `custom` adds a step that decides when to call `next`, and how often.
@@ -722,8 +796,32 @@ export function counting(): { readonly step: Policy; readonly running: () => num
 
 - `signal`, which aborts when the step should stop.
 - `operation`, the same object for every try of one call. Use it as a `WeakMap` key.
-- `preventRetry()`, which tells every step of this call not to run the work again, and
-  `retryPrevented`, which says whether any step did. Check it before you call `next` again.
+- `takeRetry()`, which says whether the step may run `next` again. Call it before each extra run.
+  It uses up one of the `retries` of the `retry` around the step, so that all extra runs together
+  never exceed them. Without a `retry` around the step, there is no limit and it returns true.
+  Once the step has ended, it returns false.
+- `preventRetry()`, which keeps the work from running again for this call. `takeRetry` then returns
+  false.
+
+```ts
+import { custom, type Policy } from '@resiliencejs/policies/next'
+
+/** Tries the next address at once after a failure, before the retry outside waits. */
+export function nextAddress(): Policy {
+  return custom(async (next, { takeRetry }) => {
+    try {
+      return await next()
+    } catch (error) {
+      if (!takeRetry()) throw error
+      return next()
+    }
+  })
+}
+```
+
+A policy that a step runs itself, as in `custom((next) => other.run(next))`, starts a call of its own.
+It shares neither the limit nor `preventRetry()` with the list, so prefer to put `other` in the list. To
+retry only some calls, let a step before the `retry` call `preventRetry()` for the rest.
 
 A context creates its members when they are read, so spreading it, as in `{ ...context }`, leaves
 them out. Pass `signal` itself. Once a step has returned its result, `next` refuses with a `StepEndedError`.

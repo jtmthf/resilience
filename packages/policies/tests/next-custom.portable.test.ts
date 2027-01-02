@@ -12,12 +12,12 @@ import { caught, withVirtualTime } from './virtual-time.js'
 
 /** A retry of the application's own. */
 const again = (retries: number): Policy =>
-  custom(async (next, context) => {
+  custom(async (next, { takeRetry }) => {
     for (let left = retries; ; left -= 1) {
       try {
         return await next()
       } catch (error) {
-        if (left === 0 || context.retryPrevented || context.signal.aborted) throw error
+        if (left === 0 || !takeRetry()) throw error
       }
     }
   })
