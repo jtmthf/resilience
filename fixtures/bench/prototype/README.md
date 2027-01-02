@@ -1,5 +1,7 @@
 # Throwaway prototype · Promise and Effect execution
 
+See [native Effect with a shared reservation primitive](NATIVE.md) for the latest experiment.
+
 For the follow-up experiment, see [arbitrary policy composition and repetition safety](COMPOSITION.md).
 
 Can one synchronous policy definition run in two execution models, and how much does a generator cost? This experiment lives on `prototype/effect-execution`, based on `aa0d21e`. It uses the benchmark fixture's locked Effect 4.2.2. It changes no published package.

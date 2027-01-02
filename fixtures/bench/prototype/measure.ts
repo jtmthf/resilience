@@ -13,6 +13,7 @@ import { measure } from 'mitata'
 import { promiseRun, effectRun } from './adapters.ts'
 import { composedEffect, composedPromise } from './composed-adapters.ts'
 import { bound, retry as portableRetry, type Outcome, type Policy } from './composition.ts'
+import { guard, UnsafeRepeat } from './native-effect.ts'
 import { single, nested } from './kernel.ts'
 const [, , name, scenario] = process.argv
 if (!name || !scenario) throw Error('expected adapter and scenario')
@@ -22,7 +23,7 @@ if (
   variant !== 'B' &&
   variant !== 'C' &&
   name !== 'core' &&
-  !['PX', 'EX'].includes(name)
+  !['PX', 'EX', 'EN', 'EU'].includes(name)
 )
   throw Error(name)
 const plan = scenario === 'single' ? single : nested
@@ -59,8 +60,17 @@ const composed = Effect.map(
   composedEffect<number, unknown, never>(cross, () => native),
   unwrap,
 )
+function schedule<E>(attempt: Effect.Effect<number, E>) {
+  const timed = scenario === 'single' ? attempt : Effect.timeout(attempt, 1000)
+  const retried = Effect.retry(timed, { times: 2, while: (e) => !(e instanceof UnsafeRepeat) })
+  return scenario === 'single' ? retried : Effect.timeout(retried, 5000)
+}
+const unguarded = schedule(native)
+const guarded = guard({ semantics }, () => native)(({ attempt }) => schedule(attempt))
 const program = effectRun(options, native)
 function run() {
+  if (name === 'EN') return Effect.runPromise(guarded)
+  if (name === 'EU') return Effect.runPromise(unguarded)
   if (name === 'PX') return composedPromise(cross, work).outcome.then(unwrap)
   if (name === 'EX') return Effect.runPromise(composed)
   if (name === 'core') return policy.execute(work, { semantics })
@@ -85,7 +95,7 @@ function hanging(signal: AbortSignal) {
   })
 }
 async function cancel() {
-  if (name === 'EX' || name === 'PX') throw Error('use explore.ts for interruption')
+  if (['EX', 'PX', 'EN', 'EU'].includes(name ?? '')) throw Error('use explore.ts for interruption')
   const controller = new AbortController()
   const signal = controller.signal
   if (name?.startsWith('E')) {

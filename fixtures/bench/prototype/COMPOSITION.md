@@ -10,7 +10,7 @@ pnpm exec turbo run build --filter=@resiliencejs/core && node fixtures/bench/pro
 
 ## How to read the experiment
 
-- [composition.ts](composition.ts) defines policy steps and the history. A policy can finish immediately, request downstream work, insert another list of policies, request two branches together, sleep, or wait for outstanding work. The callback on a step decides what to do with its result. A fresh policy invocation owns its own local state.
+- [composition.ts](composition.ts) defines policy steps. [reservation.ts](reservation.ts) owns the history. A policy can finish immediately, request downstream work, insert another list of policies, request two branches together, sleep, or wait for outstanding work. The callback on a step decides what to do with its result. A fresh policy invocation owns its own local state.
 - [composed-adapters.ts](composed-adapters.ts) interprets steps in Promise and Effect. Both accept native wrappers at any position. Only the adapter can reach the work. The adapter narrows each inherited time limit. Relative deadlines start with the logical operation, and timeouts restart on each entry.
 - [explore.ts](explore.ts) exercises the rules, including a custom policy that deliberately ignores the first result and calls downstream again. The same Effect can run twice with fresh history. A captured native continuation cannot start a new call after its wrapper returns.
 

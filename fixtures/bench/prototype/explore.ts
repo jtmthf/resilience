@@ -1,3 +1,4 @@
+import { History, type Attempt, type Settings } from './reservation.ts'
 // Run with node explore.ts after building @resiliencejs/core.
 import * as sdk from '@resiliencejs/core'
 import assert from 'node:assert/strict'
@@ -12,17 +13,7 @@ import {
   type AttemptEvidence,
 } from '../../../packages/execution/dist/index.js'
 import { composedEffect, composedPromise } from './composed-adapters.ts'
-import {
-  History,
-  bound,
-  retry,
-  done,
-  fallback,
-  type Outcome,
-  type Policy,
-  type Settings,
-  type Attempt,
-} from './composition.ts'
+import { bound, retry, done, fallback, type Outcome, type Policy } from './composition.ts'
 
 type Layer = Policy<number, unknown>
 type Answer = Outcome<number, unknown>

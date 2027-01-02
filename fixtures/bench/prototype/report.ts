@@ -6,7 +6,10 @@ const rows: Sample[] = readFileSync(process.argv[2] ?? 'samples.jsonl', 'utf8')
   .split('\n')
   .map((line) => JSON.parse(line))
 const composition = rows.some((row) => row[0] === 'PX')
-const candidate = composition ? 'X' : 'B'
+const native = rows.some((row) => row[0] === 'EN')
+const comparison = composition ? 'X' : 'B'
+const candidate = native ? 'N' : comparison
+const baseline = native ? 'U' : 'A'
 const scenarios = new Set(rows.map((row) => row[1]))
 function stats(values: number[]) {
   assert.equal(values.length, 3)
@@ -21,23 +24,28 @@ function change(values: number[], base: number[]) {
   const { median } = stats(values.map((v, i) => v / (base[i] ?? NaN)))
   return ((median - 1) * 100).toFixed(1) + '%'
 }
-console.log(composition ? '# Composition measurements\n' : '# Prototype measurements\n')
+const title = composition ? 'Composition' : 'Prototype'
+console.log('# ' + (native ? 'Native Effect' : title) + ' measurements\n')
+if (native)
+  console.log(
+    'U runs bare Effect. N adds the native reservation guard. X runs the extensible interpreter.\n',
+  )
 if (composition)
   console.log(
     'X runs the extensible policy interpreter with safety checks. A runs the fixed policy order. Core is the existing Promise SDK.\n',
   )
 console.log(
-  `P runs a Promise, E runs Effect. Time and estimated bytes per operation show median (minimum–maximum). The last two columns compare ${candidate} to A within each adapter using the median of paired ratios. Contended time is elapsed batch time divided by 16.\n`,
+  `P runs a Promise, E runs Effect. Time and estimated bytes per operation show median (minimum–maximum). The last two columns compare ${candidate} to ${baseline} within each adapter using the median of paired ratios. Contended time is elapsed batch time divided by 16.\n`,
 )
 console.log(
-  `| Workload | Path | µs/op | Bytes/op | ${candidate} vs A time | ${candidate} vs A bytes |`,
+  `| Workload | Path | µs/op | Bytes/op | ${candidate} vs ${baseline} time | ${candidate} vs ${baseline} bytes |`,
 )
 console.log('| --- | --- | ---: | ---: | ---: | ---: |')
 for (const scenario of scenarios) {
   for (const name of new Set(rows.map((row) => row[0]))) {
     const sample = (id: string) => rows.filter((row) => row[0] === id && row[1] === scenario)
     const data = sample(name)
-    const base = sample(name.replace(candidate, 'A'))
+    const base = sample(name.replace(candidate, baseline))
     const compare = (index: 2 | 3) =>
       name.endsWith(candidate)
         ? change(

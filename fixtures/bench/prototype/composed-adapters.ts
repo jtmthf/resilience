@@ -1,14 +1,7 @@
+import { History, type Attempt, type Settings, type Physical } from './reservation.ts'
 import { Effect, Result } from 'effect'
 import { setTimeout as sleep } from 'node:timers/promises'
-import {
-  History,
-  type Attempt,
-  type Physical,
-  type Policy,
-  type Step,
-  type Outcome,
-  type Settings,
-} from './composition.ts'
+import type { Policy, Step, Outcome } from './composition.ts'
 
 type Native<F> = { wrap: (next: () => F) => F }
 type Layer<T, E, F> = Policy<T, E> | Native<F>
