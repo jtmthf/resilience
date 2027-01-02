@@ -18,7 +18,7 @@ export interface Run<T> {
 export type Enter = <T>(scope: Scope<T>) => Run<T>
 
 /** Puts one piece around whatever it protects. */
-export type Layer = (next: Enter) => Enter
+export type Layer<Added = never> = (next: Enter) => <T>(scope: Scope<T>) => Run<T | Added>
 
 /** A run that is over as soon as its result settles. */
 class DirectRun<T> implements Run<T> {
@@ -61,7 +61,7 @@ export function guarded(enter: Enter): Enter {
 }
 
 /** Reads the signal only when the work does. */
-class WorkView {
+export class WorkView {
   readonly #scope: Scope<unknown>
 
   constructor(scope: Scope<unknown>) {

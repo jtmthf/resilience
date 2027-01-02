@@ -568,3 +568,34 @@ export function inferFromCallbacks(): true[] {
   ] = [true, true, true, true]
   return checks
 }
+
+export function inferFallbackFromCallbacks(): true[] {
+  const callbackChecks: true[] = []
+  const recover = list.fallback((error, { signal }) => {
+    const errorIsUnknown: Equal<typeof error, unknown> = true
+    const hasSignal: Equal<typeof signal, list.WorkContext['signal']> = true
+    callbackChecks.push(errorIsUnknown, hasSignal)
+    return Promise.resolve('cached')
+  })
+  const nested = list.policy(
+    list.timeout('1s'),
+    list.policy(
+      recover,
+      list.fallback(() => null),
+    ),
+  )
+  const wrapped = nested.wrap((_context, id: number) => ({ id }))
+  const standalone = recover.run(() => 42)
+  const combined = nested.run(async () => 42)
+  const empty = list.policy().run(() => 42)
+  type Loaded = { id: number }
+  type LoadedOrFallback = Loaded | string | null
+  const checks: [
+    Equal<typeof standalone, Promise<number | string>>,
+    Equal<typeof combined, Promise<number | string | null>>,
+    Equal<typeof empty, Promise<number>>,
+    Equal<typeof wrapped, list.WrappedFunction<[id: number], LoadedOrFallback>>,
+    Equal<ReturnType<typeof wrapped.start>, list.StartedCall<LoadedOrFallback>>,
+  ] = [true, true, true, true, true]
+  return [...callbackChecks, ...checks]
+}

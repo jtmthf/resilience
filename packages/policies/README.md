@@ -869,3 +869,46 @@ throws an error of its own keeps the late success to itself.
 
 A context creates its members when they are read, so spreading it, as in `{ ...context }`, leaves
 them out. Pass `signal` itself. Once a step has returned its result, `next` refuses with a `StepEndedError`.
+
+### Return another result when a call fails
+
+Put `fallback` before the pieces whose errors it should handle. Here a customer lookup returns
+`null` if it times out. The wrapped function returns a `Promise<Customer | null>`.
+
+```ts
+import {
+  fallback,
+  policy,
+  timeout,
+  TimeoutError,
+  type WrappedFunction,
+} from '@resiliencejs/policies/next'
+
+interface Customer {
+  readonly id: string
+  readonly name: string
+}
+
+export function customerLookup(
+  fetchCustomer: (id: string, signal: AbortSignal) => Promise<Customer>,
+): WrappedFunction<[id: string], Customer | null> {
+  return policy(
+    fallback((error) => {
+      if (TimeoutError.is(error)) return null
+      throw error
+    }),
+    timeout('1s'),
+  ).wrap(({ signal }, id: string) => fetchCustomer(id, signal))
+}
+```
+
+The callback can return a promise, for example to read a cache. Pass its `{ signal }` to that
+read so it can stop when the caller cancels or an enclosing timeout expires. Only enclosing
+pieces govern the callback. Put `fallback` outside `retry` to recover after the retries are
+exhausted, or inside it to recover from the first failing try. A thrown or rejected error from
+the callback reaches the enclosing policy or caller unchanged.
+
+When moving from the current API to the ordered list, use `fallback(() => value)` in place of
+`fallbackValue(value)`. For a conditional fallback, check the error in the callback and throw it
+again if you want it to pass through. The ordered API treats thrown errors and rejected promises
+as failures.
