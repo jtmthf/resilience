@@ -15,7 +15,7 @@ import type { Duration, DurationInput } from '@resiliencejs/time'
 import { inspectCallback, serialCancellation, type ResultPredicate } from './callback.js'
 import { executable, type ExplicitExecutablePolicy } from './executable.js'
 import { Pace, requireCallLimit, resolveSchedule } from './pace.js'
-import { PollingExhaustedError } from './polling-exhausted-error.js'
+import { PollingExhaustedError } from './next/polling-exhausted-error.js'
 
 /** Counts completed continuation calls within this invocation, including the initial call. */
 interface PollProgress {

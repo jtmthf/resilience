@@ -22,6 +22,7 @@ import {
   within,
 } from '../examples/policies.ts'
 import { readText } from '../examples/read-text.ts'
+import { waitForJob } from '../examples/wait-for-job.ts'
 
 const ada = { id: '42', name: 'Ada' }
 const answer = () => Response.json(ada)
@@ -280,4 +281,16 @@ it('lets one caller leave, and aborts the request when everyone has', async () =
   second.abort('Page closed')
   expect(requests.map((signal) => signal?.aborted)).toEqual([true])
   expect((await callers).map(({ status }) => status)).toEqual(['rejected', 'rejected'])
+})
+
+it('retries a failed job check and returns the finished job', async () => {
+  const done = { status: 'done' } as const
+  const check = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('temporarily unavailable'))
+    .mockResolvedValue(done)
+  const job = waitForJob(check, { id: 'job-42' })
+  await vi.advanceTimersByTimeAsync(100)
+  expect(await job).toBe(done)
+  expect(check).toHaveBeenCalledTimes(2)
 })

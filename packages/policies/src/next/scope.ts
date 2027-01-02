@@ -1,10 +1,6 @@
-import { createSubscriber } from '@resiliencejs/subscription'
 import type { Call, Failure } from './call.js'
+import { onExternalAbort } from './external-abort.js'
 import type { NativeSignal } from './host-types.js'
-
-const onExternalAbort = /* @__PURE__ */ createSubscriber<() => void>((handlers) => {
-  for (const handle of handlers) handle()
-})
 
 /** How many more times everything inside one entry into a retry can run the work, in total. */
 export interface Allowance {

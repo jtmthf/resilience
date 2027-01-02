@@ -1,7 +1,7 @@
 import { DrainController, Gate, Queue } from '@resiliencejs/admission'
 import { createCancellationScope } from '@resiliencejs/cancellation'
 import { execute } from '@resiliencejs/execution'
-import { timeout as limit } from '@resiliencejs/policies/next'
+import { poll, timeout as limit } from '@resiliencejs/policies/next'
 import { AsyncSignal, Condition, ResourcePool, Singleflight } from '@resiliencejs/sync'
 import { Duration, MonotonicInstant, WallClockInstant, type TimeSource } from '@resiliencejs/time'
 import { systemTimeSource } from '@resiliencejs/time/system'
@@ -92,3 +92,15 @@ systemTimeSource.monotonicNow().toTemporal()
 export const limited: Promise<Response> = limit('10s').run(({ signal }) =>
   fetch('https://example.com', { signal }),
 )
+
+export function pollWithSignal(callerSignal: AbortSignal): Promise<{ done: boolean }> {
+  return poll(
+    ({ signal }) =>
+      limit('1s').run(({ signal: checkSignal }) => ({ done: !checkSignal.aborted }), { signal }),
+    {
+      every: '1s',
+      until: (job) => job.done,
+      signal: callerSignal,
+    },
+  )
+}
