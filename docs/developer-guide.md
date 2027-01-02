@@ -133,7 +133,8 @@ slow producers down when consumers fall behind, or an
 [age](../fixtures/compat/tests/aging-example.ts), so that others get their turn. A
 [custom scheduler](../fixtures/compat/tests/schedule-example.ts) can also hold values back until later.
 [Fair sharing](../fixtures/compat/tests/fair-example.ts) lets tenants take turns, by weight. Values can
-[expire](../fixtures/compat/tests/expiration-example.ts) if nobody takes them in time, and so can waits. With a [capacity of zero](../fixtures/compat/tests/rendezvous-example.ts),
+[expire](../fixtures/compat/tests/expiration-example.ts) if nobody takes them in time, and so can waits. Watermarks
+[pause a source](../fixtures/compat/tests/backpressure-example.ts) before the queue is full. With a [capacity of zero](../fixtures/compat/tests/rendezvous-example.ts),
 it tells a producer once a consumer has taken the value.
 
 Prefer callback helpers. If you acquire a permit yourself, release it in `finally` or use

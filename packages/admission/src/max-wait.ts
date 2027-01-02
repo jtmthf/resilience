@@ -14,6 +14,15 @@ export interface QueueWaitOptions extends WaitOptions {
   readonly maxWait?: DurationInput | undefined
 }
 
+/** What a producer waits for, and what can end that wait. */
+export interface ReadinessOptions extends QueueWaitOptions {
+  /**
+   * What the next value will weigh, from 1, which is the default, to `capacity.weight`. Invalid for
+   * a queue without a `weight` function.
+   */
+  readonly weight?: number | undefined
+}
+
 /** The `maxWait` of one call. */
 class MaxWait implements WaitLimit {
   readonly deadline: Deadline

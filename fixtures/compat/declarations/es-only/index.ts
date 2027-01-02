@@ -461,6 +461,7 @@ export const enqueued: Promise<AcceptedItem | DiscardedItem> = queue.enqueue('a'
 export const dequeued: Promise<DequeuedItem<string | undefined>> = queue.dequeue(waitOptions)
 const limits: EnqueueOptions = { ...waitOptions, maxWait: '1s', item: { lifetime: '1m' } }
 export const expiring: Promise<AcceptedItem | DiscardedItem> = queue.enqueue('a', limits)
+export const ready: Promise<void> = queue.whenReady({ ...waitOptions, maxWait: '1s' })
 export const waitExpired: boolean = WaitExpiredError.is(expiring)
 // @ts-expect-error a deadline is an instant
 queue.tryEnqueue('a', { item: { deadline: '1m' } })

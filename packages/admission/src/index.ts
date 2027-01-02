@@ -12,7 +12,7 @@ export type {
   SchedulerFailure,
 } from './events.js'
 export type { EnqueueOptions, ItemLimits, TryEnqueueOptions } from './lifetime.js'
-export type { QueueWaitOptions } from './max-wait.js'
+export type { QueueWaitOptions, ReadinessOptions } from './max-wait.js'
 export type { OverflowAction, OverflowStrategy, QueueEntry, QueueOverflow } from './overflow.js'
 export type {
   ArrivalOrder,
@@ -36,3 +36,4 @@ export type {
 } from './results.js'
 export type { SchedulerView, QueueScheduler, ScheduleDecision, ScheduledEntry } from './schedule.js'
 export type { QueueIterator } from './waits.js'
+export type { QueueWatermarks, Watermarks } from './watermarks.js'

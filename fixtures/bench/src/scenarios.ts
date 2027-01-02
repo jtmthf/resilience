@@ -525,6 +525,27 @@ function drainExpiring(lifetimeOf: (each: Ranked) => string): Promise<string> {
   return Promise.resolve(last)
 }
 
+const markedQueue = new Queue<string>({ watermarks: { count: { high: 4, low: 1 } } })
+
+/** Fills a queue to its high mark and empties it, with callers that wait until it is ready again. */
+async function crossMarks(options?: WaitOptions): Promise<string> {
+  let last = ''
+  for (let round = 0; round < ITERATED / 4; round++) {
+    for (let index = 0; index < 4; index++) markedQueue.tryEnqueue(VALUE)
+    const ready = markedQueue.whenReady(options)
+    for (
+      let next = markedQueue.tryDequeue();
+      next.kind === 'item';
+      next = markedQueue.tryDequeue()
+    ) {
+      workCalls++
+      last = next.value
+    }
+    await ready
+  }
+  return last
+}
+
 /** The least code that makes producers wait: one place, and a list of values with their resolvers. */
 class HandWrittenFullQueue {
   #held: string | undefined
@@ -2433,6 +2454,16 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
     libraries: {
       resilience: passValue({ maxWait: '1m' }).consumer,
       'resilience (scope)': passValue({ maxWait: '1m', scope: liveScope }).consumer,
+    },
+  },
+  'queue-ready': {
+    description: 'Pass 1,000 values in batches of 4, waiting for readiness after each batch.',
+    expected: VALUE,
+    calls: ITERATED,
+    concurrency: 1,
+    libraries: {
+      resilience: (): Promise<string> => crossMarks(),
+      'resilience (signal)': (): Promise<string> => crossMarks({ signal: liveSignal }),
     },
   },
   'queue-scheduled': {
