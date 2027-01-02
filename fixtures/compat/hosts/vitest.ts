@@ -9,8 +9,8 @@ const include = [
   `${packages}/*.vitest.test.ts`,
 ]
 
-// Portable files already share one global on Bun, so they can share workers here too. Node.js keeps a
-// worker for each file because its retention tests need a heap of their own.
+// Portable files already share one global on Bun, and Vitest files restore what they stub, so Chromium and
+// Workers reuse workers between files. Node.js does not, because its retention tests need their own heap.
 const config: ViteUserConfig = defineConfig({
   test: {
     projects: [

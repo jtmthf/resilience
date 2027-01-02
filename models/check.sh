@@ -17,6 +17,10 @@ part=all
 if [[ ${1:-} == --small || ${1:-} == --large ]]; then
   part=${1#--}
   shift
+  if [[ $checker == tlc ]] || (($#)); then
+    echo '--small and --large take no configurations and work only with TLX' >&2
+    exit 2
+  fi
 fi
 
 check() {
@@ -25,8 +29,8 @@ check() {
   module=${name%%.*}
   # Use one worker for counterexamples. Large configurations check passing models.
   if [[ $name == *.large.cfg ]]; then workers=auto; fi
-  # Compiling the pool takes seconds. Only its sizing cases search for long enough to repay that.
-  if [[ $module == Pool && $name != *sizing.cfg ]]; then engine=-interp; fi
+  # Compiling the pool takes seconds, and no case searches for long enough to repay that.
+  if [[ $module == Pool ]]; then engine=-interp; fi
   if [[ $checker == tlx ]]; then
     output=$(cd "$dir" && tlx check "$module.tla" -workers "$workers" "$engine" -config "$name" 2>&1) || code=$?
   else
