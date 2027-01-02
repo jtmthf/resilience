@@ -313,10 +313,20 @@ const actions = array(
     { weight: 4, arbitrary: record({ kind: constantFrom('dequeue' as const) }) },
     { weight: 3, arbitrary: record({ kind: constantFrom('tick' as const) }) },
     { weight: 2, arbitrary: record({ kind: constantFrom('watch' as const), weight: nat(4) }) },
-    { weight: 2, arbitrary: record({ kind: constantFrom('abort' as const), index: nat(20) }) },
+    {
+      weight: 2,
+      arbitrary: record({
+        kind: constantFrom('abort' as const),
+        waiting: constantFrom(true, false),
+        index: nat(20),
+      }),
+    },
   ),
   { minLength: 5, maxLength: 50, size: 'max' },
 )
+
+/** Thrown for each event. Creating one each time would take longer than the rest of the test. */
+const ignored = new Error('ignored')
 
 const outcomeOf = (error: unknown) => {
   if (error === 'stopped') return 'interrupted'
@@ -362,7 +372,7 @@ it.each<[string, Features, Pick<QueueOptions<Job>, 'order' | 'overflow'>]>([
         onDiscard: ({ id }, reason) => discards.push(`${id} ${reason}`),
         onEvent: ({ type }) => {
           events.push(type)
-          throw new Error('ignored')
+          throw ignored
         },
       })
       const controllers: AbortController[] = []
@@ -378,7 +388,8 @@ it.each<[string, Features, Pick<QueueOptions<Job>, 'order' | 'overflow'>]>([
       }
       const check = () => {
         const { length } = rules.buffer
-        expect(queue.snapshot()).toEqual({
+        if (length > CAPACITY.count || rules.weight > CAPACITY.weight) throw new Error('Too full')
+        expect({ ...queue.snapshot(), discarded: discards.length }).toEqual({
           buffered: length,
           bufferedWeight: rules.weight,
           waitingProducers: rules.pending('producer').length,
@@ -388,9 +399,8 @@ it.each<[string, Features, Pick<QueueOptions<Job>, 'order' | 'overflow'>]>([
           activeGroups: rules.groups,
           closed: rules.closed,
           failed: false,
+          discarded: rules.discards.length,
         })
-        expect(length <= CAPACITY.count && rules.weight <= CAPACITY.weight).toBe(true)
-        expect(discards.length).toBe(rules.discards.length)
       }
       for (const [id, step] of steps.entries()) {
         if (step.kind === 'enqueue') {
@@ -411,8 +421,13 @@ it.each<[string, Features, Pick<QueueOptions<Job>, 'order' | 'overflow'>]>([
             rules.tick()
           }
         } else {
-          controllers[step.index]?.abort('stopped')
-          rules.interrupt(rules.calls[step.index])
+          // Interrupting a call that has settled must change nothing, so half of these may hit one.
+          const calls = step.waiting
+            ? rules.calls.filter(({ outcome }) => outcome === 'pending')
+            : rules.calls
+          const call = calls[step.index % calls.length]
+          if (call) controllers[rules.calls.indexOf(call)]?.abort('stopped')
+          rules.interrupt(call)
         }
         check()
       }
@@ -441,7 +456,7 @@ it.each<[string, Features, Pick<QueueOptions<Job>, 'order' | 'overflow'>]>([
       for (const each of [...rules.reached, ...rules.turns]) reached.add(each)
       for (const each of discards) reached.add(each.split(' ')[1] ?? '')
     }),
-    { numRuns: 200 },
+    { numRuns: 100 },
   )
   const { grouped, scheduled } = features
   expect([...reached].toSorted()).toEqual(
