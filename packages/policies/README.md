@@ -763,8 +763,8 @@ export function paymentsFrom(send: Send): Payments {
   `RejectedError`, which says that a piece refused to run the work, and a
   `RepeatPreventedError`. Those are never retried.
 - The next try starts after the delay even if one that timed out still runs. The first success wins,
-  including a late one, and the other tries are cancelled. With `overlap: false`, `retry` waits for
-  each try to stop instead, and uses its result if it succeeds after all. A hung try then holds up the
+  including a late one while a later try waits or runs, and the other tries are cancelled. With `overlap: false`, `retry` waits for
+  each try to stop instead, including the last, and uses its result if it succeeds after all. A hung try then holds up the
   call until a `timeout` around the `retry` ends it, or the caller does.
 - A `timeout` around a `retry` has the error of the last failed try as the `cause` of its
   `TimeoutError`, or no `cause` if none had failed.
@@ -773,7 +773,9 @@ export function paymentsFrom(send: Send): Payments {
 - A function that returns instead of throwing has not failed, so check the status of a `fetch` response
   and throw.
 
-Limit each try, so that one that hangs cannot hold up the call:
+Limit each try, so that one that hangs cannot hold up the call. A try that failed may still have
+changed something, so a service that receives writes, such as the bookings here, has to recognize a
+repeated request:
 
 ```ts
 import { policy, retry, timeout, TimeoutError } from '@resiliencejs/policies/next'
@@ -860,6 +862,10 @@ export function nextAddress(): Policy {
 A policy that a step runs itself, as in `custom((next) => other.run(next))`, starts a call of its own.
 It shares neither the limit nor `preventRetry()` with the list, so prefer to put `other` in the list. To
 retry only some calls, let a step before the `retry` call `preventRetry()` for the rest.
+
+After a timeout, `retry` uses a late success even through a step that passed the timeout on. The code
+of the step after `await next()` does not see that result, so check results inside the work. A step that
+throws an error of its own keeps the late success to itself.
 
 A context creates its members when they are read, so spreading it, as in `{ ...context }`, leaves
 them out. Pass `signal` itself. Once a step has returned its result, `next` refuses with a `StepEndedError`.

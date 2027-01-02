@@ -1,6 +1,6 @@
-import { CancellationError } from '@resiliencejs/cancellation'
 import { Countdown } from './countdown.js'
 import { InterruptibleRun } from './interruptible-run.js'
+import { OutstandingTries } from './outstanding-tries.js'
 import { RejectedError } from './rejected-error.js'
 import { RepeatPreventedError } from './repeat-prevented-error.js'
 import type { DelayAfter } from './retry-delay.js'
@@ -15,11 +15,6 @@ export interface RetryRules {
   readonly next: Enter
 }
 
-interface Try<T> {
-  readonly run: Run<T>
-  readonly scope: Scope<T>
-}
-
 // Retries without a delay give timers a turn this often, so that they can still end the call.
 const TRIES_PER_TURN = 64
 
@@ -30,23 +25,18 @@ export class RetryRun<T> implements Run<T>, Allowance {
   readonly #rules: RetryRules
   readonly #scope: Scope<T>
   readonly #delayAfter: DelayAfter
-  #latest: Try<T>
+  #latest: Run<T>
+  #latestScope: Scope<T>
   #latestError: unknown
-  /** Tries that may still run beside others, with how each ends. Created by the first failure. */
-  #outstanding: Map<Try<T>, Promise<PromiseSettledResult<T>>> | undefined
-  /** The first success of a try that had already failed for its caller. */
-  #late: PromiseFulfilledResult<T> | undefined
-  #isWon = false
-  /** Ends what the loop waits for. */
-  #onLate: ((value: T) => void) | undefined
-  /** Ends a pause that is only needed while earlier tries run. */
-  #onIdle: (() => void) | undefined
+  /** Created once a failed try may still run, which most never do. */
+  #outstanding: OutstandingTries<T> | undefined
 
   constructor(rules: RetryRules, scope: Scope<T>) {
     this.#rules = rules
     this.#scope = scope
     this.left = rules.retries
     this.#delayAfter = rules.startDelays()
+    this.#latestScope = this.#newScope()
     this.#latest = this.#start()
     this.result = this.#settle()
   }
@@ -55,118 +45,98 @@ export class RetryRun<T> implements Run<T>, Allowance {
     try {
       for (let count = 1; ; count += 1) {
         try {
-          return await (this.#isAnyRunning ? this.#firstSuccess() : this.#latest.run.result)
+          return await (this.#outstanding?.isAnyRunning === true
+            ? this.#outstanding.firstSuccess(this.#latest, this.#latestScope)
+            : this.#latest.result)
         } catch (error) {
           this.#latestError = error
-          this.#scope.failure = { error, order: (this.#scope.call.failures += 1) }
+          if (this.#scope.isCancellable) this.#scope.call.recordFailure(this.#scope, error)
           const goesOn = await this.#prepareNext(error, count)
-          if (this.#late) return this.#late.value
+          if (this.#outstanding?.late) return this.#outstanding.late.value
           if (!goesOn) throw error
         }
+        this.#latestScope = this.#newScope()
         this.#latest = this.#start()
       }
     } finally {
-      this.#scope.failure = undefined
+      this.#scope.call.failures?.delete(this.#scope)
     }
   }
 
-  #start(): Try<T> {
-    const { next } = this.#rules
+  #newScope(): Scope<T> {
     const scope = this.#scope.branch()
     scope.allowance = this
+    return scope
+  }
+
+  #start(): Run<T> {
+    const { next } = this.#rules
+    const scope = this.#latestScope
     // Nobody can interrupt a try unless something can cancel the call.
-    const run = this.#scope.isCancellable ? new InterruptibleRun(next, scope) : next(scope)
-    return { run, scope }
-  }
-
-  get #isAnyRunning(): boolean {
-    return this.#outstanding !== undefined && this.#outstanding.size > 0
-  }
-
-  /** Settles like the latest try, unless an earlier one succeeds before that. */
-  #firstSuccess(): Promise<T> {
-    const latest = this.#latest
-    return new Promise((resolve, reject) => {
-      this.#onLate = resolve
-      latest.run.result.then((value) => {
-        this.#win(latest)
-        resolve(value)
-      }, reject)
-      void this.#watch(latest)
-    })
+    return this.#scope.isCancellable ? new InterruptibleRun(next, scope) : next(scope)
   }
 
   /** Waits until the work can run again. Returns false if it must not, or need not. */
   async #prepareNext(error: unknown, count: number): Promise<boolean> {
+    if (!this.#canRepeat(error)) return false
+    if (this.#latest.mayStillRun) void this.#watchLatest()
     const { overlap, shouldRetry } = this.#rules
-    if (!this.#scope.isRepeatable || (overlap && this.left === 0)) return false
-    if (RejectedError.is(error) || RepeatPreventedError.is(error)) return false
-    void this.#watch(this.#latest)
-    const answer = shouldRetry?.(error) ?? true
-    if (!(typeof answer === 'boolean' ? answer : await this.#answerBeforeSuccess(answer)))
-      return false
-    if (!overlap) await this.#pause(undefined, { onlyWhileRunning: true })
+    if (shouldRetry && !(await this.#answerTo(shouldRetry(error)))) return false
+    if (!overlap && this.#isAnyRunning) await this.#pause(undefined, true)
     if (!this.#scope.takeRetry(this)) return false
     const delay = this.#delayAfter(error, count)
     if (delay === undefined) return false
-    if (delay > 0 || count % TRIES_PER_TURN === 0) await this.#pause(delay)
+    if (delay > 0 || count % TRIES_PER_TURN === 0) await this.#pause(delay, false)
     // Gives timers a turn, so that an earlier try that succeeds at this moment is heard first.
-    await this.#pause(0, { onlyWhileRunning: true })
+    if (this.#isAnyRunning) await this.#pause(0, true)
     // A pause ends early if the call is cancelled.
     return this.#scope.isRepeatable
   }
 
-  /** Learns how a try really ends. Its success counts even if its caller has given up on it. */
-  #watch(each: Try<T>): Promise<PromiseSettledResult<T>> {
-    this.#outstanding ??= new Map()
-    const known = this.#outstanding.get(each)
-    if (known) return known
-    const end = each.run.stopped.then((settlement) => {
-      this.#outstanding?.delete(each)
-      if (settlement.status === 'fulfilled') {
-        this.#late ??= settlement
-        this.#win(each)
-        this.#onLate?.(settlement.value)
-      }
-      if (!this.#isAnyRunning) this.#onIdle?.()
-      return settlement
-    })
-    this.#outstanding.set(each, end)
-    return end
+  #canRepeat(error: unknown): boolean {
+    if (!this.#scope.isRepeatable) return false
+    // The last try can still succeed late, and is waited for if tries must not overlap.
+    if (this.left === 0 && (this.#rules.overlap || !this.#latest.mayStillRun)) return false
+    return !RejectedError.is(error) && !RepeatPreventedError.is(error)
   }
 
-  /** Cancels every other try that can still be running. */
-  #win(winner: Try<T>): void {
-    if (this.#isWon) return
-    this.#isWon = true
-    const others = [...(this.#outstanding?.keys() ?? [])].filter((each) => each !== winner)
-    if (others.length === 0) return
-    const reason = new CancellationError('Another try has succeeded')
-    for (const { scope } of others) scope.cancel(reason)
+  /** What the application answers, unless an earlier try succeeds before that. */
+  #answerTo(answer: boolean | PromiseLike<boolean>): boolean | PromiseLike<boolean> {
+    if (typeof answer === 'boolean' || !this.#outstanding) return answer
+    return this.#outstanding.answerBeforeSuccess(answer)
   }
 
-  /** False once an earlier try has succeeded, because nobody needs the answer then. */
-  #answerBeforeSuccess(answer: PromiseLike<boolean>): Promise<boolean> {
-    return new Promise((resolve, reject) => {
-      this.#onLate = (): void => resolve(false)
-      answer.then(resolve, reject)
-    })
+  get #isAnyRunning(): boolean {
+    return this.#outstanding?.isAnyRunning === true
   }
 
-  /** Ends early if the call is cancelled, or once an earlier try has succeeded. */
-  async #pause(milliseconds: number | undefined, { onlyWhileRunning = false } = {}): Promise<void> {
-    if (this.#late || !this.#scope.isRepeatable) return
-    if (onlyWhileRunning && !this.#isAnyRunning) return
+  #watchLatest(): Promise<PromiseSettledResult<T>> {
+    this.#outstanding ??= new OutstandingTries()
+    return this.#outstanding.watch(this.#latest, this.#latestScope)
+  }
+
+  /**
+   * Waits for a time, if there is one, or only until no earlier try runs. Ends early if the call is
+   * cancelled, or once an earlier try has succeeded.
+   */
+  async #pause(milliseconds: number | undefined, onlyWhileRunning: boolean): Promise<void> {
+    if (this.#outstanding?.late || !this.#scope.isRepeatable) return
     const scope = this.#scope.branch()
     const { promise, resolve } = Promise.withResolvers<void>()
     const end = (): void => resolve()
     scope.onCancel(end)
-    this.#onLate = end
-    this.#onIdle = onlyWhileRunning ? end : undefined
+    if (this.#outstanding) {
+      this.#outstanding.onLate = end
+      this.#outstanding.onIdle = onlyWhileRunning ? end : undefined
+    }
     if (milliseconds !== undefined) scope.countdown = new Countdown(milliseconds, end)
     await promise
     scope.countdown?.stop()
     scope.detach()
+  }
+
+  get mayStillRun(): boolean {
+    return this.#isAnyRunning || this.#latest.mayStillRun
   }
 
   get stopped(): Promise<PromiseSettledResult<T>> {
@@ -175,16 +145,17 @@ export class RetryRun<T> implements Run<T>, Allowance {
 
   get released(): Promise<unknown> {
     return settled(this.result).then(() => {
-      const tries = [...(this.#outstanding?.keys() ?? []), this.#latest]
-      return Promise.all(tries.map(({ run }) => run.released))
+      // The latest can be among the others, and each can be asked only once.
+      const runs = new Set(this.#outstanding?.runs).add(this.#latest)
+      return Promise.all(Array.from(runs, ({ released }) => released))
     })
   }
 
   /** The error of a timeout says less than how the work behind it ended, which can be a success. */
   async #howItEnded(own: PromiseSettledResult<T>): Promise<PromiseSettledResult<T>> {
-    const latestEnd = await this.#watch(this.#latest)
-    if (this.#outstanding) await Promise.all(this.#outstanding.values())
+    const latestEnd = await this.#watchLatest()
+    await this.#outstanding?.allStopped()
     if (own.status === 'fulfilled' || own.reason !== this.#latestError) return own
-    return this.#late ?? latestEnd
+    return this.#outstanding?.late ?? latestEnd
   }
 }

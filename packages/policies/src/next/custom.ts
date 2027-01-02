@@ -34,6 +34,9 @@ export interface StepContext extends WorkContext {
 /**
  * A step of your own. It decides when to call `next`, how often and what to do with the result.
  *
+ * A step that only passes a timeout on also passes on the late success behind it. What the step does
+ * with a result is then skipped, so check results inside the work.
+ *
  * ```ts
  * const logged = custom(async (next) => {
  *   const startedAt = performance.now()
@@ -87,6 +90,11 @@ class StepRun<T> implements Run<T> {
     } finally {
       this.isOver = true
     }
+  }
+
+  /** A step can return before what it started, which would be slow to find out. */
+  get mayStillRun(): boolean {
+    return this.#runs.length > 0
   }
 
   get stopped(): Promise<PromiseSettledResult<T>> {

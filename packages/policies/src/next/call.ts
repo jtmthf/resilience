@@ -7,12 +7,23 @@ export interface WorkContext {
   readonly signal: NativeSignal
 }
 
+/** Why a retry has yet to succeed. */
+export interface Failure {
+  readonly error: unknown
+  /** Counts up within a call, so that concurrent retries can be compared. */
+  readonly order: number
+}
+
 /** What all tries of one call share. */
 export class Call<T> {
   readonly #work: (context: WorkContext) => Promise<T>
   retryPrevented: boolean
-  /** How many tries have failed, which puts the failures of concurrent retries in order. */
-  failures = 0
+  /**
+   * The latest failure of each retry that goes on, by its scope. Kept here because most calls never
+   * fail, and a field would make every scope larger.
+   */
+  failures: Map<object, Failure> | undefined
+  #failureCount = 0
   #latest: Promise<T> | undefined
   #operation: object | undefined
 
@@ -37,6 +48,13 @@ export class Call<T> {
     } catch (error) {
       return Promise.reject(error)
     }
+  }
+
+  /** Replaces the earlier failure of the same retry. */
+  recordFailure(retry: object, error: unknown): void {
+    this.failures ??= new Map()
+    this.#failureCount += 1
+    this.failures.set(retry, { error, order: this.#failureCount })
   }
 
   /** Created when something first keys its state by the call. */

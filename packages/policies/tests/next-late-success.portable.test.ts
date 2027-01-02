@@ -184,3 +184,31 @@ it('runs once with retry: false, and then reports the timeout', () =>
     await time.advance(9_000)
     expect(starts).toEqual([0])
   }))
+
+it('uses a late success in the same moment that a later try fails', () =>
+  withVirtualTime(async (time) => {
+    for (let turns = -20; turns <= 20; turns += 1) {
+      const tries = [Promise.withResolvers<string>(), Promise.withResolvers<string>()] as const
+      let calls = 0
+      const work = () => {
+        calls += 1
+        return tries[calls - 1]?.promise ?? 'paid by 3'
+      }
+      // Nobody answers after the second try.
+      const shouldRetry = (error: unknown) =>
+        TimeoutError.is(error) || new Promise<boolean>(() => {})
+      const list = policy(retry({ delay: '0s', shouldRetry }), timeout('1s'))
+      let result: string | undefined
+      void list.run(work).then((value) => (result = value))
+      await time.advance(1_000)
+      expect(calls).toBe(2)
+      const succeed = () => tries[0].resolve('paid by 1')
+      const fail = () => tries[1].reject(new Error('declined 2'))
+      const [first, second] = turns < 0 ? [succeed, fail] : [fail, succeed]
+      first()
+      for (let turn = 0; turn < Math.abs(turns); turn += 1) await Promise.resolve()
+      second()
+      await time.advance(0)
+      expect([turns, result]).toEqual([turns, 'paid by 1'])
+    }
+  }))

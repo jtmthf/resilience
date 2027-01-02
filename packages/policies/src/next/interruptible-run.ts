@@ -33,6 +33,10 @@ export class InterruptibleRun<T> implements Run<T> {
     this.#scope.cancel(reason)
   }
 
+  get mayStillRun(): boolean {
+    return this.#scope.cancellation !== undefined || this.#inner.mayStillRun
+  }
+
   get stopped(): Promise<PromiseSettledResult<T>> {
     return this.#inner.stopped
   }

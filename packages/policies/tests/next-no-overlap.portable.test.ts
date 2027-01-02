@@ -127,3 +127,12 @@ it('goes on without a pause after tries that have stopped', () =>
     expect(await result).toBe('paid by 3')
     expect(starts).toEqual([0, 1_000, 2_000])
   }))
+
+it('does not ask whether to go on once the last try has failed and stopped', async () => {
+  let asked = 0
+  const shouldRetry = () => (asked += 1) > 0
+  const list = retry({ retries: 0, overlap: false, shouldRetry })
+  const error = new Error('down')
+  expect(await caught(list.run(() => Promise.reject(error)))).toBe(error)
+  expect(asked).toBe(0)
+})

@@ -40,19 +40,19 @@ Keep the default unless you know better. When a service goes down, all its calle
 
 ## After a timeout
 
-Put a `timeout` after `retry`, and a try that hangs is followed by the next one. The first success wins, even if it comes from a try that had already timed out. The other tries are cancelled.
+Put a `timeout` after `retry`, and a try that hangs is followed by the next one. While `retry` waits or runs another try, the first success wins, even if it comes from one that had already timed out. The other tries are cancelled. When the last try fails, you get its error at once.
 
 Some work keeps running after its `signal` aborts, such as a request that the server has already accepted. Use `overlap: false` when two of them must not run at the same time:
 
 <include>../../examples/policies.ts#no-overlap</include>
 
-Each try has five seconds to answer. After that, `retry` waits until the work has really stopped. If it succeeds after all, you get that result and nothing is sent again. The `timeout` around the retry limits the whole wait.
+Each try has five seconds to answer. After that, `retry` waits until the work has really stopped. If it succeeds after all, you get that result and nothing is sent again. This includes the last try. The `timeout` around the retry limits the whole wait.
 
-| A try times out and then | By default                                       | With `overlap: false`                     |
-| ------------------------ | ------------------------------------------------ | ----------------------------------------- |
-| Succeeds late            | You get its result, unless another try was first | You get its result                        |
-| Fails late               | The next try keeps to its usual delay            | The next try starts after the usual delay |
-| Never stops              | The next try starts after the usual delay        | The outer `timeout` ends the call         |
+| A try times out and then | By default                                    | With `overlap: false`                     |
+| ------------------------ | --------------------------------------------- | ----------------------------------------- |
+| Succeeds late            | You get its result, if the call has not ended | You get its result                        |
+| Fails late               | The next try keeps to its usual delay         | The next try starts after the usual delay |
+| Never stops              | The next try starts after the usual delay     | The outer `timeout` ends the call         |
 
 ## What is never retried
 

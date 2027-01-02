@@ -10,7 +10,7 @@ export interface RetryOptions {
   /**
    * Whether to run the work again after this error. By default, always. Never asked about a
    * `RejectedError` or `RepeatPreventedError`, which end the call. With no retries left, asked only
-   * if `overlap` is false, because the last try can still succeed late.
+   * if `overlap` is false, and the last try may still run, because it can succeed late.
    */
   readonly shouldRetry?: ((error: unknown) => boolean | PromiseLike<boolean>) | undefined
   /**

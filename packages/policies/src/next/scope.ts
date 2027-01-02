@@ -1,5 +1,5 @@
 import { createSubscriber } from '@resiliencejs/subscription'
-import type { Call } from './call.js'
+import type { Call, Failure } from './call.js'
 import type { NativeSignal } from './host-types.js'
 
 const onExternalAbort = /* @__PURE__ */ createSubscriber<() => void>((handlers) => {
@@ -9,13 +9,6 @@ const onExternalAbort = /* @__PURE__ */ createSubscriber<() => void>((handlers) 
 /** How many more times everything inside one entry into a retry can run the work, in total. */
 export interface Allowance {
   left: number
-}
-
-/** Why a retry has yet to succeed. */
-export interface Failure {
-  readonly error: unknown
-  /** Counts up within a call. */
-  readonly order: number
 }
 
 /**
@@ -37,8 +30,6 @@ export class Scope<T> {
   countdown: { stop(): void } | undefined
   /** That of the nearest retry outside. Without one, nothing counts. */
   allowance: Allowance | undefined
-  /** That of the latest failed try, while a retry in this scope goes on. */
-  failure: Failure | undefined
 
   constructor(call: Call<T>, parent?: Scope<T>) {
     this.call = call
@@ -89,7 +80,8 @@ export class Scope<T> {
 
   /** What a timeout of this scope would interrupt: the latest failure of the outermost retry. */
   get latestFailure(): Failure | undefined {
-    if (this.failure || !this.#branches) return this.failure
+    const own = this.call.failures?.get(this)
+    if (own || !this.call.failures || !this.#branches) return own
     let latest: Failure | undefined
     for (const { latestFailure } of this.#branches) {
       if (latestFailure && latestFailure.order > (latest?.order ?? 0)) latest = latestFailure

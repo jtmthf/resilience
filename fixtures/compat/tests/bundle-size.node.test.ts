@@ -41,12 +41,12 @@ const nextEntryPoint = '@resiliencejs/policies/next'
 const nextLimits: typeof limits = [
   [0.5, 'TimeoutError StepEndedError RejectedError RepeatPreventedError'],
   [2, 'policy'],
-  [2.25, 'custom'],
-  [2.75, 'timeout'],
+  [2.5, 'custom'],
+  [3, 'timeout'],
   // Over its budget of 2.5: reading exact durations takes 0.5, and using late successes, with tries
-  // that can overlap or not, takes 0.45. Delays from a schedule, refusals and the shared allowance
+  // that can overlap or not, takes 0.7. Delays from a schedule, refusals and the shared allowance
   // take the rest.
-  [3.75, 'retry'],
+  [4, 'retry'],
 ]
 const limitsOf = (entryPoint: string) => (entryPoint === nextEntryPoint ? nextLimits : limits)
 const namesIn = (rows: typeof limits) => rows.flatMap(([, names]) => names.split(' '))
@@ -110,9 +110,9 @@ it.each(entryPoints)('keeps each import from %s small', { timeout }, async (entr
 })
 
 it('shares most of its code between the pieces of a list', { timeout }, async () => {
-  // The budget is 3. Reading exact durations takes 0.5, and late successes take 0.45.
+  // The budget is 3. Reading exact durations takes 0.5, and late successes take 0.7.
   const name = 'policy, retry, timeout'
-  expect(await kilobytesOf({ name, entryPoint: nextEntryPoint })).toBeLessThan(4)
+  expect(await kilobytesOf({ name, entryPoint: nextEntryPoint })).toBeLessThan(4.25)
 })
 
 it('limits each export once and nothing else', async () => {
