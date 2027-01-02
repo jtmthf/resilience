@@ -381,3 +381,35 @@ Compile against built exports in the compatibility fixtures across Node.js, Chro
 Bun and Deno. Check pipeline inference across supported compiler versions there. Keep ordinary rejected
 usage in package type tests and verify packed identities separately. Run the
 [overload workloads](phase-6.md#verification) separately from performance measurements.
+
+## Standalone concurrency and task pools
+
+Nothing in this section is available yet. The [policy API spec](https://github.com/jtmthf/resilience/issues/296) replaces the policies, pipelines and execution handles in the examples above, so adapt those before building on them.
+
+```ts
+const limit = concurrency(5)
+const user = await limit.run(({ signal }) => fetchUser(id, signal))
+
+const getUser = limit.wrap(({ signal }, id: string) => fetchUser(id, signal))
+const getAccount = limit.wrap(({ signal }, id: string) => fetchAccount(id, signal))
+```
+
+All three share five places. Calls [wait by default](adr/0035-wait-by-default-when-a-limit-is-full.md), alone and inside a policy. `concurrency(5, { maxWaiting: 100 })` bounds the calls that wait.
+
+### Task pool responsibilities
+
+Use task pool as the working term for the owner of submitted work. The public name remains open. [ADR 0038](adr/0038-separate-submission-from-execution.md) records the boundary.
+
+A pool owns the backlog and can be reused across independent submissions. It starts a job only when a place is free, so that wait falls outside any timeout in the job's own policy. A [task group](../packages/sync/src/task-group.ts) starts children immediately and closes on join, while a pool needs deferred starts and repeated waits for idle. Like a task group, it delivers each result promptly and holds capacity until the work has stopped.
+
+Expose active and pending counts. Resizing to zero pauses new starts and shrinking preserves running work. Keep `cancelPending()` separate from cooperative `cancelRunning()`. A reusable `onIdle()` waits without closing admission. Permanent `close()` lets accepted calls finish under [ADR 0036](adr/0036-drain-accepted-calls-on-scheduler-close.md). Closing while paused needs an explicit rule.
+
+## Collection workloads
+
+Start with mapping and iteration. Provide separate collecting and streaming calls over lazy synchronous and asynchronous sources. Require a finite positive local concurrency limit, a shared limiter, or both. A local limit can restrict one batch within a shared allowance. Compose resilience per item through wrapped functions and preserve tracking through quiescence.
+
+Deliver results in input order by default, with completion order available. Follow [ADR 0037](adr/0037-bound-outstanding-inputs.md) for intake. A collecting call accumulates the output array even when intake is bounded.
+
+Fail fast by default. Report the failure promptly, stop intake, close the source where supported, cancel this mapping's pending work and request cooperative cancellation of its running work. Early consumer exit initiates the same cleanup. Other mappings using a shared limiter keep running. Also support finishing with aggregated failures or delivering individual outcomes.
+
+Consider filtering, finding, predicate checks and running collections of functions as further workloads. Names, package placement and delivery phase remain open.
