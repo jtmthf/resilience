@@ -336,7 +336,7 @@ A **Handoff** directly from a producer to a consumer, for which either waits. Bo
 Feedback that slows or pauses intake as a queue fills or **Outstanding inputs** reach their bound. Readiness to resume carries no reservation of capacity.
 
 **Readiness**:
-The state of a queue that would accept a value of a given **Weight** now and has not paused intake. It is advice that can be outdated by the time a producer acts on it.
+The state of a queue that has space for a value of a given **Weight** now, without an **Eviction**, and has not paused intake. A queue without a buffer has space while a consumer waits. It is advice that can be outdated by the time a producer acts on it.
 
 **Watermark**:
 A level of count or **Weight** at which a queue asks producers to pause or to resume. Intake pauses at a high one and resumes only once the queue is down to the low one. It refuses nothing, unlike the **Queue capacity**.

@@ -1,8 +1,9 @@
 import type { QueueBounds } from './bounds.js'
 import type { Diagnostics } from './diagnostics.js'
 import type { ItemBuffer } from './item-buffer.js'
+import type { QueueOptions } from './options.js'
 import type { ReadinessWait, Waits } from './waits.js'
-import { IntakeMarks, type MarkOptions } from './watermarks.js'
+import { IntakeMarks } from './watermarks.js'
 
 const nothing = (): void => {}
 
@@ -24,9 +25,11 @@ export class Backpressure<T> {
   #lightest = Infinity
 
   /** @throws {TypeError | RangeError} if the watermarks are invalid. */
-  constructor(parts: BackpressureParts<T>, options: MarkOptions) {
+  constructor(parts: BackpressureParts<T>, { watermarks, weight }: QueueOptions<T>) {
     this.#parts = parts
-    this.#marks = options.watermarks && new IntakeMarks(options, parts.bounds)
+    this.#marks =
+      watermarks &&
+      new IntakeMarks(watermarks, { bounds: parts.bounds, weighed: weight !== undefined })
   }
 
   /**
@@ -49,7 +52,7 @@ export class Backpressure<T> {
     return this.#reported || this.#parts.waits.readiness.first !== undefined
   }
 
-  /** Whether an open queue would accept a value of this weight now and does not ask producers to pause. */
+  /** Whether an open queue has space for a value of this weight, evicting none, and intake is not paused. */
   isReady(weight: number): boolean {
     const { bounds, buffer, waits } = this.#parts
     if (waits.producers.first !== undefined) return false

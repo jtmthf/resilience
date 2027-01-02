@@ -204,13 +204,14 @@ resumes. Allow producers to pause at a high watermark and resume at a low waterm
 independently. Express capacity and watermarks in item count, aggregate weight or both. Items weigh one by
 default. Reject an item immediately if its weight can never fit.
 
-`whenReady` waits until an immediate enqueue of the given weight would succeed and intake is not paused. It tells
+`whenReady` waits until there is space for an item of the given weight, without an eviction, and intake is not paused. It tells
 every caller whose item would fit at the same time. Its callers hold no item, so they take no place among the waiting
 producers, who come first, and the limit on those does not apply. A rendezvous queue is ready while a consumer waits.
 
 Each measure has its own pair of marks, `watermarks: { count: { high, low } }`, so that a high mark without a low one
 cannot be written. Marks combine like this: intake pauses when either level reaches its high mark and resumes once
-both are down to their low ones. A high mark can equal the capacity but not exceed it, because it could never be reached.
+both are down to their low ones. A high mark can equal the capacity but not exceed it, because it could never be reached. Every item
+weighs at least one, so a weight limit also bounds the count, and a count limit bounds the weight of unweighed items.
 
 The queue judges both as the last step of a delivery. Space that a waiting producer takes at once, an eviction or an
 item that goes straight to a consumer is therefore no reason to resume or to pause. Snapshots go by the current

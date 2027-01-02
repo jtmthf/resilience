@@ -866,7 +866,8 @@ between it stays as it was, so a source is not stopped and started for every val
 
 - Set marks for the `count`, the `weight` or both. With both, intake pauses as soon as either is high and resumes
   once both are low.
-- The marks refuse nothing. Only the `capacity` does, and a `high` mark can be at most that. Leave space above it for
+- The marks refuse nothing. Only the `capacity` does, and a `high` mark that it keeps out of reach is refused
+  with a `RangeError`. Every value weighs at least 1, so `capacity.weight` also limits the count. Leave space above it for
   values that are on their way when the source pauses. Marks also work without a capacity.
 - `onEvent` receives `intake.paused` and `intake.resumed`, and `snapshot().intakePaused` tells which applies now.
 - An observer that enqueues values itself has to check `snapshot().intakePaused` before each of them, because it
@@ -882,7 +883,7 @@ between it stays as it was, so a source is not stopped and started for every val
 - It accepts a `signal`, a `scope` and a `maxWait`. That of the `enqueue()` that follows starts anew. To limit both
   together, give them the same `scope` with a deadline.
 - It rejects with a `ClosedError` once the queue is closed, and with the error of a [scheduler](#scheduling-by-your-own-rules)
-  that failed. Neither queue reports `intake.resumed` afterwards, because it would refuse every value.
+  that failed. There is no `intake.resumed` after either, because the queue refuses every value.
 - `waiters.producers` does not limit these waits, because they hold no value that the queue could count.
   `snapshot().waitingForReadiness` tells how many there are.
 - [Without a buffer](#handing-values-over-directly), the queue is ready while a consumer waits. `watermarks` are
