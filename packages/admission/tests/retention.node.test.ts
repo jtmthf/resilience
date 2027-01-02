@@ -248,3 +248,49 @@ it.each(['told', 'interrupted'] as const)(
     expect([signal.aborted, scope.signal.aborted]).toEqual([false, false])
   },
 )
+
+it.each(['close', 'dispose'] as const)(
+  'releases producers that gave up or met %s() under backpressure while the queue and sources live on',
+  async (end) => {
+    const clock = createVirtualClock()
+    const queue = new Queue<{ readonly rank: number }>({
+      capacity: { count: 8 },
+      waiters: { producers: 200 },
+      watermarks: { count: { high: 6, low: 2 } },
+      order: { fairBy: ({ rank }) => rank % 3, priority: ({ rank }) => rank, ageByOneEvery: '1s' },
+      time: clock,
+    })
+    const controllers = Array.from({ length: 200 }, () => new AbortController())
+    const references: WeakRef<object>[] = []
+    const track = (wait: Promise<unknown>) => {
+      wait.catch(() => {})
+      references.push(new WeakRef(wait))
+    }
+    const produce = (rank: number, signal: AbortSignal) => {
+      const value = { rank }
+      references.push(new WeakRef(value))
+      track(queue.enqueue(value, { signal, item: { lifetime: Duration.seconds(1 + (rank % 5)) } }))
+      track(queue.whenReady({ signal }))
+    }
+    for (const [rank, { signal }] of controllers.entries()) produce(rank, signal)
+    expect(queue.snapshot()).toMatchObject({
+      buffered: 8,
+      waitingProducers: 192,
+      waitingForReadiness: 195,
+      intakePaused: true,
+    })
+    for (const [index, controller] of controllers.entries()) if (index % 2 === 0) controller.abort()
+    clock.advanceBy(Duration.seconds(2))
+    queue[end]()
+    while (queue.tryDequeue().kind === 'item');
+    expect(await countRetained(references)).toBeLessThanOrEqual(2)
+    expect(clock.pendingTimerCount).toBe(0)
+    expect(queue.snapshot()).toMatchObject({
+      buffered: 0,
+      waitingProducers: 0,
+      waitingForReadiness: 0,
+      activeGroups: 0,
+    })
+    expect(controllers.filter(({ signal }) => signal.aborted).length).toBe(100)
+  },
+)
