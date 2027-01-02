@@ -1,9 +1,7 @@
 import { createVirtualClock } from '@resiliencejs/time/testing'
 import { describe, expect, it } from '@fixture/test-runner'
 import { Shutdown, type ShutdownEvent, type ShutdownStage } from '../src/index.js'
-import { controlled } from './shutdown-components.js'
-
-const budgets = { grace: '10s', cancellationWait: '2s' } as const
+import { budgets, controlled } from './shutdown-components.js'
 
 function describeEvent(event: ShutdownEvent): string {
   if (event.type === 'component.failed')
@@ -51,6 +49,15 @@ describe('the events of a shutdown', () => {
       'component.stopped database',
       'shutdown.completed 1',
     ])
+  })
+
+  it('arrive before anyone can learn of the change in another way', async () => {
+    const jobs = controlled()
+    const { log, shutdown } = observed([{ jobs }])
+    void shutdown.run()
+    const seen = shutdown.quiescence.then(() => [...log])
+    jobs.finish()
+    expect((await seen).slice(2)).toEqual(['component.stopped jobs', 'shutdown.completed 0'])
   })
 
   it.each([

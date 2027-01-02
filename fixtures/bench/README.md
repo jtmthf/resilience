@@ -49,7 +49,7 @@ an estimate from a separate run with a larger young generation.
     `flight-unique` passes it the same new object as the others.
 - `queue-buffered` and `queue-handoff` compare with a hand-written pair of lists, whose consumers cannot leave.
   `queue-iterate` compares with a minimal async iterator over an array, and `queue-full` with lists whose producers
-  cannot leave either. `queue-rendezvous`, `queue-overflow`, `queue-ordered`, `queue-fair`, `queue-expiring`, `queue-composed`, `queue-max-wait`, `queue-ready`, `queue-scheduled`, `drain-register` and `drain-cycle` measure Resilience alone.
+  cannot leave either. `queue-rendezvous`, `queue-overflow`, `queue-ordered`, `queue-fair`, `queue-expiring`, `queue-composed`, `queue-max-wait`, `queue-ready`, `queue-scheduled`, `drain-register`, `drain-cycle` and `shutdown` measure Resilience alone.
 - `recovery` runs 1,000 operations at once, because one alone would mostly measure its 1 ms timers.
   Its time per operation is throughput, not latency.
 - The rows marked `list` use `@resiliencejs/policies/next`, which will replace the kernel behind the other

@@ -1,3 +1,5 @@
+export const budgets = { grace: '10s', cancellationWait: '2s' } as const
+
 /** A component that stops when told to, and counts the calls it receives. */
 export class Controlled {
   readonly #work = Promise.withResolvers<void>()

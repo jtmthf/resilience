@@ -26,6 +26,8 @@ export class Participant<Name extends string> {
   progress: 'waiting' | 'stopping' | 'stopped' = 'waiting'
   /** Calls that have yet to end. A cancellation can use the same resources as what it cancels. */
   calls = 0
+  /** Whether it was asked to cancel, which happens once. */
+  cancelled = false
 
   /** @throws {TypeError} if the component cannot be stopped. */
   constructor(name: Name, component: ShutdownComponent) {
@@ -59,6 +61,11 @@ export function participantsOf<Name extends string>(
   const names = new Set<string>()
   return stages
     .map((stage) => {
+      const given: unknown = stage
+      // A function or a list has no names, so its components would go unnoticed.
+      if (typeof given !== 'object' || given === null || Array.isArray(given)) {
+        throw new TypeError('Expected a stage to be an object with a name for each component')
+      }
       const participants: Participant<Name>[] = []
       for (const name in stage) {
         const component = stage[name]

@@ -4,9 +4,8 @@ import { createVirtualClock } from '@resiliencejs/time/testing'
 import { describe, expect, it } from '@fixture/test-runner'
 import { Shutdown, ShutdownError, type ShutdownReport } from '../src/index.js'
 import { lateScope } from './late-clock.js'
-import { controlled, started } from './shutdown-components.js'
+import { budgets, controlled, started } from './shutdown-components.js'
 
-const budgets = { grace: '10s', cancellationWait: '2s' } as const
 const reasonOf = (wait: Promise<unknown>) =>
   wait.then(
     () => 'fulfilled',

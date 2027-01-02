@@ -57,8 +57,11 @@ it('keeps the promises of models/shutdown/Shutdown.tla', async () => {
         for (const [other, stage] of stageOf)
           if (stage < (stageOf.get(name) ?? 0)) expect(isStopped(other)).toBe(true)
         expect(calls.some((call) => call.name === name && call.during === during)).toBe(false)
-        // CancelledAfterGrace.
-        if (during === 'cancel') expect(elapsed).toBeGreaterThan(0)
+        // CancelledAfterGrace, and never before it was asked to stop.
+        if (during === 'cancel') {
+          expect(elapsed).toBeGreaterThan(0)
+          expect(calls.some((call) => call.name === name && call.during === 'stop')).toBe(true)
+        }
         const { promise, resolve, reject } = Promise.withResolvers<void>()
         const call: Call = {
           name,
@@ -66,7 +69,7 @@ it('keeps the promises of models/shutdown/Shutdown.tla', async () => {
           settled: false,
           settle: (fails) => {
             call.settled = true
-            const error = `${name} ${during}`
+            const error = new Error(`${name} ${during}`)
             if (fails) errors.push({ component: name, during, error })
             if (fails) reject(error)
             else resolve()
@@ -76,7 +79,7 @@ it('keeps the promises of models/shutdown/Shutdown.tla', async () => {
         if (how === 'later') return promise
         promise.catch(() => {})
         call.settle(how === 'throws')
-        if (how === 'throws') throw `${name} ${during}` as unknown as Error
+        if (how === 'throws') throw new Error(`${name} ${during}`)
         return undefined
       }
 

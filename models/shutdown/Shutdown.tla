@@ -197,8 +197,8 @@ CancelledAfterGrace ==
   /\ phase \in {"ready", "stopping"} => \A c \in Components : cancel[c] = "none"
   /\ Expired => \A c \in Components : stop[c] = "running" => cancel[c] # "none"
 
-\* The shutdown is complete exactly when every component has finished.
-CompleteIsIdle == phase = "complete" <=> final # Nothing
+\* The shutdown is complete exactly when it has its final report, and then every component has finished.
+CompleteHasReport == phase = "complete" <=> final # Nothing
 CompleteIsFinished == final # Nothing => Busy = {} /\ Unstarted = {}
 
 \* Every failure is collected, including those that came after an incomplete report.

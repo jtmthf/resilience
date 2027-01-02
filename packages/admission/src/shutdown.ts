@@ -37,8 +37,8 @@ export interface ShutdownOptions<Name extends string = string> {
 
 /**
  * Stops the components of an application once, in stages, and reports what is left if that takes too
- * long. Nothing in a later stage is asked to stop while an earlier one is still running, even after
- * the report, so a resource never closes while it is in use.
+ * long. Nothing in a later stage is asked to stop until every `stop` of the earlier ones has settled,
+ * even after the report, so that a resource does not close while it is in use.
  *
  * It does not listen for host signals or end the process. Declared with `await using`, it runs at the
  * end of the block, which then throws a {@link ShutdownError} unless every component stopped in time
@@ -131,7 +131,7 @@ export class Shutdown<Name extends string = string> {
       return Promise.reject(error)
     }
     this.#state = 'stopping'
-    this.#record({ type: 'shutdown.started' })
+    this.#events?.hold({ type: 'shutdown.started' })
     this.#beginNextStage()
     // The shutdown can already be complete. Its event handler must come too late to interrupt this wait.
     const wait = this.#wait(options)
@@ -159,7 +159,7 @@ export class Shutdown<Name extends string = string> {
     this.#busy = stage.length
     for (const participant of stage) {
       participant.progress = 'stopping'
-      this.#record({ type: 'component.stopping', component: participant.name })
+      this.#events?.hold({ type: 'component.stopping', component: participant.name })
       this.#call(participant, 'stop')
     }
     if (this.#state === 'cancelling' || this.#state === 'incomplete') this.#cancel(stage)
@@ -167,7 +167,9 @@ export class Shutdown<Name extends string = string> {
 
   #cancel(stage: readonly Participant<Name>[]): void {
     for (const participant of stage) {
-      if (participant.progress === 'stopping') this.#call(participant, 'cancel')
+      if (participant.progress !== 'stopping' || participant.cancelled) continue
+      participant.cancelled = true
+      this.#call(participant, 'cancel')
     }
   }
 
@@ -176,15 +178,21 @@ export class Shutdown<Name extends string = string> {
     const fail = (error: unknown): void => {
       const failure = Object.freeze({ component: participant.name, during, error })
       this.#failures.push(failure)
-      this.#record({ type: 'component.failed', ...failure })
+      this.#events?.hold({ type: 'component.failed', ...failure })
       this.#endCall(participant)
+    }
+    // Events go out in the same turn, before anyone who waits for the change can go on.
+    const settle = (end: () => void): void => {
+      end()
+      this.#events?.flush()
     }
     try {
       const result = participant.call(during)
       if (result !== undefined) {
-        void Promise.resolve(result)
-          .then(() => this.#endCall(participant), fail)
-          .then(() => this.#events?.flush())
+        void Promise.resolve(result).then(
+          () => settle(() => this.#endCall(participant)),
+          (error: unknown) => settle(() => fail(error)),
+        )
         return
       }
     } catch (error) {
@@ -197,14 +205,14 @@ export class Shutdown<Name extends string = string> {
   #endCall(participant: Participant<Name>): void {
     if (--participant.calls > 0) return
     participant.progress = 'stopped'
-    this.#record({ type: 'component.stopped', component: participant.name })
+    this.#events?.hold({ type: 'component.stopped', component: participant.name })
     if (--this.#busy === 0) this.#beginNextStage()
   }
 
   #endGrace(): void {
     if (this.#state !== 'stopping') return
     this.#state = 'cancelling'
-    this.#record({ type: 'shutdown.cancelling' })
+    this.#events?.hold({ type: 'shutdown.cancelling' })
     let failure: { readonly error: unknown } | undefined
     try {
       this.#timer = this.#time.schedule(this.#cancellationWait, () => this.#endWait())
@@ -213,7 +221,7 @@ export class Shutdown<Name extends string = string> {
     }
     this.#cancel(this.#stages[this.#stage] ?? [])
     if (failure !== undefined) {
-      this.#record({ type: 'timer.failed', ...failure })
+      this.#events?.hold({ type: 'timer.failed', ...failure })
       this.#endWait()
     }
     this.#events?.flush()
@@ -228,7 +236,7 @@ export class Shutdown<Name extends string = string> {
       waiting: Object.freeze(this.#names('waiting')),
       failures: Object.freeze([...this.#failures]),
     })
-    this.#record({ type: 'shutdown.incomplete', report })
+    this.#events?.hold({ type: 'shutdown.incomplete', report })
     this.#tell(report)
     this.#events?.flush()
   }
@@ -244,7 +252,7 @@ export class Shutdown<Name extends string = string> {
       kind: 'complete',
       failures: Object.freeze([...this.#failures]),
     })
-    this.#record({ type: 'shutdown.completed', report })
+    this.#events?.hold({ type: 'shutdown.completed', report })
     this.#quiescence.resolve(report)
     if (this.#report === undefined) this.#tell(report)
   }
@@ -260,10 +268,5 @@ export class Shutdown<Name extends string = string> {
       .flat()
       .filter((participant) => participant.progress === progress)
       .map(({ name }) => name)
-  }
-
-  /** Keeps an event, if anyone receives it, until the change that caused it is over. */
-  #record(event: ShutdownEvent<Name>): void {
-    this.#events?.hold(event)
   }
 }

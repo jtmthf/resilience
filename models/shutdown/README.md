@@ -21,7 +21,7 @@ The last component of a stage begins the next stage in the same step. The report
 | `Interrupt` | A signal, cancellation or deadline ends one wait                                                        |
 | `Leave`     | The caller's continuation runs in a later microtask                                                     |
 
-The model gives every component a `cancel` function. One without it behaves like one whose function returns at once. It leaves out events, a time source that fails, and waits rejected before they start, which the tests cover.
+The model gives every component a `cancel` function. One without it behaves like one whose function returns at once. It leaves out events, a time source that fails, a shutdown without components, and waits rejected before they start, which the tests cover. A stage begins, and is asked to cancel if it is late, in one step. The property test checks that `stop` comes first.
 
 ## Properties
 
@@ -32,7 +32,7 @@ The [property test](../../packages/admission/tests/shutdown.property.portable.te
 | `InOrder`             | A component is asked to stop only once every call of every earlier stage has ended                | `begin in order, each once…`, `wait for a cancellation as well…` |
 | `Once`                | Each component is asked to stop once, however many callers there are                              | `share one shutdown and its report`                              |
 | `CancelledAfterGrace` | Nobody is asked to cancel within the grace period, and everybody still stopping is asked after it | `ask only the components that are still stopping…`               |
-| `CompleteIsIdle`      | The shutdown is complete exactly when it has its final report                                     | Follows from the property test                                   |
+| `CompleteHasReport`   | The shutdown is complete exactly when it has its final report                                     | Follows from the property test                                   |
 | `CompleteIsFinished`  | It is then finished with every component                                                          | Follows from the property test                                   |
 | `Collected`           | The final report has every failure, including late ones                                           | `end with a report of what is left…`                             |
 | `Accurate`            | The report of the callers names everything that was left at that moment                           | `end with a report of what is left…`                             |

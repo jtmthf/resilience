@@ -34,6 +34,7 @@ import {
   type ShutdownReport,
   type Watermarks,
 } from '../src/index.js'
+import { budgets } from './shutdown-components.js'
 
 export function rejectedUsage(queue: Queue<string>, controller: AbortController): void {
   // @ts-expect-error a queue of strings does not accept a number
@@ -409,8 +410,6 @@ it('narrows a registration and the result of a drain by their kinds', async () =
   expectTypeOf(drained.kind).toEqualTypeOf<'drained' | 'resumed'>()
   expect(drained.kind).toBe('drained')
 })
-
-const budgets = { grace: '10s', cancellationWait: '2s' } as const
 
 export function rejectedShutdownUsage(server: { close: () => object }): void {
   // @ts-expect-error a function that returns something else than a promise probably hides unfinished work

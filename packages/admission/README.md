@@ -1227,6 +1227,8 @@ first, and the database they use closes last.
 
 ```ts
 import { Shutdown } from '@resiliencejs/admission'
+// Your application's own objects, whose close() and stop() return promises.
+import { cache, database, jobs, server } from './service.js'
 
 const shutdown = new Shutdown({
   grace: '20s',
@@ -1264,10 +1266,11 @@ failed. Put whatever a component uses in a later stage than the component itself
 - Return a promise from `stop` that settles once nothing of the component is running any more. Also if it rejects,
   the component counts as finished, and the next stage closes what it used.
 - `cancel` only asks. The component has finished once `stop` has, and `cancel` too if it returns a promise.
-- Node's `server.close()` does not return a promise, so the compiler refuses `stop: () => server.close()`. Use
-  `() => server[Symbol.asyncDispose]()`, or wrap its callback in a promise.
+- The `close()` of a Node.js HTTP server does not return a promise, so the compiler refuses it here. Use
+  `() => httpServer[Symbol.asyncDispose]()`, or wrap its callback in a promise.
 - A component whose value is `undefined` is left out. Names have to be unique across all stages.
-- A component that waits for `run()` or `quiescence` before it finishes waits for itself.
+- A component must not wait for `quiescence` before it finishes, because that waits for the component. Waiting for
+  `run()` holds the shutdown up until both budgets are over.
 
 ### Budgets and the report
 
@@ -1304,10 +1307,12 @@ receives `timer.failed`.
 ### Stopping at the end of a block
 
 With `await using`, the shutdown runs when the block ends. The block then throws a `ShutdownError` with the `report`
-unless every component stopped in time and without failing.
+unless every component stopped in time and without failing. It throws the error of the time source instead if that
+cannot start the grace period, and then nothing has stopped.
 
 ```ts
 import { Shutdown } from '@resiliencejs/admission'
+import { database, worker } from './service.js'
 
 await using shutdown = new Shutdown({
   grace: '2s',

@@ -2,9 +2,7 @@ import { Duration } from '@resiliencejs/time'
 import { createVirtualClock } from '@resiliencejs/time/testing'
 import { describe, expect, it } from '@fixture/test-runner'
 import { Shutdown, type ShutdownOptions } from '../src/index.js'
-import { controlled, started } from './shutdown-components.js'
-
-const budgets = { grace: '10s', cancellationWait: '2s' } as const
+import { budgets, controlled, started } from './shutdown-components.js'
 
 describe('the stages of a shutdown', () => {
   it('begin in order, each once everything in the one before has stopped', async () => {
@@ -169,6 +167,29 @@ describe('the budgets of a shutdown', () => {
     ])
   })
 
+  it('cancel once even if they run out while components are being asked to stop', () => {
+    const clock = createVirtualClock()
+    const [slow, other] = [controlled(), controlled()]
+    const shutdown = new Shutdown({
+      ...budgets,
+      time: clock,
+      stages: [
+        {
+          slow: {
+            stop: () => {
+              clock.advanceBy(second.multiply(10))
+              return slow.stop()
+            },
+            cancel: slow.cancel,
+          },
+          other,
+        },
+      ],
+    })
+    void shutdown.run()
+    expect([slow.cancelled, other.cancelled]).toEqual([1, 1])
+  })
+
   it('leave a component running whose cancellation throws', async () => {
     const jobs = controlled()
     const error = new Error('cannot cancel')
@@ -197,6 +218,9 @@ it.each([
   ['time', { time: {} }, TypeError],
   ['onEvent', { onEvent: 'log' }, TypeError],
   ['stages', { stages: { server: () => {} } }, TypeError],
+  ['a stage without names', { stages: [() => {}] }, TypeError],
+  ['a stage that is a list', { stages: [[() => {}]] }, TypeError],
+  ['an empty stage', { stages: [null] }, TypeError],
   ['a component', { stages: [{ server: 'close' }] }, TypeError],
   ['stop', { stages: [{ server: { cancel: () => {} } }] }, TypeError],
   ['cancel', { stages: [{ server: { stop: () => {}, cancel: true } }] }, TypeError],
