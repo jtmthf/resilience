@@ -20,6 +20,12 @@ The workspace catalog pins shared tool versions. pnpm rejects workspace dependen
 cycles during installation. After changing dependencies, run `pnpm install` and
 commit the updated lockfile.
 
+## Documenting a public API change
+
+Include the relevant reference, guides and tested examples in your change. Follow the
+[documentation writing standard](docs/writing.md). If callers need to change their code,
+show the upgrade and explain how behavior changes.
+
 ## Everyday checks
 
 Run `pnpm check` for the same build, formatting, lint, type, test and knip checks as CI.
