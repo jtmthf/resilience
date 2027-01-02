@@ -11,6 +11,7 @@ interface PackageBuildConfig {
   format: 'esm'[]
   dts: true
   hash: false
+  unbundle: true
   clean: true
   outDir: 'dist'
   platform: 'neutral'
@@ -44,6 +45,9 @@ export function packageConfig({ entry, imports }: PackageBuildOptions): PackageB
     format: ['esm'],
     dts: true,
     hash: false,
+    // Classes with static blocks and frozen classes run code on import, so bundlers keep them.
+    // They still drop a whole module that nothing uses, because of `sideEffects: false`.
+    unbundle: true,
     clean: true,
     outDir: 'dist',
     platform: 'neutral',

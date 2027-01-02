@@ -44,6 +44,7 @@
   },
   "devDependencies": {
     "@fixture/test-runner": "workspace:*",
+    "@fixture/tsdown-config": "workspace:*",
     "@resiliencejs/decimal": "workspace:*",
     "@resiliencejs/subscription": "workspace:*",
     "fast-check": "catalog:",

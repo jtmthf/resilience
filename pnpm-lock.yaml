@@ -222,6 +222,9 @@ catalogs:
     publint:
       specifier: 0.3.25
       version: 0.3.25
+    rolldown:
+      specifier: 1.5.1
+      version: 1.5.1
     tsdown:
       specifier: 0.23.11
       version: 0.23.11
@@ -257,9 +260,6 @@ importers:
       oxlint-tsgolint:
         specifier: 'catalog:'
         version: 7.1.2000
-      publint:
-        specifier: 'catalog:'
-        version: 0.3.25
       turbo:
         specifier: 'catalog:'
         version: 2.11.17
@@ -379,6 +379,9 @@ importers:
       playwright:
         specifier: 'catalog:'
         version: 1.66.1
+      rolldown:
+        specifier: 'catalog:'
+        version: 1.5.1
       typescript:
         specifier: 'catalog:'
         version: 7.1.2
@@ -423,11 +426,20 @@ importers:
         specifier: 'catalog:'
         version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
+  fixtures/tsdown-config:
+    dependencies:
+      publint:
+        specifier: 'catalog:'
+        version: 0.3.25
+
   packages/admission:
     devDependencies:
       '@fixture/test-runner':
         specifier: workspace:*
         version: link:../../fixtures/test-runner
+      '@fixture/tsdown-config':
+        specifier: workspace:*
+        version: link:../../fixtures/tsdown-config
       '@resiliencejs/cancellation':
         specifier: workspace:^
         version: link:../cancellation
@@ -458,6 +470,9 @@ importers:
       '@fixture/test-runner':
         specifier: workspace:*
         version: link:../../fixtures/test-runner
+      '@fixture/tsdown-config':
+        specifier: workspace:*
+        version: link:../../fixtures/tsdown-config
       '@resiliencejs/subscription':
         specifier: workspace:*
         version: link:../subscription
@@ -501,6 +516,9 @@ importers:
         specifier: workspace:^
         version: link:../time
     devDependencies:
+      '@fixture/tsdown-config':
+        specifier: workspace:*
+        version: link:../../fixtures/tsdown-config
       tsdown:
         specifier: 'catalog:'
         version: 0.23.11(publint@0.3.25)(typescript@7.1.2)
@@ -510,6 +528,9 @@ importers:
 
   packages/decimal:
     devDependencies:
+      '@fixture/tsdown-config':
+        specifier: workspace:*
+        version: link:../../fixtures/tsdown-config
       tsdown:
         specifier: 'catalog:'
         version: 0.23.11(publint@0.3.25)(typescript@7.1.2)
@@ -522,6 +543,9 @@ importers:
       '@fixture/test-runner':
         specifier: workspace:*
         version: link:../../fixtures/test-runner
+      '@fixture/tsdown-config':
+        specifier: workspace:*
+        version: link:../../fixtures/tsdown-config
       '@resiliencejs/cancellation':
         specifier: workspace:^
         version: link:../cancellation
@@ -549,6 +573,9 @@ importers:
       '@fixture/test-runner':
         specifier: workspace:*
         version: link:../../fixtures/test-runner
+      '@fixture/tsdown-config':
+        specifier: workspace:*
+        version: link:../../fixtures/tsdown-config
       '@resiliencejs/core':
         specifier: workspace:^
         version: link:../core
@@ -573,6 +600,9 @@ importers:
       '@fixture/test-runner':
         specifier: workspace:*
         version: link:../../fixtures/test-runner
+      '@fixture/tsdown-config':
+        specifier: workspace:*
+        version: link:../../fixtures/tsdown-config
       '@resiliencejs/cancellation':
         specifier: workspace:^
         version: link:../cancellation
@@ -606,6 +636,9 @@ importers:
       '@fixture/test-runner':
         specifier: workspace:*
         version: link:../../fixtures/test-runner
+      '@fixture/tsdown-config':
+        specifier: workspace:*
+        version: link:../../fixtures/tsdown-config
       '@resiliencejs/decimal':
         specifier: workspace:*
         version: link:../decimal
@@ -627,6 +660,9 @@ importers:
 
   packages/subscription:
     devDependencies:
+      '@fixture/tsdown-config':
+        specifier: workspace:*
+        version: link:../../fixtures/tsdown-config
       tsdown:
         specifier: 'catalog:'
         version: 0.23.11(publint@0.3.25)(typescript@7.1.2)
@@ -639,6 +675,9 @@ importers:
       '@fixture/test-runner':
         specifier: workspace:*
         version: link:../../fixtures/test-runner
+      '@fixture/tsdown-config':
+        specifier: workspace:*
+        version: link:../../fixtures/tsdown-config
       '@resiliencejs/cancellation':
         specifier: workspace:^
         version: link:../cancellation
@@ -669,6 +708,9 @@ importers:
       '@fixture/test-runner':
         specifier: workspace:*
         version: link:../../fixtures/test-runner
+      '@fixture/tsdown-config':
+        specifier: workspace:*
+        version: link:../../fixtures/tsdown-config
       '@resiliencejs/decimal':
         specifier: workspace:*
         version: link:../decimal

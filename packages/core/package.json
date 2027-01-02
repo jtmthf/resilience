@@ -38,6 +38,7 @@
     "@resiliencejs/time": "workspace:^"
   },
   "devDependencies": {
+    "@fixture/tsdown-config": "workspace:*",
     "tsdown": "catalog:",
     "typescript": "catalog:"
   }

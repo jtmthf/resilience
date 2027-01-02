@@ -32,6 +32,7 @@
   },
   "devDependencies": {
     "@fixture/test-runner": "workspace:*",
+    "@fixture/tsdown-config": "workspace:*",
     "@resiliencejs/cancellation": "workspace:^",
     "@resiliencejs/execution": "workspace:^",
     "@resiliencejs/schedule": "workspace:^",
