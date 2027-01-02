@@ -16,18 +16,21 @@ export interface WaitOptions {
   readonly scope?: CancellationScope | undefined
 }
 
-/** A limit of one wait alone, which ends it with a reason of its own. */
-export interface WaitLimit {
+/** A limit of one wait alone, which ends it in a way of its own. */
+export interface WaitLimit<T = never> {
   /** On the timeline of the scope's deadline, if that has one. Of equal deadlines, the scope's comes first. */
   readonly deadline: Deadline
   readonly time: Pick<Clock, 'monotonicNow'> & Timer
-  /** Creates the reason. Called only if the limit is what ended the wait. */
-  expire(): unknown
+  /**
+   * Returns what the wait fulfills with, or throws the reason to reject it with. Called once, and
+   * only if the limit is what ended the wait.
+   */
+  expire(): T
 }
 
 /** What can end a wait that its primitive has not ended. */
-export interface LimitedWaitOptions extends WaitOptions {
-  readonly limit?: WaitLimit | undefined
+export interface LimitedWaitOptions<T = never> extends WaitOptions {
+  readonly limit?: WaitLimit<T> | undefined
 }
 
 /**
@@ -72,14 +75,18 @@ export class Waiter<T = void> {
   readonly #onInterrupted: (reason: unknown) => void
   /** A child scope, so that the earliest of the signal, the scope, its deadline and the limit wins. */
   #interruption: CancellationScope | undefined
-  #limit: WaitLimit | undefined
+  #limit: WaitLimit<T> | undefined
   #ended = false
 
   /**
-   * `onInterrupted` lets the primitive forget the waiter. It runs before the
+   * `onInterrupted` lets the primitive forget the waiter. Its reason is absent if a limit fulfills
+   * the wait. It runs before the
    * constructor returns if the wait is over as it starts.
    */
-  constructor(options: LimitedWaitOptions | undefined, onInterrupted: (reason: unknown) => void) {
+  constructor(
+    options: LimitedWaitOptions<T> | undefined,
+    onInterrupted: (reason: unknown) => void,
+  ) {
     const { promise, resolve, reject } = Promise.withResolvers<T>()
     this.promise = promise
     this.#resolve = resolve
@@ -136,9 +143,8 @@ export class Waiter<T = void> {
     }
   }
 
-  #follow({ signal, scope: parent, limit }: LimitedWaitOptions): void {
+  #follow({ signal, scope: parent, limit }: LimitedWaitOptions<T>): void {
     this.#limit = limit
-    let reason: unknown
     try {
       const scope = createCancellationScope({
         parent,
@@ -147,30 +153,42 @@ export class Waiter<T = void> {
         time: limit?.time,
       })
       this.#interruption = scope
-      if (whenCancelled(scope, () => this.#interrupt(scope))) return
-      reason = this.#reasonOf(scope)
+      if (!whenCancelled(scope, () => this.#interrupt(scope))) this.#interrupt(scope)
     } catch (error) {
       // The parent can expire and be disposed by its listeners while this scope is created.
       const cancellation = parent?.cancellation
-      reason = cancellation === undefined ? error : cancellation.reason
+      this.#withdraw(cancellation === undefined ? error : cancellation.reason)
     }
-    this.#withdraw(reason)
   }
 
   #interrupt(scope: CancellationScope): void {
     // Releasing the waiter also cancels its scope. Reading the reason would then create an unused error.
-    if (!this.#ended) this.#withdraw(this.#reasonOf(scope))
-  }
-
-  #reasonOf(scope: CancellationScope): unknown {
+    if (this.#ended) return
     const cancellation = scope.cancellation
     const limit = this.#limit
     // The scope has the deadline of the limit only if no inherited one is as early.
-    const isLimit =
+    if (
       limit !== undefined &&
       cancellation?.source === 'deadline' &&
       scope.deadline === limit.deadline
-    return isLimit ? limit.expire() : cancellation?.reason
+    ) {
+      this.#expire(limit)
+    } else {
+      this.#withdraw(cancellation?.reason)
+    }
+  }
+
+  #expire(limit: WaitLimit<T>): void {
+    let result: T
+    try {
+      result = limit.expire()
+    } catch (reason) {
+      this.#withdraw(reason)
+      return
+    }
+    this.#ended = true
+    this.#onInterrupted(undefined)
+    this.#resolve(result)
   }
 
   #withdraw(reason: unknown): void {

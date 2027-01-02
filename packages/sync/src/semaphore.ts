@@ -85,6 +85,20 @@ const settled = Promise.resolve()
 let watch: (semaphore: Semaphore, onIdle: () => void) => void
 let requestsOf: (semaphore: Semaphore) => readonly Request[]
 let end: (semaphore: Semaphore) => readonly Request[]
+let take: (semaphore: Semaphore, weight: number) => Permit | undefined
+let watchReleases: (semaphore: Semaphore, onRelease: () => void) => void
+
+// The next two functions are internals for a primitive that decides itself who comes next.
+
+/** Does what `tryAcquire({ weight })` does, for a weight that is known to be valid. */
+export function claim(semaphore: Semaphore, weight: number): Permit | undefined {
+  return take(semaphore, weight)
+}
+
+/** Calls back in the turn of each release, after the capacity is back. */
+export function whenReleased(semaphore: Semaphore, onRelease: () => void): void {
+  watchReleases(semaphore, onRelease)
+}
 
 // The package does not export the next three functions. They let one primitive manage many semaphores.
 
@@ -136,6 +150,7 @@ export class Semaphore {
   #waiting: LinkedQueue<Request> | undefined
   #granted: LinkedQueue<Request> | undefined
   #onIdle: (() => void) | undefined
+  #onRelease: (() => void) | undefined
 
   static {
     watch = (semaphore, onIdle): void => {
@@ -143,6 +158,10 @@ export class Semaphore {
     }
     requestsOf = (semaphore): readonly Request[] => semaphore.#requests()
     end = (semaphore): readonly Request[] => semaphore.#end()
+    take = (semaphore, weight): Permit | undefined => semaphore.#claim(weight)
+    watchReleases = (semaphore, onRelease): void => {
+      semaphore.#onRelease = onRelease
+    }
   }
 
   constructor(capacity: number, options?: SemaphoreOptions) {
@@ -299,6 +318,7 @@ export class Semaphore {
     this.#inUse -= weight
     this.#grantWaiting()
     this.#reportIdle()
+    this.#onRelease?.()
   }
 
   /** Waits for a permit and settles as `use` does. `use` runs as ownership transfers. */

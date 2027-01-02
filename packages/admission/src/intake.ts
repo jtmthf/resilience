@@ -10,7 +10,7 @@ import {
   type Lifetime,
   type TryEnqueueOptions,
 } from './lifetime.js'
-import { followedBy, NO_WAIT, type FollowedOptions, type ReadinessOptions } from './max-wait.js'
+import { NO_WAIT, type FollowedOptions, type ReadinessOptions } from './max-wait.js'
 import type { QueueOptions } from './options.js'
 import { Overflow, type OverflowStrategy } from './overflow.js'
 import {
@@ -75,7 +75,7 @@ export class Intake<T> {
     const { delivery, diagnostics, standstill, waits } = this.#exchange
     try {
       standstill.refuseReentry()
-      const followed = followedBy(options, this.#exchange.time)
+      const followed = this.#exchange.maxWaits.start(options)
       const lifetime = this.#lifetimeOf(options)
       const weight = this.#weigh(value)
       this.#makeRoom(weight)
@@ -121,7 +121,7 @@ export class Intake<T> {
     const { backpressure, expirations, standstill, waits } = this.#exchange
     try {
       standstill.refuseReentry()
-      const followed = followedBy(options, this.#exchange.time)
+      const followed = this.#exchange.maxWaits.start(options)
       const weight = this.#announcedWeight(options)
       if (expirations.any && !backpressure.isReady(weight)) this.#exchange.sweep()
       // Reading the sources can run listeners that use the queue.
@@ -305,7 +305,7 @@ export class Intake<T> {
     const { backpressure, diagnostics, waits } = this.#exchange
     // An interruption during construction has no wait to forget yet.
     let wait: ReadinessWait | undefined = undefined
-    const waiter = new Waiter(options, () => {
+    const waiter = new Waiter<void>(options, () => {
       if (wait === undefined) return
       waits.delete(wait)
       diagnostics.publish(

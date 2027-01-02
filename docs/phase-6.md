@@ -265,6 +265,18 @@ Resolve simultaneous conditions in order. A committed decision stands.
 | `draining`        | The gate has stopped accepting requests during a drain. |
 | `closed`          | Admission has permanently ended.                        |
 
+A gate waits by default without a limit, [like every limit](adr/0035-wait-by-default-when-a-limit-is-full.md), and
+`maxWaiting: { count, weight }` bounds that. `queue-full` names the limit that left no room. A gate whose limit is zero has
+no line, so it refuses for `capacity`, as `tryAcquire()` does. A `maxWait` of zero always reports `wait-expired`, so that
+a caller who passes what is left of a budget handles one reason.
+
+A decision is committed when the promise fulfills. Until then an interruption, `maxWait` or closure takes reserved
+capacity back. A request leaves the line once its capacity is reserved, so it counts as active and no longer towards `maxWaiting`.
+Following the sources of a wait can run code that uses the gate, so a request looks again just before it joins the line.
+
+Closing refuses waiting requests. Finishing the backlog first is up to draining. Snapshots read no clock, so they leave
+out the oldest wait until load shedding needs the arrival times.
+
 Offer strict FIFO, work-conserving selection and bounded bypass. Default ordinary limiters to strict FIFO and
 fair scheduling to bounded bypass. Limit younger requests taking capacity needed by an older request.
 Protect only the bottleneck. A request blocked independently by its tenant limit cannot reserve global capacity.

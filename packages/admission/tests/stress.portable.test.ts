@@ -1,6 +1,7 @@
 import { expect, it } from '@fixture/test-runner'
-import { Queue } from '../src/index.js'
+import { Gate, Queue } from '../src/index.js'
 import { lateScope } from './late-clock.js'
+import { permitOf } from './permit-of.js'
 
 const CALLERS = 1_000
 /** Coprime with the number of callers, so it visits each once. */
@@ -60,3 +61,54 @@ it.each([0, 10])(
     expect(queue.snapshot()).toMatchObject({ buffered: 0, waitingProducers: 0 })
   },
 )
+
+it('conserves the capacity of a gate in a storm of interruptions, releases and expired waits', async () => {
+  const concurrency = 8
+  const gate = new Gate({ concurrency, maxWaiting: { count: CALLERS / 2 } })
+  const blocker = permitOf(gate.tryAcquire({ weight: concurrency }))
+  let active = 0
+  let most = 0
+  const count = { admitted: 0, 'queue-full': 0, interrupted: 0 }
+  const callers = Array.from({ length: CALLERS }, async (_, index) => {
+    const weight = (index % concurrency) + 1
+    const controller = new AbortController()
+    const { scope, expire } = lateScope()
+    // Some interruptions use the gate themselves, while it looks for the next request.
+    if (index % 10 === 0) {
+      scope.signal.addEventListener('abort', () => {
+        const result = gate.tryAcquire()
+        if (result.kind === 'admitted') result.permit.release()
+      })
+    }
+    const interrupt = index % 2 === 0 ? expire : () => controller.abort()
+    if (index % 3 === 0) queueMicrotask(interrupt)
+    try {
+      const result = await gate.acquire({ weight, scope, signal: controller.signal })
+      if (result.kind === 'rejected') {
+        expect(result.reason.kind).toBe('queue-full')
+        count['queue-full']++
+        return
+      }
+      count.admitted++
+      active += weight
+      most = Math.max(most, active)
+      for (let turn = 0; turn < index % 5; turn++) {
+        await Promise.resolve()
+        if (index % 7 === 0) interrupt()
+      }
+      active -= weight
+      result.permit.release()
+    } catch {
+      count.interrupted++
+    }
+  })
+  await Promise.resolve()
+  blocker.release()
+  await Promise.all(callers)
+  expect(most).toBeGreaterThan(0)
+  expect(most).toBeLessThanOrEqual(concurrency)
+  expect(count.admitted).toBeGreaterThan(0)
+  expect(count.interrupted).toBeGreaterThan(0)
+  expect(count.admitted + count['queue-full'] + count.interrupted).toBe(CALLERS)
+  expect(gate.snapshot()).toMatchObject({ active: 0, available: concurrency, waiting: 0 })
+})

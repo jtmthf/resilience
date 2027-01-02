@@ -2,7 +2,7 @@ import type { WaitOptions } from '@resiliencejs/sync'
 import { interruptionOf, Waiter } from '@resiliencejs/sync/internal'
 import type { Exchange } from './exchange.js'
 import type { Item } from './item.js'
-import { followedBy, NO_WAIT, type FollowedOptions, type QueueWaitOptions } from './max-wait.js'
+import { NO_WAIT, type FollowedOptions, type QueueWaitOptions } from './max-wait.js'
 import { CLOSED, EMPTY, type DequeueResult } from './results.js'
 import { Search, type Interruption } from './search.js'
 import {
@@ -41,7 +41,7 @@ export class Outlet<T> {
     try {
       standstill.refuseReentry()
       if (receiver.left !== undefined) return Promise.resolve(receiver.left)
-      const followed = followedBy(options, this.#exchange.time)
+      const followed = this.#exchange.maxWaits.start(options)
       const interruption = interruptionOf(options)
       // Reading the sources can run listeners that make the caller leave.
       if (receiver.left !== undefined) return Promise.resolve(receiver.left)

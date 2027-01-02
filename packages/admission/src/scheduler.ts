@@ -3,7 +3,7 @@ import { interruptionOf } from '@resiliencejs/sync/internal'
 import { Duration, MonotonicInstant } from '@resiliencejs/time'
 import { Fairness, type Group } from './fairness.js'
 import { isFair, type QueueOrder } from './order.js'
-import { timerFor, type QueueTime, type QueueTimer } from './queue-time.js'
+import { timerFor, type SuppliedTime, type SuppliedTimer } from './supplied-time.js'
 import { ScheduledItem, type Choice } from './scheduled-item.js'
 import type { QueueScheduler } from './schedule.js'
 import type { Standstill } from './standstill.js'
@@ -14,7 +14,7 @@ const WAIT = { kind: 'wait' } as const
 interface SchedulerParts {
   readonly standstill: Standstill
   /** The host's time by default. */
-  readonly time: QueueTime | undefined
+  readonly time: SuppliedTime | undefined
   /** Whoever waits for a value. Decisions are kept only for them. */
   readonly consumers: { readonly first: unknown }
   readonly isClosed: () => boolean
@@ -49,7 +49,7 @@ export class Scheduler<T> {
   readonly #parts: SchedulerParts
   /** Set if groups take turns. The scheduler then chooses among the values of one. */
   readonly #fairness: Fairness<T, undefined> | undefined
-  readonly #time: QueueTimer
+  readonly #time: SuppliedTimer
   #choice: Choice<T> | undefined
   #failure: { readonly reason: unknown } | undefined
 
