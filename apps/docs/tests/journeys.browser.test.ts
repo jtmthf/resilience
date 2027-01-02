@@ -111,6 +111,18 @@ it('follows the theme of the system until the reader picks one', async () => {
   await expect.poll(isDark).toBe(false)
 })
 
+it('shows a readable type when the reader points at a name', async () => {
+  const page = await open('/reference/timeout', { colorScheme: 'light', reducedMotion: 'reduce' })
+  await page.locator('.twoslash-hover').first().hover()
+  await page.locator('.fd-twoslash-popover').getByText('TimeoutLimit').first().waitFor()
+  const { violations, passes } = await new AxeBuilder({ page })
+    .include('.fd-twoslash-popover')
+    .withRules(['color-contrast'])
+    .analyze()
+  expect(violations).toEqual([])
+  expect(passes).toHaveLength(1)
+})
+
 const paths = [
   '/',
   '/get-started',

@@ -51,7 +51,7 @@ The work receives its context first, with the `signal`, and your inputs after it
 
 Two things happen at the limit. The caller's promise rejects with a `TimeoutError`, and the signal of the work aborts. JavaScript cannot stop a function from outside, so work that ignores its signal keeps running.
 
-In this example `loadCustomer` is your own client and `reply` answers your caller.
+In this example `load` is your own client and `reply` answers your caller.
 
 <include meta='title="late-read.ts"'>../../examples/late-read.ts</include>
 

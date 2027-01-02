@@ -1,0 +1,168 @@
+.home {
+  width: min(1200px, 92%);
+  margin-inline: auto;
+}
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 0.97fr) minmax(0, 1.07fr);
+  align-items: center;
+  gap: 5%;
+  padding-block: clamp(48px, 6vw, 98px);
+}
+
+.hero h1 {
+  margin-block: 24px;
+  font-size: clamp(42px, 5.1vw, 74px);
+  font-weight: 650;
+  line-height: 1.08;
+  letter-spacing: -0.05em;
+  text-wrap: balance;
+}
+
+.accent {
+  color: var(--color-fd-primary);
+}
+
+/* Ends the headline, but not the title of the page in a search result. */
+.accent::after {
+  content: '.';
+}
+
+.hero .lead {
+  max-width: 41ch;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 28px;
+}
+
+.actions a {
+  padding: 11px 19px;
+  border: 1px solid var(--color-fd-border);
+  border-radius: 8px;
+  font-size: 15px;
+  font-weight: 550;
+  line-height: 1.6;
+}
+
+.actions a:hover {
+  border-color: var(--color-fd-primary);
+  color: var(--color-fd-primary);
+}
+
+.actions .primary,
+.actions .primary:hover {
+  border-color: var(--brand-solid);
+  background: var(--brand-solid);
+  box-shadow: 0 3px 7px #334bd322;
+  color: white;
+}
+
+.actions .primary::after {
+  margin-left: 10px;
+  content: '→' / '';
+}
+
+.example {
+  overflow: hidden;
+  border: 1px solid var(--color-fd-border);
+  border-radius: 15px;
+  box-shadow:
+    0 16px 55px #1a306811,
+    0 3px 8px #13265908;
+}
+
+.example figure:is(.shiki, .recorded) {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.band {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 30px;
+  padding-block: 34px;
+  border-top: 1px solid var(--color-fd-border);
+  counter-reset: destination;
+}
+
+.band a {
+  counter-increment: destination;
+}
+
+.band .label {
+  color: var(--color-fd-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+
+.band .label::before {
+  content: counter(destination, decimal-leading-zero) ' / ';
+}
+
+.band h2 {
+  margin-block: 16px 18px;
+  font-size: 21px;
+  font-weight: 650;
+  line-height: 1.08;
+  letter-spacing: -0.03em;
+}
+
+.band h2::after {
+  content: ' ↗' / '';
+}
+
+.band a:hover h2 {
+  color: var(--color-fd-primary);
+}
+
+.band p:not(.label) {
+  margin-bottom: 18px;
+  color: var(--color-fd-muted-foreground);
+  font-size: 15px;
+}
+
+@media (width <= 1050px) {
+  .hero h1 {
+    font-size: 50px;
+  }
+}
+
+@media (width <= 800px) {
+  .home {
+    width: 91%;
+  }
+
+  .hero,
+  .band {
+    display: block;
+  }
+
+  .hero {
+    padding-block: 32px;
+  }
+
+  .hero h1 {
+    font-size: 44px;
+  }
+
+  .hero section {
+    margin-bottom: 25px;
+  }
+
+  .actions a {
+    padding: 9px 13px;
+  }
+
+  .band a {
+    display: block;
+    padding-bottom: 16px;
+  }
+}

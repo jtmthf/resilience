@@ -5,7 +5,7 @@ import {
   DocsTitle,
   MarkdownCopyButton,
   ViewOptionsPopover,
-} from 'fumadocs-ui/layouts/docs/page'
+} from 'fumadocs-ui/layouts/notebook/page'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
@@ -49,11 +49,11 @@ export default async function Page({ params }: Props) {
   const editUrl = `${repositoryUrl}/edit/main/apps/docs/content/${page.path}`
   const contentUrl = `${repositoryUrl}/blob/main/apps/docs/content/${page.path}`
   return (
-    <DocsPage toc={toc}>
+    <DocsPage toc={toc} breadcrumb={{ className: 'eyebrow' }}>
       <StructuredData data={[pageData(page), breadcrumbData(page)]} />
       <DocsTitle>{page.data.title}</DocsTitle>
-      <DocsDescription className="mb-0">{page.data.description}</DocsDescription>
-      <div className="flex flex-row items-center gap-2 border-b pb-6">
+      <DocsDescription className="lead">{page.data.description}</DocsDescription>
+      <div className="flex flex-row items-center gap-2">
         <MarkdownCopyButton markdownUrl={markdownUrl} />
         <ViewOptionsPopover markdownUrl={markdownUrl} githubUrl={contentUrl} />
       </div>

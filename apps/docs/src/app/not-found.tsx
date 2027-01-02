@@ -1,7 +1,7 @@
 import { HomeLayout } from 'fumadocs-ui/layouts/home'
 import type { Metadata } from 'next'
 import Link from 'next/link'
-import { baseLayout, sections } from '@/lib/layout'
+import { baseLayout, menuLinks } from '@/lib/layout'
 import { repositoryUrl } from '@/lib/site'
 import { source } from '@/lib/source'
 
@@ -9,7 +9,7 @@ export const metadata: Metadata = { title: 'Page not found' }
 
 export default function NotFound() {
   return (
-    <HomeLayout {...baseLayout} links={sections}>
+    <HomeLayout {...baseLayout} links={menuLinks}>
       <div className="missing prose">
         <h1>There is no page here</h1>
         <p>It may have moved. These pages exist:</p>

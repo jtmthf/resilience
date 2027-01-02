@@ -27,8 +27,9 @@ it('reaches every page from the homepage without JavaScript or broken links', ()
 
 it('introduces the problem before its example on the homepage', async () => {
   const [, html = ''] = (await (await get('/')).text()).split('class="home"')
+  const text = html.replace(/<[^>]+>/g, '')
   const order = ['Give slow calls a time limit', 'Get started', 'lateRead', 'The request starts.']
-  const positions = order.map((text) => html.indexOf(text))
+  const positions = order.map((part) => text.indexOf(part))
   expect(positions).not.toContain(-1)
   expect(positions).toEqual(positions.toSorted((left, right) => left - right))
 })

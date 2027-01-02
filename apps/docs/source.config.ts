@@ -1,12 +1,12 @@
 import { rehypeCodeDefaultOptions } from 'fumadocs-core/mdx-plugins'
 import { defineConfig } from 'fumadocs-mdx/config'
 import { transformerTwoslash } from 'fumadocs-twoslash'
+import { codeTheme } from './src/code-theme.ts'
 
 export default defineConfig({
   mdxOptions: {
     rehypeCodeOptions: {
-      // The default themes have too little contrast for WCAG AA.
-      themes: { light: 'github-light-high-contrast', dark: 'github-dark-high-contrast' },
+      themes: { light: codeTheme, dark: codeTheme },
       transformers: [...(rehypeCodeDefaultOptions.transformers ?? []), transformerTwoslash()],
     },
   },
