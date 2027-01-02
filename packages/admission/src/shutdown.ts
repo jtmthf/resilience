@@ -3,7 +3,7 @@ import type { AsyncDisposalHook } from '@resiliencejs/sync/internal'
 import type { Duration, DurationInput, Timer, TimerHandle } from '@resiliencejs/time'
 import { systemTimeSource } from '@resiliencejs/time/system'
 import { EventDelivery } from './event-delivery.js'
-import { durationFrom } from './queue-time.js'
+import { durationFrom } from './supplied-time.js'
 import type {
   CompleteShutdownReport,
   ShutdownEvent,

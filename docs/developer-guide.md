@@ -137,6 +137,10 @@ slow producers down when consumers fall behind, or an
 [pause a source](../fixtures/compat/tests/backpressure-example.ts) before the queue is full. With a [capacity of zero](../fixtures/compat/tests/rendezvous-example.ts),
 it tells a producer once a consumer has taken the value.
 
+To protect a service that receives more work than it can handle, put a
+[Gate](../fixtures/compat/tests/gate-example.ts) from the same package in front. It limits what runs and what waits, and
+tells each caller why it was refused.
+
 To stop taking on work and learn when the rest has finished, use a
 [DrainController](../fixtures/compat/tests/drain-example.ts) from the same package. Workers can come and go, and you
 can resume afterwards or close for good. To stop a whole application in order, give its components to a

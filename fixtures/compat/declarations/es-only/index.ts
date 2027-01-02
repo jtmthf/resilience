@@ -1,12 +1,15 @@
 // ES-only consumers can compose the public packages without host ambient types.
 import {
   DrainController,
+  Gate,
   Queue,
   QueueFullError,
   Shutdown,
   WaiterLimitError,
   WaitExpiredError,
   type AcceptedItem,
+  type AdmissionOptions,
+  type AdmissionResult,
   type DequeuedItem,
   type DequeueResult,
   type DiscardedItem,
@@ -14,6 +17,7 @@ import {
   type DrainResult,
   type EnqueueOptions,
   type EnqueueResult,
+  type GateEvent,
   type QueueCapacity,
   type QueueEvent,
   type QueueIterator,
@@ -21,6 +25,7 @@ import {
   type QueueScheduler,
   type Registration,
   type ShutdownReport,
+  type RejectionReason,
 } from '@resiliencejs/admission'
 import {
   classifyOutcome,
@@ -535,6 +540,21 @@ const shutdown = new Shutdown({
 export const anyShutdown: Shutdown = shutdown
 export const shutdownReport: Promise<ShutdownReport<'jobs' | 'database'>> =
   shutdown.run(waitOptions)
+const gateEvents: GateEvent[] = []
+const gate = new Gate({
+  concurrency: 2,
+  maxWaiting: { count: 1, weight: 4 },
+  onEvent: (event) => gateEvents.push(event),
+})
+const admissionOptions: AdmissionOptions = { ...waitOptions, weight: 2, maxWait: '1s' }
+export const admission: Promise<AdmissionResult> = gate.acquire(admissionOptions)
+const attempted = gate.tryAcquire({ weight: 2 })
+export const admittedPermit: Permit | undefined =
+  attempted.kind === 'admitted' ? attempted.permit : undefined
+export const refusalReason: RejectionReason | undefined =
+  attempted.kind === 'rejected' ? attempted.reason : undefined
+// @ts-expect-error check that the request was admitted before reading its permit
+export const uncheckedPermit: Permit = attempted.permit
 
 export const iterator: QueueIterator<string | undefined> = queue.items(waitOptions)
 export async function firstOf(values: Queue<string>): Promise<string | undefined> {
@@ -565,6 +585,9 @@ const limitedList = list.policy(
     shouldRetry: (error) => !list.RejectedError.is(error),
   }),
   list.retry({ delay: linear({ initial: '1s', increment: '1s' }).jittered(fullJitter()) }),
+  list.retry({ throws: list.allErrors({ keep: 2 }) }),
+  list.retry({ throws: (soFar, error) => soFar ?? error }),
+  list.retry({ throws: (all: unknown[] | undefined, error) => [...(all ?? []), error] }),
 )
 type Load = (id: string) => Promise<User>
 /** Inline callbacks need no type arguments, whatever the list holds. */
@@ -578,4 +601,35 @@ export function inferFromCallbacks(): true[] {
     Equal<typeof findNow, Promise<User>>,
   ] = [true, true, true, true]
   return checks
+}
+
+export function inferFallbackFromCallbacks(): true[] {
+  const callbackChecks: true[] = []
+  const recover = list.fallback((error, { signal }) => {
+    const errorIsUnknown: Equal<typeof error, unknown> = true
+    const hasSignal: Equal<typeof signal, list.WorkContext['signal']> = true
+    callbackChecks.push(errorIsUnknown, hasSignal)
+    return Promise.resolve('cached')
+  })
+  const nested = list.policy(
+    list.timeout('1s'),
+    list.policy(
+      recover,
+      list.fallback(() => null),
+    ),
+  )
+  const wrapped = nested.wrap((_context, id: number) => ({ id }))
+  const standalone = recover.run(() => 42)
+  const combined = nested.run(async () => 42)
+  const empty = list.policy().run(() => 42)
+  type Loaded = { id: number }
+  type LoadedOrFallback = Loaded | string | null
+  const checks: [
+    Equal<typeof standalone, Promise<number | string>>,
+    Equal<typeof combined, Promise<number | string | null>>,
+    Equal<typeof empty, Promise<number>>,
+    Equal<typeof wrapped, list.WrappedFunction<[id: number], LoadedOrFallback>>,
+    Equal<ReturnType<typeof wrapped.start>, list.StartedCall<LoadedOrFallback>>,
+  ] = [true, true, true, true, true]
+  return [...callbackChecks, ...checks]
 }

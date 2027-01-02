@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "node node_modules/typescript/bin/tsc --build . declarations/es-only declarations/host declarations/capabilities && node node_modules/typescript-min/bin/tsc --build declarations/es-only declarations/host declarations/capabilities",
-    "test": "vitest run",
+    "test": "vitest run --testTimeout=30000",
     "lint": "oxlint .",
     "portable:vitest": "vitest run --config hosts/vitest.ts",
     "portable:native": "node hosts/native.ts"

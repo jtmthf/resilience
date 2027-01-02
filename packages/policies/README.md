@@ -645,7 +645,7 @@ A custom policy can choose from any number of pipelines with `next.through(pipel
 
 `@resiliencejs/policies/next` holds the start of
 [the API that will replace everything above](https://github.com/jtmthf/resilience/issues/296). It has
-`policy`, `timeout`, `retry` and `custom` so far, and can change in any release. The entry point goes away once
+`policy`, `timeout`, `retry`, `fallback` and `custom` so far, and can change in any release. The entry point goes away once
 its contents replace the old ones.
 
 A policy is one list, outermost first. Each piece covers everything after it, and works alone too.
@@ -682,7 +682,8 @@ export async function nameOf(load: (id: string) => Promise<Customer>, id: string
 
 - `run(work, { signal })` runs work now, and `wrap(work)` returns a function. Work receives its
   context first and its inputs after it. Annotate the types of the inputs; the rest is inferred.
-- Errors from the work arrive unchanged. A caller who cancels gets the reason they gave.
+- A caller who cancels gets the reason they gave. A retry can choose which error to throw, and
+  a fallback can recover from errors inside it.
 - `timeout` takes a duration, or a function that is asked each time a call gets there. For a deadline
   set elsewhere, use `timeout(() => deadline.remaining())`. Undefined means no limit, and with no time
   left nothing starts.
@@ -754,7 +755,8 @@ export function paymentsFrom(send: Send): Payments {
 }
 ```
 
-- `retries` counts the calls after the first. `Infinity` never gives up. The caller gets the last error.
+- `retries` counts the calls after the first. `Infinity` never gives up. The caller gets the last error,
+  or [one that you choose](#choose-the-error).
 - `delay` takes a duration, a function of the error and of how many times the work has run, or a
   schedule from `@resiliencejs/schedule`, such as `exponential('100ms')` or
   `exponential('100ms').jittered(fullJitter())`. Each call starts the schedule anew, and gives up when
@@ -806,6 +808,57 @@ export function reasonFor(error: unknown): unknown {
   return TimeoutError.is(error) && 'cause' in error ? error.cause : error
 }
 ```
+
+### Choose the error
+
+`throws` reduces the errors of one call to the one that the caller gets, like the callback of
+`Array.reduce`. `allErrors()` collects them.
+
+```ts
+import { allErrors, retry } from '@resiliencejs/policies/next'
+
+type Send = (path: string, signal: AbortSignal) => Promise<string>
+
+/** No supplier could say whether the product is in stock. */
+export class StockUnknownError extends Error {
+  override readonly name = 'StockUnknownError'
+  tries = 0
+}
+
+/** Callers see one error of the application, which says how often it was tried. */
+export function stockFrom(send: Send): (product: string) => Promise<string> {
+  const stock = retry({
+    throws: (soFar: StockUnknownError | undefined, error) => {
+      const unknown = soFar ?? new StockUnknownError('Could not check the stock')
+      unknown.tries += 1
+      unknown.cause = error
+      return unknown
+    },
+  })
+  return stock.wrap(({ signal }, product: string) => send(`/stock/${product}`, signal))
+}
+
+/** Tells what went wrong in each of the last two tries. */
+export function importFrom(send: Send): (file: string) => Promise<string> {
+  const importing = retry({ retries: 3, throws: allErrors({ keep: 2 }) })
+  return importing.wrap(({ signal }, file: string) => send(`/imports/${file}`, signal))
+}
+```
+
+- `throws(soFar, error)` runs after each failed try. `soFar` is what it returned for the try before, or
+  undefined after the first. Annotate it if you use it; otherwise it is `unknown`.
+- The last result is thrown unchanged, whatever ended the retries: no tries left, `shouldRetry`, a
+  `RejectedError` or `{ retry: false }`.
+- `allErrors()` makes an `AggregateError` with every error, oldest first, and the last one as its
+  `cause`. `keep` limits it to the latest few. Set it with `retries: Infinity`, which would otherwise
+  collect errors without end.
+- `shouldRetry` and `delay` still receive the error of the try. So does a `timeout` around the `retry`,
+  as the `cause` of its `TimeoutError`.
+- A caller who cancels gets their own reason, and `throws` is not called for it.
+- `throws` answers at once. A promise that it returns would itself be thrown. If it throws, the retry
+  ends with that error.
+- Pieces around the `retry` see only the error that `throws` chose. Another `retry` there would also
+  repeat a refusal that is hidden inside it.
 
 ### A step of your own
 
@@ -869,3 +922,13 @@ throws an error of its own keeps the late success to itself.
 
 A context creates its members when they are read, so spreading it, as in `{ ...context }`, leaves
 them out. Pass `signal` itself. Once a step has returned its result, `next` refuses with a `StepEndedError`.
+
+### Return another result when a call fails
+
+Put `fallback` before the pieces whose errors it should handle. Its value becomes part of the
+result type. See the [fallback reference and customer lookup example](https://github.com/jtmthf/resilience/blob/main/apps/docs/content/reference/fallback.mdx).
+
+When moving from the current API to the ordered list, use `fallback(() => value)` in place of
+`fallbackValue(value)`. For a conditional fallback, check the error in the callback and throw it
+again if you want it to pass through. The ordered API treats thrown errors and rejected promises
+as failures.

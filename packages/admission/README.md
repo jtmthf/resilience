@@ -1,7 +1,7 @@
 # @resiliencejs/admission
 
-Pass values from producers to consumers with explicit ownership, [wait for work to finish](#draining) before
-maintenance, and [shut an application down](#shutting-down) in order. Everything here works without execution policies and behaves the same on every
+Pass values from producers to consumers with explicit ownership, [limit how much work runs and waits](#admission-gates),
+[wait for work to finish](#draining) before maintenance, and [shut an application down](#shutting-down) in order. Everything here works without execution policies and behaves the same on every
 supported host.
 
 Install with
@@ -1097,6 +1097,135 @@ consumer is reported as enqueued and then dequeued. That of a waiting producer i
 once the queue accepts it. An eviction reports the new value first and then each discarded one, all with the
 state after the change. A queue without a buffer reports both at once, with nothing buffered. The observer runs synchronously and can use the
 queue. Events that it causes arrive after it returns. Whatever it throws or rejects with is ignored.
+
+## Admission gates
+
+A `Gate` decides whether work can start now, has to wait or is refused. Use one to keep a service within its
+memory or the limits of a dependency when requests arrive faster than it can serve them. Each request names its
+weight, and the work that runs never weighs more than `concurrency` together.
+
+```ts
+import { Gate, type AdmissionOptions } from '@resiliencejs/admission'
+import type { WaitOptions } from '@resiliencejs/sync'
+
+export interface ImageRequest {
+  readonly megapixels: number
+  readonly resize: () => Promise<Uint8Array>
+}
+
+export interface ResizeResponse {
+  readonly status: 200 | 413 | 503
+  readonly image?: Uint8Array
+}
+
+export interface ResizerOptions {
+  /** How many megapixels fit in memory at once. */
+  readonly megapixels: number
+  /** How many requests can wait for their turn. */
+  readonly maxWaiting: number
+}
+
+/** Resizes images for an HTTP server without running out of memory, however many requests arrive. */
+export class ImageResizer {
+  readonly #memory: Gate
+
+  constructor({ megapixels, maxWaiting }: ResizerOptions) {
+    this.#memory = new Gate({ concurrency: megapixels, maxWaiting: { count: maxWaiting } })
+  }
+
+  /** Rejects if the client disconnects while it waits, or if `resize` fails. */
+  async handle(
+    { megapixels, resize }: ImageRequest,
+    options?: WaitOptions,
+  ): Promise<ResizeResponse> {
+    const request: AdmissionOptions = { ...options, weight: megapixels, maxWait: '2s' }
+    const result = await this.#memory.acquire(request)
+    if (result.kind === 'rejected') {
+      // An image that can never fit is the client's problem. Everything else can work later.
+      return { status: result.reason.kind === 'weight-exceeded' ? 413 : 503 }
+    }
+    try {
+      return { status: 200, image: await resize() }
+    } finally {
+      result.permit.release()
+    }
+  }
+
+  /** Refuses waiting and new requests. Images that are being resized finish. */
+  close(): void {
+    this.#memory.close()
+  }
+}
+```
+
+The [tested example](https://github.com/jtmthf/resilience/blob/main/fixtures/compat/tests/gate-example.ts)
+runs on every supported host.
+
+- `acquire()` waits for its turn and `tryAcquire()` answers at once. Both return `{ kind: 'admitted', permit }` or
+  `{ kind: 'rejected', reason }`, so a refusal is a result to handle, not an error to catch.
+- You own the permit. Release it in `finally`, or declare it with `using`, once the work has really stopped. A timeout can give its
+  caller an answer while the work continues, and a handler that returns a stream has to hold the permit until the stream ends.
+- Requests are admitted in arrival order. A light one waits behind a heavy one that arrived earlier, and `tryAcquire()`
+  cannot pass anyone who waits.
+- Every request weighs 1 unless you pass `weight`.
+- `close()` refuses waiting and later requests. Permits that were given out stay valid. To learn when they have been
+  released, use a [DrainController](#draining).
+
+Use a [`Semaphore`](https://github.com/jtmthf/resilience/blob/main/packages/sync/README.md#semaphores) for a plain limit
+where everyone can wait. A gate also bounds how much waits and tells you why it refused.
+
+### Limiting what waits
+
+| Option              | Limit                                                                                      |
+| ------------------- | ------------------------------------------------------------------------------------------ |
+| `concurrency`       | The weight admitted at once. Required                                                      |
+| `maxWaiting.count`  | Requests that wait. Unlimited by default                                                   |
+| `maxWaiting.weight` | What those requests weigh together. Unlimited by default                                   |
+| `maxWait`           | How long one `acquire()` waits, such as `'2s'`. Counted from the call. No limit by default |
+
+Each waiting request holds on to memory, so set `maxWaiting` on a service that strangers can call. With a limit of
+zero nobody waits, and `acquire()` refuses whatever does not fit. The limits apply only to requests that have to
+wait. One that fits is admitted even if it weighs more than `maxWaiting.weight`.
+
+### Why a request was refused
+
+| `reason.kind`       | Meaning                                                                                     |
+| ------------------- | ------------------------------------------------------------------------------------------- |
+| `'capacity'`        | It does not fit now or others are ahead, and it does not wait                               |
+| `'queue-full'`      | It would have to wait, but too much does already. `reason.limit` is `'count'` or `'weight'` |
+| `'weight-exceeded'` | It weighs more than `concurrency`, so it can never fit                                      |
+| `'wait-expired'`    | It waited for its `maxWait`, or that is zero and it did not fit                             |
+| `'closed'`          | The gate is closed                                                                          |
+
+`acquire()` rejects only if the caller is interrupted or an option is invalid. Its `signal` and `scope` follow the
+[rules shared by all waits](https://github.com/jtmthf/resilience/blob/main/packages/sync/README.md#interrupting-a-wait),
+so you get your own reason back and can tell leaving from being refused.
+
+If several apply at once, the first of these decides: an invalid option, an interruption, `closed`,
+`weight-exceeded`, and only then whether the request fits or can wait. An interruption therefore wins even if there is room.
+
+An interruption, `maxWait` or `close()` ends a request at any time until its promise fulfills, and its capacity
+goes to the next one. From then on you own the permit, even if an interruption follows before your code resumes.
+
+### Observing a gate
+
+`snapshot()` returns the `concurrency`, how much of it is `available`, the number and weight of `active` permits
+(`activeWeight`) and of `waiting` requests (`waitingWeight`), and whether the gate is `closed`. A request counts as
+active from the moment its capacity is reserved, just before its promise fulfills.
+
+Pass `onEvent` to follow each decision. Without it, the gate creates no events.
+
+| Event                 | When                                                                 |
+| --------------------- | -------------------------------------------------------------------- |
+| `request.admitted`    | A caller received a permit                                           |
+| `request.waiting`     | A request started to wait                                            |
+| `request.rejected`    | A request was refused, at once or after a wait. Carries the `reason` |
+| `request.interrupted` | An interruption or a failing clock ended a wait                      |
+| `permit.released`     | An owner released its permit                                         |
+| `gate.closed`         | `close()` took effect. The requests that it refused follow           |
+
+Each event carries the snapshot that the transition left. The observer runs synchronously and can use the gate.
+Events that it causes arrive after it returns. Whatever it throws or rejects with is ignored.
 
 ## Draining
 

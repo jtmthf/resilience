@@ -1,9 +1,11 @@
 import {
+  allErrors,
   custom,
   policy,
   retry,
   timeout,
   type Policy,
+  type RetryOptions,
   type StartedCall,
   type WorkContext,
   type WrappedFunction,
@@ -92,4 +94,33 @@ it('infers what the inline callbacks of a retry receive', () => {
   retry({ overlap: 2 })
   // @ts-expect-error every retry has a delay, and shouldRetry decides whether there is one
   retry({ delay: () => undefined })
+})
+
+it('infers what a retry throws from an inline callback', () => {
+  class CatalogError extends Error {
+    tries = 0
+  }
+  const first = retry({
+    throws(soFar, error) {
+      expectTypeOf(soFar).toEqualTypeOf<unknown>()
+      expectTypeOf(error).toEqualTypeOf<unknown>()
+      return soFar ?? error
+    },
+  })
+  expectTypeOf(first).toEqualTypeOf<Policy>()
+  expectTypeOf(first.run(() => 1)).toEqualTypeOf<Promise<number>>()
+  retry({ throws: (_, error) => new CatalogError('down', { cause: error }) })
+  retry({
+    throws(soFar: CatalogError | undefined, error) {
+      expectTypeOf(error).toEqualTypeOf<unknown>()
+      const catalog = soFar ?? new CatalogError('down')
+      catalog.tries += 1
+      return catalog
+    },
+  })
+  retry({ throws: allErrors() })
+  const options: RetryOptions<AggregateError> = { retries: 1, throws: allErrors({ keep: 2 }) }
+  retry(options)
+  // @ts-expect-error the next call would receive the text
+  retry({ throws: (soFar: CatalogError | undefined) => soFar?.message ?? 'down' })
 })

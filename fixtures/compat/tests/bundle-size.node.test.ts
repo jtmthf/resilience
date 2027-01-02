@@ -29,6 +29,7 @@ const limits: readonly (readonly [kilobytes: number, names: string])[] = [
   [8, 'ReadWriteLock KeyedSemaphore KeyedMutex DrainController'],
   [8.5, 'TaskGroup withTaskGroup'],
   [9, 'Shutdown'],
+  [9.5, 'Gate'],
   [11.5, 'ResourcePool'],
   [18.5, 'Queue'],
   [20.5, 'compose execute executeOutcome start'],
@@ -41,7 +42,9 @@ const limits: readonly (readonly [kilobytes: number, names: string])[] = [
 const nextEntryPoint = '@resiliencejs/policies/next'
 const nextLimits: typeof limits = [
   [0.5, 'TimeoutError StepEndedError RejectedError RepeatPreventedError'],
+  [0.5, 'allErrors'],
   [2, 'policy'],
+  [2.25, 'fallback'],
   [2.5, 'custom'],
   [3, 'timeout'],
   // Over its budget of 2.5: reading exact durations takes 0.5, and using late successes, with tries

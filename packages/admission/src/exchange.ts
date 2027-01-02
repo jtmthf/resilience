@@ -9,9 +9,9 @@ import { Expirations } from './expirations.js'
 import { FairRanking } from './fair-ranking.js'
 import { ItemBuffer, type ItemOrder } from './item-buffer.js'
 import type { Item } from './item.js'
+import { MaxWaits, rejectExpired } from './max-wait.js'
 import type { QueueOptions } from './options.js'
 import { isFair, type QueueOrder } from './order.js'
-import type { QueueTime } from './queue-time.js'
 import { Ranking } from './ranking.js'
 import { ACCEPTED, DISCARDED } from './results.js'
 import { Scheduler } from './scheduler.js'
@@ -40,7 +40,7 @@ export class Exchange<T> {
   readonly diagnostics: Diagnostics
   readonly discards: Discards<T>
   readonly backpressure: Backpressure<T>
-  readonly time: QueueTime | undefined
+  readonly maxWaits: MaxWaits
   readonly expirations: Expirations<T>
   readonly delivery: Delivery = new Delivery(
     () => this.#advance(),
@@ -53,7 +53,7 @@ export class Exchange<T> {
   /** `canWait` tells whether the overflow strategy lets producers wait. */
   constructor(options: QueueOptions<T>, canWait: boolean) {
     const { onDiscard, onEvent, order, time } = options
-    this.time = time
+    this.maxWaits = new MaxWaits(time, rejectExpired)
     this.bounds = boundsOf(options, canWait)
     this.waits = new Waits(this.bounds)
     this.expirations = new Expirations({

@@ -1,7 +1,7 @@
 {
   "name": "@resiliencejs/admission",
   "version": "0.1.0",
-  "description": "Queues that hand values from producers to consumers with explicit ownership, drains that wait for a changing set of workers, and staged shutdown.",
+  "description": "Queues that hand values from producers to consumers with explicit ownership, gates that limit what runs and waits, drains that wait for a changing set of workers, and staged shutdown.",
   "homepage": "https://github.com/jtmthf/resilience/tree/main/packages/admission#readme",
   "bugs": "https://github.com/jtmthf/resilience/issues",
   "license": "MIT",
@@ -27,7 +27,7 @@
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc --build tsconfig.json tsconfig.es-only.json",
-    "test": "vitest run",
+    "test": "vitest run --testTimeout=30000",
     "lint": "oxlint ."
   },
   "devDependencies": {

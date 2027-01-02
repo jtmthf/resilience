@@ -31,15 +31,21 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @resiliencejs/docs exec playwright install --with-deps chromium
+      - run: pnpm --filter @resiliencejs/docs exec playwright install --with-deps --only-shell chromium
       - run: pnpm check:docs
 
   compat:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Vitest covers Node.js, Chromium and Workers. Native covers Bun and Deno.
+        runner: [vitest, native]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
-      - uses: jdx/mise-action@v5
+      - if: matrix.runner == 'native'
+        uses: jdx/mise-action@v5
         with:
           install_args: bun deno
       - uses: actions/setup-node@v7
@@ -47,5 +53,6 @@ jobs:
           node-version: 24.24.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @fixture/compat exec playwright install --with-deps chromium
-      - run: pnpm check:compat
+      - if: matrix.runner == 'vitest'
+        run: pnpm --filter @fixture/compat exec playwright install --with-deps --only-shell chromium
+      - run: pnpm exec turbo run portable:${{ matrix.runner }}

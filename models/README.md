@@ -12,6 +12,7 @@ Each directory holds a bounded [TLA+](https://lamport.azurewebsites.net/tla/tla.
 | [Keyed semaphore](keyed/README.md)         | `KeyedSemaphore` and `KeyedMutex`. Adds reclaimed and replaced keys to the semaphore's handoff                                                                                                                                          |
 | [Singleflight](flight/README.md)           | `Singleflight`. Adds shared waits and abandoned work to a map of keys                                                                                                                                                                   |
 | [FIFO queue](queue/README.md)              | `Queue` in `@resiliencejs/admission`. Adds buffered items, bounds, closure, disposal, overflow strategies, queue order, custom scheduling, fair turns, expiration and readiness to the signal's handoff, and a handoff without a buffer |
+| [Gate](gate/README.md)                     | `Gate` in `@resiliencejs/admission`. Adds limits on waiting, refusals and requests that look again before they wait to the semaphore's handoff                                                                                          |
 | [Drain](drain/README.md)                   | `DrainController` in `@resiliencejs/admission`. Participants, reversible cycles and their observers, closure                                                                                                                            |
 | [Shutdown](shutdown/README.md)             | `Shutdown` in `@resiliencejs/admission`. Ordered stages, two budgets, shared reports and work that outlives them                                                                                                                        |
 | [Task group](group/README.md)              | Child registration, cancellation and joining                                                                                                                                                                                            |
@@ -24,7 +25,7 @@ Install [mise](https://mise.jdx.dev) and run from the workspace root. The first 
 pnpm check:models
 ```
 
-This runs every configuration, including `*.large.cfg`, just as [CI](../.github/workflows/models.yml) does. Four single-worker checks run at a time. The large checks then run one at a time with all available cores. Name one or more configurations to see the full output, including any counterexample.
+This runs every configuration, including `*.large.cfg`, just as [CI](../.github/workflows/models.yml) does. Four single-worker checks run at a time. The large checks then run one at a time with all available cores. CI splits the configurations between several jobs. Repeat one with `pnpm check:models --shard 1/3`. Name one or more configurations to see the full output, including any counterexample.
 
 ```sh
 pnpm check:models models/semaphore/Permit.lose-grant.cfg

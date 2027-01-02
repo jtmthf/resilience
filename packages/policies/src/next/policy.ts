@@ -22,17 +22,26 @@ export interface WrappedFunction<Inputs extends unknown[], T> {
   readonly start: (...inputs: Inputs) => StartedCall<T>
 }
 
-/** One piece, or several in a list. It can protect any work, and concurrent calls can share it. */
-export class Policy {
+/**
+ * One piece, or several in a list. It can protect any work, and concurrent calls can share it.
+ * `Added` is what the policy can return alongside the result of the work.
+ */
+export class Policy<Added = never> {
   readonly #layer: Layer
   readonly #enter: Enter
 
-  constructor(layer: Layer) {
-    this.#layer = (next): Enter => guarded(layer(next))
+  constructor(layer: Layer<Added>) {
+    // A list erases each layer's addition internally. Its public entry points include every
+    // layer's added type in the run's result, so every internal run can use that same union.
+    // oxlint-disable-next-line typescript/consistent-type-assertions
+    const composedLayer = layer as Layer
+    this.#layer = (next): Enter => guarded(composedLayer(next))
     this.#enter = this.#layer(enterWork)
   }
 
-  static compose(pieces: readonly Policy[]): Policy {
+  static compose<Added extends readonly unknown[]>(pieces: {
+    readonly [Index in keyof Added]: Policy<Added[Index]>
+  }): Policy<Added[number]> {
     for (const piece of pieces) {
       if (!(piece instanceof Policy)) {
         throw new TypeError('Expected policies, such as timeout(), from this copy of the package')
@@ -41,12 +50,17 @@ export class Policy {
     return new Policy((next) => pieces.reduceRight((inner, piece) => piece.#layer(inner), next))
   }
 
-  /** Runs the work now. An error that it throws reaches the caller unchanged. */
+  /** Runs the work now and returns the result of the policy. */
   run<Result>(
     work: (context: WorkContext) => Result,
     { signal, retry }: RunOptions = {},
-  ): Promise<Awaited<Result>> {
-    const scope = new Scope(new Call((context) => Promise.resolve(work(context)), retry === false))
+  ): Promise<Awaited<Result> | Added> {
+    const scope = new Scope(
+      new Call<Awaited<Result> | Added>(
+        (context) => Promise.resolve(work(context)),
+        retry === false,
+      ),
+    )
     if (signal === undefined) return this.#enter(scope).result
     const cancellable = scope.branch()
     cancellable.follow(signal)
@@ -57,13 +71,13 @@ export class Policy {
   wrap<Inputs extends unknown[], Result>(
     work: (context: WorkContext, ...inputs: Inputs) => Result,
     { retry }: WrapOptions = {},
-  ): WrappedFunction<Inputs, Awaited<Result>> {
-    const scopeOf = (inputs: Inputs): Scope<Awaited<Result>> =>
+  ): WrappedFunction<Inputs, Awaited<Result> | Added> {
+    const scopeOf = (inputs: Inputs): Scope<Awaited<Result> | Added> =>
       new Scope(new Call((context) => Promise.resolve(work(context, ...inputs)), retry === false))
     return Object.assign(
-      (...inputs: Inputs): Promise<Awaited<Result>> => this.#enter(scopeOf(inputs)).result,
+      (...inputs: Inputs): Promise<Awaited<Result> | Added> => this.#enter(scopeOf(inputs)).result,
       {
-        start: (...inputs: Inputs): StartedCall<Awaited<Result>> =>
+        start: (...inputs: Inputs): StartedCall<Awaited<Result> | Added> =>
           startedCall(new InterruptibleRun(this.#enter, scopeOf(inputs).branch())),
       },
     )
@@ -75,6 +89,8 @@ export class Policy {
  * after it, so `policy(timeout('30s'), custom(...), timeout('10s'))` limits both the total time and
  * each time that the custom step runs what follows it.
  */
-export function policy(...pieces: readonly Policy[]): Policy {
-  return Policy.compose(pieces)
+export function policy<Added extends readonly unknown[]>(
+  ...pieces: { readonly [Index in keyof Added]: Policy<Added[Index]> }
+): Policy<Added[number]> {
+  return Policy.compose<Added>(pieces)
 }

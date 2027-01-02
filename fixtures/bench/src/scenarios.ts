@@ -9,7 +9,6 @@ import {
   retry,
   start,
   timeout,
-  type AttemptContext,
 } from '@resiliencejs/core'
 import { createCancellationScope } from '@resiliencejs/cancellation'
 import {
@@ -32,7 +31,9 @@ import {
 import {
   DrainController,
   Shutdown,
+  Gate,
   Queue,
+  type AdmissionOptions,
   type OverflowAction,
   type QueueOrder,
   type QueueWaitOptions,
@@ -203,18 +204,25 @@ const resilienceTimeout = timeout(`${TIMEOUT_MS}ms`)
 const resilienceFallback = fallback(FALLBACK)
 const resiliencePipeline = compose(resilienceFallback, resilienceRetry, resilienceTimeout)
 const succeedOperation = operation(succeed, semantics)
-function succeedInContext({ signal }: AttemptContext): Promise<string> {
+function succeedInContext({ signal }: { signal: AbortSignal }): Promise<string> {
   return succeedWithSignal(signal)
 }
 const pipelineOperation = operation(succeedInContext, semantics)
 const observed = { observers: [{ onEvent: (): void => {} }] }
 
-// The ordered list that replaces the kernel. It has no fallback yet.
+// The ordered list that replaces the kernel.
 const listDirect = list.policy()
+const listFallback = list.fallback(() => FALLBACK)
 const listTimeout = list.timeout(`${TIMEOUT_MS}ms`)
 const listNested = list.policy(listTimeout, list.policy(listTimeout))
 const listRetry = list.retry({ retries: RETRIES, delay: `${BACKOFF_MS}ms` })
+const listAllErrors = list.retry({
+  retries: RETRIES,
+  delay: `${BACKOFF_MS}ms`,
+  throws: list.allErrors(),
+})
 const listRetryTimeout = list.policy(listRetry, listTimeout)
+const listPipeline = list.policy(listFallback, listRetryTimeout)
 const listLate = list.policy(listRetry, list.timeout('1ms'))
 const listStep = list.custom((run) => run())
 const listWrapped = listTimeout.wrap(({ signal }) => succeedWithSignal(signal))
@@ -476,6 +484,41 @@ function replaceValue(queue: Queue<string>): Run {
     workCalls++
     const { kind } = await queue.enqueue(VALUE)
     return kind === 'accepted' ? VALUE : kind
+  }
+}
+
+/** Runs the work once the gate admits it. */
+function passGate(gate: Gate, options?: AdmissionOptions): Run {
+  return async (): Promise<string> => {
+    const result = await gate.acquire(options)
+    if (result.kind === 'rejected') return result.reason.kind
+    try {
+      return await succeed()
+    } finally {
+      result.permit.release()
+    }
+  }
+}
+
+/** Runs the work under a permit of the semaphore that the caller releases itself. */
+function passSemaphore(semaphore: Semaphore, options?: WaitOptions): Run {
+  return async (): Promise<string> => {
+    const permit = await semaphore.acquire(options)
+    try {
+      return await succeed()
+    } finally {
+      permit.release()
+    }
+  }
+}
+
+/** Asks a gate without capacity left, which refuses at once. */
+function askBusyGate(onEvent?: () => void): Run {
+  const gate = new Gate({ concurrency: 1, onEvent })
+  gate.tryAcquire()
+  return (): Promise<string> => {
+    workCalls++
+    return Promise.resolve(gate.tryAcquire().kind)
   }
 }
 
@@ -1428,6 +1471,7 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
     libraries: {
       'hand-written': () => fail().catch(() => FALLBACK),
       resilience: () => resilienceFallback.execute(fail),
+      'resilience (list)': () => listFallback.run(fail),
       cockatiel: () => cockatielFallback.execute(fail),
       effect: () => Effect.runPromise(effectFallback),
     },
@@ -1441,6 +1485,7 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
       'hand-written': () =>
         handWrittenRetry(() => handWrittenTimeout(succeedWithSignal)).catch(() => FALLBACK),
       resilience: () => resiliencePipeline.execute(pipelineOperation),
+      'resilience (list)': () => listPipeline.run(succeedInContext),
       cockatiel: () => cockatielPipeline.execute(({ signal }) => succeedWithSignal(signal)),
       'p-retry + p-timeout (no signal)': () =>
         pRetry(
@@ -1477,6 +1522,17 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
     concurrency: 1_000,
     libraries: {
       'resilience (list)': () => listLate.run(succeedingLate()),
+    },
+  },
+  'retry-fails': {
+    description:
+      'Retry that gives up after three calls with two 1 ms delays, with 1,000 operations at once.',
+    expected: FALLBACK,
+    calls: MAX_ATTEMPTS,
+    concurrency: 1_000,
+    libraries: {
+      'resilience (list)': () => listRetry.run(fail).catch(() => FALLBACK),
+      'resilience (list, all errors)': () => listAllErrors.run(fail).catch(() => FALLBACK),
     },
   },
   start: {
@@ -2645,6 +2701,39 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
     libraries: {
       resilience: shutDown(),
       'resilience (observed)': shutDown(() => {}),
+    },
+  },
+  'gate-free': {
+    description: 'Run one asynchronous callback under a permit of a gate with room.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      'resilience (Semaphore)': passSemaphore(new Semaphore(1)),
+      resilience: passGate(new Gate({ concurrency: 1 })),
+      'resilience (observed)': passGate(new Gate({ concurrency: 1, onEvent: (): void => {} })),
+    },
+  },
+  'gate-contended': {
+    description: 'Run an asynchronous callback in each of 1,000 callers that ask a gate at once.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1_000,
+    libraries: {
+      'resilience (Semaphore)': passSemaphore(new Semaphore(1)),
+      resilience: passGate(new Gate({ concurrency: 1, maxWaiting: { count: 1_000 } })),
+      'resilience (signal)': passGate(new Gate({ concurrency: 1 }), { signal: liveSignal }),
+      'resilience (maxWait)': passGate(new Gate({ concurrency: 1 }), { maxWait: '1h' }),
+    },
+  },
+  'gate-refused': {
+    description: 'Ask a busy gate that refuses at once.',
+    expected: 'rejected',
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      resilience: askBusyGate(),
+      'resilience (observed)': askBusyGate((): void => {}),
     },
   },
   'signal-auto-reset-queue': {

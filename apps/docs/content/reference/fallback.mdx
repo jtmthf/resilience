@@ -1,0 +1,34 @@
+---
+title: fallback
+description: Return another value when work fails, such as a cached result or a default.
+related:
+  - /reference/policy
+  - /reference/timeout
+  - /reference/retry
+api:
+  entry: '@resiliencejs/policies/next'
+  names: [fallback]
+---
+
+`fallback(recover)` calls `recover` when work inside it throws or rejects.
+
+<include meta='title="find-customer.ts"'>../../examples/find-customer.ts</include>
+
+The lookup returns a `Promise<Customer | null>`. If the fetch times out, the caller gets `null`. The callback rethrows other errors so callers can handle them.
+
+<include>../../.generated/api/fallback.mdx</include>
+
+| Callback                       | Meaning                                                        |
+| ------------------------------ | -------------------------------------------------------------- |
+| `(error, { signal }) => value` | Gets the original error and can return a value or a promise    |
+| `signal`                       | Aborts when the caller cancels or an enclosing timeout expires |
+
+When the caller cancels or an enclosing timeout expires, the callback is skipped. If it already started, pass its signal to any work it starts so that work can stop too. If the callback throws or rejects, its error goes to the caller or enclosing policy.
+
+## Choose where to recover
+
+Put `fallback` before a [timeout](/reference/timeout) to recover from that timeout. Put the timeout first when the same time limit must cover both the work and the recovery.
+
+Put `fallback` before [retry](/reference/retry) to recover after the retry gives up. Putting it inside a retry lets recovery answer a failed try before retry decides whether to try again.
+
+When the callback passes a timeout through by throwing it again, a [retry](/reference/retry) outside the fallback can still use a late success from that try. A call started with `wrap(work).start()` can also report that success through `stopped`. If the callback supplies its own value or error, that outcome takes precedence over the late success from the same try.

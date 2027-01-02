@@ -5,7 +5,8 @@ import { createCancellationScope } from '@resiliencejs/cancellation'
 import { createVirtualClock } from '@resiliencejs/time/testing'
 import { Duration } from '@resiliencejs/time'
 import { expect, it } from 'vitest'
-import { DrainController, Queue, type QueueScheduler } from '../src/index.js'
+import { DrainController, Gate, Queue, type QueueScheduler } from '../src/index.js'
+import { permitOf } from './permit-of.js'
 import { join } from './join.js'
 
 setFlagsFromString('--expose-gc')
@@ -325,5 +326,39 @@ it('releases registrations and waits of a drain while the controller and signals
   for (const source of aborts) source.abort()
   expect(await countRetained(waits)).toBeLessThanOrEqual(2)
   expect(controller.snapshot()).toEqual({ state: 'draining', participants: 1, cycle: 501 })
+  expect(signal.aborted).toBe(false)
+})
+
+it('releases permits and requests of a gate while the gate and signals live on', async () => {
+  const gate = new Gate({ concurrency: 1 })
+  const { signal } = new AbortController()
+  const permits: WeakRef<object>[] = []
+  const waits: WeakRef<object>[] = []
+  const wait = (source: AbortSignal) => {
+    const result = gate.acquire({ signal: source })
+    result.catch(() => {})
+    waits.push(new WeakRef(result))
+    return result
+  }
+  const pass = async () => {
+    const owner = permitOf(gate.tryAcquire())
+    const next = wait(signal)
+    owner.release()
+    const permit = permitOf(await next)
+    permits.push(new WeakRef(owner), new WeakRef(permit))
+    permit.release()
+  }
+  for (let index = 0; index < 500; index++) await pass()
+  expect(await countRetained(permits)).toBeLessThanOrEqual(4)
+  expect(await countRetained(waits)).toBeLessThanOrEqual(2)
+
+  permitOf(gate.tryAcquire())
+  waits.length = 0
+  const aborts = Array.from({ length: 500 }, () => new AbortController())
+  for (const source of aborts) void wait(source.signal).catch(() => {})
+  expect(await countRetained(waits)).toBe(500)
+  for (const source of aborts) source.abort()
+  expect(await countRetained(waits)).toBeLessThanOrEqual(2)
+  expect(gate.snapshot()).toMatchObject({ active: 1, waiting: 0 })
   expect(signal.aborted).toBe(false)
 })
