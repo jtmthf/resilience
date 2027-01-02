@@ -3,14 +3,11 @@ import { playwright } from '@vitest/browser-playwright'
 import { defineConfig, type ViteUserConfig } from 'vitest/config'
 
 const packages = '../../packages/*/tests'
-const include = [
-  'tests/*.portable.test.ts',
-  `${packages}/*.portable.test.ts`,
-  `${packages}/*.vitest.test.ts`,
-]
+const portable = ['tests/*.portable.test.ts', `${packages}/*.portable.test.ts`]
+const isolated = [`${packages}/*.vitest.test.ts`]
+const include = [...portable, ...isolated]
+const workerd = () => cloudflareTest({ miniflare: { compatibilityDate: '2026-12-20' } })
 
-// Portable files already share one global on Bun, and Vitest files restore what they stub, so Chromium and
-// Workers reuse workers between files. Node.js does not, because its retention tests need their own heap.
 const config: ViteUserConfig = defineConfig({
   test: {
     projects: [
@@ -24,7 +21,6 @@ const config: ViteUserConfig = defineConfig({
         test: {
           name: 'browser',
           include,
-          isolate: false,
           browser: {
             enabled: true,
             headless: true,
@@ -33,9 +29,15 @@ const config: ViteUserConfig = defineConfig({
           },
         },
       },
+      // Starting workerd for each file takes most of its time. Portable files can share it, as they already
+      // share one global on Bun. Vitest files stub globals, which the runner also uses between tests.
       {
-        plugins: [cloudflareTest({ miniflare: { compatibilityDate: '2026-12-20' } })],
-        test: { name: 'workers', include, isolate: false },
+        plugins: [workerd()],
+        test: { name: 'workers', include: portable, isolate: false },
+      },
+      {
+        plugins: [workerd()],
+        test: { name: 'workers-isolated', include: isolated },
       },
     ],
   },

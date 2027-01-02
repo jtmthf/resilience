@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [small, large]
+        shard: [1/3, 2/3, 3/3]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -28,4 +28,4 @@ jobs:
       - uses: jdx/mise-action@v5
         with:
           install_args: http:tlx
-      - run: bash models/check.sh --${{ matrix.part }}
+      - run: bash models/check.sh --shard ${{ matrix.shard }}

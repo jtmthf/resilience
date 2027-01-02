@@ -2,7 +2,7 @@
 # Check bounded models. A configuration marked "Expect: violation" breaks a rule and checks one
 # property, so a model that stops detecting the bug fails here.
 # TLX checks every configuration. TLC checks large cases only when named.
-# --small and --large check one part of the suite, so that CI can run both at once.
+# --shard 1/3 checks the first of three parts of the suite, which CI runs at the same time.
 set -euo pipefail
 
 checker=tlx
@@ -13,15 +13,21 @@ if [[ ${1:-} == --tlc ]]; then
   export TLA2TOOLS
 fi
 export checker
-part=all
-if [[ ${1:-} == --small || ${1:-} == --large ]]; then
-  part=${1#--}
-  shift
-  if [[ $checker == tlc ]] || (($#)); then
-    echo '--small and --large take no configurations and work only with TLX' >&2
+shard=1/1
+if [[ ${1:-} == --shard ]]; then
+  shard=${2:-}
+  if [[ ! $shard =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] || ((${shard%/*} > ${shard#*/} || $# > 2)); then
+    echo 'usage: check.sh [--tlc] [--shard <index>/<count> | <configuration>...]' >&2
     exit 2
   fi
+  shift 2
 fi
+
+# List this shard of the configurations that the find arguments select. Neighbors take similar time,
+# so each goes to a different shard.
+select_configs() {
+  find models "$@" | LC_ALL=C sort | awk -v i="${shard%/*}" -v n="${shard#*/}" 'NR % n == i % n'
+}
 
 check() {
   local cfg=$1 output_mode=$2 dir name module workers=1 engine=-compile tmp output code=0 result=FAIL expected=''
@@ -59,16 +65,14 @@ status=0
 if (($#)); then
   for cfg in "$@"; do check "$cfg" verbose || status=1; done
 else
-  if [[ $part != large ]]; then
-    # TLX_JIT=1 skips the background C builds, which take cores from other checks and repay only long searches.
-    # The child shell expands $1 to the configuration passed by xargs.
-    # shellcheck disable=SC2016
-    find models -name '*.cfg' ! -name '*.large.cfg' -print0 | sort -z |
-      TLX_JIT=1 xargs -0 -n 1 -P 4 bash -euo pipefail -c 'check "$1" quiet' _ || status=1
-  fi
+  # TLX_JIT=1 skips the background C builds, which take cores from other checks and repay only long searches.
+  # The child shell expands $1 to the configuration passed by xargs.
+  # shellcheck disable=SC2016
+  select_configs -name '*.cfg' ! -name '*.large.cfg' |
+    TLX_JIT=1 xargs -n 1 -P 4 bash -euo pipefail -c 'check "$1" quiet' _ || status=1
   # Each large check uses all cores. Run them one at a time.
-  if [[ $checker == tlx && $part != small ]]; then
-    for cfg in models/*/*.large.cfg; do check "$cfg" quiet || status=1; done
+  if [[ $checker == tlx ]]; then
+    for cfg in $(select_configs -name '*.large.cfg'); do check "$cfg" quiet || status=1; done
   fi
 fi
 exit "$status"
