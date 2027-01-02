@@ -7,6 +7,7 @@ export {
   type WrappedFunction,
 } from './next/policy.js'
 export { RejectedError } from './next/rejected-error.js'
+export { RepeatPreventedError } from './next/repeat-prevented-error.js'
 export { retry, type RetryOptions } from './next/retry.js'
 export type { RetryDelay } from './next/retry-delay.js'
 export type { StartedCall } from './next/started-call.js'

@@ -1,6 +1,7 @@
 import { Countdown } from './countdown.js'
 import { InterruptibleRun } from './interruptible-run.js'
 import { Policy } from './policy.js'
+import { RepeatPreventedError } from './repeat-prevented-error.js'
 import { RejectedError } from './rejected-error.js'
 import { delaysOf, type DelayAfter, type RetryDelay } from './retry-delay.js'
 import { settled, type Enter, type Run } from './run.js'
@@ -98,7 +99,8 @@ class RetryRun<T> implements Run<T>, Allowance {
 
   #shouldRetry(error: unknown): boolean | PromiseLike<boolean> {
     if (!this.#scope.isRepeatable || this.left === 0) return false
-    return !RejectedError.is(error) && (this.#rules.shouldRetry?.(error) ?? true)
+    if (RejectedError.is(error) || RepeatPreventedError.is(error)) return false
+    return this.#rules.shouldRetry?.(error) ?? true
   }
 
   async #wait(milliseconds: number): Promise<void> {

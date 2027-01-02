@@ -24,8 +24,9 @@ export interface StepContext extends WorkContext {
   readonly preventRetry: () => void
   /**
    * Call it each time before you run `next` again, and do so only if it returns true. That uses up
-   * one of the `retries` of the `retry` around this step. It returns false once none are left, or if
-   * the call must not run again or this step has ended. Without a `retry` around the step, nothing limits the number.
+   * one of the `retries` of the `retry` around this step. It returns false once none are left, if
+   * the call must not run again or if this step has ended. Without a `retry` around the step,
+   * nothing limits the number.
    */
   readonly takeRetry: () => boolean
 }
