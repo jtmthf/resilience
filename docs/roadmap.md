@@ -15,6 +15,8 @@ Start with a workload and specify the smallest useful, testable increment. For e
 3. **[Execution kernel](phase-3.md) (19–29)** — Separate logical operations from physical attempts. Define context, outcomes, classification, repetition safety, scopes, policy composition and lifecycle events.
 4. **[First policies](phase-4.md) (30–37)** — Timeout, deadline enforcement, retry, repeat, polling, fallback, conditional policies and composition tests.
 
+**[One ordered list of policies](https://github.com/jtmthf/resilience/issues/296) replaces the API of phases 3 and 4.** Use that spec for new work on policies. The phase docs describe what is released today.
+
 **Task 37 is the first adoption target.** Exercise a total deadline around retries with a timeout per attempt. Compare the reverse nesting of timeout and retry. Test cancellation and deadline expiry during backoff, unsafe repetition while work is outstanding, and fallback after exhaustion. Use real workload feedback to guide further abstractions.
 
 ## M2 · Resource management and failure isolation

@@ -248,6 +248,21 @@ One shared execution for a key under **Singleflight**. It remains outstanding un
 
 ## Queues and admission control
 
+**Concurrency limiter**:
+A **Primitive** that bounds simultaneous work across calls. Calls wait for capacity by default.
+
+**Task pool**:
+A reusable **Primitive** that schedules independent submissions, runs accepted work under shared limits and delivers each result to its submitter. It can own pending submissions before any **Logical operation** starts.
+
+**Idle**:
+The state of a **Concurrency limiter** or **Task pool** with no pending or active work. Tracked **Logical operations** remain active until **Quiescence**. An idle scheduler can still accept work unless closed or **Draining**.
+
+**Bounded concurrent mapping**:
+Processing a collection under a concurrency limit and a separate bound on **Outstanding inputs**.
+
+**Outstanding input**:
+One source read in **Bounded concurrent mapping**, from the request for an item until its result is consumed or it leaves processing without a result. A read still in progress counts, as does a completed result waiting for its turn.
+
 **Admission request**:
 A request for permission to execute work. It can receive **Admission** or an **Admission rejection** immediately, or remain eligible while waiting until a decision or an **Interruption** ends the wait.
 
@@ -318,7 +333,7 @@ The most items a queue owns at once, by count, total **Weight** or both. Items t
 A **Handoff** directly from a producer to a consumer, for which either waits. Both succeed at the same moment.
 
 **Backpressure**:
-Feedback that lets producers slow or pause submission as a queue fills. Readiness to resume carries no reservation of capacity.
+Feedback that slows or pauses intake as a queue fills or **Outstanding inputs** reach their bound. Readiness to resume carries no reservation of capacity.
 
 **Active key**:
 A partition key with waiting requests, pending **Grants** or capacity under **Ownership**.
