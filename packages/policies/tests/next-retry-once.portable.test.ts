@@ -36,7 +36,7 @@ it.each<[string, Policy]>([
     'a policy that a step runs by itself',
     custom((next) => retry({ retries: Infinity, delay: '0s' }).run(next)),
   ],
-])('refuses %s a second run with retry: false', async (_, step) => {
+])('keeps %s from a second run with retry: false', async (_, step) => {
   const error = new Error('charged, then lost')
   let calls = 0
   const list = policy(retry({ delay: '0s' }), step)
@@ -44,11 +44,11 @@ it.each<[string, Policy]>([
     calls += 1
     throw error
   }
-  const refusal = await caught(list.run(failing, { retry: false }))
-  expect(RepeatPreventedError.is(refusal)).toBe(true)
+  const prevented = await caught(list.run(failing, { retry: false }))
+  expect(RepeatPreventedError.is(prevented)).toBe(true)
   // The work did run, which a refusal would deny.
-  expect(RejectedError.is(refusal)).toBe(false)
-  expect(refusal).toMatchObject({ code: 'ERR_REPEAT_PREVENTED', cause: error })
+  expect(RejectedError.is(prevented)).toBe(false)
+  expect(prevented).toMatchObject({ code: 'ERR_REPEAT_PREVENTED', cause: error })
   expect(calls).toBe(1)
 })
 

@@ -13,8 +13,8 @@ export interface RetryOptions {
   /** By default, a random part of 100 ms, which doubles each time. */
   readonly delay?: RetryDelay | undefined
   /**
-   * Whether to run the work again after this error. By default, always. Never asked about a
-   * `RejectedError`, which ends the call, or when no retries are left.
+   * Whether to run the work again after this error. By default, always. Never asked when no retries
+   * are left, or about a `RejectedError` or `RepeatPreventedError`, which end the call.
    */
   readonly shouldRetry?: ((error: unknown) => boolean | PromiseLike<boolean>) | undefined
 }

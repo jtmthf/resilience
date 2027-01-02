@@ -760,7 +760,8 @@ export function paymentsFrom(send: Send): Payments {
   `exponential('100ms').jittered(fullJitter())`. Each call starts the schedule anew, and gives up when
   it stops. The default is a random part of 100 ms, which doubles each time.
 - `shouldRetry(error)` can answer now or later. By default every error is retried except a
-  `RejectedError`, which says that a piece refused to run the work. That one is never retried.
+  `RejectedError`, which says that a piece refused to run the work, and a
+  `RepeatPreventedError`. Those are never retried.
 - `{ retry: false }` on `run` or `wrap` runs the work once under any policy. A step that runs it again
   anyway gets the result of the first run, or a `RepeatPreventedError` with its error as the `cause`.
 - A function that returns instead of throwing has not failed, so check the status of a `fetch` response
