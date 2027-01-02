@@ -57,7 +57,7 @@ See [how to wait for an outstanding payment](docs/developer-guide.md#decide-whet
 
 ## Reference
 
-[Core](packages/core/README.md) is the usual entry point. The individual packages also expose [custom policies and observers](packages/execution/README.md), [built-in policies](packages/policies/README.md), [backoff schedules](packages/schedule/README.md), [clocks and timers](packages/time/README.md), [cancellation scopes](packages/cancellation/README.md), [synchronization primitives](packages/sync/README.md) and [queues and drains](packages/admission/README.md). For work that returns a neverthrow `Result`, add [`@resiliencejs/neverthrow`](packages/neverthrow/README.md).
+[Core](packages/core/README.md) is the usual entry point. The individual packages also expose [custom policies and observers](packages/execution/README.md), [built-in policies](packages/policies/README.md), [backoff schedules](packages/schedule/README.md), [clocks and timers](packages/time/README.md), [cancellation scopes](packages/cancellation/README.md), [synchronization primitives](packages/sync/README.md) and [queues, admission gates and drains](packages/admission/README.md). For work that returns a neverthrow `Result`, add [`@resiliencejs/neverthrow`](packages/neverthrow/README.md).
 
 For development, see [contributing](CONTRIBUTING.md), [packaging and compatibility](CONTRIBUTING.md#packaging-and-compatibility) and the [roadmap](docs/roadmap.md).
 

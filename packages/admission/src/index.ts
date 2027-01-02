@@ -20,6 +20,27 @@ export type {
   QueueTransitionType,
   SchedulerFailure,
 } from './events.js'
+export type {
+  AdmissionRejection,
+  AdmissionResult,
+  Admitted,
+  RejectionReason,
+} from './admission-result.js'
+export { Gate } from './gate.js'
+export type {
+  GateEvent,
+  GateEventHandler,
+  GateRejection,
+  GateSnapshot,
+  GateTransition,
+  GateTransitionType,
+} from './gate-events.js'
+export type {
+  AdmissionOptions,
+  GateOptions,
+  MaxWaiting,
+  TryAcquireOptions,
+} from './gate-options.js'
 export type { EnqueueOptions, ItemLimits, TryEnqueueOptions } from './lifetime.js'
 export type { QueueWaitOptions, ReadinessOptions } from './max-wait.js'
 export type { OverflowAction, OverflowStrategy, QueueEntry, QueueOverflow } from './overflow.js'

@@ -1,4 +1,4 @@
-import { DrainController, Queue } from '@resiliencejs/admission'
+import { DrainController, Gate, Queue } from '@resiliencejs/admission'
 import { createCancellationScope } from '@resiliencejs/cancellation'
 import { execute } from '@resiliencejs/execution'
 import { timeout as limit } from '@resiliencejs/policies/next'
@@ -47,6 +47,14 @@ export async function participateWithUsing(work: () => Promise<void>): Promise<b
   using registration = result.registration
   await work()
   return !registration.released
+}
+
+export async function admitWithUsing(work: () => Promise<void>): Promise<boolean> {
+  const result = await new Gate({ concurrency: 1 }).acquire()
+  if (result.kind === 'rejected') return false
+  using permit = result.permit
+  await work()
+  return !permit.released
 }
 
 export async function closeFlightsWithUsing(): Promise<number> {

@@ -28,6 +28,7 @@ const limits: readonly (readonly [kilobytes: number, names: string])[] = [
   [8, 'AsyncSignal Barrier Condition CountdownLatch Singleflight Permit Semaphore Mutex'],
   [8, 'ReadWriteLock KeyedSemaphore KeyedMutex DrainController'],
   [8.5, 'TaskGroup withTaskGroup'],
+  [9.5, 'Gate'],
   [11.5, 'ResourcePool'],
   [18.5, 'Queue'],
   [20.5, 'compose execute executeOutcome start'],
