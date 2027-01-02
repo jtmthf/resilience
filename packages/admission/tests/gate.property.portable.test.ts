@@ -271,7 +271,10 @@ it('follows the checked model for every request, in any microtask', async () => 
       }
 
       // Every wait ends once owners release, with nothing left in use.
-      for (let round = 0; round <= actions.length; round++) {
+      let ended = false
+      for (let round = 0; !ended && round <= actions.length; round++) {
+        // One full round after that is enough to notice anything that is still to come.
+        ended = rules.snapshot.active + rules.snapshot.waiting === 0
         for (let turn = 0; turn < 3; turn++) {
           await Promise.resolve()
           rules.admit()
@@ -302,4 +305,4 @@ it('follows the checked model for every request, in any microtask', async () => 
     'wait-expired',
     'weight-exceeded',
   ])
-}, 30_000)
+})

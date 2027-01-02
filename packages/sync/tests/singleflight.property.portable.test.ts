@@ -129,118 +129,113 @@ interface Work {
 
 // NoOverlap, KeyKept, NoFinishedFlight, NoStrandedCaller, Undisturbed,
 // AbandonedStops and Served.
-it(
-  'follows the checked model in any microtask',
-  async () => {
-    const key = constantFrom(...KEYS)
-    const action = oneof(
-      { weight: 6, arbitrary: record({ type: constant('run'), key, source: nat(3) }) },
-      { weight: 3, arbitrary: record({ type: constant('interrupt'), source: nat(3) }) },
-      { weight: 4, arbitrary: record({ type: constant('settle'), key, fails: boolean() }) },
-      { weight: 5, arbitrary: record({ type: constant('microtask') }) },
-    )
-    await assert(
-      property(array(action, { minLength: 5, maxLength: 60 }), async (actions) => {
-        const flights = new Singleflight<Key, object>()
-        const model = new Model()
-        const kinds = ['signal', 'scope', 'signal', 'scope'] as const
-        const sources = kinds.map(interruption)
-        const works: Work[] = []
-        const outcomes = new Map<ModelCaller, Observed>()
+it('follows the checked model in any microtask', async () => {
+  const key = constantFrom(...KEYS)
+  const action = oneof(
+    { weight: 6, arbitrary: record({ type: constant('run'), key, source: nat(3) }) },
+    { weight: 3, arbitrary: record({ type: constant('interrupt'), source: nat(3) }) },
+    { weight: 4, arbitrary: record({ type: constant('settle'), key, fails: boolean() }) },
+    { weight: 5, arbitrary: record({ type: constant('microtask') }) },
+  )
+  await assert(
+    property(array(action, { minLength: 5, maxLength: 60 }), async (actions) => {
+      const flights = new Singleflight<Key, object>()
+      const model = new Model()
+      const kinds = ['signal', 'scope', 'signal', 'scope'] as const
+      const sources = kinds.map(interruption)
+      const works: Work[] = []
+      const outcomes = new Map<ModelCaller, Observed>()
 
-        const check = () => {
-          // The work of each flight ran once, when its flight started.
-          expect(works.map((work) => work.key)).toEqual(model.flights.map((flight) => flight.key))
-          expect(works.map(({ signal }) => signal.aborted)).toEqual(
-            model.flights.map(({ state }) => state.kind === 'finished' || state.cancelled),
-          )
-          expect(flights.size).toBe(
-            new Set(
-              model.flights
-                .filter((flight) => flight.state.kind !== 'finished')
-                .map((flight) => flight.key),
-            ).size,
-          )
-          expect(flights.pending).toBe(
-            model.callers.filter(
-              (caller) => caller.state.kind === 'joined' || caller.state.kind === 'queued',
-            ).length,
-          )
-        }
+      const check = () => {
+        // The work of each flight ran once, when its flight started.
+        expect(works.map((work) => work.key)).toEqual(model.flights.map((flight) => flight.key))
+        expect(works.map(({ signal }) => signal.aborted)).toEqual(
+          model.flights.map(({ state }) => state.kind === 'finished' || state.cancelled),
+        )
+        expect(flights.size).toBe(
+          new Set(
+            model.flights
+              .filter((flight) => flight.state.kind !== 'finished')
+              .map((flight) => flight.key),
+          ).size,
+        )
+        expect(flights.pending).toBe(
+          model.callers.filter(
+            (caller) => caller.state.kind === 'joined' || caller.state.kind === 'queued',
+          ).length,
+        )
+      }
 
-        const settle = (settled: Key, fails: boolean) => {
-          const flight = model.live(settled)
-          if (flight?.state.kind !== 'live') return
-          model.settle(settled, fails)
-          const work = works[model.flights.indexOf(flight)]
-          if (fails) work?.gate.reject(work.outcome)
-          else work?.gate.resolve(work.outcome)
-        }
-        const microtask = async () => {
-          await Promise.resolve()
-          model.finish()
-          check()
-        }
+      const settle = (settled: Key, fails: boolean) => {
+        const flight = model.live(settled)
+        if (flight?.state.kind !== 'live') return
+        model.settle(settled, fails)
+        const work = works[model.flights.indexOf(flight)]
+        if (fails) work?.gate.reject(work.outcome)
+        else work?.gate.resolve(work.outcome)
+      }
+      const microtask = async () => {
+        await Promise.resolve()
+        model.finish()
+        check()
+      }
 
-        for (const step of actions) {
-          if (step.type === 'run') {
-            const caller = model.run(step.key, step.source)
-            const work = ({ signal }: { readonly signal: AbortSignal }) => {
-              const gate = Promise.withResolvers<object>()
-              works.push({ key: step.key, signal, gate, outcome: {} })
-              return gate.promise
-            }
-            flights.run(step.key, work, sources[step.source]?.options).then(
-              (value) => outcomes.set(caller, { state: 'served', fails: false, value }),
-              (value: unknown) =>
-                outcomes.set(
-                  caller,
-                  value === 'interrupted'
-                    ? { state: 'interrupted' }
-                    : { state: 'served', fails: true, value },
-                ),
-            )
-          } else if (step.type === 'interrupt') {
-            sources[step.source]?.interrupt('interrupted')
-            sources[step.source] = interruption(kinds[step.source] ?? 'signal')
-            model.interrupt(step.source)
-          } else if (step.type === 'settle') {
-            settle(step.key, step.fails)
-          } else {
-            await microtask()
+      for (const step of actions) {
+        if (step.type === 'run') {
+          const caller = model.run(step.key, step.source)
+          const work = ({ signal }: { readonly signal: AbortSignal }) => {
+            const gate = Promise.withResolvers<object>()
+            works.push({ key: step.key, signal, gate, outcome: {} })
+            return gate.promise
           }
-          check()
-        }
-
-        // Every wait ends once the work and any replacements finish.
-        const limit = actions.length * 2 + 10
-        for (let turn = 0; turn < limit; turn++) {
-          for (const each of KEYS) settle(each, false)
+          flights.run(step.key, work, sources[step.source]?.options).then(
+            (value) => outcomes.set(caller, { state: 'served', fails: false, value }),
+            (value: unknown) =>
+              outcomes.set(
+                caller,
+                value === 'interrupted'
+                  ? { state: 'interrupted' }
+                  : { state: 'served', fails: true, value },
+              ),
+          )
+        } else if (step.type === 'interrupt') {
+          sources[step.source]?.interrupt('interrupted')
+          sources[step.source] = interruption(kinds[step.source] ?? 'signal')
+          model.interrupt(step.source)
+        } else if (step.type === 'settle') {
+          settle(step.key, step.fails)
+        } else {
           await microtask()
-          const open =
-            model.callers.some(
-              (caller) => caller.state.kind === 'joined' || caller.state.kind === 'queued',
-            ) || model.flights.some((flight) => flight.state.kind !== 'finished')
-          if (!open) break
         }
         check()
-        for (const caller of model.callers) {
-          const outcome = outcomes.get(caller)
-          const { state } = caller
-          expect(outcome?.state).toBe(state.kind)
-          if (outcome?.state !== 'served' || state.kind !== 'served') continue
-          const flight = state.flight
-          const flightState = flight.state
-          if (flightState.kind !== 'finished') {
-            throw new Error('Expected a served caller to have a finished flight')
-          }
-          expect(outcome.fails).toBe(flightState.fails)
-          expect(outcome.value).toBe(works[model.flights.indexOf(flight)]?.outcome)
+      }
+
+      // Every wait ends once the work and any replacements finish.
+      const limit = actions.length * 2 + 10
+      for (let turn = 0; turn < limit; turn++) {
+        for (const each of KEYS) settle(each, false)
+        await microtask()
+        const open =
+          model.callers.some(
+            (caller) => caller.state.kind === 'joined' || caller.state.kind === 'queued',
+          ) || model.flights.some((flight) => flight.state.kind !== 'finished')
+        if (!open) break
+      }
+      check()
+      for (const caller of model.callers) {
+        const outcome = outcomes.get(caller)
+        const { state } = caller
+        expect(outcome?.state).toBe(state.kind)
+        if (outcome?.state !== 'served' || state.kind !== 'served') continue
+        const flight = state.flight
+        const flightState = flight.state
+        if (flightState.kind !== 'finished') {
+          throw new Error('Expected a served caller to have a finished flight')
         }
-      }),
-      { numRuns: 1_000 },
-    )
-  },
-  // These runs can exceed the default five seconds on a busy CI runner.
-  30_000,
-)
+        expect(outcome.fails).toBe(flightState.fails)
+        expect(outcome.value).toBe(works[model.flights.indexOf(flight)]?.outcome)
+      }
+    }),
+    { numRuns: 1_000 },
+  )
+})
