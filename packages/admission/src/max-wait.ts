@@ -30,22 +30,19 @@ type Expiry<T> = () => T
 class MaxWait<T> implements WaitLimit<T> {
   readonly deadline: Deadline
   readonly time: SuppliedTimer
-  readonly #expiry: Expiry<T>
+  readonly #waits: MaxWaits<T>
   /** Whether it is what ended the wait. */
   expired = false
 
-  constructor(
-    deadline: Deadline,
-    rest: { readonly time: SuppliedTimer; readonly expiry: Expiry<T> },
-  ) {
-    this.deadline = deadline
-    this.time = rest.time
-    this.#expiry = rest.expiry
+  constructor(duration: Duration, waits: MaxWaits<T>) {
+    this.time = timerFor('maxWait', waits.time)
+    this.deadline = Deadline.after(duration, this.time)
+    this.#waits = waits
   }
 
   expire(): T {
     this.expired = true
-    const expiry = this.#expiry
+    const { expiry } = this.#waits
     return expiry()
   }
 }
@@ -60,12 +57,12 @@ export const NO_WAIT = 'no-wait'
 
 /** Starts the `maxWait` of each call on one queue or gate. */
 export class MaxWaits<T = never> {
-  readonly #time: SuppliedTime | undefined
-  readonly #expiry: Expiry<T>
+  readonly time: SuppliedTime | undefined
+  readonly expiry: Expiry<T>
 
   constructor(time: SuppliedTime | undefined, expiry: Expiry<T>) {
-    this.#time = time
-    this.#expiry = expiry
+    this.time = time
+    this.expiry = expiry
   }
 
   /**
@@ -81,9 +78,7 @@ export class MaxWaits<T = never> {
     const { signal, scope, maxWait } = options
     const duration = durationFrom(maxWait, 'maxWait')
     if (duration.equals(Duration.zero)) return NO_WAIT
-    const time = timerFor('maxWait', this.#time)
-    const limit = new MaxWait(Deadline.after(duration, time), { time, expiry: this.#expiry })
-    return { signal, scope, limit }
+    return { signal, scope, limit: new MaxWait(duration, this) }
   }
 }
 

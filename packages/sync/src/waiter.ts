@@ -80,8 +80,7 @@ export class Waiter<T = void> {
 
   /**
    * `onInterrupted` lets the primitive forget the waiter. Its reason is absent if a limit fulfills
-   * the wait. It runs before the
-   * constructor returns if the wait is over as it starts.
+   * the wait. It runs before the constructor returns if the wait is over as it starts.
    */
   constructor(
     options: LimitedWaitOptions<T> | undefined,

@@ -12,7 +12,7 @@ A request moves through `idle → joining → waiting → reserved → fulfilled
 | ------------ | ---------------------------------------------------------------------------------------------------- |
 | `Acquire`    | `acquire()` admits or refuses the request at once, or goes on to wait                                |
 | `TryAcquire` | `tryAcquire()` returns a permit. A refusal changes nothing                                           |
-| `Join`       | The gate looks at the request again and admits it, refuses it or puts it in line                     |
+| `Join`       | The gate looks at the request again and interrupts it, admits it, refuses it or puts it in line      |
 | `Expire`     | A deadline or `maxWait` passes before its timer fires                                                |
 | `Interrupt`  | A signal, cancellation, deadline or `maxWait` ends a pending request                                 |
 | `Fulfill`    | The last check for an interruption in the next microtask, after which ownership transfers            |
@@ -21,7 +21,7 @@ A request moves through `idle → joining → waiting → reserved → fulfilled
 | `Forget`     | The caller drops the permit. A second `release()` before that changes nothing                        |
 | `Close`      | `close()` interrupts requests whose time had run out, refuses the others and takes back reservations |
 
-The model leaves out argument validation, weights that can never fit, events and requests rejected before they start, because none of them changes capacity or the line. It counts an expired `maxWait` as an interruption. They differ only in what the caller receives, which the tests check. A fixed concurrency is enough until the gate can be resized.
+The model leaves out argument validation, weights that can never fit, events and requests rejected before they start, because none of them changes capacity or the line. It counts an expired `maxWait` as an interruption. They differ only in what the caller receives, which the tests check. A fixed concurrency is enough until the gate can be resized. `Close` is one step here. In the code, interrupting overdue requests can run listeners that use the gate. It already counts as closed then and selects nobody, which a test with such a listener covers.
 
 ## Properties
 
@@ -55,17 +55,18 @@ The large configuration uses several workers, so the checkers can report a sligh
 
 Each configuration breaks one rule and must produce a counterexample.
 
-| Configuration                                                                                                                                     | Broken rule                                       | Violated property                            |
-| ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | -------------------------------------------- |
-| [`barge`](Gate.barge.cfg), [`barge-served`](Gate.barge-served.cfg)                                                                                | Make new requests wait behind those in line       | `ArrivalOrder`, `Served`                     |
-| [`ignore-count`](Gate.ignore-count.cfg), [`ignore-weight`](Gate.ignore-weight.cfg)                                                                | Refuse a request that would exceed a limit        | `Bounded`                                    |
-| [`join-blindly`](Gate.join-blindly.cfg), [`join-blindly-full`](Gate.join-blindly-full.cfg), [`join-blindly-closed`](Gate.join-blindly-closed.cfg) | Look again before joining the line                | `NoStrandedHead`, `Bounded`, `ClosedIsFinal` |
-| [`strand-next`](Gate.strand-next.cfg)                                                                                                             | Reconsider the line when a waiting request leaves | `NoStrandedHead`                             |
-| [`lose-grant`](Gate.lose-grant.cfg)                                                                                                               | Return reserved capacity on interruption          | `Conserved`                                  |
-| [`release-twice`](Gate.release-twice.cfg)                                                                                                         | Count only the first release                      | `Conserved`                                  |
-| [`revoke-owner`](Gate.revoke-owner.cfg)                                                                                                           | Leave a fulfilled request alone                   | `OwnershipKept`                              |
-| [`ignore-overdue`](Gate.ignore-overdue.cfg)                                                                                                       | Check for a passed deadline before the transfer   | `InterruptionWins`                           |
-| [`close-overdue`](Gate.close-overdue.cfg)                                                                                                         | Apply passed deadlines before closing             | `InterruptionWins`                           |
-| [`close-keeps-grants`](Gate.close-keeps-grants.cfg)                                                                                               | Take back reservations on closure                 | `ClosedIsFinal`                              |
+| Configuration                                                                                                                                     | Broken rule                                        | Violated property                            |
+| ------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | -------------------------------------------- |
+| [`barge`](Gate.barge.cfg), [`barge-served`](Gate.barge-served.cfg)                                                                                | Make new requests wait behind those in line        | `ArrivalOrder`, `Served`                     |
+| [`ignore-count`](Gate.ignore-count.cfg), [`ignore-weight`](Gate.ignore-weight.cfg)                                                                | Refuse a request that would exceed a limit         | `Bounded`                                    |
+| [`join-blindly`](Gate.join-blindly.cfg), [`join-blindly-full`](Gate.join-blindly-full.cfg), [`join-blindly-closed`](Gate.join-blindly-closed.cfg) | Look again before joining the line                 | `NoStrandedHead`, `Bounded`, `ClosedIsFinal` |
+| [`join-late`](Gate.join-late.cfg)                                                                                                                 | Check for a passed deadline before the second look | `InterruptionWins`                           |
+| [`strand-next`](Gate.strand-next.cfg)                                                                                                             | Reconsider the line when a waiting request leaves  | `NoStrandedHead`                             |
+| [`lose-grant`](Gate.lose-grant.cfg)                                                                                                               | Return reserved capacity on interruption           | `Conserved`                                  |
+| [`release-twice`](Gate.release-twice.cfg)                                                                                                         | Count only the first release                       | `Conserved`                                  |
+| [`revoke-owner`](Gate.revoke-owner.cfg)                                                                                                           | Leave a fulfilled request alone                    | `OwnershipKept`                              |
+| [`ignore-overdue`](Gate.ignore-overdue.cfg)                                                                                                       | Check for a passed deadline before the transfer    | `InterruptionWins`                           |
+| [`close-overdue`](Gate.close-overdue.cfg)                                                                                                         | Apply passed deadlines before closing              | `InterruptionWins`                           |
+| [`close-keeps-grants`](Gate.close-keeps-grants.cfg)                                                                                               | Take back reservations on closure                  | `ClosedIsFinal`                              |
 
 [`full`](Gate.full.cfg) breaks nothing. Its violation shows that requests are refused because too many wait.

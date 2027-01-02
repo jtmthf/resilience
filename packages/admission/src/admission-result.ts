@@ -3,10 +3,10 @@ import type { Permit } from '@resiliencejs/sync'
 /**
  * Why a gate refused a request. Nothing ran and the caller holds no capacity.
  *
- * - `capacity`: not enough is free now, and the request does not wait.
+ * - `capacity`: it does not fit now or others are ahead, and it does not wait.
  * - `queue-full`: it would have to wait, but this `limit` of `maxWaiting` leaves no room.
  * - `weight-exceeded`: it weighs more than the `concurrency`, so it can never fit.
- * - `wait-expired`: its `maxWait` passed first.
+ * - `wait-expired`: its `maxWait` passed first, or is zero and it was not admitted at once.
  * - `closed`: the gate admits nobody any more.
  */
 export type RejectionReason =

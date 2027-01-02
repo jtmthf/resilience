@@ -82,29 +82,21 @@ interface Request extends Linked<Request> {
 
 const settled = Promise.resolve()
 
-let watch: (semaphore: Semaphore, onIdle: () => void) => void
+let watch: (semaphore: Semaphore, onRelease: () => void) => void
 let requestsOf: (semaphore: Semaphore) => readonly Request[]
 let end: (semaphore: Semaphore) => readonly Request[]
 let take: (semaphore: Semaphore, weight: number) => Permit | undefined
-let watchReleases: (semaphore: Semaphore, onRelease: () => void) => void
 
-// The next two functions are internals for a primitive that decides itself who comes next.
+// The package does not export the next functions. They let one primitive manage a semaphore, or many.
 
 /** Does what `tryAcquire({ weight })` does, for a weight that is known to be valid. */
 export function claim(semaphore: Semaphore, weight: number): Permit | undefined {
   return take(semaphore, weight)
 }
 
-/** Calls back in the turn of each release, after the capacity is back. */
+/** Calls back in each turn in which an owner or waiter leaves, after others received what it left. */
 export function whenReleased(semaphore: Semaphore, onRelease: () => void): void {
-  watchReleases(semaphore, onRelease)
-}
-
-// The package does not export the next three functions. They let one primitive manage many semaphores.
-
-/** Calls back in the turn that leaves the semaphore without an owner, reservation or waiter. */
-export function whenIdle(semaphore: Semaphore, onIdle: () => void): void {
-  watch(semaphore, onIdle)
+  watch(semaphore, onRelease)
 }
 
 /**
@@ -149,19 +141,15 @@ export class Semaphore {
   // Both queues are created on contention. The first waiting caller never fits in what is available.
   #waiting: LinkedQueue<Request> | undefined
   #granted: LinkedQueue<Request> | undefined
-  #onIdle: (() => void) | undefined
   #onRelease: (() => void) | undefined
 
   static {
-    watch = (semaphore, onIdle): void => {
-      semaphore.#onIdle = onIdle
+    watch = (semaphore, onRelease): void => {
+      semaphore.#onRelease = onRelease
     }
     requestsOf = (semaphore): readonly Request[] => semaphore.#requests()
     end = (semaphore): readonly Request[] => semaphore.#end()
     take = (semaphore, weight): Permit | undefined => semaphore.#claim(weight)
-    watchReleases = (semaphore, onRelease): void => {
-      semaphore.#onRelease = onRelease
-    }
   }
 
   constructor(capacity: number, options?: SemaphoreOptions) {
@@ -282,12 +270,8 @@ export class Semaphore {
     this.#granted = undefined
     this.#pending = 0
     for (const { granted, weight } of requests) if (granted) this.#inUse -= weight
-    this.#reportIdle()
+    this.#onRelease?.()
     return requests
-  }
-
-  #reportIdle(): void {
-    if (this.#inUse === 0 && this.#pending === 0) this.#onIdle?.()
   }
 
   #take(weight: number, options: WaitOptions | undefined): Permit | undefined {
@@ -317,7 +301,6 @@ export class Semaphore {
   readonly #restore = (weight: number): void => {
     this.#inUse -= weight
     this.#grantWaiting()
-    this.#reportIdle()
     this.#onRelease?.()
   }
 
@@ -356,7 +339,7 @@ export class Semaphore {
       this.#waiting?.delete(request)
     }
     this.#grantWaiting()
-    this.#reportIdle()
+    this.#onRelease?.()
   }
 
   /** Reserves capacity in arrival order, stopping at the first caller that does not fit. */

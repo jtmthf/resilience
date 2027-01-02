@@ -2,13 +2,19 @@ import { array, assert, constant, integer, nat, oneof, option, property, record 
 import { expect, it } from '@fixture/test-runner'
 import type { Permit } from '@resiliencejs/sync'
 import { DeadlineExceededError } from '@resiliencejs/cancellation'
+import { Duration } from '@resiliencejs/time'
 import { Gate, type AdmissionResult, type GateEvent, type MaxWaiting } from '../src/index.js'
 import { lateScope } from './late-clock.js'
 
 const keys = [0, 1, 2, 3]
 const weight = integer({ min: 1, max: 5 })
+/** Whether a request can wait, or passes a `maxWait` of zero. */
+const waits = oneof(
+  { weight: 5, arbitrary: constant(true) },
+  { weight: 1, arbitrary: constant(false) },
+)
 const action = oneof(
-  { weight: 6, arbitrary: record({ type: constant('acquire'), key: nat(3), weight }) },
+  { weight: 6, arbitrary: record({ type: constant('acquire'), key: nat(3), weight, waits }) },
   { weight: 2, arbitrary: record({ type: constant('tryAcquire'), weight }) },
   { weight: 2, arbitrary: record({ type: constant('cancel'), key: nat(3) }) },
   { weight: 2, arbitrary: record({ type: constant('elapse'), key: nat(3) }) },
@@ -28,6 +34,12 @@ interface Expected {
   readonly weight: number
   state: 'waiting' | 'reserved' | 'owned' | 'ended'
   outcome: string
+}
+
+interface Arrival {
+  readonly key: number
+  readonly weight: number
+  readonly waits: boolean
 }
 
 interface Bounds {
@@ -84,13 +96,14 @@ class GateRules {
     return waiting === 0 && requested <= available ? 'admitted' : undefined
   }
 
-  acquire(key: number, requested: number): void {
+  acquire({ key, weight: requested, waits: canWait }: Arrival): void {
     // Following an overdue scope interrupts the request.
     if (this.#late.has(key)) this.interrupt(key, 'expired')
     const interruption = this.interrupted.get(key)
     const { maxCount, maxWeight } = this.#bounds
     const { waiting, waitingWeight } = this.snapshot
     const refusal = () => {
+      if (!canWait) return 'wait-expired'
       if (maxCount === 0 || maxWeight === 0) return 'capacity'
       if (waiting >= maxCount) return 'queue-full count'
       return waitingWeight + requested > maxWeight ? 'queue-full weight' : 'pending'
@@ -223,8 +236,12 @@ it('follows the checked model for every request, in any microtask', async () => 
       for (const step of actions) {
         if (step.type === 'acquire') {
           const { key } = step
-          const admission = gate.acquire({ scope: sourceOf(key).scope, weight: step.weight })
-          rules.acquire(key, step.weight)
+          const admission = gate.acquire({
+            scope: sourceOf(key).scope,
+            weight: step.weight,
+            maxWait: step.waits ? undefined : Duration.zero,
+          })
+          rules.acquire(step)
           const request = latest()
           admission.then(
             (result) => settle(request, result),
@@ -281,6 +298,7 @@ it('follows the checked model for every request, in any microtask', async () => 
     'expired',
     'queue-full count',
     'queue-full weight',
+    'wait-expired',
     'weight-exceeded',
   ])
 }, 30_000)

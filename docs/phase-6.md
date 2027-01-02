@@ -19,9 +19,8 @@ Developers can use either primitive independently of the execution kernel. Polic
 
 A gate can admit, wait or reject. A waiting request remains eligible until admitted, rejected or interrupted.
 Gates, concurrency limiters and bulkheads use the existing weight convention, defaulting to one. Count waiting
-requests separately from the capacity they request. Execution policies allow zero waiting requests by default.
-Enabling buffering requires explicit waiting limits. Where supported, unbounded waiting requires an explicit
-choice. Standalone queues may be unbounded.
+requests separately from the capacity they request. Requests [wait by default](adr/0035-wait-by-default-when-a-limit-is-full.md),
+and zero waiting requests refuses at once. Standalone queues may be unbounded.
 
 Bulkheads support keys chosen by the application, including dependency, endpoint, tenant, operation and workload.
 Secure global and partition capacity together. Isolation bounds what a partition can consume. Fairness decides
@@ -273,6 +272,7 @@ a caller who passes what is left of a budget handles one reason.
 A decision is committed when the promise fulfills. Until then an interruption, `maxWait` or closure takes reserved
 capacity back. A request leaves the line once its capacity is reserved, so it counts as active and no longer towards `maxWaiting`.
 Following the sources of a wait can run code that uses the gate, so a request looks again just before it joins the line.
+An overdue request keeps its place until its timer fires or its turn comes, as in a semaphore.
 
 Closing refuses waiting requests. Finishing the backlog first is up to draining. Snapshots read no clock, so they leave
 out the oldest wait until load shedding needs the arrival times.

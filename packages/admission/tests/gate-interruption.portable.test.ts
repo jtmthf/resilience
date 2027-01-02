@@ -157,6 +157,24 @@ describe('a clock that uses the gate while a request starts to wait', () => {
     expect(gate.snapshot()).toMatchObject({ active: 1, waiting: 0 })
   })
 
+  it('can use up the time of the request, which is then not admitted', async () => {
+    const clock = createVirtualClock()
+    const gate = new Gate({
+      concurrency: 1,
+      time: {
+        monotonicNow: () => clock.monotonicNow(),
+        schedule: () => {
+          owner.release()
+          clock.advanceBy(Duration.seconds(5))
+          return { cancel() {} }
+        },
+      },
+    })
+    const owner = permitOf(gate.tryAcquire())
+    expect(await gate.acquire({ maxWait: '1s' })).toEqual(rejected('wait-expired'))
+    expect(gate.snapshot()).toMatchObject({ active: 0, waiting: 0 })
+  })
+
   it('can take the last place in line, so that the request is refused', async () => {
     const gate = new Gate({ concurrency: 1, maxWaiting: { count: 1 } })
     const owner = permitOf(gate.tryAcquire())

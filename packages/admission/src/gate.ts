@@ -187,11 +187,12 @@ export class Gate {
     const waiter = new Waiter<AdmissionResult>(options, () => {
       if (request !== undefined) this.#withdraw(request, options?.limit?.expired)
     })
-    if (waiter.ended) {
+    // Following the sources runs the caller's clock, which can use the gate or take longer than the request has.
+    if (waiter.catchUp()) {
       if (options?.limit?.expired === true) this.#conclude(WAIT_EXPIRED)
       return waiter.promise
     }
-    // Following the sources reads the caller's clock, which can have used the gate meanwhile.
+    // The first look can be outdated by now.
     const result = this.#decide(weight) ?? this.#refusalToWait(weight)
     if (result !== undefined) {
       waiter.resolve(() => result)
@@ -222,7 +223,7 @@ export class Gate {
       return
     }
     this.#selected.delete(request)
-    // Nobody received this permit, so observers should not hear of its release.
+    // Nobody received this permit, so observers should not hear of its release. No other code runs meanwhile.
     this.#isRollback = true
     permit.release()
     this.#isRollback = false

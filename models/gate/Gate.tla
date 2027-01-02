@@ -88,20 +88,6 @@ TryAcquire(t, w) == /\ st[t] = "idle" /\ ~closed /\ Fits(w)
                     /\ Admit(t, w, "holding")
                     /\ UNCHANGED <<late, closed>>
 
-\* Everything can have changed since the first look, so the request looks again as it joins.
-Join(t) ==
-  /\ st[t] = "joining" /\ ~late[t]
-  /\ LET w == weight[t]
-         Enter == /\ queue' = Append(queue, t)
-                  /\ st' = [st EXCEPT ![t] = "waiting"]
-                  /\ UNCHANGED <<used, weight, out>>
-     IN  CASE Bug = "joinBlindly" -> Enter
-           [] Bug # "joinBlindly" /\ closed -> Refuse(t, "closed")
-           [] Bug # "joinBlindly" /\ ~closed /\ Fits(w) -> Admit(t, w, "fulfilled")
-           [] Bug # "joinBlindly" /\ ~closed /\ ~Fits(w) /\ ~HasRoom(w) -> Refuse(t, "full")
-           [] OTHER -> Enter
-  /\ UNCHANGED <<late, closed>>
-
 \* End t's request or permit, return `returned` units and reconsider the line.
 Leave(t, returned, state) ==
   /\ weight' = [weight EXCEPT ![t] = 0]
@@ -122,6 +108,23 @@ Interrupt(t) ==
      \/ st[t] = "reserved" /\ Leave(t, IF Bug = "loseGrant" THEN 0 ELSE weight[t], "idle")
      \/ st[t] = "fulfilled" /\ Bug = "revokeOwner" /\ Leave(t, weight[t], "idle")
   /\ out' = [out EXCEPT ![t] = "interrupted"]
+
+\* Everything can have changed since the first look, so the request looks again as it joins.
+\* Its time can have run out as well.
+Join(t) ==
+  /\ st[t] = "joining"
+  /\ LET w == weight[t]
+         Enter == /\ queue' = Append(queue, t)
+                  /\ st' = [st EXCEPT ![t] = "waiting"]
+                  /\ UNCHANGED <<used, weight, out>>
+     IN  IF late[t] /\ Bug # "joinLate" THEN Interrupt(t)
+         ELSE /\ CASE Bug = "joinBlindly" -> Enter
+                   [] Bug # "joinBlindly" /\ closed -> Refuse(t, "closed")
+                   [] Bug # "joinBlindly" /\ ~closed /\ Fits(w) -> Admit(t, w, "fulfilled")
+                   [] Bug # "joinBlindly" /\ ~closed /\ ~Fits(w) /\ ~HasRoom(w) -> Refuse(t, "full")
+                   [] OTHER -> Enter
+              /\ late' = [late EXCEPT ![t] = FALSE]
+              /\ UNCHANGED closed
 
 \* The time of a request runs out before its timer fires.
 Expire(t) == /\ st[t] \in Pending /\ ~late[t]
@@ -172,7 +175,7 @@ Next == \/ \E t \in Tasks : \/ \E w \in Weights : Acquire(t, w) \/ TryAcquire(t,
 
 \* A call that joins runs to its end, the host keeps running microtasks and every owner eventually
 \* releases. Nothing obliges anyone to request, a wait to be interrupted or the gate to close.
-Fairness == \A t \in Tasks : /\ WF_vars(Join(t) \/ (st[t] = "joining" /\ Interrupt(t)))
+Fairness == \A t \in Tasks : /\ WF_vars(Join(t))
                              /\ WF_vars(Fulfill(t))
                              /\ WF_vars(Resume(t))
                              /\ WF_vars(Release(t))
