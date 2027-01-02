@@ -44,18 +44,18 @@ export async function poll<T>(
 ): Promise<T> {
   signal?.throwIfAborted()
   const context = new PollContext(signal)
-  const check = async (): Promise<T> => work(context)
   try {
     const delayAfter = delaysOf(every)
     for (let checks = 1; ; checks += 1) {
       signal?.throwIfAborted()
-      const value = await (signal ? interruptible(signal, check) : work(context))
+      const pending = work(context)
+      const value = await (signal ? interruptible(signal, pending) : pending)
       signal?.throwIfAborted()
       const answer = until(value)
       const accepted =
         typeof answer === 'boolean'
           ? answer
-          : await (signal ? interruptible(signal, () => answer) : answer)
+          : await (signal ? interruptible(signal, answer) : answer)
       if (accepted) return value
       signal?.throwIfAborted()
       const delay = delayAfter(value, checks)
@@ -87,16 +87,27 @@ function delaysOf<T>(every: PollInterval<T>): (value: T, checks: number) => numb
   }
 }
 
-async function interruptible<T>(signal: AbortSignal, check: () => PromiseLike<T>): Promise<T> {
-  const { promise, resolve, reject } = Promise.withResolvers<T>()
-  const abort = (): void => reject(signal.reason)
+async function interruptible<T>(signal: AbortSignal, result: T | PromiseLike<T>): Promise<T> {
+  const pending = Promise.withResolvers<T>()
+  const abort = (): void => pending.reject(signal.reason)
   const unsubscribe = signal.aborted ? undefined : onExternalAbort(signal, abort)
   if (signal.aborted) abort()
+  void observe(result, pending)
   try {
-    void Promise.resolve(check()).then(resolve, reject)
-    return await promise
+    return await pending.promise
   } finally {
     unsubscribe?.()
+  }
+}
+
+async function observe<T>(
+  result: T | PromiseLike<T>,
+  { resolve, reject }: Pick<PromiseWithResolvers<T>, 'resolve' | 'reject'>,
+): Promise<void> {
+  try {
+    resolve(await result)
+  } catch (error) {
+    reject(error)
   }
 }
 

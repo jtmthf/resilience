@@ -236,3 +236,32 @@ it('preserves a cancellation reason when a schedule initializer also throws', as
   expect(await caught(result)).toBe(reason)
   expect(checks).toBe(0)
 })
+
+it('preserves the abort reason when a check aborts synchronously and returns a rejection', async () => {
+  const controller = new AbortController()
+  const reason = new Error('caller left')
+  const result = poll(
+    () => {
+      controller.abort(reason)
+      return Promise.reject(new Error('check failed'))
+    },
+    { every: '1s', until: () => false, signal: controller.signal },
+  )
+  expect(await caught(result)).toBe(reason)
+})
+
+it('awaits a native predicate promise even if its then method is wrapped', async () => {
+  const answer = Promise.resolve(true)
+  // oxlint-disable-next-line unicorn/no-thenable -- Instrument a native promise to check await semantics.
+  void Object.defineProperty(answer, 'then', {
+    value: () => {
+      throw new Error('the wrapper is not needed to await this promise')
+    },
+  })
+  const result = poll(() => 'done', {
+    every: '1s',
+    until: () => answer,
+    signal: new AbortController().signal,
+  })
+  expect(await result).toBe('done')
+})
