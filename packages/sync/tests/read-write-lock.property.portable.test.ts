@@ -1,6 +1,7 @@
 import { array, assert, constant, constantFrom, nat, oneof, property, record } from 'fast-check'
 import { expect, it } from '@fixture/test-runner'
 import { ClosedError, ReadWriteLock, type Permit } from '../src/index.js'
+import { allEnded } from './all-ended.js'
 import { interruption } from './interruption-source.js'
 import { modeOf, type Mode } from './lock-mode.js'
 import { microtasks } from './microtasks.js'
@@ -83,105 +84,102 @@ class Model {
 }
 
 // Exclusion, ReadersBatched, WriterNotIdle, WriterNotPassed, OwnershipKept and EveryoneServed.
-it(
-  'follows the checked model in any microtask',
-  async () => {
-    const mode = constantFrom<Mode[]>('read', 'read', 'write')
-    const action = oneof(
-      { weight: 6, arbitrary: record({ type: constant('acquire'), key: nat(3), mode }) },
-      { weight: 3, arbitrary: record({ type: constant('interrupt'), key: nat(3) }) },
-      { weight: 5, arbitrary: record({ type: constant('release'), index: nat(9) }) },
-      { weight: 2, arbitrary: record({ type: constant('tryAcquire'), mode }) },
-      { weight: 5, arbitrary: record({ type: constant('microtask') }) },
-      { weight: 1, arbitrary: record({ type: constant('close') }) },
-    )
-    await assert(
-      property(array(action, { minLength: 5, maxLength: 60 }), async (actions) => {
-        const lock = new ReadWriteLock()
-        const model = new Model()
-        const kinds = ['signal', 'scope', 'signal', 'scope'] as const
-        const sources = kinds.map(interruption)
-        const outcomes = new Map<ModelRequest, unknown>()
-        const held: { readonly permit: Permit; readonly request: ModelRequest }[] = []
+it('follows the checked model in any microtask', async () => {
+  const mode = constantFrom<Mode[]>('read', 'read', 'write')
+  const action = oneof(
+    { weight: 6, arbitrary: record({ type: constant('acquire'), key: nat(3), mode }) },
+    { weight: 3, arbitrary: record({ type: constant('interrupt'), key: nat(3) }) },
+    { weight: 5, arbitrary: record({ type: constant('release'), index: nat(9) }) },
+    { weight: 2, arbitrary: record({ type: constant('tryAcquire'), mode }) },
+    { weight: 5, arbitrary: record({ type: constant('microtask') }) },
+    { weight: 1, arbitrary: record({ type: constant('close') }) },
+  )
+  await assert(
+    property(array(action, { minLength: 5, maxLength: 60 }), async (actions) => {
+      const lock = new ReadWriteLock()
+      const model = new Model()
+      const kinds = ['signal', 'scope', 'signal', 'scope'] as const
+      const sources = kinds.map(interruption)
+      const outcomes = new Map<ModelRequest, unknown>()
+      const held: { readonly permit: Permit; readonly request: ModelRequest }[] = []
 
-        const own = (request: ModelRequest, permit: Permit) => {
-          outcomes.set(request, 'owned')
-          held.push({ permit, request })
-        }
-        const release = (index: number) => {
-          const [owner] = held.splice(index, 1)
-          if (owner === undefined) return
-          expect(owner.permit.release()).toBe(true)
-          expect(owner.permit.release()).toBe(false)
-          model.release(owner.request)
-        }
-        /** Also probes both modes, which shows what the lock has admitted without changing it. */
-        const check = () => {
-          expect(lock.closed).toBe(model.closed)
-          const owners = held.map(({ request }) => request.mode)
-          if (owners.includes('write')) expect(owners).toEqual(['write'])
-          for (const probed of ['read', 'write'] as const) {
-            const { tryAcquire } = modeOf(lock, probed)
-            if (model.closed) {
-              expect(throwsClosed(tryAcquire)).toBe(true)
-              continue
-            }
-            const permit = tryAcquire()
-            expect(permit !== undefined).toBe(model.free(probed))
-            permit?.release()
+      const own = (request: ModelRequest, permit: Permit) => {
+        outcomes.set(request, 'owned')
+        held.push({ permit, request })
+      }
+      const release = (index: number) => {
+        const [owner] = held.splice(index, 1)
+        if (owner === undefined) return
+        expect(owner.permit.release()).toBe(true)
+        expect(owner.permit.release()).toBe(false)
+        model.release(owner.request)
+      }
+      /** Also probes both modes, which shows what the lock has admitted without changing it. */
+      const check = () => {
+        expect(lock.closed).toBe(model.closed)
+        const owners = held.map(({ request }) => request.mode)
+        if (owners.includes('write')) expect(owners).toEqual(['write'])
+        for (const probed of ['read', 'write'] as const) {
+          const { tryAcquire } = modeOf(lock, probed)
+          if (model.closed) {
+            expect(throwsClosed(tryAcquire)).toBe(true)
+            continue
           }
+          const permit = tryAcquire()
+          expect(permit !== undefined).toBe(model.free(probed))
+          permit?.release()
         }
-        const microtask = async () => {
-          await Promise.resolve()
-          model.fulfill()
-          check()
-        }
+      }
+      const microtask = async () => {
+        await Promise.resolve()
+        model.fulfill()
+        check()
+      }
 
-        for (const step of actions) {
-          if (step.type === 'acquire') {
-            const options = sources[step.key]?.options
-            const request = model.request(step.key, step.mode)
-            modeOf(lock, step.mode)
-              .acquire(options)
-              .then(
-                (permit) => own(request, permit),
-                (reason: unknown) =>
-                  outcomes.set(request, ClosedError.is(reason) ? 'closed' : reason),
-              )
-          } else if (step.type === 'interrupt') {
-            sources[step.key]?.interrupt('interrupted')
-            sources[step.key] = interruption(kinds[step.key] ?? 'signal')
-            model.interrupt(step.key)
-          } else if (step.type === 'release') {
-            if (held.length > 0) release(step.index % held.length)
-          } else if (step.type === 'tryAcquire') {
-            const permit = model.closed ? undefined : modeOf(lock, step.mode).tryAcquire()
-            if (permit) own(model.request(-1, step.mode), permit)
-          } else if (step.type === 'close') {
-            lock.close()
-            model.close()
-          } else {
-            await microtask()
-          }
-          check()
+      for (const step of actions) {
+        if (step.type === 'acquire') {
+          const options = sources[step.key]?.options
+          const request = model.request(step.key, step.mode)
+          modeOf(lock, step.mode)
+            .acquire(options)
+            .then(
+              (permit) => own(request, permit),
+              (reason: unknown) =>
+                outcomes.set(request, ClosedError.is(reason) ? 'closed' : reason),
+            )
+        } else if (step.type === 'interrupt') {
+          sources[step.key]?.interrupt('interrupted')
+          sources[step.key] = interruption(kinds[step.key] ?? 'signal')
+          model.interrupt(step.key)
+        } else if (step.type === 'release') {
+          if (held.length > 0) release(step.index % held.length)
+        } else if (step.type === 'tryAcquire') {
+          const permit = model.closed ? undefined : modeOf(lock, step.mode).tryAcquire()
+          if (permit) own(model.request(-1, step.mode), permit)
+        } else if (step.type === 'close') {
+          lock.close()
+          model.close()
+        } else {
+          await microtask()
         }
+        check()
+      }
 
-        // Every wait ends once owners release, with the lock free.
-        for (let round = 0; round <= actions.length; round++) {
-          for (let turn = 0; turn < 3; turn++) await microtask()
-          while (held.length > 0) release(0)
-          check()
-        }
-        expect(model.requests.map((request) => outcomes.get(request))).toEqual(
-          model.requests.map(({ state }) => (state === 'released' ? 'owned' : state)),
-        )
-      }),
-      { numRuns: 1_000 },
-    )
-  },
-  // These runs can exceed the default five seconds on a busy CI runner.
-  30_000,
-)
+      // Every wait ends once owners release, with the lock free.
+      let ended = false
+      for (let round = 0; !ended && round <= actions.length; round++) {
+        ended = allEnded(model.requests)
+        for (let turn = 0; turn < 3; turn++) await microtask()
+        while (held.length > 0) release(0)
+        check()
+      }
+      expect(model.requests.map((request) => outcomes.get(request))).toEqual(
+        model.requests.map(({ state }) => (state === 'released' ? 'owned' : state)),
+      )
+    }),
+    { numRuns: 1_000 },
+  )
+})
 
 it('never overlaps a write and loses none, whatever fails or is interrupted', async () => {
   const caller = record({

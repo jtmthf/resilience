@@ -393,266 +393,259 @@ const action = oneof(
 
 // Accounting, Exclusive, OnlyTrusted, NoStrandedCaller, AssignedFirst, NoOverdueCreation,
 // OwnershipKept, Served and Quiescent.
-it(
-  'follows the checked model of the resource pool, in any microtask',
-  async () => {
-    await assert(
-      property(
-        integer({ min: 1, max: 3 }),
-        boolean(),
-        array(action, { minLength: 5, maxLength: 60 }),
-        async (max, validates, actions) => {
-          const model = new Model(max, validates)
-          // One source each, because the order in which a shared one interrupts its callers varies.
-          const interrupts = new Map<Caller, (reason: unknown) => void>()
-          const deadlines = new Map<Caller, ReturnType<typeof lateScope>>()
-          const factory: (PromiseWithResolvers<number> & { readonly signal: AbortSignal })[] = []
-          const destructions = new Map<number, PromiseWithResolvers<void>>()
-          const checks = new Map<number, PromiseWithResolvers<boolean>>()
-          const checked: number[] = []
-          const outcomes = new Map<Caller, string>()
-          const leases = new Map<Caller, Lease<number>>()
-          let closePromise: Promise<void> | undefined
-          let closeOutcome: Promise<{ ok: true } | { ok: false; reason: unknown }> | undefined
-          const pool = new ResourcePool<number>({
-            max,
-            create: ({ signal }) => {
-              const call = { ...Promise.withResolvers<number>(), signal }
-              factory.push(call)
-              return call.promise
-            },
-            validate: validates
-              ? (id) => {
-                  const check = Promise.withResolvers<boolean>()
-                  checks.set(id, check)
-                  checked.push(id)
-                  return check.promise
-                }
-              : undefined,
-            destroy: (id) => {
-              // A second destruction of one resource would replace the first.
-              expect(destructions.has(id)).toBe(false)
-              const destruction = Promise.withResolvers<void>()
-              destructions.set(id, destruction)
-              return destruction.promise
-            },
+it('follows the checked model of the resource pool, in any microtask', async () => {
+  await assert(
+    property(
+      integer({ min: 1, max: 3 }),
+      boolean(),
+      array(action, { minLength: 5, maxLength: 60 }),
+      async (max, validates, actions) => {
+        const model = new Model(max, validates)
+        // One source each, because the order in which a shared one interrupts its callers varies.
+        const interrupts = new Map<Caller, (reason: unknown) => void>()
+        const deadlines = new Map<Caller, ReturnType<typeof lateScope>>()
+        const factory: (PromiseWithResolvers<number> & { readonly signal: AbortSignal })[] = []
+        const destructions = new Map<number, PromiseWithResolvers<void>>()
+        const checks = new Map<number, PromiseWithResolvers<boolean>>()
+        const checked: number[] = []
+        const outcomes = new Map<Caller, string>()
+        const leases = new Map<Caller, Lease<number>>()
+        let closePromise: Promise<void> | undefined
+        let closeOutcome: Promise<{ ok: true } | { ok: false; reason: unknown }> | undefined
+        const pool = new ResourcePool<number>({
+          max,
+          create: ({ signal }) => {
+            const call = { ...Promise.withResolvers<number>(), signal }
+            factory.push(call)
+            return call.promise
+          },
+          validate: validates
+            ? (id) => {
+                const check = Promise.withResolvers<boolean>()
+                checks.set(id, check)
+                checked.push(id)
+                return check.promise
+              }
+            : undefined,
+          destroy: (id) => {
+            // A second destruction of one resource would replace the first.
+            expect(destructions.has(id)).toBe(false)
+            const destruction = Promise.withResolvers<void>()
+            destructions.set(id, destruction)
+            return destruction.promise
+          },
+        })
+        const check = () => {
+          const { size, idle, leased, pending, creating, validating, destroying, closed } = pool
+          expect({
+            size,
+            idle,
+            leased,
+            pending,
+            creating,
+            validating,
+            destroying,
+            closed,
+            quarantined: pool.quarantined,
+            usableCapacity: pool.usableCapacity,
+          }).toEqual({
+            size: model.slots.length,
+            idle: model.count('idle'),
+            leased: model.count('reserved', 'leased'),
+            pending: model.pending,
+            creating: model.count('creating', 'signalled'),
+            validating: model.count('validating', 'abandoned'),
+            destroying: model.count('destroying'),
+            closed: model.closed,
+            quarantined: model.count('quarantined'),
+            usableCapacity: model.usableCapacity,
           })
-          const check = () => {
-            const { size, idle, leased, pending, creating, validating, destroying, closed } = pool
-            expect({
-              size,
-              idle,
-              leased,
-              pending,
-              creating,
-              validating,
-              destroying,
-              closed,
-              quarantined: pool.quarantined,
-              usableCapacity: pool.usableCapacity,
-            }).toEqual({
-              size: model.slots.length,
-              idle: model.count('idle'),
-              leased: model.count('reserved', 'leased'),
-              pending: model.pending,
-              creating: model.count('creating', 'signalled'),
-              validating: model.count('validating', 'abandoned'),
-              destroying: model.count('destroying'),
-              closed: model.closed,
-              quarantined: model.count('quarantined'),
-              usableCapacity: model.usableCapacity,
-            })
-            expect(
-              pool.destructionFailures.map(({ value }) => value).sort((a, b) => a - b),
-            ).toEqual(
-              model.slots
-                .filter(({ phase }) => phase === 'quarantined')
-                .map(({ id }) => id)
-                .sort((a, b) => a - b),
-            )
-            expect(factory).toHaveLength(model.calls)
-            expect(checked).toEqual(model.checked)
-            expect(factory.map(({ signal }) => signal.aborted)).toEqual(
-              factory.map((_, id) => model.stopped.has(id)),
-            )
-            // Checks the reference itself, so that it cannot agree with a pool that breaks this rule.
-            expect(model.overdueCreationCapture).toBe(false)
-          }
-          // The pool hears of settled work one microtask later, which is when the model must too.
-          const settle = (slot: Slot, fails: boolean) => {
-            if (fails) factory[slot.id]?.reject(`failed ${slot.id}`)
-            else factory[slot.id]?.resolve(slot.id)
-            return () => (fails ? model.failed(slot) : model.ready(slot))
-          }
-          const release = (slot: Slot, invalid: boolean) => {
-            const lease = slot.holder && leases.get(slot.holder)
-            // The caller owns the lease, although its promise has yet to run the reaction.
-            if (!lease) return
-            expect(lease.value).toBe(slot.id)
-            if (invalid) lease.invalidate()
-            void lease.release()
-            void lease.release()
-            model.release(slot, invalid)
-          }
-          const finishCheck = (slot: Slot, healthy: boolean) => {
-            checks.get(slot.id)?.resolve(healthy)
-            return () => (healthy ? model.ready(slot) : model.discard(slot))
-          }
-          const destroyed = (slot: Slot, fails: boolean) => {
-            const destruction = destructions.get(slot.id)
-            if (fails) destruction?.reject(`close failed ${slot.id}`)
-            else destruction?.resolve()
-            return () => model.destroyed(slot, fails)
-          }
-          const reconcile = (slot: Slot): boolean => {
-            const failureRecord = pool.destructionFailures.find(({ value }) => value === slot.id)
-            if (!failureRecord) throw new Error(`Expected failure record for ${slot.id}`)
-            expect(pool.reconcile(failureRecord)).toBe(true)
-            expect(pool.reconcile(failureRecord)).toBe(false)
-            model.reconcile(slot)
-            return true
-          }
-          const pick = (index: number, ...phases: Slot['phase'][]) => {
-            const slots = model.slots.filter(({ phase }) => phases.includes(phase))
-            return slots[index % slots.length]
-          }
-          const pickCheck = (index: number) => {
-            const slots = model.slots.filter(
-              ({ phase, started }) => (phase === 'validating' || phase === 'abandoned') && started,
-            )
-            return slots[index % slots.length]
-          }
-
-          for (const step of actions) {
-            let transition: (() => void) | undefined
-            if (step.type === 'acquire') {
-              const caller = model.arrive(step.kind === 'late')
-              let options: WaitOptions
-              if (step.kind === 'late') {
-                const deadline = lateScope()
-                deadlines.set(caller, deadline)
-                options = { scope: deadline.scope }
-                interrupts.set(caller, () => deadline.scope.cancellation)
-              } else {
-                const waiting = interruption(step.kind)
-                options = waiting.options
-                interrupts.set(caller, waiting.interrupt)
-              }
-              pool.acquire(options).then(
-                (lease) => {
-                  outcomes.set(caller, `resource ${lease.value}`)
-                  leases.set(caller, lease)
-                },
-                (reason: unknown) => {
-                  let outcome: string
-                  if (ClosedError.is(reason)) outcome = 'closed'
-                  else if (DeadlineExceededError.is(reason)) outcome = 'interrupted'
-                  else outcome = String(reason)
-                  outcomes.set(caller, outcome)
-                },
-              )
-            } else if (step.type === 'interrupt') {
-              const caller = model.callers[step.index % model.callers.length]
-              if (caller) {
-                interrupts.get(caller)?.('interrupted')
-                model.interrupt(caller)
-              }
-            } else if (step.type === 'expire') {
-              const caller = model.callers[step.index % model.callers.length]
-              if (caller && model.expire(caller)) deadlines.get(caller)?.expire()
-            } else if (step.type === 'settle') {
-              const slot = pick(step.index, 'creating', 'signalled')
-              if (slot) transition = settle(slot, step.fails)
-            } else if (step.type === 'release') {
-              const slot = pick(step.index, 'leased')
-              if (slot) release(slot, step.invalid)
-            } else if (step.type === 'checked') {
-              const slot = pickCheck(step.index)
-              if (slot) transition = finishCheck(slot, step.healthy)
-            } else if (step.type === 'destroyed') {
-              const slot = pick(step.index, 'destroying')
-              if (slot) transition = destroyed(slot, step.fails)
-            } else if (step.type === 'reconcile') {
-              const slot = pick(step.index, 'quarantined')
-              if (slot) reconcile(slot)
-            } else if (step.type === 'resize') {
-              pool.resize(step.capacity)
-              model.resize(step.capacity)
-            } else if (step.type === 'close') {
-              if (!closePromise) {
-                closePromise = pool.close()
-                closeOutcome = closePromise.then(
-                  () => ({ ok: true as const }),
-                  (reason: unknown) => ({ ok: false as const, reason }),
-                )
-              } else {
-                expect(pool.close()).toBe(closePromise)
-              }
-              model.close()
-            }
-            check()
-            if (transition === undefined && step.type !== 'microtask') continue
-            // Awaiting a helper here would let more than one microtask pass.
-            await Promise.resolve()
-            model.turn()
-            transition?.()
-            check()
-          }
-
-          // A pool without capacity serves nobody.
-          pool.resize(max)
-          model.resize(max)
-          // Every wait ends once lifecycle work settles and borrowers release.
-          for (let round = 0; round <= 4 * actions.length; round++) {
-            if (model.pending + model.slots.length === model.count('idle')) break
-            const creating = pick(0, 'creating', 'signalled')
-            const leased = pick(0, 'leased')
-            if (leased) release(leased, false)
-            const destroying = pick(0, 'destroying')
-            const checking = pickCheck(0)
-            const quarantined = pick(0, 'quarantined')
-            if (quarantined) reconcile(quarantined)
-            const transitions = [
-              creating && settle(creating, false),
-              checking && finishCheck(checking, true),
-              destroying && destroyed(destroying, false),
-            ]
-            await Promise.resolve()
-            model.turn()
-            for (const transition of transitions) transition?.()
-            check()
-            await microtasks(3)
-            for (let turn = 0; turn < 3; turn++) model.turn()
-            check()
-          }
-          await microtasks(3)
-          expect(pool.pending).toBe(0)
-          expect(pool.size).toBe(pool.idle)
-          expect(model.callers.map((caller) => outcomes.get(caller))).toEqual(
-            model.callers.map(({ outcome }) => outcome),
+          expect(pool.destructionFailures.map(({ value }) => value).sort((a, b) => a - b)).toEqual(
+            model.slots
+              .filter(({ phase }) => phase === 'quarantined')
+              .map(({ id }) => id)
+              .sort((a, b) => a - b),
           )
-          if (closeOutcome) {
-            await closeOutcome
-            const settled = await closeOutcome
-            if (model.closeFailures.length === 0) {
-              expect(settled.ok).toBe(true)
+          expect(factory).toHaveLength(model.calls)
+          expect(checked).toEqual(model.checked)
+          expect(factory.map(({ signal }) => signal.aborted)).toEqual(
+            factory.map((_, id) => model.stopped.has(id)),
+          )
+          // Checks the reference itself, so that it cannot agree with a pool that breaks this rule.
+          expect(model.overdueCreationCapture).toBe(false)
+        }
+        // The pool hears of settled work one microtask later, which is when the model must too.
+        const settle = (slot: Slot, fails: boolean) => {
+          if (fails) factory[slot.id]?.reject(`failed ${slot.id}`)
+          else factory[slot.id]?.resolve(slot.id)
+          return () => (fails ? model.failed(slot) : model.ready(slot))
+        }
+        const release = (slot: Slot, invalid: boolean) => {
+          const lease = slot.holder && leases.get(slot.holder)
+          // The caller owns the lease, although its promise has yet to run the reaction.
+          if (!lease) return
+          expect(lease.value).toBe(slot.id)
+          if (invalid) lease.invalidate()
+          void lease.release()
+          void lease.release()
+          model.release(slot, invalid)
+        }
+        const finishCheck = (slot: Slot, healthy: boolean) => {
+          checks.get(slot.id)?.resolve(healthy)
+          return () => (healthy ? model.ready(slot) : model.discard(slot))
+        }
+        const destroyed = (slot: Slot, fails: boolean) => {
+          const destruction = destructions.get(slot.id)
+          if (fails) destruction?.reject(`close failed ${slot.id}`)
+          else destruction?.resolve()
+          return () => model.destroyed(slot, fails)
+        }
+        const reconcile = (slot: Slot): boolean => {
+          const failureRecord = pool.destructionFailures.find(({ value }) => value === slot.id)
+          if (!failureRecord) throw new Error(`Expected failure record for ${slot.id}`)
+          expect(pool.reconcile(failureRecord)).toBe(true)
+          expect(pool.reconcile(failureRecord)).toBe(false)
+          model.reconcile(slot)
+          return true
+        }
+        const pick = (index: number, ...phases: Slot['phase'][]) => {
+          const slots = model.slots.filter(({ phase }) => phases.includes(phase))
+          return slots[index % slots.length]
+        }
+        const pickCheck = (index: number) => {
+          const slots = model.slots.filter(
+            ({ phase, started }) => (phase === 'validating' || phase === 'abandoned') && started,
+          )
+          return slots[index % slots.length]
+        }
+
+        for (const step of actions) {
+          let transition: (() => void) | undefined
+          if (step.type === 'acquire') {
+            const caller = model.arrive(step.kind === 'late')
+            let options: WaitOptions
+            if (step.kind === 'late') {
+              const deadline = lateScope()
+              deadlines.set(caller, deadline)
+              options = { scope: deadline.scope }
+              interrupts.set(caller, () => deadline.scope.cancellation)
             } else {
-              expect(settled.ok).toBe(false)
-              if (!settled.ok) {
-                const distinct = [...new Set(model.closeFailures)]
-                if (distinct.length === 1) expect(settled.reason).toBe(distinct[0])
-                else if (settled.reason instanceof AggregateError) {
-                  expect(settled.reason.errors).toHaveLength(distinct.length)
-                  for (const reason of distinct) expect(settled.reason.errors).toContain(reason)
-                } else throw new Error('Expected an AggregateError from close')
-              }
+              const waiting = interruption(step.kind)
+              options = waiting.options
+              interrupts.set(caller, waiting.interrupt)
+            }
+            pool.acquire(options).then(
+              (lease) => {
+                outcomes.set(caller, `resource ${lease.value}`)
+                leases.set(caller, lease)
+              },
+              (reason: unknown) => {
+                let outcome: string
+                if (ClosedError.is(reason)) outcome = 'closed'
+                else if (DeadlineExceededError.is(reason)) outcome = 'interrupted'
+                else outcome = String(reason)
+                outcomes.set(caller, outcome)
+              },
+            )
+          } else if (step.type === 'interrupt') {
+            const caller = model.callers[step.index % model.callers.length]
+            if (caller) {
+              interrupts.get(caller)?.('interrupted')
+              model.interrupt(caller)
+            }
+          } else if (step.type === 'expire') {
+            const caller = model.callers[step.index % model.callers.length]
+            if (caller && model.expire(caller)) deadlines.get(caller)?.expire()
+          } else if (step.type === 'settle') {
+            const slot = pick(step.index, 'creating', 'signalled')
+            if (slot) transition = settle(slot, step.fails)
+          } else if (step.type === 'release') {
+            const slot = pick(step.index, 'leased')
+            if (slot) release(slot, step.invalid)
+          } else if (step.type === 'checked') {
+            const slot = pickCheck(step.index)
+            if (slot) transition = finishCheck(slot, step.healthy)
+          } else if (step.type === 'destroyed') {
+            const slot = pick(step.index, 'destroying')
+            if (slot) transition = destroyed(slot, step.fails)
+          } else if (step.type === 'reconcile') {
+            const slot = pick(step.index, 'quarantined')
+            if (slot) reconcile(slot)
+          } else if (step.type === 'resize') {
+            pool.resize(step.capacity)
+            model.resize(step.capacity)
+          } else if (step.type === 'close') {
+            if (!closePromise) {
+              closePromise = pool.close()
+              closeOutcome = closePromise.then(
+                () => ({ ok: true as const }),
+                (reason: unknown) => ({ ok: false as const, reason }),
+              )
+            } else {
+              expect(pool.close()).toBe(closePromise)
+            }
+            model.close()
+          }
+          check()
+          if (transition === undefined && step.type !== 'microtask') continue
+          // Awaiting a helper here would let more than one microtask pass.
+          await Promise.resolve()
+          model.turn()
+          transition?.()
+          check()
+        }
+
+        // A pool without capacity serves nobody.
+        pool.resize(max)
+        model.resize(max)
+        // Every wait ends once lifecycle work settles and borrowers release.
+        for (let round = 0; round <= 4 * actions.length; round++) {
+          if (model.pending + model.slots.length === model.count('idle')) break
+          const creating = pick(0, 'creating', 'signalled')
+          const leased = pick(0, 'leased')
+          if (leased) release(leased, false)
+          const destroying = pick(0, 'destroying')
+          const checking = pickCheck(0)
+          const quarantined = pick(0, 'quarantined')
+          if (quarantined) reconcile(quarantined)
+          const transitions = [
+            creating && settle(creating, false),
+            checking && finishCheck(checking, true),
+            destroying && destroyed(destroying, false),
+          ]
+          await Promise.resolve()
+          model.turn()
+          for (const transition of transitions) transition?.()
+          check()
+          await microtasks(3)
+          for (let turn = 0; turn < 3; turn++) model.turn()
+          check()
+        }
+        await microtasks(3)
+        expect(pool.pending).toBe(0)
+        expect(pool.size).toBe(pool.idle)
+        expect(model.callers.map((caller) => outcomes.get(caller))).toEqual(
+          model.callers.map(({ outcome }) => outcome),
+        )
+        if (closeOutcome) {
+          await closeOutcome
+          const settled = await closeOutcome
+          if (model.closeFailures.length === 0) {
+            expect(settled.ok).toBe(true)
+          } else {
+            expect(settled.ok).toBe(false)
+            if (!settled.ok) {
+              const distinct = [...new Set(model.closeFailures)]
+              if (distinct.length === 1) expect(settled.reason).toBe(distinct[0])
+              else if (settled.reason instanceof AggregateError) {
+                expect(settled.reason.errors).toHaveLength(distinct.length)
+                for (const reason of distinct) expect(settled.reason.errors).toContain(reason)
+              } else throw new Error('Expected an AggregateError from close')
             }
           }
-        },
-      ),
-      { numRuns: 1_000 },
-    )
-  },
-  // These runs can exceed the default five seconds on a busy CI runner.
-  30_000,
-)
+        }
+      },
+    ),
+    { numRuns: 1_000 },
+  )
+})
