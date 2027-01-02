@@ -2,14 +2,14 @@ import { Duration, MonotonicInstant } from '@resiliencejs/time'
 import { ExpiryHeap } from './expiry-heap.js'
 import { Expiry, type Item } from './item.js'
 import type { Lifetime } from './lifetime.js'
-import { timerFor, type QueueTime, type QueueTimer } from './queue-time.js'
+import { timerFor, type SuppliedTime, type SuppliedTimer } from './supplied-time.js'
 import type { Standstill } from './standstill.js'
 import { WakeUp } from './wake-up.js'
 
 interface ExpirationParts {
   readonly standstill: Standstill
   /** The host's time by default. */
-  readonly time: QueueTime | undefined
+  readonly time: SuppliedTime | undefined
   /** Takes out the values that have expired. */
   readonly onDue: () => void
   /** Receives what the time source or `onDue` throws on a timer, when no call can be told. */
@@ -37,7 +37,7 @@ export class Expirations<T> {
     return this.#heap.size > 0
   }
 
-  get #time(): QueueTimer {
+  get #time(): SuppliedTimer {
     return timerFor('item', this.#parts.time)
   }
 

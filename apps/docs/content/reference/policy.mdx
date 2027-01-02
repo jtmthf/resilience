@@ -35,7 +35,7 @@ A single piece, such as `retry()`, has the same methods as a whole policy.
 | `run(work, options)`  | A promise  | Runs the work now                                |
 | `wrap(work, options)` | A function | Makes a function that runs the work on each call |
 
-The work receives a context first. With `wrap`, your own inputs follow it. A [fallback](/reference/fallback) can turn a failure into a value of another type. The result type includes the value from the work and every fallback in the list, including nested lists.
+The work receives a context first. With `wrap`, your own inputs follow it. [Retry with `throws`](/reference/retry#errors) can replace an error if the retry gives up. A [fallback](/reference/fallback) can turn a failure into a value. The result type includes the value from the work and every fallback in the list, including nested lists.
 
 | Context  | Type          | Meaning                                                              |
 | -------- | ------------- | -------------------------------------------------------------------- |

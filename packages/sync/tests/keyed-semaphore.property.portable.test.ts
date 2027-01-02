@@ -12,6 +12,7 @@ import {
 import { expect, it } from '@fixture/test-runner'
 import { ClosedError, KeyedSemaphore, type Permit } from '../src/index.js'
 import { interruption } from './interruption-source.js'
+import { throwsClosed } from './throws-closed.js'
 
 const KEYS = ['a', 'b', 'c'] as const
 type Key = (typeof KEYS)[number]
@@ -143,13 +144,13 @@ it.each([
         /** Also probes every key, which shows exactly how much of it is free without changing it. */
         const check = () => {
           // Late releases must not touch whatever the key is used for now.
-          for (const permit of released) expect(permit.release()).toBe(false)
+          expect(released.some((permit) => permit.release())).toBe(false)
           expect(semaphore.closed).toBe(model.closed)
           const used = model.used
           expect(semaphore.size).toBe(used.size)
           for (const probed of KEYS) {
             if (model.closed) {
-              expect(() => semaphore.tryAcquire(probed)).toThrow(ClosedError)
+              expect(throwsClosed(() => semaphore.tryAcquire(probed))).toBe(true)
               continue
             }
             const free = model.free(probed)

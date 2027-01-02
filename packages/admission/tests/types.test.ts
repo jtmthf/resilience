@@ -1,12 +1,18 @@
 import { expect, expectTypeOf, it } from 'vitest'
-import type { WaitOptions } from '@resiliencejs/sync'
+import type { Permit, WaitOptions } from '@resiliencejs/sync'
 import { Duration, type MonotonicInstant } from '@resiliencejs/time'
 import { createVirtualClock } from '@resiliencejs/time/testing'
 import {
   DrainController,
+  Gate,
   Queue,
   WaitExpiredError,
   type AcceptedItem,
+  type AdmissionResult,
+  type GateEvent,
+  type GateOptions,
+  type GateSnapshot,
+  type RejectionReason,
   type DequeuedItem,
   type DequeueResult,
   type DiscardedItem,
@@ -405,4 +411,49 @@ it('narrows a registration and the result of a drain by their kinds', async () =
   expectTypeOf(drained).toEqualTypeOf<DrainResult>()
   expectTypeOf(drained.kind).toEqualTypeOf<'drained' | 'resumed'>()
   expect(drained.kind).toBe('drained')
+})
+
+export function rejectedGateUsage(gate: Gate, abort: AbortController): void {
+  // @ts-expect-error check that the request was admitted before reading its permit
+  expectTypeOf(gate.tryAcquire().permit)
+  // @ts-expect-error a weight belongs under a named option
+  gate.tryAcquire(2)
+  // @ts-expect-error a request that does not wait has nothing to interrupt
+  gate.tryAcquire({ signal: abort.signal })
+  // @ts-expect-error pass the signal, not its controller
+  void gate.acquire({ signal: abort })
+  // @ts-expect-error a duration needs a unit
+  void gate.acquire({ maxWait: 50 })
+  // @ts-expect-error the concurrency has no default
+  new Gate({})
+}
+
+export const rejectedGateOptions: GateOptions[] = [
+  // @ts-expect-error say whether the limit is a count or a weight
+  { concurrency: 1, maxWaiting: 10 },
+  // @ts-expect-error limits on waiting need at least one
+  { concurrency: 1, maxWaiting: {} },
+]
+
+it('narrows the result of a request by its kind, and the reason of a rejection by its own', async () => {
+  const gate = new Gate({
+    concurrency: 1,
+    onEvent: (event) => {
+      expectTypeOf(event).toEqualTypeOf<GateEvent>()
+      if (event.type === 'request.rejected') {
+        expectTypeOf(event.reason).toEqualTypeOf<RejectionReason>()
+      }
+    },
+  })
+  const result = await gate.acquire({ maxWait: '1s' })
+  expectTypeOf(result).toEqualTypeOf<AdmissionResult>()
+  if (result.kind !== 'admitted') throw new Error('Expected a permit')
+  expectTypeOf(result.permit).toEqualTypeOf<Permit>()
+  const refused = gate.tryAcquire()
+  if (refused.kind !== 'rejected') throw new Error('Expected a rejection')
+  if (refused.reason.kind === 'queue-full') {
+    expectTypeOf(refused.reason.limit).toEqualTypeOf<'count' | 'weight'>()
+  }
+  expectTypeOf(gate.snapshot()).toEqualTypeOf<GateSnapshot>()
+  expect(refused.reason.kind).toBe('capacity')
 })

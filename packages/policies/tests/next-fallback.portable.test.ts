@@ -1,5 +1,13 @@
 import { expect, it } from '@fixture/test-runner'
-import { custom, fallback, policy, retry, timeout, TimeoutError } from '@resiliencejs/policies/next'
+import {
+  allErrors,
+  custom,
+  fallback,
+  policy,
+  retry,
+  timeout,
+  TimeoutError,
+} from '@resiliencejs/policies/next'
 import { caught, withVirtualTime } from './virtual-time.js'
 
 it('lets recovery outlast an inner timeout and skips recovery at an outer timeout', async () => {
@@ -41,6 +49,22 @@ it('recovers after retry exhaustion or on the first failed try, according to ord
     await time.advance(10)
     expect(await inside).toBe(errors[0])
     expect(calls).toBe(1)
+  })
+})
+
+it('recovers from the errors selected by the retry inside it', async () => {
+  await withVirtualTime(async (time) => {
+    const failures = [new Error('first'), new Error('last')]
+    let calls = 0
+    const recover = fallback((error) => error)
+    const result = policy(recover, retry({ retries: 1, delay: '5ms', throws: allErrors() })).run(
+      () => Promise.reject(failures[calls++]),
+    )
+    await time.advance(5)
+    const recovered = await result
+    if (!(recovered instanceof AggregateError)) throw new Error('Expected an aggregate')
+    expect(recovered.errors).toEqual(failures)
+    expect(calls).toBe(2)
   })
 })
 

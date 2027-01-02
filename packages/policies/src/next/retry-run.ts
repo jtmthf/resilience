@@ -12,6 +12,8 @@ export interface RetryRules {
   readonly startDelays: () => DelayAfter
   readonly shouldRetry: ((error: unknown) => boolean | PromiseLike<boolean>) | undefined
   readonly overlap: boolean
+  /** A method, which accepts a reducer of any type. It only receives what it returned itself. */
+  throws(soFar: unknown, error: unknown): unknown
   readonly next: Enter
 }
 
@@ -27,7 +29,8 @@ export class RetryRun<T> implements Run<T>, Allowance {
   readonly #delayAfter: DelayAfter
   #latest: Run<T>
   #latestScope: Scope<T>
-  #latestError: unknown
+  /** What the caller gets if no try succeeds. */
+  #thrown: unknown
   /** Created once a failed try may still run, which most never do. */
   #outstanding: OutstandingTries<T> | undefined
 
@@ -49,11 +52,12 @@ export class RetryRun<T> implements Run<T>, Allowance {
             ? this.#outstanding.firstSuccess(this.#latest, this.#latestScope)
             : this.#latest.result)
         } catch (error) {
-          this.#latestError = error
+          // A caller who has left gets their own reason.
+          this.#thrown = this.#scope.cancellation ? error : this.#rules.throws(this.#thrown, error)
           if (this.#scope.isCancellable) this.#scope.call.recordFailure(this.#scope, error)
           const goesOn = await this.#prepareNext(error, count)
           if (this.#outstanding?.late) return this.#outstanding.late.value
-          if (!goesOn) throw error
+          if (!goesOn) throw this.#thrown
         }
         this.#latestScope = this.#newScope()
         this.#latest = this.#start()
@@ -155,7 +159,7 @@ export class RetryRun<T> implements Run<T>, Allowance {
   async #howItEnded(own: PromiseSettledResult<T>): Promise<PromiseSettledResult<T>> {
     const latestEnd = await this.#watchLatest()
     await this.#outstanding?.allStopped()
-    if (own.status === 'fulfilled' || own.reason !== this.#latestError) return own
+    if (own.status === 'fulfilled' || own.reason !== this.#thrown) return own
     return this.#outstanding?.late ?? latestEnd
   }
 }

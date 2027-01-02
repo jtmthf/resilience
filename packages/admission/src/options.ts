@@ -3,7 +3,7 @@ import type { DiscardHandler } from './discards.js'
 import type { QueueEventHandler } from './events.js'
 import type { QueueOrder } from './order.js'
 import type { OverflowStrategy } from './overflow.js'
-import type { QueueTime } from './queue-time.js'
+import type { SuppliedTime } from './supplied-time.js'
 import type { QueueWatermarks } from './watermarks.js'
 
 export interface QueueOptions<T> extends QueueBoundOptions {
@@ -17,7 +17,7 @@ export interface QueueOptions<T> extends QueueBoundOptions {
    * the `maxWait` of a call and the limits of an `item`, it also has to start timers. The host's
    * time by default.
    */
-  readonly time?: QueueTime | undefined
+  readonly time?: SuppliedTime | undefined
   /** What to do with a value that would have to wait for space. Producers wait by default. */
   readonly overflow?: OverflowStrategy<T> | undefined
   /**

@@ -1,6 +1,6 @@
 import type { Clock, DurationInput } from '@resiliencejs/time'
 import { systemMonotonicNanoseconds } from '@resiliencejs/time/internal'
-import { durationFrom } from './queue-time.js'
+import { durationFrom } from './supplied-time.js'
 
 /** Returns how many nanoseconds a clock has advanced. */
 function stopwatchOf(clock: Pick<Clock, 'monotonicNow'> | undefined): () => number {

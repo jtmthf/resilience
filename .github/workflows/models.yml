@@ -8,7 +8,6 @@ on:
       - packages/admission/**
       - packages/sync/**
       - mise.toml
-      - package.json
       - .github/workflows/models.yml
   pull_request:
     paths: *paths
@@ -18,17 +17,15 @@ permissions:
 
 jobs:
   models:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/3, 2/3, 3/3]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
       - uses: jdx/mise-action@v5
         with:
           install_args: http:tlx
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm check:models
+      - run: bash models/check.sh --shard ${{ matrix.shard }}
