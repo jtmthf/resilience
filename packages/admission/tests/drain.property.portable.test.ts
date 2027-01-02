@@ -121,7 +121,25 @@ it('counts participants, and tells each observer how its own cycle ended or why 
   await assert(
     property(array(action, { maxLength: 40 }), async (actions) => {
       const events: DrainEvent[] = []
-      const controller = new DrainController({ onEvent: (event) => events.push(event) })
+      // Aborted once the cycle has ended, which must be too late for its waits.
+      const late = new Map<number, AbortController>()
+      const controller = new DrainController({
+        onEvent: (event) => {
+          events.push(event)
+          const { type, cycle } = event
+          if (type === 'drain.completed' || type === 'controller.resumed')
+            late.get(cycle)?.abort('late')
+        },
+      })
+      /** For a wait that starts before its cycle ends. */
+      const lateSignal = () => {
+        const { state, participants, cycle } = controller.snapshot()
+        if (participants === 0) return undefined
+        const number = state === 'open' ? cycle + 1 : cycle
+        const source = late.get(number) ?? new AbortController()
+        late.set(number, source)
+        return source.signal
+      }
       const rules = new DrainRules()
       const held: Registration[] = []
       let refusals = 0
@@ -156,7 +174,7 @@ it('counts participants, and tells each observer how its own cycle ended or why 
           else if (type === 'elapse') source.expire()
           else {
             actual.push(
-              controller.drain({ scope: source.scope }).then(
+              controller.drain({ scope: source.scope, signal: lateSignal() }).then(
                 ({ kind, cycle }) => `${kind} ${cycle}`,
                 (reason: unknown) =>
                   reason instanceof DeadlineExceededError ? 'expired' : String(reason),

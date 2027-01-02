@@ -130,6 +130,32 @@ describe('a listener of an overdue deadline', () => {
   })
 })
 
+it('tells whoever resumes if the controller was closed meanwhile', () => {
+  const controller = new DrainController()
+  join(controller)
+  const { scope, expire } = lateScope()
+  scope.signal.addEventListener('abort', () => controller.close())
+  controller.drain({ scope }).catch(() => {})
+  expire()
+  expect(controller.resume()).toBe(false)
+  expect(controller.snapshot()).toMatchObject({ state: 'closing', participants: 1 })
+})
+
+it('ends only the wait whose clock fails', async () => {
+  const controller = new DrainController()
+  const worker = join(controller)
+  let fails = false
+  const { scope } = lateScope(() => {
+    if (fails) throw new Error('clock failed')
+  })
+  const failed = reasonOf(controller.drain({ scope }))
+  const other = reasonOf(controller.drain())
+  fails = true
+  expect(worker.release()).toBe(true)
+  expect(await failed).toEqual(new Error('clock failed'))
+  expect(await other).toBe('drained 1')
+})
+
 it('rejects invalid options, although the drain begins', async () => {
   const controller = new DrainController()
   const options = { signal: 'stop' } as unknown as WaitOptions

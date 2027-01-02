@@ -1,4 +1,4 @@
-import { Queue } from '@resiliencejs/admission'
+import { DrainController, Queue } from '@resiliencejs/admission'
 import { createCancellationScope } from '@resiliencejs/cancellation'
 import { execute } from '@resiliencejs/execution'
 import { timeout as limit } from '@resiliencejs/policies/next'
@@ -39,6 +39,14 @@ export async function drainWithUsing(signal: AbortSignal): Promise<number> {
   let sum = 0
   for await (const value of queue.items({ signal })) sum += value
   return sum
+}
+
+export async function participateWithUsing(work: () => Promise<void>): Promise<boolean> {
+  const result = new DrainController().tryRegister()
+  if (result.kind !== 'registered') return false
+  using registration = result.registration
+  await work()
+  return !registration.released
 }
 
 export async function closeFlightsWithUsing(): Promise<number> {

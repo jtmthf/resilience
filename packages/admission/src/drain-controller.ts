@@ -18,7 +18,7 @@ export interface DrainControllerOptions {
   readonly onEvent?: DrainEventHandler | undefined
 }
 
-type Intake =
+type IntakeState =
   | { readonly status: 'open'; readonly lastCycle: number }
   /** The cycle that closed registration, which can have finished. */
   | { readonly status: 'paused' | 'closed'; readonly cycle: DrainCycle }
@@ -30,14 +30,16 @@ type Intake =
  * It only counts participants. Telling them to stop is up to the application.
  */
 export class DrainController {
-  #intake: Intake = { status: 'open', lastCycle: 0 }
+  #intake: IntakeState = { status: 'open', lastCycle: 0 }
   #participants = 0
   readonly #events: EventDelivery<DrainEvent> | undefined
+  /** Whether a change has yet to tell every wait how its cycle ended. Events come after that. */
+  #isTelling = false
   readonly #leave = (): void => {
     this.#participants--
     this.#record('participant.released')
     if (this.#intake.status !== 'open') this.#finishIfEmpty(this.#intake.cycle)
-    this.#events?.flush()
+    this.#flush()
   }
 
   /** @throws {TypeError} if `onEvent` is not a function. */
@@ -67,7 +69,7 @@ export class DrainController {
     this.#participants++
     const registration = register(this.#leave)
     this.#record('participant.registered')
-    this.#events?.flush()
+    this.#flush()
     return { kind: 'registered', registration }
   }
 
@@ -92,8 +94,8 @@ export class DrainController {
    * Accepts participants again. An unfinished drain ends as `resumed`, and the participants that are
    * left count towards the next one.
    *
-   * Returns whether the controller accepts participants now. That is false only once it is closed,
-   * which this cannot undo.
+   * Returns whether the controller accepts participants now. That is false once it is closed, which
+   * this cannot undo, or if an abort listener or `onEvent` that runs meanwhile closes or drains it.
    */
   resume(): boolean {
     const intake = this.#intake
@@ -102,9 +104,9 @@ export class DrainController {
     this.#intake = { status: 'open', lastCycle: cycle.number }
     if (cycle.pending) cycle.end('resumed')
     this.#record('controller.resumed')
-    cycle.tell()
-    this.#events?.flush()
-    return true
+    this.#tell(cycle)
+    this.#flush()
+    return this.#state === 'open'
   }
 
   /**
@@ -119,7 +121,7 @@ export class DrainController {
     this.#intake = { status: 'closed', cycle }
     this.#record('controller.closed')
     if (begins) this.#begin(cycle)
-    else this.#events?.flush()
+    else this.#flush()
   }
 
   get #state(): DrainState {
@@ -132,7 +134,7 @@ export class DrainController {
   #begin(cycle: DrainCycle): void {
     this.#record('drain.started')
     this.#finishIfEmpty(cycle)
-    this.#events?.flush()
+    this.#flush()
   }
 
   /** Call it in the same turn as the change that can have left nobody, before any other code runs. */
@@ -140,10 +142,26 @@ export class DrainController {
     if (this.#participants > 0) return
     cycle.end('drained')
     this.#record('drain.completed')
-    cycle.tell()
+    this.#tell(cycle)
   }
 
-  /** Creates an event, if anyone receives it. Flush once observers of the cycle have been told. */
+  /** Listeners that run meanwhile can change the controller, which can tell the waits of another cycle. */
+  #tell(cycle: DrainCycle): void {
+    const isNested = this.#isTelling
+    this.#isTelling = true
+    try {
+      cycle.tell()
+    } finally {
+      this.#isTelling = isNested
+    }
+  }
+
+  /** Delivers the recorded events, unless the change that is under way has to finish first and does so. */
+  #flush(): void {
+    if (!this.#isTelling) this.#events?.flush()
+  }
+
+  /** Creates an event, if anyone receives it, for the next {@link #flush}. */
   #record(type: DrainEventType): void {
     this.#events?.hold({ type, ...this.snapshot() })
   }

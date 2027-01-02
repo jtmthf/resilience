@@ -1212,6 +1212,6 @@ Pass `onEvent` to follow each transition. Without it, the controller creates no 
 | `controller.closed`      | `close()` took effect                                        |
 
 Each event carries the snapshot that the transition left. Transitions that happen at once, such as the last release
-and the end of the drain, share one. The observer runs synchronously, after every wait for the cycle has its result, and
-can use the controller. Events that it causes arrive after it returns. Whatever it throws or rejects with is
+and the end of the drain, share one. The observer runs synchronously and can use the controller. By then, every
+wait that the transition ended has its result. Events that it causes arrive after it returns. Whatever it throws or rejects with is
 ignored.

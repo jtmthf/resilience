@@ -92,6 +92,29 @@ describe('the events of a drain controller', () => {
     expect(await drained).toEqual({ kind: 'drained', cycle: 1 })
   })
 
+  it.each(['close', 'register'] as const)(
+    'cannot interrupt such a wait either when the listener of an overdue deadline calls %s',
+    async (change) => {
+      const abort = new AbortController()
+      const { controller, log } = observedController(({ type }) => {
+        if (type === 'drain.completed' || type === 'controller.resumed') abort.abort('late')
+      })
+      const { scope, expire } = lateScope()
+      scope.signal.addEventListener('abort', () => {
+        if (change === 'close') controller.close()
+        else controller.tryRegister()
+      })
+      const worker = join(controller)
+      controller.drain({ scope }).catch(() => {})
+      const wait = controller.drain({ signal: abort.signal })
+      expire()
+      if (change === 'close') worker.release()
+      else controller.resume()
+      expect((await wait).kind).toBe(change === 'close' ? 'drained' : 'resumed')
+      expect(log.at(-1)).toMatch(change === 'close' ? /^controller.closed/ : /^participant.reg/)
+    },
+  )
+
   it.each([
     [
       'throws',

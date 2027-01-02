@@ -6,6 +6,7 @@ import { createVirtualClock } from '@resiliencejs/time/testing'
 import { Duration } from '@resiliencejs/time'
 import { expect, it } from 'vitest'
 import { DrainController, Queue, type QueueScheduler } from '../src/index.js'
+import { join } from './join.js'
 
 setFlagsFromString('--expose-gc')
 const collectGarbage = runInNewContext('gc') as () => void
@@ -307,11 +308,10 @@ it('releases registrations and waits of a drain while the controller and signals
     waits.push(new WeakRef(drained))
   }
   const cycle = () => {
-    const result = controller.tryRegister()
-    if (result.kind !== 'registered') throw new Error('Expected a registration')
-    registrations.push(new WeakRef(result.registration))
+    const registration = join(controller)
+    registrations.push(new WeakRef(registration))
     wait(signal)
-    result.registration.release()
+    registration.release()
     controller.resume()
   }
   for (let index = 0; index < 500; index++) cycle()
