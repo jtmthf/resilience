@@ -2,7 +2,7 @@
 # Check bounded models. A configuration marked "Expect: violation" breaks a rule and checks one
 # property, so a model that stops detecting the bug fails here.
 # TLX checks every configuration. TLC checks large cases only when named.
-# --shard 1/3 checks the first of three parts of the suite, which CI runs at the same time.
+# --shard <index>/<count> checks one part of the suite, so that CI can run the parts at the same time.
 set -euo pipefail
 
 checker=tlx
@@ -72,7 +72,8 @@ else
     TLX_JIT=1 xargs -n 1 -P 4 bash -euo pipefail -c 'check "$1" quiet' _ || status=1
   # Each large check uses all cores. Run them one at a time.
   if [[ $checker == tlx ]]; then
-    for cfg in $(select_configs -name '*.large.cfg'); do check "$cfg" quiet || status=1; done
+    large=$(select_configs -name '*.large.cfg') || status=1
+    for cfg in $large; do check "$cfg" quiet || status=1; done
   fi
 fi
 exit "$status"

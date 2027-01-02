@@ -30,7 +30,7 @@ const config: ViteUserConfig = defineConfig({
         },
       },
       // Starting workerd for each file takes most of its time. Portable files can share it, as they already
-      // share one global on Bun. Vitest files stub globals, which the runner also uses between tests.
+      // share one global on Bun. Vitest files can't, because a clock stub that throws also reaches the runner.
       {
         plugins: [workerd()],
         test: { name: 'workers', include: portable, isolate: false },
