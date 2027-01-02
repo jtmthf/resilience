@@ -130,16 +130,26 @@ describe('a listener of an overdue deadline', () => {
   })
 })
 
-it('tells whoever resumes if the controller was closed meanwhile', () => {
-  const controller = new DrainController()
-  join(controller)
-  const { scope, expire } = lateScope()
-  scope.signal.addEventListener('abort', () => controller.close())
-  controller.drain({ scope }).catch(() => {})
-  expire()
-  expect(controller.resume()).toBe(false)
-  expect(controller.snapshot()).toMatchObject({ state: 'closing', participants: 1 })
-})
+it.each(['close', 'drain'] as const)(
+  'tells whoever resumes if an abort listener or event handler calls %s meanwhile',
+  (change) => {
+    const { scope, expire } = lateScope()
+    const listened = new DrainController()
+    join(listened)
+    scope.signal.addEventListener('abort', () => void listened[change]())
+    listened.drain({ scope }).catch(() => {})
+    expire()
+    expect(listened.resume()).toBe(false)
+
+    const handled: DrainController = new DrainController({
+      onEvent: ({ type }) => {
+        if (type === 'controller.resumed') void handled[change]()
+      },
+    })
+    void handled.drain()
+    expect(handled.resume()).toBe(false)
+  },
+)
 
 it('ends only the wait whose clock fails', async () => {
   const controller = new DrainController()

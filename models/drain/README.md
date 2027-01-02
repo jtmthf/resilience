@@ -23,7 +23,7 @@ A cycle has its result in the same step as the release, drain or resume that cau
 | `Interrupt` | A signal, cancellation or deadline ends a pending wait                                                        |
 | `Continue`  | The observer's continuation runs in a later microtask                                                         |
 
-The model leaves out calls that change nothing: a refused `tryRegister()`, a repeated `release()`, `resume()` on an open or closed controller, a repeated `close()`, and waits rejected before they start. A clock that fails while its deadline is checked rejects that wait, so it counts as an interruption. It also leaves out events, which the controller delivers only after `Tell`. The property test checks that an event comes too late to interrupt a wait of the cycle it reports.
+The model leaves out calls that change nothing: a refused `tryRegister()`, a repeated `release()`, `resume()` on an open or closed controller, a repeated `close()`, and waits rejected before they start. A clock that fails while its deadline is checked rejects that wait, so it counts as an interruption. It also leaves out events. Those of a change that ends a cycle are delivered only after `Tell`, and the property test checks that their handler can no longer interrupt a wait of that cycle.
 
 ## Properties
 

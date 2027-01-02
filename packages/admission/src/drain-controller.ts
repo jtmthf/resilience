@@ -87,7 +87,10 @@ export class DrainController {
     const cycle = new DrainCycle(intake.lastCycle + 1)
     this.#intake = { status: 'paused', cycle }
     this.#begin(cycle)
-    return cycle.wait(options)
+    // The wait starts before anyone hears of the drain, so that no event handler can interrupt it first.
+    const wait = cycle.wait(options)
+    this.#flush()
+    return wait
   }
 
   /**
@@ -121,7 +124,7 @@ export class DrainController {
     this.#intake = { status: 'closed', cycle }
     this.#record('controller.closed')
     if (begins) this.#begin(cycle)
-    else this.#flush()
+    this.#flush()
   }
 
   get #state(): DrainState {
@@ -134,7 +137,6 @@ export class DrainController {
   #begin(cycle: DrainCycle): void {
     this.#record('drain.started')
     this.#finishIfEmpty(cycle)
-    this.#flush()
   }
 
   /** Call it in the same turn as the change that can have left nobody, before any other code runs. */

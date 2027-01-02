@@ -92,26 +92,32 @@ describe('the events of a drain controller', () => {
     expect(await drained).toEqual({ kind: 'drained', cycle: 1 })
   })
 
-  it.each(['close', 'register'] as const)(
-    'cannot interrupt such a wait either when the listener of an overdue deadline calls %s',
-    async (change) => {
+  it('cannot interrupt the wait that began a drain without participants', async () => {
+    const abort = new AbortController()
+    const { controller } = observedController(() => abort.abort('late'))
+    expect(await controller.drain({ signal: abort.signal })).toEqual({ kind: 'drained', cycle: 1 })
+  })
+
+  it.each([
+    { ending: 'release', reaction: 'close', kind: 'drained', last: 'controller.closed' },
+    { ending: 'resume', reaction: 'tryRegister', kind: 'resumed', last: 'participant.registered' },
+  ] as const)(
+    'cannot interrupt a wait that $ending has ended while an abort listener calls $reaction',
+    async ({ ending, reaction, kind, last }) => {
       const abort = new AbortController()
       const { controller, log } = observedController(({ type }) => {
         if (type === 'drain.completed' || type === 'controller.resumed') abort.abort('late')
       })
       const { scope, expire } = lateScope()
-      scope.signal.addEventListener('abort', () => {
-        if (change === 'close') controller.close()
-        else controller.tryRegister()
-      })
+      scope.signal.addEventListener('abort', () => void controller[reaction]())
       const worker = join(controller)
       controller.drain({ scope }).catch(() => {})
       const wait = controller.drain({ signal: abort.signal })
       expire()
-      if (change === 'close') worker.release()
-      else controller.resume()
-      expect((await wait).kind).toBe(change === 'close' ? 'drained' : 'resumed')
-      expect(log.at(-1)).toMatch(change === 'close' ? /^controller.closed/ : /^participant.reg/)
+      const endings = { release: () => worker.release(), resume: () => controller.resume() }
+      endings[ending]()
+      expect(await wait).toEqual({ kind, cycle: 1 })
+      expect(log.at(-1)).toContain(last)
     },
   )
 

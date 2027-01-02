@@ -1180,6 +1180,9 @@ Nobody can register between the last release and the result, so a drain that rep
 participants. They are accepted again as soon as anyone resumes. If several parts of an application pause the same
 controller, agree on who resumes it.
 
+`resume()` returns whether participants are accepted now. That is `false` if the controller is closed, or if an abort
+listener or `onEvent` closes or drains it while `resume()` runs.
+
 To shut down, call `close()` and then wait for `drain()`. Closing an open controller begins its last drain.
 
 `drain()` accepts `WaitOptions` and follows the

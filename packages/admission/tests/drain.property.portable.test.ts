@@ -134,7 +134,7 @@ it('counts participants, and tells each observer how its own cycle ended or why 
       /** For a wait that starts before its cycle ends. */
       const lateSignal = () => {
         const { state, participants, cycle } = controller.snapshot()
-        if (participants === 0) return undefined
+        if (state !== 'open' && participants === 0) return undefined
         const number = state === 'open' ? cycle + 1 : cycle
         const source = late.get(number) ?? new AbortController()
         late.set(number, source)
