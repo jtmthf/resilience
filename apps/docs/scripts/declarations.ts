@@ -8,8 +8,8 @@ export interface ApiFacts {
   readonly package: string
   readonly version: string
   readonly entry: string
-  /** The declarations as the built package ships them. */
-  readonly declarations: string
+  /** The options, properties and methods that readers can use. */
+  readonly members: readonly string[]
   /** The source file of the documented export, from the repository root, with its line. */
   readonly source: { readonly path: string; readonly line: number }
 }
@@ -58,7 +58,7 @@ export function readApi({ entry, names }: ApiReference, page: string): ApiFacts 
       package: packageName,
       version: manifest.version,
       entry,
-      declarations: found.map((node) => node.getText()).join('\n\n'),
+      members: found.flatMap((node) => membersOf(node.getText())),
       source: sourceOf({
         directory,
         declared: main.getSourceFile().fileName,
@@ -69,6 +69,14 @@ export function readApi({ entry, names }: ApiReference, page: string): ApiFacts 
   } finally {
     api.close()
   }
+}
+
+/** The build writes one member for each line with two spaces in front. Private ones start with `#`. */
+function membersOf(declaration: string): string[] {
+  const names = [...declaration.matchAll(/^ {2}(?:readonly |get )?(\w+)[?(<:]/gm)].map(
+    ([, name = '']) => name,
+  )
+  return [...new Set(names)].filter((name) => name !== 'constructor')
 }
 
 /** Packages ship one module for each source file, so a declaration names its source. */

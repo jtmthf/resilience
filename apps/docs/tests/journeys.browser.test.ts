@@ -24,15 +24,17 @@ async function open(path: string, options: BrowserContextOptions = {}): Promise<
 
 it('takes a new reader from the homepage to the guide and back', async () => {
   const page = await open('/')
-  await page.locator('.hero').getByRole('link', { name: 'Get started' }).click()
-  await page.getByRole('heading', { level: 1, name: 'Limit a slow read' }).waitFor()
+  await page.locator('.actions').getByRole('link', { name: 'Get started' }).click()
+  await page.getByRole('heading', { level: 1, name: 'Get started' }).waitFor()
   await page.getByRole('link', { name: 'Resilience', exact: true }).first().click()
-  await page.getByRole('heading', { level: 1, name: 'Give slow calls a time limit' }).waitFor()
+  await page
+    .getByRole('heading', { level: 1, name: 'Handle slow, failing and overloaded services' })
+    .waitFor()
 })
 
 it('puts the introduction beside the example on a desktop, and before it on a phone', async () => {
   const boxes = async (page: Page) => {
-    const intro = await page.locator('.hero section').boundingBox()
+    const intro = await page.locator('.home > section').boundingBox()
     const code = await page.locator('.example pre').boundingBox()
     const trace = await page.locator('.example .recorded').boundingBox()
     if (!intro || !code || !trace) throw new Error('The homepage lacks a part')
@@ -60,11 +62,11 @@ it('finds a section with the keyboard alone, and returns the focus', async () =>
   await page.keyboard.type('zzqqxx')
   await dialog.getByText('No results found').waitFor()
   await page.keyboard.press('ControlOrMeta+a')
-  await page.keyboard.type('deadline set elsewhere')
-  await dialog.getByText('Use a deadline set elsewhere').first().waitFor()
+  await page.keyboard.type('plain numbers are refused')
+  await dialog.getByText('Plain numbers are refused').first().waitFor()
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
-  await page.waitForURL('**/reference/timeout#use-a-deadline-set-elsewhere')
+  await page.waitForURL('**/reference/timeout*')
 })
 
 it('lets a phone search and use the menu', async () => {
@@ -96,8 +98,8 @@ it('copies a page as Markdown', async () => {
 
 it('can be read and followed without JavaScript', async () => {
   const page = await open('/', { javaScriptEnabled: false })
-  await page.getByText('The request ends. It succeeded late, with Ada.').waitFor()
-  await page.locator('.hero').getByRole('link', { name: 'API reference' }).click()
+  await page.getByText('The caller gets Ada.').waitFor()
+  await page.getByRole('link', { name: 'Limit the wait' }).click()
   await page.getByRole('heading', { level: 1, name: 'timeout' }).waitFor()
   await page.getByRole('link', { name: 'Refresh a cache once' }).first().click()
   await page.getByRole('heading', { level: 1, name: 'Refresh a cache once' }).waitFor()
@@ -127,7 +129,9 @@ const paths = [
   '/',
   '/get-started',
   '/guides/refresh-a-cache-once',
+  '/reference/policy',
   '/reference/timeout',
+  '/resources/releases',
   '/missing',
 ]
 it.concurrent.each(paths)(

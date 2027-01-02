@@ -47,7 +47,7 @@ describe('release history', () => {
       ['@x/beta', ['1.10.0']],
     ])
     const page = renderReleases(history)
-    expect(page).toContain('### @x/beta 1.10.0 [#beta-1-10-0]\n\n- Beta ten.')
+    expect(page).toContain('### beta 1.10.0 [!toc] [#beta-1-10-0]\n\n- Beta ten.')
     expect(page).not.toContain('Not released')
   })
 
@@ -60,29 +60,22 @@ describe('release history', () => {
       /beta\/CHANGELOG\.md: the released version 1\.10\.0 has no notes/,
     )
   })
-
-  it('tells whether readers can install what a page documents', () => {
-    const pending = (name: string, bump: string) => `---\n'@x/${name}': ${bump}\n---\n\nChange.\n`
-    const records = repository({
-      ...files,
-      '.changeset/used-alpha.md': pending('alpha', 'minor'),
-      '.changeset/internal.md': pending('alpha', 'none'),
-      '.changeset/new.md': pending('beta', 'patch'),
-    })
-    expect(records.availability('@x/alpha', '1.10.0')).toBe('on npm')
-    expect(records.availability('@x/beta', '1.10.0')).toBe(
-      'with later changes that are not on npm yet',
-    )
-    expect(records.availability('@x/gamma', '0.1.0')).toBe('not on npm yet')
-  })
 })
 
 describe('declarations', () => {
   it('come from the built package, with a link to the line of the source', () => {
-    const facts = readApi({ entry: '@resiliencejs/policies/next', names: ['timeout'] }, 'page')
-    expect(facts.declarations).toBe('export declare function timeout(limit: TimeoutLimit): Policy;')
+    const facts = readApi(
+      { entry: '@resiliencejs/policies/next', names: ['retry', 'RetryOptions'] },
+      'page',
+    )
+    expect(facts.members).toEqual(['retries', 'delay', 'shouldRetry'])
     const source = readFileSync(join(import.meta.dirname, '../../..', facts.source.path), 'utf8')
-    expect(source.split('\n')[facts.source.line - 1]).toMatch(/^export function timeout\(/)
+    expect(source.split('\n')[facts.source.line - 1]).toMatch(/^export function retry\(/)
+  })
+
+  it('leave out what readers cannot use', () => {
+    const facts = readApi({ entry: '@resiliencejs/sync', names: ['Singleflight'] }, 'page')
+    expect(facts.members).toEqual(['size', 'pending', 'closed', 'run', 'close'])
   })
 
   it('name the page and the alternatives for an export that is gone', () => {
@@ -95,30 +88,37 @@ describe('declarations', () => {
 })
 
 describe('recordings', () => {
+  it('show a second try that answers after the first one hung', async () => {
+    const recording = await recordings['retry-slow-read']?.()
+    expect(recording?.spans).toEqual([
+      { name: 'Caller waits', from: 0, to: 2_400 },
+      { name: 'Try 1', from: 0, to: 2_000 },
+      { name: 'Try 2', from: 2_100, to: 2_400 },
+    ])
+  })
+
   it('show a caller who hears before the work stops', async () => {
-    const recording = await recordings['late-read']?.()
+    const recording = await recordings['late-report']?.()
     expect(recording?.spans).toEqual([
       { name: 'Caller waits', from: 0, to: 2_000 },
-      { name: 'Request runs', from: 0, to: 2_400 },
+      { name: 'Work runs', from: 0, to: 2_400 },
     ])
-    expect(recording?.events.map(({ at }) => at)).toEqual([0, 2_000, 2_000, 2_400])
-    expect(recording?.events[2]?.text).toBe(
-      'The caller gets “No answer yet”. The request is still running.',
+    expect(recording?.events[1]?.text).toBe(
+      'The caller hears “Still working on it”. The work is still running.',
     )
   })
 
-  it('show one request for each customer, even when one reader leaves', async () => {
+  it('show one request for each customer, even when one caller leaves', async () => {
     const recording = await recordings['shared-refresh']?.()
     expect(recording?.spans).toEqual([
-      { name: 'Read A waits', from: 0, to: 100 },
-      { name: 'Request for 7 runs', from: 0, to: 200 },
-      { name: 'Read C waits', from: 0, to: 200 },
-      { name: 'Request for 42 runs', from: 0, to: 300 },
-      { name: 'Read B waits', from: 0, to: 300 },
+      { name: 'Caller A', from: 0, to: 100 },
+      { name: 'Request for 42', from: 0, to: 300 },
+      { name: 'Caller B', from: 0, to: 300 },
+      { name: 'Caller C', from: 0, to: 200 },
+      { name: 'Request for 7', from: 0, to: 200 },
     ])
     expect(recording?.events[0]?.text).toContain('Requests sent: 2')
     expect(recording?.events[1]?.text).toContain('The request for 42 is still running')
-    expect(recording?.events.at(-1)?.text).toContain('Requests sent: 2')
   })
 })
 

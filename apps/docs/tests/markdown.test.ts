@@ -74,7 +74,7 @@ const squash = (text: string): string => text.replace(/[\s`]+/g, '')
 it('keeps every heading, example, warning and recorded event of every page', async () => {
   for (const { path, html } of pages) {
     const markdown = squash(await read(markdownOf(path)))
-    const [, main = ''] = html.split(path === '/' ? 'class="example"' : 'class="prose')
+    const [, main = ''] = html.split(path === '/' ? 'class="example' : 'class="prose')
     const parts = [
       ...main.matchAll(/<h[23][^>]*id="(?!toc)[^>]*>(.*?)<\/h[23]>/gs),
       ...main.matchAll(/<pre[^>]*>(.*?)<\/pre>/gs),
@@ -91,7 +91,12 @@ it('keeps every heading, example, warning and recorded event of every page', asy
 it('keeps every note and warning of every page, and says which it is', async () => {
   let warnings = 0
   for (const { path, html } of pages) {
-    const markdown = squash((await read(markdownOf(path))).replace(/^> ?/gm, ''))
+    const markdown = squash(
+      (await read(markdownOf(path)))
+        .replace(/^> ?/gm, '')
+        // The text of a link, without its address.
+        .replace(/\[([^\]\n]+)\]\([^)\n]*\)/g, '$1'),
+    )
     for (const [, kind = '', text = ''] of html.matchAll(/data-note="(\w+)"[^>]*>(.*?)<\/p>/gs)) {
       if (kind === 'Warning') warnings += 1
       expect(markdown).toContain(squash(`**${kind}:** ${textOf(text)}`))
@@ -133,7 +138,7 @@ describe('the indexes', () => {
     expect(guides).not.toContain(reference)
     const everything = await read('/llms-full.txt')
     for (const text of [guides, everything, await read('/llms.txt')]) {
-      expect(text).toMatch(/^- @resiliencejs\/policies \d+\.\d+\.\d+, /m)
+      expect(text).toMatch(/^- @resiliencejs\/policies \d+\.\d+\.\d+$/m)
     }
     // A link within a page still leads there from a bundle.
     expect(everything).not.toMatch(/\]\([#/]/)

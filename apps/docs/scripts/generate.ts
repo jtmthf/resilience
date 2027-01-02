@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path'
 import { frontmatter } from 'fumadocs-core/content/md/frontmatter'
 import { z } from 'zod'
 import { apiSchema } from '../src/lib/api-schema.ts'
+import { asTargetEntry } from '../src/lib/target-entry.ts'
 import { readApi } from './declarations.ts'
 import { app, generated, repository } from './paths.ts'
 import { recordings } from './record.ts'
@@ -25,7 +26,7 @@ const versions = globSync('packages/*/package.json', { cwd: repository })
   .sort()
   .map((path) => JSON.parse(readFileSync(join(repository, path), 'utf8')))
   .filter((manifest) => manifest.private !== true)
-  .map(({ name, version }) => `- ${name} ${version}, ${releases.availability(name, version)}`)
+  .map(({ name, version }) => `- ${name} ${version}`)
 write('versions.md', `## Package versions\n\n${versions.join('\n')}`)
 
 for (const [name, record] of Object.entries(recordings)) {
@@ -34,22 +35,20 @@ for (const [name, record] of Object.entries(recordings)) {
 
 const revision = process.env['VERCEL_GIT_COMMIT_SHA'] ?? 'main'
 for (const path of globSync('content/reference/*.mdx', { cwd: app })) {
-  const { data } = frontmatter(readFileSync(join(app, path), 'utf8'))
+  const { data, content } = frontmatter(readFileSync(join(app, path), 'utf8'))
   const { success, data: metadata } = z.object({ api: apiSchema }).safeParse(data)
   if (!success) {
     throw new Error(`${path}: a reference page needs \`api\` with an \`entry\` and \`names\``)
   }
   const { api } = metadata
   const facts = readApi(api, path)
+  const missing = facts.members.filter((member) => !new RegExp(`\\b${member}\\b`).test(content))
+  if (missing.length > 0) {
+    throw new Error(`${path}: say what ${missing.join(', ')} of ${api.entry} does`)
+  }
   const url = `https://github.com/jtmthf/resilience/blob/${revision}/${facts.source.path}#L${facts.source.line}`
   write(
     `api/${api.names[0]}.mdx`,
-    `\`\`\`ts title="${facts.entry}"
-${facts.declarations}
-\`\`\`
-
-- **Package**: \`${facts.package}\`
-- **Version**: ${facts.version}, ${releases.availability(facts.package, facts.version)}
-- **Source**: [${facts.source.path}](${url})`,
+    `Import it from \`${asTargetEntry(facts.entry)}\`, or [read the source](${url}).`,
   )
 }

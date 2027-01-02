@@ -9,42 +9,45 @@ api:
   names: [Singleflight, FlightContext, WaitOptions]
 ---
 
-`Singleflight` runs work once for each key and gives every caller who is waiting the same outcome. To see it behind a cache, read [Refresh a cache once](/guides/refresh-a-cache-once).
+`Singleflight` runs work once for each key, and gives the outcome to everyone who asks while it runs. [Refresh a cache once](/guides/refresh-a-cache-once) explains when to use it.
+
+<include meta='title="refresh-customer.ts"'>../../examples/cache-leave.ts</include>
 
 <include>../../.generated/api/Singleflight.mdx</include>
 
-`@resiliencejs/sync` has not been published to npm yet. To try it, [use a checkout](/get-started#run-it).
+Create one instance and keep it. Calls are shared only within the same instance.
 
-## Terms
+## Members
 
-- A **flight** is one shared execution for a key. It lasts until its work finishes, even if every caller has left.
-- A **waiter** is a caller whose promise has not settled yet. Each waiter can leave on its own.
+| Member                    | Returns         | What it does                                                                           |
+| ------------------------- | --------------- | -------------------------------------------------------------------------------------- |
+| `run(key, work, options)` | `Promise<T>`    | Joins the flight for the key, or starts one by calling `work`                          |
+| `size`                    | `number`        | Keys with a flight, including flights that everyone has left                           |
+| `pending`                 | `number`        | Callers who are waiting                                                                |
+| `close()`                 | `Promise<void>` | Rejects all callers with a `ClosedError`, aborts running work and waits for it to stop |
+| `closed`                  | `boolean`       | Whether `close` was called                                                             |
 
-## Run work for a key
+Keys are compared as in a `Map`, so an object equals only itself. Use its ID.
 
-<include meta='title="customer-cache.ts"'>../../examples/customer-cache.ts</include>
+`work` receives a context with the `signal` of the flight. It aborts when nobody is waiting any more, or on `close()`.
 
-Here `LoadCustomer` is the type of your own client, `(id: string, signal: AbortSignal) => Promise<Customer>`.
+## Options
 
-`run(key, work, options)` joins the flight for the key, or calls `work` at once if there is none. Only the first caller's work runs. Keys are compared as a `Map` compares them, so an object equals only itself. Use its ID as the key.
+Both options let one caller stop waiting. The others stay, and so does the work.
 
-Nothing is cached. The key is free again when the work finishes, and the next call starts over. The result and the error are shared and not copied.
+| Option   | Type                | Meaning                                                |
+| -------- | ------------------- | ------------------------------------------------------ |
+| `signal` | `AbortSignal`       | Ends the wait when it aborts, with its reason          |
+| `scope`  | `CancellationScope` | The same for a scope from `@resiliencejs/cancellation` |
 
-## Cancellation
+## When everyone leaves
 
-- Pass `{ signal }` to let a caller leave. Its promise rejects with the reason of the signal, and the others keep waiting. `scope` does the same for a cancellation scope from `@resiliencejs/cancellation`.
-- The work gets its own `signal`. It aborts when the last waiter leaves or someone calls `close()`. One waiter who leaves does not abort it.
-- After that, the key stays taken until the work really stops. Callers who arrive meanwhile share a new flight that starts afterwards.
-- There is no time limit. A caller can bring one as the signal, for example with `AbortSignal.timeout(2000)`.
+The signal of the flight aborts, but the key stays taken until the work has really stopped. Callers who arrive meanwhile wait for that and then share a new flight. They never receive the result of the abandoned request.
 
-## Inspect and close
-
-- `size` counts keys with a flight, including abandoned ones that are still running.
-- `pending` counts callers who are waiting.
-- `close()` rejects waiting and later callers with a `ClosedError`, aborts running work and resolves when all of it has stopped. It waits for work that ignores its signal.
+Work that ignores its signal therefore delays the next flight. Put a [timeout](/reference/timeout) around it to limit that.
 
 ## Common mistakes
 
-- Using a key that leaves out something the result depends on, such as the user whose permissions apply. Callers then receive each other's data.
-- Waiting for the same key inside its own work. It waits for itself and never finishes. Cancelling the outer caller does not help, because the inner call is still waiting. Cancel the inner call, or call `close()`.
-- Creating a `Singleflight` for each request. Calls are shared only through the same instance.
+- **A key that leaves something out.** If the answer depends on who asks, put that into the key. Otherwise people receive each other's data.
+- **Waiting for a key inside its own work.** The work then waits for itself and never ends.
+- **Sharing something only one caller can use**, such as a response body. Read it inside the work and share the data.

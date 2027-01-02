@@ -22,25 +22,26 @@ it.each([
   ['Singleflight', '/reference/singleflight'],
   ['TimeoutError', '/reference/timeout'],
   ['TimeoutLimit', '/reference/timeout'],
-  ['WrappedFunction', '/reference/timeout'],
+  ['WrappedFunction', '/reference/policy'],
+  ['retry', '/reference/retry'],
+  ['shouldRetry', '/reference/retry'],
+  ['install', '/get-started'],
   ['WaitOptions', '/reference/singleflight'],
   ['FlightContext', '/reference/singleflight'],
   ['core 0.1.0', '/resources/releases'],
   ['promise timeout', '/reference/timeout'],
-  ['slow request', '/get-started'],
   ['cache stampede', '/guides/refresh-a-cache-once'],
   ['deduplicate requests', '/guides/refresh-a-cache-once'],
-  ['llms.txt', '/resources/coding-agents'],
 ])('finds %s', async (query, expected) => {
   const hits = await find(query)
   expect(hits[0]).toMatchObject({ type: 'page', url: expected })
 })
 
 it('leads to the heading that matches, with a short excerpt', async () => {
-  const hits = await find('abandoned request key stays taken')
+  const hits = await find('key stays taken until the work has stopped')
   const urls = hits.map(({ url }) => url)
-  expect(urls).toContain('/guides/refresh-a-cache-once#when-everyone-leaves')
-  const html = await (await fetch(site.origin + '/guides/refresh-a-cache-once')).text()
+  expect(urls).toContain('/reference/singleflight#when-everyone-leaves')
+  const html = await (await fetch(site.origin + '/reference/singleflight')).text()
   expect(html).toContain('id="when-everyone-leaves"')
   for (const { content } of hits) expect(content.length).toBeLessThanOrEqual(300)
 })

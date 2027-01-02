@@ -1,12 +1,70 @@
 ---
-title: Give slow calls a time limit
-description: Decide how long a caller waits, cancel the work behind it, and find out when that work has really stopped.
+title: Handle slow, failing and overloaded services
+description: Retry, limit, share and protect the calls your TypeScript code depends on. Combine the pieces you need into one policy.
 related:
   - /get-started
   - /guides/refresh-a-cache-once
-  - /reference/timeout
+  - /reference/policy
 ---
 
-<include meta='title="late-read.ts"'>../examples/late-read.ts</include>
+<Example>
 
-<Recorded name="late-read" />
+<include meta='title="get-customer.ts"'>../examples/get-customer.ts</include>
+
+<Recorded name="retry-slow-read" />
+
+</Example>
+
+## Pick a piece for each problem
+
+Every piece works alone. Import one, and your bundle contains only that one.
+
+<Cards>
+  <Card title="Retry what fails" href="/reference/retry">
+    Try again after a short, random pause. Decide from the error whether another try makes sense.
+  </Card>
+  <Card title="Limit the wait" href="/reference/timeout">
+    Answer your caller on time, even when the work behind it does not stop.
+  </Card>
+  <Card title="Share one call" href="/guides/refresh-a-cache-once">
+    Send one request when a hundred callers want the same thing at the same moment.
+  </Card>
+  <Card title="Limit concurrency">
+    Run fifty calls at once and let the rest wait their turn. Each place stays taken until its work
+    has really stopped.
+  </Card>
+  <Card title="Run a payment once">
+    Give every try the same idempotency key, and reuse the first result when a request arrives
+    twice.
+  </Card>
+  <Card title="Fall back">
+    Return a cached or default value when everything else has failed. Its type is part of the
+    result.
+  </Card>
+  <Card title="Wait for a result">
+    Check a job until it is done, without writing the loop yourself.
+  </Card>
+  <Card title="Protect a struggling service">
+    Stop calling a service that keeps failing, and stay within the rate it allows.
+  </Card>
+  <Card title="See what happened">
+    Observe every try, delay and refusal, with the name of the call it belongs to.
+  </Card>
+</Cards>
+
+## Read a policy from top to bottom
+
+Each piece covers everything after it. Move one line, and you change what it applies to:
+
+```ts
+policy(timeout('5s'), retry()) // Five seconds for all tries together
+policy(retry(), timeout('5s')) // Five seconds for each try
+```
+
+Share a policy to share its limits. Put a policy inside another to add a stricter rule for one endpoint.
+
+## Know when work has really stopped
+
+A timeout tells your caller to stop waiting. It cannot stop a request that is already on its way. Resilience keeps track of that request, so a timed-out call still counts towards your limits, and you can find out how it ended.
+
+That matters most when you repeat a write. [See what happens after a timeout](/reference/timeout#after-the-limit).

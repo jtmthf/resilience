@@ -22,8 +22,11 @@ Add an MDX file under `content/`. The build checks its metadata, and the tests f
 
 - `title` and `description` are required. The description has 50 to 160 characters.
 - `related` lists the addresses of pages that answer the next question.
-- `api` names the entry point and the exports that a reference page documents. `pnpm generate` writes their declarations, version and source to `.generated/api/`, for the page to include.
+- `api` names the entry point and the exports that a reference page documents. `pnpm generate` writes their import and source link to `.generated/api/` for the page to include. It fails if the page does not mention every public member.
+- Reference pages describe members and options in tables.
 - `draft: true` keeps a page out of the site and every index.
+
+The pages teach the API of [#296](https://github.com/jtmthf/resilience/issues/296) under its final name. Examples import `@resiliencejs/policies/next`, and the build shows `@resiliencejs/policies`. Remove `src/lib/target-entry.ts` when [#311](https://github.com/jtmthf/resilience/issues/311) removes the old API.
 
 Put code in `examples/`, include it with `<include>` and test its behavior in `tests/examples.test.ts`. Add `twoslash` to the block if it imports only packages. A recording in `scripts/record.ts` runs an example on a controlled clock, and `<Recorded name="…" />` shows what happened. A component needs a Markdown form through `asMarkdown()`, or the build fails. When you add a guide, add the questions it answers to `tests/search.test.ts`.
 

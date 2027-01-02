@@ -3,79 +3,64 @@ title: timeout
 description: Limit how long a caller waits. At the limit the signal aborts and the caller gets a TimeoutError, even if work continues.
 related:
   - /get-started
-  - /reference/singleflight
+  - /reference/policy
+  - /reference/retry
 api:
   entry: '@resiliencejs/policies/next'
-  names: [timeout, TimeoutLimit, Policy, RunOptions, WrappedFunction, StartedCall, TimeoutError]
+  names: [timeout, TimeoutLimit, TimeoutError]
 ---
 
-`timeout(limit)` returns a policy that gives work a limited time. Use its `run` method to do something now, or `wrap` to make a function with the limit built in.
+`timeout(limit)` gives everything after it in the list a limited time.
+
+<include>../../examples/policies.ts#timeout</include>
 
 <include>../../.generated/api/timeout.mdx</include>
 
-This entry point has not been published to npm yet and can still change. To try it, [run the example from a checkout](/get-started#run-it).
+## Limit
 
-## Limit a read
+| Limit                         | Meaning                                                          |
+| ----------------------------- | ---------------------------------------------------------------- |
+| `'2s'`, `'1m 30s'`, `'250ms'` | A duration as text                                               |
+| `Duration.seconds(2)`         | A `Duration` from `@resiliencejs/time`                           |
+| `() => limit`                 | Asked at the start of each call. Return `undefined` for no limit |
 
-<include meta='twoslash title="bounded-read.ts"'>../../examples/bounded-read.ts</include>
+Plain numbers are refused, because `timeout(2)` does not say which unit it means.
 
-## The limit
+Use a function when several calls share one deadline. Each call then gets the time that is left. With none left, the work does not start.
 
-There is no default, so always pass a limit.
+<include>../../examples/policies.ts#deadline</include>
 
-| Limit                                   | Meaning                                                     |
-| --------------------------------------- | ----------------------------------------------------------- |
-| `'2s'`, `'1m 30s'`, `'250ms'`, `'PT2S'` | Text, read once when you call `timeout`                     |
-| `Duration.seconds(2)`                   | A `Duration` from `@resiliencejs/time`                      |
-| `() => remaining`                       | Asked at the start of each call. `undefined` means no limit |
+## After the limit
 
-Numbers are refused, because `timeout(2)` would not say which unit it means. Fractions of a millisecond are rounded up. With no time left, the work never starts and the caller gets a `TimeoutError`.
+Two things happen at the limit:
 
-Invalid text throws a `RangeError` and any other value a `TypeError`. A fixed limit throws where you call `timeout`. When a function returns the mistake, the call that asked for the limit rejects.
+1. The caller gets a `TimeoutError`.
+2. The `signal` of the work aborts.
 
-### Use a deadline set elsewhere
+JavaScript cannot stop a function from outside. Work that ignores its signal keeps running, and you can wait for it to end:
 
-Pass a function when several calls share one budget. Each call gets what is left when it starts.
+<include>../../examples/policies.ts#outlast</include>
 
-<include meta='twoslash title="remaining-time.ts"'>../../examples/remaining-time.ts</include>
-
-## Run or wrap
-
-- `run(work, { signal })` starts the work now. An optional `signal` lets the caller cancel. The caller then gets the reason of that signal and not a `TimeoutError`.
-- `wrap(work)` returns a function with the same inputs as the work. Each call gets its own full limit.
-- `start(...inputs)` on a wrapped function returns `result`, `stopped` and `cancel`. Use it when you need to know when the work is over.
-
-The work receives its context first, with the `signal`, and your inputs after it. Results and errors of the work reach the caller unchanged.
-
-## When time runs out
-
-Two things happen at the limit. The caller's promise rejects with a `TimeoutError`, and the signal of the work aborts. JavaScript cannot stop a function from outside, so work that ignores its signal keeps running.
-
-In this example `load` is your own client and `reply` answers your caller.
-
-<include meta='title="late-read.ts"'>../../examples/late-read.ts</include>
-
-<Recorded name="late-read" />
-
-`result` settles when the caller hears. `stopped` resolves when the work is over, and tells how it ended in the form that `Promise.allSettled` uses. It never rejects.
+<Recorded name="late-report" />
 
 <Note warning>
-  Work that runs on still holds its connection and can still change something. Do not treat a
-  `TimeoutError` as proof that a payment failed.
+  A timeout says how long you waited. It does not say whether the work had an effect. A payment that
+  timed out may still have gone through.
 </Note>
 
-## Recognize the error
+## Recognize a timeout
 
-Use `TimeoutError.is(error)`, which also recognizes errors from another installed copy of the package. The `code` is `ERR_DEADLINE_EXCEEDED`.
+| Member                   | Meaning                                                                    |
+| ------------------------ | -------------------------------------------------------------------------- |
+| `TimeoutError.is(error)` | Whether this is a timeout, even from another installed copy of the package |
+| `error.code`             | `ERR_DEADLINE_EXCEEDED`                                                    |
 
-## Combine limits
-
-`policy` puts several pieces into one list, outermost first. In `policy(timeout('30s'), timeout('10s'))`, whichever limit runs out first ends the call. An inner limit never extends an outer one.
+A caller who cancels gets the reason of their own signal, and not a `TimeoutError`.
 
 ## Common mistake
 
 Reading the body after the limit leaves the slow part unprotected:
 
-<include meta='title="unprotected-body.ts"'>../../examples/unprotected-body.ts</include>
+<include meta='twoslash title="unprotected-body.ts"'>../../examples/unprotected-body.ts</include>
 
-The limit ended when the headers arrived. Call `response.text()` inside the work, as [Limit a read](#limit-a-read) does.
+`fetch` resolves when the headers arrive, and the limit ends there. Read the body inside the work.

@@ -29,11 +29,11 @@ export async function Recorded({ name }: { name: string }) {
               <span
                 className="bar"
                 style={{
-                  marginInlineStart: `${(from / end) * 100}%`,
-                  width: `${((to - from) / end) * 100}%`,
+                  insetInlineStart: `${(from / end) * 100}%`,
+                  insetInlineEnd: `${(1 - to / end) * 100}%`,
                 }}
               >
-                {seconds(to - from)}
+                <span>{seconds(to - from)}</span>
               </span>
             </dd>
           </div>

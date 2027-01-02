@@ -6,6 +6,7 @@ import { markdownComponents } from '@/components/mdx'
 import { apiSchema } from './api-schema'
 import { findLeakedJsx } from './leaked-jsx'
 import { absoluteUrl } from './site'
+import { asTargetEntry } from './target-entry'
 
 const docs = defineDocs({
   dir: 'content',
@@ -66,7 +67,7 @@ export async function renderMarkdown({ slugs }: Page): Promise<string> {
     `> ${page.data.description}`,
     `Source: ${absoluteUrl(page.url)}`,
     // A bundle has many pages, so a link needs its full address.
-    body
+    asTargetEntry(body)
       .trim()
       .replaceAll('](#', `](${absoluteUrl(page.url)}#`)
       .replaceAll('](/', `](${absoluteUrl('/')}`),

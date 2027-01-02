@@ -28,7 +28,13 @@ it('reaches every page from the homepage without JavaScript or broken links', ()
 it('introduces the problem before its example on the homepage', async () => {
   const [, html = ''] = (await (await get('/')).text()).split('class="home"')
   const text = html.replace(/<[^>]+>/g, '')
-  const order = ['Give slow calls a time limit', 'Get started', 'lateRead', 'The request starts.']
+  const order = [
+    'Handle slow, failing and overloaded services',
+    'Get started',
+    'getCustomer',
+    'Try 1 starts.',
+    'Pick a piece for each problem',
+  ]
   const positions = order.map((part) => text.indexOf(part))
   expect(positions).not.toContain(-1)
   expect(positions).toEqual(positions.toSorted((left, right) => left - right))
@@ -40,4 +46,15 @@ it('answers an unknown address with 404 and the pages that exist', async () => {
   const html = await response.text()
   expect(html).toContain('There is no page here')
   expect(html).toContain('href="/get-started"')
+})
+
+it('teaches the final name of the new entry point, in both forms of a page', async () => {
+  for (const { path } of crawled.pages) {
+    for (const form of [path, path === '/' ? '/index.md' : `${path}.md`]) {
+      expect([form, (await (await get(form)).text()).includes('policies/next')]).toEqual([
+        form,
+        false,
+      ])
+    }
+  }
 })

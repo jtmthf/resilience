@@ -1,0 +1,61 @@
+---
+title: policy
+description: Combine retries, timeouts and other pieces into one list, then run work with it or wrap a function in it.
+related:
+  - /get-started
+  - /reference/retry
+  - /reference/timeout
+api:
+  entry: '@resiliencejs/policies/next'
+  names: [policy, Policy, RunOptions, WrapOptions, WrappedFunction, StartedCall, WorkContext]
+---
+
+`policy(...pieces)` combines pieces into one list, outermost first. Each piece covers everything after it.
+
+<include meta='title="get-customer.ts"'>../../examples/get-customer.ts</include>
+
+<include>../../.generated/api/policy.mdx</include>
+
+## Methods
+
+A single piece, such as `retry()`, has the same methods as a whole policy.
+
+| Method                | Returns    | What it does                                     |
+| --------------------- | ---------- | ------------------------------------------------ |
+| `run(work, options)`  | A promise  | Runs the work now                                |
+| `wrap(work, options)` | A function | Makes a function that runs the work on each call |
+
+The work receives a context first. With `wrap`, your own inputs follow it. What the work returns or throws reaches the caller unchanged.
+
+| Context  | Type          | Meaning                                                              |
+| -------- | ------------- | -------------------------------------------------------------------- |
+| `signal` | `AbortSignal` | Aborts when the work should stop. Pass it on, for example to `fetch` |
+
+## Options
+
+| Option   | Type          | For           | Meaning                                                    |
+| -------- | ------------- | ------------- | ---------------------------------------------------------- |
+| `signal` | `AbortSignal` | `run`         | Cancels the call. The caller gets the reason of the signal |
+| `retry`  | `false`       | `run`, `wrap` | Runs the work only once, whatever the policy says          |
+
+Use `retry: false` when a shared policy retries, but this one call must not run twice:
+
+<include>../../examples/policies.ts#once</include>
+
+## Share and nest
+
+Policies can contain policies. Use this to add a stricter rule in one place:
+
+<include>../../examples/policies.ts#shared</include>
+
+## Follow the work
+
+A wrapped function also has `start(...inputs)`. It returns at once, with an object that separates your caller's answer from the end of the work:
+
+| Member           | Type                               | Meaning                                                       |
+| ---------------- | ---------------------------------- | ------------------------------------------------------------- |
+| `result`         | `Promise<T>`                       | What the caller gets. It can settle while the work still runs |
+| `stopped`        | `Promise<PromiseSettledResult<T>>` | Resolves when the work has really stopped, with how it ended  |
+| `cancel(reason)` | Function                           | Rejects `result` at once and aborts the signal of the work    |
+
+`stopped` never rejects. Without a reason, `cancel` uses a `CancellationError`. See [what happens after a timeout](/reference/timeout#after-the-limit) for an example.

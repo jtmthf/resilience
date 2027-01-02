@@ -1,20 +1,25 @@
 /* Code stays dark in both themes. The type popups open outside of their block. */
 .shiki,
 .fd-twoslash-popover,
-#nd-page div:has(> [role='tablist']) {
+div:has(> [role='tablist']) {
   --color-fd-background: #141929;
   --color-fd-foreground: #e4e9fa;
   --color-fd-card: #141929;
   --color-fd-secondary: #141929;
   --color-fd-popover: #1c2338;
-  --color-fd-muted: #2c3655;
   --color-fd-popover-foreground: #e4e9fa;
+  --color-fd-muted: #2c3655;
   --color-fd-muted-foreground: #c4cce1;
   --color-fd-accent: #2c3655;
   --color-fd-accent-foreground: #fff;
   --color-fd-border: #2b3040;
   --color-fd-primary: #9facff;
   --color-fd-ring: #9facff;
+}
+
+figure.shiki {
+  background: #141929;
+  color: #e4e9fa;
 }
 
 .fd-twoslash-popover {
@@ -26,44 +31,13 @@
   color: inherit;
 }
 
-figure.shiki {
-  border-radius: 10px;
-  background: #141929;
-  color: #e4e9fa;
-}
-
-/* More specific than the padding that Fumadocs sets. */
-figure.shiki.shiki {
-  --padding-left: 22px;
-}
-
-.shiki > :first-child:has(figcaption) {
-  height: 48px;
-  padding-inline: 20px;
-}
-
-.shiki > [tabindex='0'] {
-  padding-block: 18px;
-}
-
-.shiki pre {
-  line-height: 1.83;
-}
-
-.shiki figcaption {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  letter-spacing: 0;
-}
-
 .recorded {
-  margin-block: 24px;
-  padding: 18px 22px 15px;
+  margin-block: 1.5rem;
+  padding: 1.1rem 1.25rem;
   border: 1px solid var(--color-fd-border);
-  border-radius: 15px;
+  border-radius: 12px;
   background: var(--color-fd-background);
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: 0.9rem;
 }
 
 .recorded figcaption {
@@ -71,80 +45,47 @@ figure.shiki.shiki {
 }
 
 .recorded dl {
-  margin-block: 18px 12px;
-  color: var(--color-fd-muted-foreground);
+  margin-block: 1rem;
   font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0;
+  font-size: 0.75rem;
 }
 
 .recorded dl > div {
   display: grid;
   grid-template-columns: 9.5rem minmax(0, 1fr);
   align-items: center;
-  height: 38px;
+  margin-block: 0.4rem;
 }
 
 .recorded dd {
-  display: flex;
-  align-items: center;
-  height: 100%;
-  border-right: 1px solid var(--color-fd-border);
-  background: repeating-linear-gradient(
-    to right,
-    var(--color-fd-border) 0 1px,
-    transparent 1px 20%
-  );
+  position: relative;
+  height: 1.4rem;
 }
 
 .recorded .bar {
-  display: block;
-  padding-inline: 8px;
+  display: flex;
+  position: absolute;
+  justify-content: center;
   border-radius: 4px;
-  background: var(--bar);
+  background: #5066ef;
   color: white;
-  line-height: 17px;
+  line-height: 1.4rem;
+  white-space: nowrap;
 }
 
 .recorded li {
   display: grid;
   grid-template-columns: 3.2rem minmax(0, 1fr);
-  margin-block: 6px;
+  margin-block: 0.4rem;
 }
 
 .recorded li strong {
-  color: var(--recorded-time);
+  color: var(--color-fd-primary);
   font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 21px;
 }
 
-:root {
-  --recorded-time: #087863;
-}
-
-.dark {
-  --recorded-time: #5cdec1;
-}
-
-@media (width <= 800px) {
-  figure.shiki.shiki {
-    --padding-left: 14px;
-  }
-
-  .shiki > :first-child:has(figcaption) {
-    padding-inline: 14px;
-  }
-
-  .shiki pre {
-    font-size: 12px;
-  }
-
-  .recorded {
-    padding: 14px;
-  }
-
+@media (width < 40rem) {
   .recorded dl > div {
-    grid-template-columns: 7.5rem minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
   }
 }

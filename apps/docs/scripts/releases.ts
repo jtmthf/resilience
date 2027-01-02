@@ -1,6 +1,5 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { frontmatter } from 'fumadocs-core/content/md/frontmatter'
 import { parse } from 'yaml'
 
 export interface Release {
@@ -15,27 +14,16 @@ export interface PackageHistory {
   readonly releases: readonly Release[]
 }
 
-type Ledger = Readonly<Record<string, { readonly dir: string; readonly intents?: string[] }>>
+type Ledger = Readonly<Record<string, { readonly dir: string }>>
 
 /** Reads the records that the release workflow writes. */
 export class ReleaseRecords {
-  readonly #changes: string
   readonly #repository: string
   readonly #ledger: Ledger
 
   constructor(repository: string) {
     this.#repository = repository
-    this.#changes = join(repository, '.changeset')
-    this.#ledger = parse(readFileSync(join(this.#changes, 'ledger.yaml'), 'utf8')) ?? {}
-  }
-
-  /** Whether readers can install what the repository documents. */
-  availability(name: string, version: string): string {
-    const release = this.#ledger[`${name}@${version}`]
-    if (release === undefined) return 'not on npm yet'
-    return this.#hasChangeSince(name, release.intents)
-      ? 'with later changes that are not on npm yet'
-      : 'on npm'
+    this.#ledger = parse(readFileSync(join(repository, '.changeset', 'ledger.yaml'), 'utf8')) ?? {}
   }
 
   /** Every release in the ledger. Packages have their own versions, so each has its own history. */
@@ -68,17 +56,6 @@ export class ReleaseRecords {
     }
     return notes
   }
-
-  /** The ledger lists the change records that a release consumed. */
-  #hasChangeSince(name: string, consumed: readonly string[] = []): boolean {
-    return readdirSync(this.#changes)
-      .filter((file) => file.endsWith('.md') && !consumed.includes(file.slice(0, -3)))
-      .some((file) => {
-        const { data } = frontmatter(readFileSync(join(this.#changes, file), 'utf8'))
-        const bump = (data as Record<string, string>)[name]
-        return bump !== undefined && bump !== 'none'
-      })
-  }
 }
 
 /** Orders `1.10.0` after `1.9.0`, and a prerelease before its release. */
@@ -93,22 +70,26 @@ export function compareVersions(left: string, right: string): number {
   return leftTag.localeCompare(rightTag, 'en', { numeric: true })
 }
 
-/** One heading for each release, with the same notes that the package ships. */
+/**
+ * One heading for each release, with the same notes that the package ships. The outline lists only
+ * the packages, because it would otherwise grow with every release.
+ */
 export function renderReleases(history: readonly PackageHistory[]): string {
   return history
     .map(({ package: name, releases }) => {
       const notes = releases.map(
         (release) =>
-          `### ${name} ${release.version} [#${anchor(name)}-${anchor(release.version)}]\n\n` +
+          `### ${shortName(name)} ${release.version} [!toc] [#${anchor(name)}-${anchor(release.version)}]\n\n` +
           release.notes.replace(/^### (.+)$/gm, '**$1**'),
       )
-      return `## ${name} [#${anchor(name)}]\n\n${notes.join('\n\n')}`
+      return `## ${shortName(name)} [#${anchor(name)}]\n\n${notes.join('\n\n')}`
     })
     .join('\n\n')
 }
 
+const shortName = (name: string): string => name.replace(/^@[^/]+\//, '')
+
 const anchor = (text: string): string =>
-  text
+  shortName(text)
     .toLowerCase()
-    .replace(/^@[^/]+\//, '')
     .replace(/[^a-z0-9]+/g, '-')

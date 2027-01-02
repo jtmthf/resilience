@@ -1,7 +1,7 @@
 import { mock } from 'node:test'
-import type { Customer } from '../examples/customer.ts'
-import { CustomerCache } from '../examples/customer-cache.ts'
-import { lateRead } from '../examples/late-read.ts'
+import { refreshCustomer } from '../examples/cache-leave.ts'
+import { getCustomer } from '../examples/get-customer.ts'
+import { outlast } from '../examples/policies.ts'
 
 export interface RecordedEvent {
   /** Milliseconds from the start of the recording. */
@@ -23,13 +23,12 @@ export interface Recording {
   readonly events: readonly RecordedEvent[]
 }
 
-const ada: Customer = { id: '42', name: 'Ada' }
-
 /** Collects what really happened, at the time of the controlled clock. */
 class Recorder {
   readonly events: RecordedEvent[] = []
   readonly #open = new Map<string, number>()
-  readonly spans: RecordedSpan[] = []
+  readonly #begun: string[] = []
+  readonly #ended: RecordedSpan[] = []
   readonly #startedAt = Date.now()
 
   get #now(): number {
@@ -42,13 +41,21 @@ class Recorder {
 
   begin(name: string): void {
     this.#open.set(name, this.#now)
+    this.#begun.push(name)
   }
 
   end(name: string): void {
     const from = this.#open.get(name)
     if (from === undefined) throw new Error(`Nothing named ${name} has begun`)
     this.#open.delete(name)
-    this.spans.push({ name, from, to: this.#now })
+    this.#ended.push({ name, from, to: this.#now })
+  }
+
+  /** In the order in which they began. */
+  get spans(): RecordedSpan[] {
+    return this.#ended.toSorted(
+      (left, right) => this.#begun.indexOf(left.name) - this.#begun.indexOf(right.name),
+    )
   }
 
   /** Whether something is still going on, as the recording has seen it. */
@@ -62,6 +69,8 @@ async function underControlledTime(
   scenario: (recorder: Recorder) => Promise<unknown>,
 ): Promise<Recorder> {
   mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  // The longest pause that the default delay can choose.
+  const random = mock.method(Math, 'random', () => 1)
   try {
     const recorder = new Recorder()
     let isOver = false
@@ -78,6 +87,7 @@ async function underControlledTime(
     return recorder
   } finally {
     mock.timers.reset()
+    random.mock.restore()
   }
 }
 
@@ -86,87 +96,139 @@ const after = (delay: number): Promise<void> =>
     setTimeout(resolve, delay)
   })
 
-async function recordLateRead(): Promise<Recording> {
+/** Answers requests for customers while the scenario runs. An aborted request stops at once. */
+async function withServer(
+  {
+    answer,
+    recorder,
+  }: {
+    readonly answer: (id: string) => {
+      readonly request: string
+      readonly delay: number
+      readonly name: string
+    }
+    readonly recorder: Recorder
+  },
+  scenario: () => Promise<unknown>,
+): Promise<void> {
+  const server = mock.method(globalThis, 'fetch', (url: string, { signal }: RequestInit) => {
+    const id = url.slice(url.lastIndexOf('/') + 1)
+    const { request, delay, name } = answer(id)
+    recorder.begin(request)
+    const { promise, resolve, reject } = Promise.withResolvers<Response>()
+    const stop = (): void => {
+      clearTimeout(timer)
+      recorder.end(request)
+      recorder.say(`${request} takes too long. Its signal aborts, and it stops.`)
+      reject(signal?.reason)
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', stop)
+      recorder.end(request)
+      resolve(Response.json({ id, name }))
+    }, delay)
+    signal?.addEventListener('abort', stop)
+    return promise
+  })
+  try {
+    await scenario()
+  } finally {
+    server.mock.restore()
+  }
+}
+
+async function recordRetry(): Promise<Recording> {
+  const { spans, events } = await underControlledTime(async (recorder) => {
+    let tries = 0
+    const answer = () => {
+      tries += 1
+      recorder.say(`Try ${tries} starts.`)
+      return { request: `Try ${tries}`, delay: tries === 1 ? 8_000 : 300, name: 'Ada' }
+    }
+    await withServer({ answer, recorder }, async () => {
+      recorder.begin('Caller waits')
+      const { name } = await getCustomer('42')
+      recorder.end('Caller waits')
+      recorder.say(`The caller gets ${name}.`)
+    })
+  })
+  return { description: 'The first try hangs. The second one answers.', spans, events }
+}
+
+async function recordLateReport(): Promise<Recording> {
   const { spans, events } = await underControlledTime(async (recorder) => {
     const caller = 'Caller waits'
-    const request = 'Request runs'
+    const work = 'Work runs'
     recorder.begin(caller)
-    const end = await lateRead(
-      async (_id, signal) => {
-        recorder.begin(request)
-        recorder.say('The request starts.')
-        signal.addEventListener('abort', () =>
-          recorder.say(`The signal aborts with a ${signal.reason.name}.`),
-        )
+    const end = await outlast(
+      async () => {
+        recorder.begin(work)
+        recorder.say('The work starts.')
         await after(2_400)
-        recorder.end(request)
-        return ada
+        recorder.end(work)
+        return 'Report'
       },
-      (answer) => {
+      (text) => {
         recorder.end(caller)
-        const text = typeof answer === 'string' ? answer : answer.name
-        recorder.say(`The caller gets “${text}”. The request ${recorder.state(request)}.`)
+        recorder.say(`The caller hears “${text}”. The work ${recorder.state(work)}.`)
       },
     )
     recorder.say(
       end.status === 'fulfilled'
-        ? `The request ends. It succeeded late, with ${end.value.name}.`
-        : 'The request ends. It failed.',
+        ? 'The work ends. It succeeded late.'
+        : 'The work ends. It failed.',
     )
   })
-  return {
-    description: 'The client takes 2.4 seconds to answer and ignores its signal.',
-    spans,
-    events,
-  }
+  return { description: 'The work takes 2.4 seconds and ignores its signal.', spans, events }
 }
 
 async function recordSharedRefresh(): Promise<Recording> {
   const { spans, events } = await underControlledTime(async (recorder) => {
     let requests = 0
-    const cache = new CustomerCache(async (id) => {
+    const requestFor = (id: string): string => `Request for ${id}`
+    const answer = (id: string) => {
       requests += 1
-      const request = `Request for ${id} runs`
-      recorder.begin(request)
-      await after(id === '42' ? 300 : 200)
-      recorder.end(request)
-      return { id, name: id === '42' ? 'Ada' : 'Grace' }
-    })
+      const isPopular = id === '42'
+      return {
+        request: requestFor(id),
+        delay: isPopular ? 300 : 200,
+        name: isPopular ? 'Ada' : 'Grace',
+      }
+    }
     const read = async (
       name: string,
-      { id, signal }: { id: string; signal?: AbortSignal },
+      { id, signal }: { id: string; signal: AbortSignal },
     ): Promise<void> => {
-      const span = `${name} waits`
-      recorder.begin(span)
-      const outcome = await cache.get(id, { signal }).then(
+      recorder.begin(name)
+      const outcome = await refreshCustomer(id, signal).then(
         (customer) => `gets ${customer.name}`,
-        (error: unknown) => `leaves with its own reason, “${String(error)}”`,
+        (error: unknown) => `leaves, because “${String(error)}”`,
       )
-      recorder.end(span)
-      recorder.say(
-        `${name} ${outcome}. The request for ${id} ${recorder.state(`Request for ${id} runs`)}.`,
-      )
+      recorder.end(name)
+      recorder.say(`${name} ${outcome}. The request for ${id} ${recorder.state(requestFor(id))}.`)
     }
-    const leaving = new AbortController()
-    setTimeout(() => leaving.abort('Page closed'), 100)
-    const reads = [
-      read('Read A', { id: '42', signal: leaving.signal }),
-      read('Read B', { id: '42' }),
-      read('Read C', { id: '7' }),
-    ]
-    recorder.say(`Three reads have started. Requests sent: ${requests}.`)
-    await Promise.all(reads)
-    recorder.say(`All reads are over. Requests sent: ${requests}.`)
+    await withServer({ answer, recorder }, async () => {
+      const leaving = new AbortController()
+      const { signal } = new AbortController()
+      setTimeout(() => leaving.abort('Page closed'), 100)
+      const reads = [
+        read('Caller A', { id: '42', signal: leaving.signal }),
+        read('Caller B', { id: '42', signal }),
+        read('Caller C', { id: '7', signal }),
+      ]
+      recorder.say(`Three callers ask. Requests sent: ${requests}.`)
+      await Promise.all(reads)
+    })
   })
   return {
-    description:
-      'Reads A and B want customer 42, and read C wants customer 7. They start together. Read A is cancelled after 100 ms.',
+    description: 'Callers A and B want customer 42, and caller C wants customer 7.',
     spans,
     events,
   }
 }
 
 export const recordings: Readonly<Record<string, () => Promise<Recording>>> = {
-  'late-read': recordLateRead,
+  'retry-slow-read': recordRetry,
+  'late-report': recordLateReport,
   'shared-refresh': recordSharedRefresh,
 }

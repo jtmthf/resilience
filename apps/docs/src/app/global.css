@@ -2,22 +2,18 @@
 @import 'fumadocs-ui/css/neutral.css';
 @import 'fumadocs-ui/css/preset.css';
 @import 'fumadocs-twoslash/twoslash.css';
-@import './header.css';
 @import './home.css';
-@import './docs.css';
 @import './code.css';
 
+/* The layout is that of Fumadocs. Colors, headings, code and the logo make it ours. */
 :root {
-  --brand-solid: #384ce0;
-  --bar: #5066ef;
-  --gutter: max(4%, (100% - 1200px) / 2);
   --color-fd-background: #fff;
   --color-fd-foreground: #111827;
   --color-fd-muted: #f3f6fc;
   --color-fd-muted-foreground: #596477;
   --color-fd-popover: #fff;
   --color-fd-popover-foreground: #111827;
-  --color-fd-card: #f3f6fc;
+  --color-fd-card: #f8faff;
   --color-fd-card-foreground: #111827;
   --color-fd-border: #dfe4ed;
   --color-fd-primary: #384ce0;
@@ -36,7 +32,7 @@
   --color-fd-muted-foreground: #abb6c9;
   --color-fd-popover: #191e2c;
   --color-fd-popover-foreground: #f2f4ff;
-  --color-fd-card: #191e2c;
+  --color-fd-card: #151925;
   --color-fd-card-foreground: #f2f4ff;
   --color-fd-border: #30374a;
   --color-fd-primary: #9facff;
@@ -47,44 +43,31 @@
   --color-fd-ring: #9facff;
 }
 
-body {
-  font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif;
-  line-height: 1.6;
-  letter-spacing: -0.012em;
-}
-
-pre,
-code {
-  letter-spacing: 0;
-}
-
-.eyebrow {
-  display: flex;
+.logo {
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 0.5rem;
+  font-size: 1.25rem;
+  font-weight: 680;
+  letter-spacing: -0.045em;
+}
+
+.logo svg {
   color: var(--color-fd-primary);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.6;
-  letter-spacing: 0.085em;
-  text-transform: uppercase;
 }
 
-.eyebrow::before {
-  width: 22px;
-  height: 2px;
-  background: currentColor;
-  content: '';
+:is(.home, .missing, #nd-page) :is(h1, h2, h3) {
+  font-weight: 650;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
 }
 
-.lead {
-  color: var(--color-fd-muted-foreground);
-  font-size: 19px;
-  line-height: 1.58;
+#nd-page > h1 {
+  font-size: 2.25rem;
+  line-height: 1.15;
 }
 
-main p:not(.actions) > a:not([class]) {
+main p > a:not([class]) {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -92,24 +75,6 @@ main p:not(.actions) > a:not([class]) {
 .missing {
   width: min(42rem, 92%);
   margin: 3rem auto;
-}
-
-.missing h1 {
-  margin-block: 24px;
-  font-size: clamp(38px, 4.2vw, 56px);
-  font-weight: 650;
-  line-height: 1.08;
-  letter-spacing: -0.05em;
-}
-
-@media (width <= 800px) {
-  :root {
-    --gutter: 4.5%;
-  }
-
-  .lead {
-    font-size: 17px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
