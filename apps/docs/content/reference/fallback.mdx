@@ -30,3 +30,5 @@ When the caller cancels or an enclosing timeout expires, the callback is skipped
 Put `fallback` before a [timeout](/reference/timeout) to recover from that timeout. Put the timeout first when the same time limit must cover both the work and the recovery.
 
 Put `fallback` before [retry](/reference/retry) to recover after the retry gives up. Putting it inside a retry lets recovery answer a failed try before retry decides whether to try again.
+
+When the callback passes a timeout through by throwing it again, a [retry](/reference/retry) outside the fallback can still use a late success from that try. A call started with `wrap(work).start()` can also report that success through `stopped`. If the callback supplies its own value or error, that outcome takes precedence over the late success from the same try.

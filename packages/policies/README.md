@@ -873,7 +873,7 @@ them out. Pass `signal` itself. Once a step has returned its result, `next` refu
 ### Return another result when a call fails
 
 Put `fallback` before the pieces whose errors it should handle. Its value becomes part of the
-result type. See the [fallback reference and customer lookup example](../../apps/docs/content/reference/fallback.mdx).
+result type. See the [fallback reference and customer lookup example](https://github.com/jtmthf/resilience/blob/main/apps/docs/content/reference/fallback.mdx).
 
 When moving from the current API to the ordered list, use `fallback(() => value)` in place of
 `fallbackValue(value)`. For a conditional fallback, check the error in the callback and throw it

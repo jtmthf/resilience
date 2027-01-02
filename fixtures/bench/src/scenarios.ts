@@ -9,7 +9,6 @@ import {
   retry,
   start,
   timeout,
-  type AttemptContext,
 } from '@resiliencejs/core'
 import { createCancellationScope } from '@resiliencejs/cancellation'
 import {
@@ -202,7 +201,7 @@ const resilienceTimeout = timeout(`${TIMEOUT_MS}ms`)
 const resilienceFallback = fallback(FALLBACK)
 const resiliencePipeline = compose(resilienceFallback, resilienceRetry, resilienceTimeout)
 const succeedOperation = operation(succeed, semantics)
-function succeedInContext({ signal }: AttemptContext): Promise<string> {
+function succeedInContext({ signal }: { signal: AbortSignal }): Promise<string> {
   return succeedWithSignal(signal)
 }
 const pipelineOperation = operation(succeedInContext, semantics)
@@ -1424,7 +1423,7 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
       'hand-written': () =>
         handWrittenRetry(() => handWrittenTimeout(succeedWithSignal)).catch(() => FALLBACK),
       resilience: () => resiliencePipeline.execute(pipelineOperation),
-      'resilience (list)': () => listPipeline.run(({ signal }) => succeedWithSignal(signal)),
+      'resilience (list)': () => listPipeline.run(succeedInContext),
       cockatiel: () => cockatielPipeline.execute(({ signal }) => succeedWithSignal(signal)),
       'p-retry + p-timeout (no signal)': () =>
         pRetry(
