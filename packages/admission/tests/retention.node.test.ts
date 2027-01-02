@@ -5,7 +5,8 @@ import { createCancellationScope } from '@resiliencejs/cancellation'
 import { createVirtualClock } from '@resiliencejs/time/testing'
 import { Duration } from '@resiliencejs/time'
 import { expect, it } from 'vitest'
-import { Queue, type QueueScheduler } from '../src/index.js'
+import { DrainController, Queue, type QueueScheduler } from '../src/index.js'
+import { join } from './join.js'
 
 setFlagsFromString('--expose-gc')
 const collectGarbage = runInNewContext('gc') as () => void
@@ -294,3 +295,35 @@ it.each(['close', 'dispose'] as const)(
     expect(controllers.filter(({ signal }) => signal.aborted).length).toBe(100)
   },
 )
+
+it('releases registrations and waits of a drain while the controller and signals live on', async () => {
+  const controller = new DrainController()
+  const { signal } = new AbortController()
+  const aborts = Array.from({ length: 500 }, () => new AbortController())
+  const registrations: WeakRef<object>[] = []
+  const waits: WeakRef<object>[] = []
+  const wait = (source: AbortSignal) => {
+    const drained = controller.drain({ signal: source })
+    drained.catch(() => {})
+    waits.push(new WeakRef(drained))
+  }
+  const cycle = () => {
+    const registration = join(controller)
+    registrations.push(new WeakRef(registration))
+    wait(signal)
+    registration.release()
+    controller.resume()
+  }
+  for (let index = 0; index < 500; index++) cycle()
+  expect(await countRetained(registrations)).toBeLessThanOrEqual(2)
+  expect(await countRetained(waits)).toBeLessThanOrEqual(2)
+
+  controller.tryRegister()
+  waits.length = 0
+  for (const source of aborts) wait(source.signal)
+  expect(await countRetained(waits)).toBe(500)
+  for (const source of aborts) source.abort()
+  expect(await countRetained(waits)).toBeLessThanOrEqual(2)
+  expect(controller.snapshot()).toEqual({ state: 'draining', participants: 1, cycle: 501 })
+  expect(signal.aborted).toBe(false)
+})

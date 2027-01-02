@@ -356,6 +356,9 @@ A period in which new requests are refused while existing work reaches **Quiesce
 **Drain cycle**:
 One instance of **Draining** with its own completion result. Resuming admission ends that cycle even if some participants remain active.
 
+**Registration**:
+Proof that one participant counts towards **Draining**. Releasing it ends the participation. A participant that is still registered when a **Drain cycle** is resumed counts towards the next one.
+
 **Graceful shutdown**:
 Permanent retirement of a set of components through coordinated **Draining**, **Cancellation** when needed and safe resource disposal.
 

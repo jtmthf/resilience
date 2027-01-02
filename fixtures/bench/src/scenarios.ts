@@ -30,6 +30,7 @@ import {
   type WaitOptions,
 } from '@resiliencejs/sync'
 import {
+  DrainController,
   Queue,
   type OverflowAction,
   type QueueOrder,
@@ -460,6 +461,32 @@ function replaceValue(queue: Queue<string>): Run {
     workCalls++
     const { kind } = await queue.enqueue(VALUE)
     return kind === 'accepted' ? VALUE : kind
+  }
+}
+
+/** Adds one participant to a controller that always has another, and releases it. */
+function participate(controller: DrainController): Run {
+  controller.tryRegister()
+  return (): Promise<string> => {
+    workCalls++
+    const result = controller.tryRegister()
+    if (result.kind !== 'registered') return Promise.resolve(result.kind)
+    result.registration.release()
+    return Promise.resolve(VALUE)
+  }
+}
+
+/** Drains the only participant of a controller and resumes it. */
+function drainOnce(options?: WaitOptions): Run {
+  const controller = new DrainController()
+  return async (): Promise<string> => {
+    workCalls++
+    const result = controller.tryRegister()
+    const drained = controller.drain(options)
+    if (result.kind === 'registered') result.registration.release()
+    const { kind } = await drained
+    controller.resume()
+    return kind === 'drained' ? VALUE : kind
   }
 }
 
@@ -2543,6 +2570,27 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
       resilience: pushThrough(fullQueue()),
       'resilience (signal)': pushThrough(fullQueue({ signal: liveSignal })),
       'resilience (scope)': pushThrough(fullQueue({ scope: liveScope })),
+    },
+  },
+  'drain-register': {
+    description: 'Register a participant beside another and release it.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      resilience: participate(new DrainController()),
+      'resilience (observed)': participate(new DrainController({ onEvent: (): void => {} })),
+    },
+  },
+  'drain-cycle': {
+    description: 'Register a participant, drain it and resume.',
+    expected: VALUE,
+    calls: 1,
+    concurrency: 1,
+    libraries: {
+      resilience: drainOnce(),
+      'resilience (signal)': drainOnce({ signal: liveSignal }),
+      'resilience (scope)': drainOnce({ scope: liveScope }),
     },
   },
   'signal-auto-reset-queue': {

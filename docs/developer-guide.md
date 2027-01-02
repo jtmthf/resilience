@@ -137,6 +137,10 @@ slow producers down when consumers fall behind, or an
 [pause a source](../fixtures/compat/tests/backpressure-example.ts) before the queue is full. With a [capacity of zero](../fixtures/compat/tests/rendezvous-example.ts),
 it tells a producer once a consumer has taken the value.
 
+To stop taking on work and learn when the rest has finished, use a
+[DrainController](../fixtures/compat/tests/drain-example.ts) from the same package. Workers can come and go, and you
+can resume afterwards or close for good.
+
 Prefer callback helpers. If you acquire a permit yourself, release it in `finally` or use
 `using`. Interrupting a wait can prevent work from starting. Once work starts, return its
 promise so ownership lasts until the work finishes. Never reacquire a held mutex, upgrade

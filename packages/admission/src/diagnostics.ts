@@ -1,10 +1,6 @@
 import type { DiscardObserver, DiscardReason } from './discards.js'
-import {
-  QueueEvents,
-  type QueueEventHandler,
-  type QueueSnapshot,
-  type QueueTransitionType,
-} from './events.js'
+import { EventDelivery } from './event-delivery.js'
+import type { QueueEvent, QueueEventHandler, QueueSnapshot, QueueTransitionType } from './events.js'
 
 interface QueueParts {
   readonly buffer: {
@@ -24,11 +20,11 @@ interface QueueParts {
 
 /** Tells applications about one queue. It creates events only if there is a handler for them. */
 export class Diagnostics implements DiscardObserver {
-  readonly #events: QueueEvents | undefined
+  readonly #events: EventDelivery<QueueEvent> | undefined
   readonly #parts: QueueParts
 
   constructor(handler: QueueEventHandler | undefined, parts: QueueParts) {
-    this.#events = handler && new QueueEvents(handler)
+    this.#events = handler && new EventDelivery(handler)
     this.#parts = parts
   }
 
