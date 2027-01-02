@@ -1,0 +1,9 @@
+{
+  "extends": ["//"],
+  // The tests of the next API import this package by its name, so they need its own build.
+  "tasks": {
+    "typecheck": { "dependsOn": ["build"] },
+    "test": { "dependsOn": ["build"] },
+    "lint": { "dependsOn": ["build"] }
+  }
+}

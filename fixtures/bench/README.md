@@ -52,6 +52,9 @@ an estimate from a separate run with a larger young generation.
   cannot leave either. `queue-rendezvous`, `queue-overflow`, `queue-ordered`, `queue-fair`, `queue-expiring`, `queue-max-wait` and `queue-scheduled` measure Resilience alone.
 - `recovery` runs 1,000 operations at once, because one alone would mostly measure its 1 ms timers.
   Its time per operation is throughput, not latency.
+- The rows marked `list` use `@resiliencejs/policies/next`, which will replace the kernel behind the other
+  `resilience` rows. They leave out lifecycle events, classification and repetition safety.
+- `direct`, `timeout-unread`, `timeout-nested` and `custom-step` compare only those two.
 - `start`, `external-signal`, `nested`, `observed` and `composed-per-call` measure Resilience alone, to
   compare revisions. The first four need an operation
   [from the start](../../docs/adr/0020-create-an-operation-when-something-needs-it.md), which the

@@ -19,6 +19,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./next": {
+      "types": "./dist/next.d.ts",
+      "import": "./dist/next.js"
     }
   },
   "publishConfig": {
@@ -26,7 +30,7 @@
   },
   "scripts": {
     "build": "tsdown",
-    "typecheck": "tsc --build tsconfig.json tsconfig.es-only.json",
+    "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "lint": "oxlint ."
   },
@@ -36,6 +40,7 @@
     "@resiliencejs/cancellation": "workspace:^",
     "@resiliencejs/execution": "workspace:^",
     "@resiliencejs/schedule": "workspace:^",
+    "@resiliencejs/subscription": "workspace:*",
     "@resiliencejs/time": "workspace:^",
     "@types/node": "catalog:",
     "fast-check": "catalog:",
